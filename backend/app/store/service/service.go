@@ -529,11 +529,12 @@ func (s *DataStore) controversy(ups, downs int) float64 {
 
 // EditRequest contains fields needed for comment update
 type EditRequest struct {
-	Text    string
-	Orig    string
-	Summary string
-	Delete  bool
-	Admin   bool
+	Text           string
+	Orig           string
+	Summary        string
+	Delete         bool
+	Admin          bool
+	ApprovalStatus bool
 }
 
 // EditComment to edit text and update Edit info
@@ -620,6 +621,7 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 	comment.Orig = req.Orig
 	comment.Edit = &store.Edit{Timestamp: time.Now(), Summary: req.Summary}
 	comment.Locator = locator
+	comment.PendingApproval = req.ApprovalStatus
 	comment.Sanitize()
 
 	// match the sanitized text, as Create does, because this is the text to store and show

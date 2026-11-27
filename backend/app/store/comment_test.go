@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestComment_Sanitize(t *testing.T) {
@@ -452,6 +453,35 @@ func TestComment_sanitizeText(t *testing.T) {
 		c := Comment{}
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			assert.Equal(t, tt.out, c.SanitizeText(tt.inp))
+		})
+	}
+}
+
+func TestComment_Hrefs(t *testing.T) {
+	tbl := []struct {
+		name  string
+		text  string
+		first bool
+		want  map[string]bool
+	}{
+		{name: "no links", text: "just text", want: map[string]bool{}},
+		{name: "single link", text: `<a href="https://example.com">x</a>`, want: map[string]bool{"https://example.com": true}},
+		{name: "multiple links", text: `<a href="https://a.com">x</a> <a href="https://b.com">y</a>`,
+			want: map[string]bool{"https://a.com": true, "https://b.com": true}},
+		{name: "duplicate links", text: `<a href="https://a.com">x</a> <a href="https://a.com">y</a>`,
+			want: map[string]bool{"https://a.com": true}},
+		{name: "nested links", text: `<div><p><a href="https://a.com">x</a></p></div>`,
+			want: map[string]bool{"https://a.com": true}},
+		{name: "first stops at one", text: `<a href="https://a.com">x</a> <a href="https://b.com">y</a>`, first: true,
+			want: map[string]bool{"https://a.com": true}},
+		{name: "first with no links", text: "no links here", first: true, want: map[string]bool{}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Comment{Text: tt.text}
+			got, err := c.Hrefs(tt.first)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

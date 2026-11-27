@@ -265,20 +265,26 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	editReq := service.EditRequest{Orig: edit.Text, Summary: edit.Summary, Delete: edit.Delete, Admin: user.Admin}
+
 	// the new text is held to the rules of a new comment; a delete carries no text and is not checked
 	if !edit.Delete {
+		// a delete stores no text, so whatever text it carries is not rendered
+		editReq.Text = s.commentFormatter.FormatText(edit.Text, s.disableFancyTextFormatting)
+
 		edited := currComment
 		edited.Orig = edit.Text
+		edited.Text = editReq.Text
 		edited.User = user // the stored name was sanitized and can be empty where the signed-in one is not
 		if err = s.dataService.ValidateComment(&edited); err != nil {
 			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
 			return
 		}
-	}
 
-	editReq := service.EditRequest{Orig: edit.Text, Summary: edit.Summary, Delete: edit.Delete, Admin: user.Admin}
-	if !edit.Delete { // a delete stores no text, so whatever text it carries is not rendered
-		editReq.Text = s.commentFormatter.FormatText(edit.Text, s.disableFancyTextFormatting)
+		editReq.ApprovalStatus, err = s.premoderator.UpdateNeedApproval(currComment, edited)
+		if err != nil {
+			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, err.Error(), rest.ErrCommentValidation)
+		}
 	}
 
 	_, err = s.dataService.EditComment(locator, id, editReq)

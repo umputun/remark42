@@ -290,6 +290,55 @@ func TestPremoderatorFilterVisibleTo(t *testing.T) {
 	})
 }
 
+func TestPremoderatorUpdateNeedApproval(t *testing.T) {
+	tbl := []struct {
+		name     string
+		strategy Premoderation
+		curr     store.Comment
+		edited   store.Comment
+		want     bool
+	}{
+		{name: "none strategy: no check", strategy: PremoderationNone,
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
+			edited: store.Comment{Text: `<a href="https://b.com">y</a>`}, want: false},
+		{name: "same links", strategy: PremoderationLinks,
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
+			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: false},
+		{name: "link added", strategy: PremoderationLinks,
+			curr:   store.Comment{Text: "text"},
+			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: true},
+		{name: "link removed", strategy: PremoderationLinks,
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
+			edited: store.Comment{Text: "text"}, want: false},
+		{name: "link changed", strategy: PremoderationLinks,
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
+			edited: store.Comment{Text: `<a href="https://b.com">x</a>`}, want: true},
+		{name: "multiple links same", strategy: PremoderationLinks,
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a> <a href="https://b.com">y</a>`},
+			edited: store.Comment{Text: `<a href="https://b.com">y</a> <a href="https://a.com">x</a>`}, want: false},
+		{name: "multiple links one removed", strategy: PremoderationLinks,
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a> <a href="https://b.com">y</a>`},
+			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: true},
+		{name: "first strategy: no link check", strategy: PremoderationFirst,
+			curr: store.Comment{Text: "text"},
+			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: false},
+		{name: "all strategy: same links", strategy: PremoderationAll,
+			curr: store.Comment{Text: `<a href="https://a.com">x</a>`},
+			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: false},
+		{name: "all strategy: link changed", strategy: PremoderationAll,
+			curr: store.Comment{Text: `<a href="https://a.com">x</a>`},
+			edited: store.Comment{Text: `<a href="https://b.com">x</a>`}, want: true},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			p := Premoderator{strategy: tt.strategy, store: &mockPremoderationStore{}}
+			got, err := p.UpdateNeedApproval(tt.curr, tt.edited)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestPremoderatorApproveComment(t *testing.T) {
 	loc := store.Locator{SiteID: "site1", URL: "http://example.com/post"}
 	approved := store.Comment{ID: "c1", PendingApproval: false}

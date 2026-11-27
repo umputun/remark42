@@ -348,16 +348,7 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
 	approveStatus := r.URL.Query().Get("approved") == "1"
 
-	// todo should we move this into the premoderator struct?
-	var comment store.Comment
-	var err error
-	switch a.premoderator.strategy {
-	// if we use the "ApproveFirst" strategy we need to approve all pending comments once one is approved
-	case PremoderationFirst:
-		comment, err = a.dataService.ApproveComments(locator, id, approveStatus, true)
-	default:
-		comment, err = a.dataService.ApproveComments(locator, id, approveStatus, false)
-	}
+	comment, err := a.premoderator.ApproveComment(locator, id, approveStatus)
 
 	if err != nil {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)

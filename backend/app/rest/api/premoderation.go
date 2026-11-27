@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -25,7 +26,7 @@ const (
 	PremoderationLinks Premoderation = "links"
 )
 
-// NewPremoderationStrategy matches the provided string with available premoderations strategies.
+// newPremoderationStrategy matches the provided string with available premoderations strategies.
 // Defaults to PremoderationLinks
 func newPremoderationStrategy(str string) (Premoderation, error) {
 	switch strings.ToLower(strings.TrimSpace(str)) {
@@ -53,6 +54,7 @@ type Premoderator struct {
 	store    PremoderationStore
 }
 
+// NewPremoderator creates a Premoderator with the given strategy and store.
 func NewPremoderator(strategy string, store PremoderationStore) (Premoderator, error) {
 	strat, err := newPremoderationStrategy(strategy)
 	if err != nil {
@@ -61,11 +63,13 @@ func NewPremoderator(strategy string, store PremoderationStore) (Premoderator, e
 	return Premoderator{strategy: strat, store: store}, nil
 }
 
+// MaskComment clears the comment text and original text.
 func MaskComment(c *store.Comment) {
 	c.Text = ""
 	c.Orig = ""
 }
 
+// premoderateComment sets PendingApproval on the comment according to the active strategy.
 func (p *Premoderator) premoderateComment(comment store.Comment, user store.User) (store.Comment, error) {
 	// admin messages are approved by default
 	if user.Admin {
@@ -113,10 +117,12 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 	return comment, nil
 }
 
+// Active reports whether premoderation is enabled.
 func (p Premoderator) Active() bool {
 	return p.strategy != PremoderationNone
 }
 
+// VisibleTo reports whether the comment is visible to the user.
 func (p Premoderator) VisibleTo(c store.Comment, user store.User) bool {
 	if !c.PendingApproval || !p.Active() {
 		return true
@@ -124,6 +130,7 @@ func (p Premoderator) VisibleTo(c store.Comment, user store.User) bool {
 	return user.Admin || c.User.ID == user.ID
 }
 
+// FilterVisibleTo returns only the comments visible to the user.
 func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User) []store.Comment {
 	if !p.Active() {
 		return comments
@@ -133,15 +140,58 @@ func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User)
 	})
 }
 
+// ApproveComment approves or rejects the comment with the given id.
 func (p Premoderator) ApproveComment(locator store.Locator, id string, approveStatus bool) (store.Comment, error) {
-	var comment store.Comment
-	var err error
 	switch p.strategy {
 	// if we use the "ApproveFirst" strategy we need to approve all pending comments once one is approved
 	case PremoderationFirst:
-		comment, err = p.store.ApproveComments(locator, id, approveStatus, true)
+		return p.store.ApproveComments(locator, id, approveStatus, true)
 	default:
-		comment, err = p.store.ApproveComments(locator, id, approveStatus, false)
+		return p.store.ApproveComments(locator, id, approveStatus, false)
 	}
-	return comment, err
+}
+
+// UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false
+func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (bool, error) {
+	// TODO do we want to only apply this behavior for the PremoderationLinks?
+	switch p.strategy {
+	case PremoderationAll:
+		// we always want to check what is being posted
+		// unless the user missclicked and the text is identical
+		textIsIdentical := strings.ToLower(currComment.Text) == strings.ToLower(edited.Text)
+		if textIsIdentical { // keep the status as is
+			return currComment.PendingApproval, nil
+		}
+		// else put it in pendingApproval
+		return true, nil
+	case PremoderationLinks:
+		// we want to safeguard for links that are added/modified after the comment is approved.
+		newLinks, err := edited.Hrefs(false)
+		if err != nil {
+			return true, err
+		}
+
+		// removing links is fine
+		if len(newLinks) == 0 {
+			return false, nil
+		}
+
+		oldLinks, err := currComment.Hrefs(false)
+		if err != nil {
+			return true, err
+		}
+
+		if maps.Equal(oldLinks, newLinks) {
+			return false, nil
+		}
+		// links changed, check if the author is admin or verified
+		user := currComment.User
+		if user.Admin || p.store.IsVerified(currComment.Locator.SiteID, user.ID) {
+			return false, nil
+		}
+
+		return true, nil
+	default:
+		return currComment.PendingApproval, nil
+	}
 }

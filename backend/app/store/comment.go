@@ -415,28 +415,40 @@ func (c *Comment) SanitizeText(inp string) string {
 	return strings.TrimSpace(c.escapeHTMLWithSome(clean))
 }
 
-// ContainsLinks checks if in the original version of the comments are present HTLM <a> tags
-func (c *Comment) ContainsLinks() (bool, error) {
+// Hrefs collects the set of href attribute values from <a> elements in the comment text.
+// If first is true, it stops at the first href found and returns a map with at most one entry.
+func (c *Comment) Hrefs(first bool) (map[string]bool, error) {
 	doc, err := nethtml.Parse(strings.NewReader(c.Text))
 	if err != nil {
-		fmt.Errorf("[WARN] can't parse comment. Assuming it contains links, %w", err)
-		return true, err
+		return nil, fmt.Errorf("can't parse comment: %w", err)
 	}
-	var containsLink bool
-	var processComment func(n *html.Node)
-	processComment = func(n *html.Node) {
+	hrefs := make(map[string]bool)
+	var collect func(n *html.Node)
+	collect = func(n *html.Node) {
+		if first && len(hrefs) > 0 {
+			return
+		}
 		if n.Type == nethtml.ElementNode && n.Data == "a" {
 			for _, attr := range n.Attr {
 				if attr.Key == "href" {
-					containsLink = true
+					hrefs[strings.ToLower(attr.Val)] = true
 					break
 				}
 			}
 		}
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
-			processComment(child)
+			collect(child)
 		}
 	}
-	processComment(doc)
-	return containsLink, nil
+	collect(doc)
+	return hrefs, nil
+}
+
+// ContainsLinks checks if in the original version of the comments are present HTML <a> tags
+func (c *Comment) ContainsLinks() (bool, error) {
+	hrefs, err := c.Hrefs(true)
+	if err != nil {
+		return true, err // assume it contains links rather than lose the check
+	}
+	return len(hrefs) > 0, nil
 }
