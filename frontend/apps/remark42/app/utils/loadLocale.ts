@@ -9,8 +9,7 @@ const catalogues = new Set(supportedLocales.filter((locale) => locale !== 'en'))
 /**
  * Fetches the catalogue for a locale, or resolves to an empty one, which makes every message fall
  * back to English. The locale comes from the host page, so only a name on the list of supported
- * catalogues ever becomes part of a URL. last-comments runs on the host page, which makes this a
- * cross-origin request there: the server's CORS headers cover it, or with --proxy-cors the proxy's.
+ * catalogues ever becomes part of a URL.
  */
 export async function loadLocale(locale: string): Promise<Record<string, string>> {
   if (!catalogues.has(locale)) {

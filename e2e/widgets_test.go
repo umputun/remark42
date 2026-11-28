@@ -59,31 +59,55 @@ func TestWidgets_LastCommentsRendersIntoTheHostPage(t *testing.T) {
 	waitVisible(t, list)
 	waitVisible(t, list.Locator("text="+text))
 
-	// the same feed on a page of another origin, in Russian. The catalog is fetched from that page,
-	// so it is a cross-origin request: the loader has to ask for it, and the browser has to let the
-	// page read what comes back, which a response without the right CORS headers does not
-	raw, err := os.ReadFile(filepath.Join(catalogDir, "ru.json"))
-	require.NoError(t, err)
-	var ruCatalog map[string]string
-	require.NoError(t, json.Unmarshal(raw, &ruCatalog))
-	want := ruCatalog["comment.time"]
-	require.NotEmpty(t, want, "ru.json carries no comment.time message to compare against")
+	// the stylesheet carries the list's own rules and none of the widget's global ones: the rich
+	// comment rules are global, so on a host page they would restyle the page's own .raw-content
+	assert.NotContains(t, sheet, ".raw-content", "last-comments.css carries the rich-comment rules into the host page")
 
-	ru := newPage(t)
-	catalog, err := ru.ExpectResponse("**/web/ru.json", func() error {
-		_, gerr := ru.Goto(hostSiteURL + "/last-comments.html?locale=ru")
-		return gerr
-	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
-	require.NoError(t, err, "last-comments never asked for the Russian catalog")
-	assert.Equal(t, 200, catalog.Status(), "the Russian catalog did not load")
-	waitVisible(t, ru.Locator(".remark42__last-comments").Locator("text="+text))
-
-	got, err := ru.Evaluate(`async () => {
-		const response = await fetch(remark_config.host + '/web/ru.json');
-		return (await response.json())['comment.time'];
+	// with the stylesheet applied, an image of the host page's own under a .raw-content keeps its
+	// height, and the snippet still breaks a word longer than its column
+	// fn returns null until the stylesheet is in, so each reading is taken once it applies
+	const sheetIn = `document.querySelector('link[href$="/web/last-comments.css"]')?.sheet`
+	applied := func(fn string) any {
+		var res any
+		eventually(t, waitTimeout, "the last-comments stylesheet never applied", func() bool {
+			v, verr := page.Evaluate(fn)
+			res = v
+			return verr == nil && v != nil
+		})
+		return res
+	}
+	_, err = page.Evaluate(`() => {
+		const host = document.createElement('div');
+		host.className = 'raw-content';
+		// a picture the server has, 400 pixels high, since the page's policy admits no data: image
+		host.innerHTML = '<img id="host-image" src="400x400.jpeg">';
+		document.body.append(host);
 	}`)
-	require.NoError(t, err, "the host page cannot read the catalog, so last-comments there stays in english")
-	assert.Equal(t, want, got)
+	require.NoError(t, err)
+	height := applied(`() => { const img = document.getElementById('host-image'); return ` + sheetIn + ` && img.complete && img.naturalHeight ? img.getBoundingClientRect().height : null }`)
+	assert.EqualValues(t, 400, height, "an image of the host page under .raw-content lost its height to the widget's stylesheet")
+	wrap := applied(`() => ` + sheetIn + ` ? getComputedStyle(document.querySelector('.remark42__last-comments .raw-content')).overflowWrap : null`)
+	assert.Equal(t, "break-word", wrap, "the snippet does not break a word longer than its column")
+
+	// the same feed on a page of another origin, in Russian. The list shows no message of its own,
+	// so it asks the server for the feed and for no message catalog
+	catalogPath := regexp.MustCompile(`/web/[a-z]{2}(-[a-z]{2})?\.json$`)
+	var mu sync.Mutex
+	var catalogs []string
+	ru := newPage(t)
+	ru.OnRequest(func(r playwright.Request) {
+		if catalogPath.MatchString(r.URL()) {
+			mu.Lock()
+			catalogs = append(catalogs, r.URL())
+			mu.Unlock()
+		}
+	})
+	_, err = ru.Goto(hostSiteURL + "/last-comments.html?locale=ru")
+	require.NoError(t, err)
+	waitVisible(t, ru.Locator(".remark42__last-comments").Locator("text="+text))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, catalogs, "last-comments asked for a message catalog it never reads")
 }
 
 // TestWidgets_LastCommentsShowsACommentAsItsText covers what the list makes of a comment: the start

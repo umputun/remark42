@@ -234,9 +234,7 @@ func supportedLocales(t *testing.T) []string {
 }
 
 // TestWeb_EveryCatalogServesAsJSON covers the catalogs the widget fetches at runtime: each one the
-// loader may ask for answers under /web with the bytes on disk and a JSON type. The request carries
-// the host page's origin, as last-comments sends it from the embedding page, so a catalog the
-// browser would refuse to hand over fails here too
+// loader may ask for answers under /web with the bytes on disk and a JSON type
 func TestWeb_EveryCatalogServesAsJSON(t *testing.T) {
 	t.Parallel()
 
@@ -248,7 +246,6 @@ func TestWeb_EveryCatalogServesAsJSON(t *testing.T) {
 			// probeURL: the instance's own name resolves inside the browser only
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, probeURL+"/web/"+locale+".json", http.NoBody)
 			require.NoError(t, err)
-			req.Header.Set("Origin", hostSiteURL)
 			resp, err := probeClient.Do(req)
 			require.NoError(t, err)
 			defer func() { _ = resp.Body.Close() }()
@@ -258,8 +255,6 @@ func TestWeb_EveryCatalogServesAsJSON(t *testing.T) {
 			require.Equal(t, http.StatusOK, resp.StatusCode, "the %s catalog is not served", locale)
 			assert.Contains(t, resp.Header.Get("Content-Type"), "application/json")
 			assert.Equal(t, digest(string(want)), digest(string(body)), "the %s catalog served is not the one on disk", locale)
-			assert.Equal(t, hostSiteURL, resp.Header.Get("Access-Control-Allow-Origin"),
-				"a page on another origin cannot read the %s catalog, so last-comments there stays in english", locale)
 		})
 	}
 }
