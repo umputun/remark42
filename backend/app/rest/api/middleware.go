@@ -576,22 +576,32 @@ func rateLimiter(maxReq float64) func(http.Handler) http.Handler {
 	}
 }
 
-// authRateLimiter throttles the auth routes: sign-in, sign-out and the providers to 2 requests a
-// second per client and path, and the session probe at /auth/status to 20. Every comment widget
-// on a page asks for the session as it loads, and a page can hold several widgets; a refused probe
-// shows a signed-in reader as signed out
-func authRateLimiter() func(http.Handler) http.Handler {
-	strict, status := rateLimiter(2), rateLimiter(20)
+// widgetLoadLimit is how many requests a second one client may make to each route a comment widget
+// calls as it loads. A page can hold several widgets, and each makes these requests at once
+const widgetLoadLimit = 20
+
+// widgetLoadLimiter throttles a route group at limit requests a second per client and path, and
+// GET requests to the given paths at widgetLoadLimit, or limit where that is higher. A refused
+// request on those paths leaves a widget blank or shows a signed-in reader as signed out
+func widgetLoadLimiter(limit float64, paths ...string) func(http.Handler) http.Handler {
+	group, load := rateLimiter(limit), rateLimiter(max(limit, widgetLoadLimit))
 	return func(next http.Handler) http.Handler {
-		strictNext, statusNext := strict(next), status(next)
+		groupNext, loadNext := group(next), load(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == authRoutePrefix+"status" {
-				statusNext.ServeHTTP(w, r)
+			if r.Method == http.MethodGet && slices.Contains(paths, r.URL.Path) {
+				loadNext.ServeHTTP(w, r)
 				return
 			}
-			strictNext.ServeHTTP(w, r)
+			groupNext.ServeHTTP(w, r)
 		})
 	}
+}
+
+// authRateLimiter throttles the auth routes: sign-in, sign-out and the providers to 2 requests a
+// second per client and path, and the session probe at /auth/status, which every widget makes as
+// it loads, to widgetLoadLimit
+func authRateLimiter() func(http.Handler) http.Handler {
+	return widgetLoadLimiter(2, authRoutePrefix+"status")
 }
 
 // recoverer is the panic recovery middleware. Its first line carries the request URL, which holds the address

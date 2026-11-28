@@ -90,6 +90,7 @@ A page can hold several comment widgets, each for a thread of its own, for examp
 ```
 
 - Every widget needs its own `url`: a `createInstance` for a `url` another widget already shows replaces that widget.
+- Up to about 20 widgets load at once for one reader. Each widget makes the same few requests to the server as it loads, and past that number the server's rate limits refuse some of them.
 - Mount each element once. A call into an element that already holds a widget keeps the thread that widget shows and loads it again, so a page that adds widgets later, such as one that loads more posts, mounts only the new elements.
 - Leave out the element with the id `remark42`, and keep `node` out of the global `remark_config`, as the example does. The script mounts a widget by itself as it loads, into `remark_config.node` or that element, for `remark_config.url` or the page's address, and a later `createInstance` into that element keeps the script's thread. Without the element, the script's own first attempt logs `Remark42: Can't find root node.`, as described above.
 - Each call returns the `destroy()` and `changeTheme(theme)` of its own widget. `window.REMARK42.destroy` and `window.REMARK42.changeTheme` act on the widget created last.
