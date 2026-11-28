@@ -171,6 +171,13 @@ populated one. These files sit outside this toolchain: prettier, stylelint and `
 see them, and they are served unminified. `devServer.static` lists the build output first and that
 directory second, matching the backend's order, so links to them resolve on the dev port too.
 
+The published entry scripts, `embed`, `counter` and `last-comments`, stay classic scripts under
+both suffixes: old pages load `embed.js` with a plain script tag, and the server answers a `.js`
+name with the bytes of the `.mjs` file. That promise covers these three only. A private module the
+widget imports in future may use module syntax and needs no classic `.js` twin. When the first one
+lands, `TestWeb_EveryBundleServesUnderBothSuffixes`, which today requires every emitted `.mjs` to
+parse as a classic script, is narrowed to the listed entry points.
+
 ## eslint config resolves from the process cwd
 
 `eslint.config.mjs` lives in `apps/remark42`, and eslint loads the config next to the directory it
