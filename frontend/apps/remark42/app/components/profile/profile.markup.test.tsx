@@ -1,16 +1,15 @@
-import { h } from 'preact';
-import { act, fireEvent, waitFor } from '@testing-library/preact';
+import { fireEvent, waitFor } from '@testing-library/dom';
+import { act, render } from 'tests/utils';
 
 import * as api from 'common/api';
 import type { Comment } from 'common/types';
-import { render } from 'tests/utils';
 import * as pq from 'utils/parse-query';
 import * as postMessage from 'utils/post-message';
 import * as reader from 'utils/reader';
 import * as email from 'utils/email';
 
 import { counterElement } from './components/counter/counter-element.js';
-import { Profile } from './profile';
+import { drawProfile } from 'tests/profile';
 
 const someone = { id: 'github_1', name: 'someone', picture: 'http://localhost/someone.png' };
 
@@ -59,7 +58,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
   it('of someone else, loading', async () => {
     open(someone);
     jest.spyOn(api, 'getUserComments').mockImplementation(() => new Promise(() => {}));
-    const { container } = render(<Profile />);
+    const { container } = render(drawProfile);
     await act(async () => {});
     expect(markup(container)).toMatchSnapshot();
   });
@@ -67,7 +66,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
   it('of someone else, with no comments', async () => {
     open(someone);
     comments([]);
-    const { container, findByText } = render(<Profile />);
+    const { container, findByText } = render(drawProfile);
     await findByText('No comments yet.');
     expect(markup(container)).toMatchSnapshot();
   });
@@ -75,7 +74,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
   it('of someone else, with comments', async () => {
     open({ ...someone, theme: 'dark' });
     comments([comment(1), comment(2), comment(3)]);
-    const { container, findByText } = render(<Profile />);
+    const { container, findByText } = render(drawProfile);
     await findByText('Comments');
     expect(markup(container)).toMatchSnapshot();
   });
@@ -84,7 +83,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
     open(someone);
     const first = Array.from({ length: 10 }, (_, i) => comment(i + 1));
     const getUserComments = comments(first, 12);
-    const { container, findByText, getByText } = render(<Profile />);
+    const { container, findByText, getByText } = render(drawProfile);
     await findByText('Load more');
     expect(markup(container)).toMatchSnapshot('more to load');
 
@@ -101,7 +100,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
   it('of someone else, when the comments fail to load, and on retry', async () => {
     open(someone);
     const getUserComments = jest.spyOn(api, 'getUserComments').mockImplementation(() => Promise.reject(new Error()));
-    const { container, findByText, getByText } = render(<Profile />);
+    const { container, findByText, getByText } = render(drawProfile);
     await findByText('Retry');
     expect(markup(container)).toMatchSnapshot('failed');
 
@@ -114,7 +113,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
   it('of someone else who turns out to be the reader', async () => {
     open({ ...someone, token: 't' }, someone);
     comments([comment(1)]);
-    const { container, findByText } = render(<Profile />);
+    const { container, findByText } = render(drawProfile);
     await findByText('Your comments');
     expect(markup(container)).toMatchSnapshot();
   });
@@ -123,7 +122,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
     open({ token: 't' });
     jest.spyOn(reader, 'askReader').mockImplementation(() => new Promise(() => {}));
     comments([]);
-    const { container } = render(<Profile />);
+    const { container } = render(drawProfile);
     await act(async () => {});
     expect(markup(container)).toMatchSnapshot();
   });
@@ -132,7 +131,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
     const reader = { id: 'email_abc', name: 'me', picture: '' };
     open({ token: 't' }, reader);
     comments([]);
-    const { container, findByText } = render(<Profile />);
+    const { container, findByText } = render(drawProfile);
     await findByText('Edit avatar');
     await findByText('No comments yet.');
     expect(markup(container)).toMatchSnapshot();
@@ -142,7 +141,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
     const reader = { id: 'anonymous_abc', name: 'anon', picture: 'http://localhost/anon.png' };
     open({ token: 't' }, reader);
     comments([comment(1)]);
-    const { container, findByText } = render(<Profile />);
+    const { container, findByText } = render(drawProfile);
     await findByText('Your comments');
     expect(markup(container)).toMatchSnapshot();
   });
@@ -150,7 +149,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
   it('own, signing out', async () => {
     open({ ...someone, token: 't' }, someone);
     comments([]);
-    const { container, findByTitle } = render(<Profile />);
+    const { container, findByTitle } = render(drawProfile);
     fireEvent.click(await findByTitle('Sign out'));
     expect(markup(container)).toMatchSnapshot();
   });
@@ -159,7 +158,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
     jest.spyOn(email, 'requestDeletion').mockImplementation(() => new Promise(() => {}));
     open({ ...someone, token: 't' }, someone);
     comments([]);
-    const { container, findByText } = render(<Profile />);
+    const { container, findByText } = render(drawProfile);
     fireEvent.click(await findByText('Request deletion of my data'));
     await act(async () => {});
     expect(markup(container)).toMatchSnapshot();
@@ -168,7 +167,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
   it('closing', async () => {
     open(someone);
     comments([]);
-    const { container, findByText, getByTitle } = render(<Profile />);
+    const { container, findByText, getByTitle } = render(drawProfile);
     await findByText('No comments yet.');
     fireEvent.click(getByTitle('Close profile'));
     expect(markup(container)).toMatchSnapshot();
@@ -177,7 +176,7 @@ describe('the profile draws the markup of the preact components it replaces', ()
   it('of nobody, once the widget frame says nobody is signed in', async () => {
     open({ token: 't' }, null);
     comments([]);
-    const { container } = render(<Profile />);
+    const { container } = render(drawProfile);
     await waitFor(() => expect(postMessage.postMessageToParent).toHaveBeenCalled());
     expect(markup(container)).toMatchSnapshot();
   });

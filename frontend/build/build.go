@@ -23,19 +23,16 @@ import (
 // page, so its palette sits on the widget's node instead of :root, where it would replace the
 // page's variables of the same names.
 //
-// packages says an entry may bundle what is installed in node_modules. Only remark does: it renders
-// preact components, so a development build also loads preact/debug into it, ahead of everything
-// else, for the Preact DevTools extension. The other entries are written without packages, and a
-// build in which one of them reaches into node_modules fails.
+// Every entry is written without packages, and a build in which one of them reaches into
+// node_modules fails.
 var entries = []struct {
-	name     string
-	imports  []string
-	packages bool
+	name    string
+	imports []string
 }{
 	{name: "embed", imports: []string{"./app/embed.ts"}},
 	{name: "deleteme", imports: []string{"./app/deleteme.ts"}},
 	{name: "last-comments", imports: []string{"./app/styles/last-comments-properties.css", "./app/last-comments.js"}},
-	{name: "remark", imports: []string{"./app/styles/custom-properties.css", "./app/remark.tsx"}, packages: true},
+	{name: "remark", imports: []string{"./app/styles/custom-properties.css", "./app/remark.ts"}},
 }
 
 // engines is the oldest version of each browser the scripts and styles are written down to. It is
@@ -132,7 +129,7 @@ func (m *moduleNames) bundledAs(file string) string {
 }
 
 // options describes one build of the widget from appDir. A development build is not minified,
-// carries source maps and preact/debug, and reads NODE_ENV as "development", which makes the
+// carries source maps, and reads NODE_ENV as "development", which makes the
 // widget take the address it was loaded from as its instance instead of the placeholder the server
 // fills in. Nothing is written: the caller takes the files from the result.
 func options(appDir string, dev bool, names *moduleNames) api.BuildOptions {
@@ -146,7 +143,7 @@ func options(appDir string, dev bool, names *moduleNames) api.BuildOptions {
 		points = append(points, api.EntryPoint{InputPath: entryNamespace + ":" + e.name, OutputPath: e.name})
 	}
 
-	plugins := []api.Plugin{entryPlugin(appDir, dev)}
+	plugins := []api.Plugin{entryPlugin(appDir)}
 	sourcemap := api.SourceMapLinked
 	if !dev {
 		plugins = append(plugins, modulePlugin(names))
@@ -188,7 +185,7 @@ func options(appDir string, dev bool, names *moduleNames) api.BuildOptions {
 }
 
 // entryPlugin serves each entry as a module made of its imports, resolved from the app directory
-func entryPlugin(appDir string, dev bool) api.Plugin {
+func entryPlugin(appDir string) api.Plugin {
 	return api.Plugin{
 		Name: "entries",
 		Setup: func(build api.PluginBuild) {
@@ -202,7 +199,7 @@ func entryPlugin(appDir string, dev bool) api.Plugin {
 						if e.name != args.Path {
 							continue
 						}
-						contents := entrySource(e.imports, dev && e.packages)
+						contents := entrySource(e.imports)
 						return api.OnLoadResult{Contents: &contents, ResolveDir: appDir, Loader: api.LoaderJS}, nil
 					}
 					return api.OnLoadResult{}, fmt.Errorf("unknown entry %q", args.Path)
@@ -211,11 +208,8 @@ func entryPlugin(appDir string, dev bool) api.Plugin {
 	}
 }
 
-func entrySource(imports []string, debug bool) string {
+func entrySource(imports []string) string {
 	var b strings.Builder
-	if debug {
-		b.WriteString("import 'preact/debug';\n")
-	}
 	for _, path := range imports {
 		fmt.Fprintf(&b, "import %q;\n", path)
 	}
@@ -283,8 +277,8 @@ func compile(appDir string, dev bool) (map[string][]byte, error) {
 	return files, minifyScripts(files)
 }
 
-// refusePackages fails a build in which an entry written without packages bundles a file from
-// node_modules, in its script or in its stylesheet. metafile is esbuild's description of the
+// refusePackages fails a build in which an entry bundles a file from node_modules, in its script
+// or in its stylesheet. metafile is esbuild's description of the
 // build, which lists the files that went into each output.
 func refusePackages(metafile string) error {
 	var built struct {
@@ -296,15 +290,9 @@ func refusePackages(metafile string) error {
 		return fmt.Errorf("reading what the build bundled: %w", err)
 	}
 
-	allowed := map[string]bool{}
-	for _, e := range entries {
-		allowed[e.name] = e.packages
-	}
-
 	var found []string
 	for output, described := range built.Outputs {
-		entry := strings.TrimSuffix(path.Base(output), path.Ext(output))
-		if strings.HasSuffix(output, ".map") || allowed[entry] {
+		if strings.HasSuffix(output, ".map") {
 			continue
 		}
 		for input := range described.Inputs {
@@ -317,7 +305,7 @@ func refusePackages(metafile string) error {
 		return nil
 	}
 	sort.Strings(found)
-	return fmt.Errorf("an entry written without packages reaches into node_modules: %s", strings.Join(found, "; "))
+	return fmt.Errorf("an entry reaches into node_modules: %s", strings.Join(found, "; "))
 }
 
 // outputs indexes what a build produced by file name

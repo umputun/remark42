@@ -1,13 +1,12 @@
-import { h } from 'preact';
-import { act, fireEvent, screen, waitFor } from '@testing-library/preact';
+import { fireEvent, screen, waitFor } from '@testing-library/dom';
+import { act, render } from 'tests/utils';
 
 import { StaticStore } from 'common/static-store';
 import type { OAuthProvider, Tree, User } from 'common/types';
 import * as commentsActions from 'store/comments/actions';
 import { RequestError } from 'utils/errorUtils';
-import { render } from 'tests/utils';
 
-import { Auth } from './auth';
+import { drawSignIn } from 'tests/auth';
 import * as api from './auth.api';
 
 const screenWidth = window.screen.width;
@@ -22,7 +21,7 @@ afterEach(() => {
 
 function open(providers: string[], theme: 'light' | 'dark' = 'light') {
   StaticStore.config.auth_providers = providers;
-  const view = render(<Auth />, { theme });
+  const view = render(drawSignIn, { theme });
   fireEvent.click(screen.getByText('Sign in'));
   return view;
 }
@@ -31,7 +30,7 @@ function open(providers: string[], theme: 'light' | 'dark' = 'light') {
 // attributes in the order they were written
 describe('the sign-in form draws the markup of the preact component it replaces', () => {
   it('closed', () => {
-    expect(render(<Auth />).container.innerHTML).toMatchSnapshot();
+    expect(render(drawSignIn).container.innerHTML).toMatchSnapshot();
   });
 
   it.each<[string, string[], 'light' | 'dark']>([

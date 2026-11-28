@@ -1,4 +1,5 @@
-import { act, fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
+import { act } from 'tests/utils';
 
 import * as api from 'common/api';
 import { createIntl } from 'common/intl';

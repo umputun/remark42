@@ -1,7 +1,3 @@
-import { h } from 'preact';
-import { act, render } from '@testing-library/preact';
-
-import { Select } from './select';
 import { selectElement } from './select-element.js';
 
 const items = [
@@ -15,30 +11,20 @@ describe('selectElement', () => {
     ['small, with a title', { size: 'sm', title: 'Blocked for' }],
     ['medium, the default size', {}],
   ] as const)('draws the markup of the preact Select: %s', (_, change) => {
-    const was = render(<Select items={items} {...change} />).container.innerHTML;
-    // the preact component's markup, which the plain one is held to once preact is gone
-    expect(was).toMatchSnapshot();
-    const now = selectElement({ items, ...change }).root.outerHTML;
-
-    expect(now).toBe(was);
+    // the snapshot was recorded from the preact Select
+    expect(selectElement({ items, ...change }).root.outerHTML).toMatchSnapshot();
   });
 
   it('marks itself focused while the select has focus, as the preact Select does', () => {
-    const was = render(<Select items={items} size="sm" />).container;
-    act(() => was.querySelector('select')!.focus());
-    const focusedWas = was.firstElementChild!.className;
-    act(() => was.querySelector('select')!.blur());
-    // the preact component's classes focused and blurred, which the plain one is held to once preact is gone
-    expect([focusedWas, was.firstElementChild!.className]).toMatchSnapshot();
-
     const now = selectElement({ items, size: 'sm' }).root;
     document.body.append(now);
     now.querySelector('select')!.focus();
-    expect(now.className).toBe('select root sm rootFocused select_focused select_sm');
-    expect(now.className).toBe(focusedWas);
+    const focused = now.className;
+    expect(focused).toBe('select root sm rootFocused select_focused select_sm');
 
     now.querySelector('select')!.blur();
-    expect(now.className).toBe(was.firstElementChild!.className);
+    // the classes of the preact Select focused and blurred, as recorded from it
+    expect([focused, now.className]).toMatchSnapshot();
     now.remove();
   });
 
@@ -60,5 +46,39 @@ describe('selectElement', () => {
     element.update({ items: [{ label: 'None', value: 'none' }, ...items] });
     expect(select.value).toBe('none');
     expect(element.root.firstChild!.textContent).toBe('None');
+  });
+});
+
+describe('the select', () => {
+  const choices = [
+    { label: 'None', value: 'none' },
+    { label: 'Oldest', value: 'oldest' },
+    { label: 'Newest', value: 'newest' },
+  ];
+
+  it('has static class names', () => {
+    const { root } = selectElement({ items: choices, selected: choices[0] });
+
+    expect(root.querySelector('select')!.classList).toContain('select-element');
+    expect(root.getAttribute('data-testid')).toBe('select-root');
+    expect(root.classList).toContain('select');
+    expect(root.querySelector('[data-testid="select-arrow"]')!.classList).toContain('select-arrow');
+  });
+
+  it('selects the item given', () => {
+    const { root } = selectElement({ items: choices, selected: choices[1] });
+
+    expect(root.querySelectorAll('option')[1].selected).toBe(true);
+  });
+
+  it('is highlighted while it has focus', () => {
+    const { root } = selectElement({ items: choices, selected: choices[0] });
+    document.body.append(root);
+
+    root.querySelector('select')!.focus();
+
+    expect(root.classList).toContain('select_focused');
+    expect(root.classList).toContain('rootFocused');
+    root.remove();
   });
 });

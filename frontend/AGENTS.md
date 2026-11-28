@@ -48,8 +48,7 @@ The widget is built by the go program in `frontend/build`, which calls esbuild t
 server, which keeps its build in memory), and so do the Dockerfile and
 `scripts/prepare-release-assets.sh`. There is no bundler configuration in JavaScript: the entries,
 the browser floor and the CSS handling are all in `build.go`, each with the reason beside it. The
-build needs go and the four runtime packages in `node_modules`, which it bundles into `remark.mjs`;
-nothing else pnpm installs takes part in it. `build_test.go` builds a small fixture app, so the builder's own tests
+build needs go and nothing pnpm installs: no entry bundles a package. `build_test.go` builds a small fixture app, so the builder's own tests
 need nothing installed.
 
 Four things in `build.go` are easy to undo by accident:
@@ -69,29 +68,31 @@ Four things in `build.go` are easy to undo by accident:
   scripts in a second pass. The names are not an interface: they move whenever a class or a module
   is added.
 
-`.babelrc.js` is read by jest alone, as `babel-jest`'s `configFile` in `jest.config.mjs`. That
-indirection is not decoration: `.babelrc.js` is a file-relative config and would not reach
-`node_modules`, so the ESM-only packages in `transformIgnorePatterns` would arrive at jest
-untransformed. The `data-testid` attributes the suites query by ship in the bundle as written;
+`.babelrc.js` is read by jest alone, as `babel-jest`'s `configFile` in `jest.config.mjs`. No
+package the suites import needs compiling, so jest transforms nothing in `node_modules`. The
+`data-testid` attributes the suites query by ship in the bundle as written;
 nothing strips them.
 
 `tsconfig.json` types but never emits. Its `target` does not choose the output syntax, which is
-`engines`' job, but esbuild does read the file: `jsx` and `jsxImportSource`, the `baseUrl` the
-imports resolve from, `verbatimModuleSyntax`, and from `target` that class fields are assigned in
+`engines`' job, but esbuild does read the file: the `baseUrl` the imports resolve from, `verbatimModuleSyntax`, and from `target` that class fields are assigned in
 the constructor. The build does not type check: `pnpm type-check` does, as its own CI job, in the
 Dockerfile's test step and in `release.yml`.
 
-## `last-comments` is plain JavaScript and imports no package
+## No entry imports a package
 
-The widget is moving off its runtime packages one entry at a time, and `last-comments` is the first
-to have none: `app/last-comments.js` and `app/components/list-comments/list-comments.js` build the
-list with the DOM API. What holds it there:
+No entry imports a package: `app/last-comments.js` with `app/components/list-comments/list-comments.js`
+builds its list with the DOM API, and the widget in `remark.mjs` is made of plain modules with no
+framework. Most draw into an element they are given and return `update` and `destroy`; the root
+draws itself again from the store and returns `destroy` alone, and the profile places itself after
+the node it is given. What holds it there:
 
-- `entries` in `frontend/build/build.go` marks the entries that may bundle from `node_modules`,
-  which is `remark` alone. `refusePackages` fails the build when any other entry reaches a file
-  there, in its script or its stylesheet, so `pnpm build` and the Docker build go red on a package
-  import. The size budget of `last-comments.mjs` in `tasks/check-size.ts` is set close above its
-  size for the same reason.
+- `refusePackages` in `frontend/build/build.go` fails the build when any entry reaches a file in
+  `node_modules`, in its script or its stylesheet, so `pnpm build` and the Docker build go red on a
+  package import. The budgets of `remark.mjs` and `embed.mjs` in `tasks/check-size.ts` are set
+  close above their sizes, so a package that slips into either shows there too.
+
+The rest of this section is about `last-comments`:
+
 - The files are `.js` with types in JSDoc comments. `tsconfig.json` has `allowJs` and `checkJs`, so
   `pnpm type-check` checks them like the rest, and `pnpm lint` and `pnpm format` cover `.js` already.
 - They import the helpers the rest of the widget uses (`common/constants.config.ts`,
@@ -107,10 +108,11 @@ list with the DOM API. What holds it there:
 
 `app/store/create-store.js` holds the store: `createStore`, with action creators that return a
 function run by dispatch as redux-thunk ran them, `combineReducers` and `bindActionCreators`. It
-replaced redux and redux-thunk and keeps the two things the rest of the widget relies on: `dispatch`
-hands back what such a function returns, so a caller can await it, and `combineReducers` returns the
-same state object when no reducer changed its part, which is what lets `useSelector` in
-`store/context.tsx` skip a render. `create-store.unit.test.ts` pins both, with no packages installed.
+replaced redux and redux-thunk: `dispatch` hands back what such a function returns, so a caller can
+await it, and `combineReducers` returns the same state object when no reducer changed its part;
+`create-store.unit.test.ts` pins both, with no packages installed. The root subscribes to the store
+once and draws the widget again after each plain action; a function dispatched reaches the listeners
+only through the actions it dispatches in turn.
 Tests build their stores with it as well, or with `mockStore` from `__stubs__/store.ts`, which keeps
 a fixed state and records what is dispatched.
 
@@ -127,35 +129,17 @@ enforce this, and the fix has to be a separate `import type { ... }` statement. 
 still loaded. That is also why `no-duplicate-imports` runs with `allowSeparateTypeImports`, since a
 module legitimately appears twice.
 
-## JSX runs on the automatic runtime, in two places that must agree
-
-`preact` 10.29 types a component's return as `ComponentChildren`, which only satisfies a JSX check on
-TypeScript 5.1+ via `JSX.ElementType`, and it scopes the `JSX` namespace to `preact/jsx-runtime` rather
-than declaring it globally. So the type layer has to use the automatic runtime:
-
-- `tsconfig.json`: `jsx: react-jsx` with `jsxImportSource: preact`, which the type checker and the
-  build both read
-- `.babelrc.js`: `@babel/preset-react` with `runtime: 'automatic'`, `importSource: 'preact'`, for
-  the suites
-
-Keep both in step. If babel were left on the classic `pragma: 'h'` transform, a new `.tsx`
-without `import { h }` would type-check, lint clean and run in the bundle, then throw in its
-tests, because `eslint-config-preact` sets `react/react-in-jsx-scope` to 0 and the local config
-turns `no-undef` off.
-
 ## `@babel/core` is pinned to 8 for the whole dependency tree
 
 `@jest/transform` and `istanbul-lib-instrument` depend on `@babel/core` 7 outright, and a babel 8
 preset loaded into a babel 7 core fails on the first `enum` it meets. The `pnpm.overrides` entry in
-`frontend/apps/remark42/package.json` is what stops that. `eslint-config-preact` is the one consumer that cannot
-take it: its `@babel/eslint-parser` loads babel 7 syntax plugins that babel 8 rejects, so a second
-scoped override, `eslint-config-preact>@babel/core`, holds that subtree on 7.
+`frontend/apps/remark42/package.json` is what stops that.
 
 ## Held-back majors
 
 These were deliberately not bumped because each is a config-migration or bundle-changing major, not a drop-in update — don't bump them opportunistically inside an unrelated dependency PR:
 
-- `eslint` 10 (`eslint-config-preact` peers on ^9) and `typescript` 7
+- `eslint` 10 and `typescript` 7
 
 ## `/web` has a second source
 
@@ -209,26 +193,15 @@ There's no automated build-output diff in CI. Before merging a dependency PR tha
 
 When clearing Dependabot/audit alerts, check whether the flagged package is actually reachable from production code or only from the dev/test toolchain — `pnpm audit` does not distinguish. Several alerts here were in build-time-only tooling (webpack-dev-server, laravel-mix-equivalent dev deps) with no patched release available; those are lower-risk than a runtime dependency with the same severity label.
 
-## Don't import `preact/compat`
-
-It installs hooks on preact's shared `options` that remap `onFocus`/`onBlur` to
-`focusin`/`focusout` on every element and make `@testing-library/preact` rewrite `change` to
-`input`, so one import changes event behaviour across the whole widget, and it adds about
-3.8 kB gzipped.
-
-`forwardRef` lives only there, so a component that needs a ref takes it as an ordinary prop;
-`TextareaAutosize` is the pattern. For a component type annotation use `FunctionComponent`
-from `preact`, not `React.FC`.
-
 ## i18n is a hand-written binding, and extraction reads `id` and `defaultMessage` pairs
 
-`app/common/intl.tsx` provides `IntlProvider`, `useIntl`, `createIntl`, `defineMessages`,
-`FormattedMessage` and `IntlShape`. The formatting itself lives in `app/common/intl-message.ts`,
-whose only preact reference is a type-only import that erases at build time, so it pulls in nothing at runtime, and which is where every rule below is implemented; `intl.tsx` is the
-binding over it and re-exports `createIntl` and `defineMessages` unchanged, so no call site can tell
-the two apart. `translation:extract` is `tasks/extract-messages.ts`, a node script with no
+`app/common/intl.ts` provides `createIntl`, `defineMessages` and `IntlShape`. The formatting itself
+lives in `app/common/intl-message.ts`, which imports nothing and is where every rule below is
+implemented; `intl.ts` re-exports it unchanged, so no call site can tell the two apart. A message
+with tags is formatted with a handler per tag, and the handler returns the node the tagged text goes
+into, as the widget's footer does with its link. `translation:extract` is `tasks/extract-messages.ts`, a node script with no
 dependencies. It reads every `id` written just before its `defaultMessage`, both as plain strings,
-in an object literal or as JSX attributes, whatever function or component they are passed to, so
+in an object literal, whatever function they are passed to, so
 renaming a helper loses nothing. It has no parser: it tells a key from a ternary, an assignment or a
 destructuring default by prettier's spacing, which `pnpm lint` enforces, and it reads comments like
 code, so a commented-out message keeps its key. A text given by a variable is not seen at all.
@@ -297,6 +270,7 @@ this layer:
   sees the file
 
 A module that mixes computation with browser state gets split instead of skipped:
-`app/common/intl-message.ts` and `app/hooks/session-storage.ts` are the pure halves of `intl.tsx`
-and `useSessionState.ts`, and `session-storage.ts` takes the store as an argument instead of reading
-the `sessionStorage` global, which is what lets a test hand it a plain object.
+`app/common/intl-message.ts` holds the formatting `intl.ts` re-exports, and
+`app/hooks/session-storage.ts` the reading and writing the Telegram subscription keeps its link
+with. `session-storage.ts` takes the store as an argument instead of reading the `sessionStorage`
+global, which is what lets a test hand it a plain object.

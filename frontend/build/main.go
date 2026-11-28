@@ -1,6 +1,6 @@
-// Command build compiles the comment widget with esbuild: TypeScript and JSX into scripts, CSS
-// modules into stylesheets, both written down to the browsers in engines and minified. It replaces
-// the JavaScript bundler, so building the widget needs go and the installed runtime packages and
+// Command build compiles the comment widget with esbuild: TypeScript and JavaScript into scripts,
+// CSS modules into stylesheets, both written down to the browsers in engines and minified. It
+// replaces the JavaScript bundler, and the widget bundles no package, so building it needs go and
 // nothing else.
 //
 //	go run .          a production build into the app's public directory
@@ -26,7 +26,7 @@ func main() {
 	log.SetFlags(0)
 
 	app := flag.String("app", "../apps/remark42", "the widget's directory, holding app, tsconfig.json and node_modules")
-	serving := flag.Bool("serve", false, "serve a development build on -addr, rebuilt on change: unminified, with source maps and preact/debug")
+	serving := flag.Bool("serve", false, "serve a development build on -addr, rebuilt on change: unminified, with source maps")
 	addr := flag.String("addr", "", "address the development server listens on (default 127.0.0.1:$PORT, port "+defaultPort+")")
 	apiBase := flag.String("api-base", "", "backend the development server proxies /api and /auth to (default $REMARK_API_BASE_URL, "+defaultAPIBase+")")
 	flag.Parse()

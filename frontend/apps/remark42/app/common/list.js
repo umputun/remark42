@@ -20,6 +20,9 @@ export function keyedList(parent, keyOf, create, refresh) {
   return {
     /** @param {T[]} items  each with its own key */
     update(items) {
+      // where the nodes stand before any is made: a node made below may be put on the page at once,
+      // and has to count as out of place, or the run the others keep could be its own
+      const before = positions(parent);
       /** @type {Map<string, Element>} */
       const next = new Map();
       for (const item of items) {
@@ -41,7 +44,7 @@ export function keyedList(parent, keyOf, create, refresh) {
         }
       }
       nodes = next;
-      arrange(parent, Array.from(next.values()));
+      arrange(parent, Array.from(next.values()), before);
     },
     /** @param {string} key */
     node(key) {
@@ -51,16 +54,25 @@ export function keyedList(parent, keyOf, create, refresh) {
 }
 
 /**
+ * @param {Element} parent
+ * @returns {Map<Node, number>} where each child of parent stands
+ */
+function positions(parent) {
+  /** @type {Map<Node, number>} */
+  const position = new Map();
+  Array.from(parent.childNodes).forEach((node, i) => position.set(node, i));
+  return position;
+}
+
+/**
  * Puts the nodes into parent in this order, moving only those outside the longest run that is
  * already in order.
  *
  * @param {Element} parent
  * @param {Element[]} order
+ * @param {Map<Node, number>} position  where the nodes stood; one missing is out of place
  */
-function arrange(parent, order) {
-  /** @type {Map<Node, number>} */
-  const position = new Map();
-  Array.from(parent.childNodes).forEach((node, i) => position.set(node, i));
+function arrange(parent, order, position) {
   const stay = longestIncreasing(order.map((node) => position.get(node) ?? -1));
 
   /** @type {Node | null} */

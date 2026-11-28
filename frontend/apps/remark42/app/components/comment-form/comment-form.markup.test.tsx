@@ -1,16 +1,14 @@
-import { h } from 'preact';
-import { act, fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
+import { act, render } from 'tests/utils';
 
-import { useIntl } from 'common/intl';
 import { StaticStore } from 'common/static-store';
 import type { Image } from 'common/types';
 import { user, anonymousUser } from '__stubs__/user';
-import { render } from 'tests/utils';
 import { RequestError } from 'utils/errorUtils';
 import { sleep } from 'utils/sleep';
 
-import type { Props } from './comment-form';
-import { CommentForm } from './comment-form';
+import { drawForm, type FormProps as Props } from 'tests/comment-form';
+import { resetTextareaIds } from './form-deps';
 import { getPersistedComments } from './comment-form.persist';
 import * as emojiData from './emoji-data';
 
@@ -28,14 +26,10 @@ beforeEach(() => {
   jest.spyOn(emojiData, 'loadEmoji').mockImplementation(() => Promise.resolve(table));
 });
 afterEach(() => {
-  CommentForm.textareaCounter = 0;
+  resetTextareaIds();
   localStorage.clear();
   jest.restoreAllMocks();
 });
-
-function Form(props: Props) {
-  return <CommentForm {...props} intl={useIntl()} />;
-}
 
 function draw(override: Partial<Props> = {}, store: object = {}) {
   const props = {
@@ -48,7 +42,7 @@ function draw(override: Partial<Props> = {}, store: object = {}) {
     ...override,
   } as Props;
 
-  return render(<Form {...props} />, { theme: props.theme, user: props.user, ...store });
+  return render(drawForm(props), { theme: props.theme, user: props.user, ...store });
 }
 
 /**

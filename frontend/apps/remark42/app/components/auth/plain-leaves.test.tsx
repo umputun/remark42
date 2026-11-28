@@ -1,21 +1,12 @@
-import { h } from 'preact';
-import { render } from '@testing-library/preact';
-
-import { createIntl, IntlProvider } from 'common/intl';
+import { createIntl } from 'common/intl';
 import en from 'locales/en.json';
 import { avatarElement } from 'components/avatar/avatar-element.js';
-import { Button, type ButtonProps } from 'components/button/button';
 import { buttonElement } from 'components/button/button-element.js';
-import { Input } from 'components/input';
 import { inputElement } from 'components/input/input-element.js';
-import { TelegramLink } from 'components/telegram/telegram-link';
 import { telegramLink } from 'components/telegram/telegram-link-element.js';
-import { TextareaAutosize } from 'components/textarea-autosize';
 import { textareaElement } from 'components/textarea-element.js';
 
-import { Button as AuthButton } from './components/button';
 import { buttonElement as authButtonElement, suffixElement } from './components/button-element.js';
-import { ArrowIcon } from 'components/icons/arrow';
 import { arrowIcon } from 'components/icons/arrow-icon.js';
 import { BASE_URL } from 'common/constants.config';
 
@@ -27,20 +18,13 @@ afterEach(() => {
   Object.defineProperty(window.screen, 'width', { value: screenWidth, configurable: true });
 });
 
-function drawn(node: preact.ComponentChild, locale = 'en') {
-  return render(
-    <IntlProvider locale={locale} messages={en}>
-      {node}
-    </IntlProvider>
-  ).container.innerHTML;
-}
-
 function html(...nodes: Node[]) {
   const box = document.createElement('div');
   box.append(...nodes);
   return box.innerHTML;
 }
 
+// each snapshot was recorded from the preact component, so the plain leaf draws what it drew
 describe('the plain leaves draw the markup of the preact ones', () => {
   it.each([
     ['a text field', {}, {}],
@@ -50,11 +34,7 @@ describe('the plain leaves draw the markup of the preact ones', () => {
       { name: 'email', required: true, placeholder: 'Email', disabled: true, dir: 'auto' },
     ],
   ])('%s', (_, look, attributes) => {
-    const was = drawn(<Input {...look} {...(attributes as Record<string, unknown>)} />);
-    // the preact component's markup, which the plain one is held to once preact is gone
-    expect(was).toMatchSnapshot();
-
-    expect(inputElement(look, attributes).outerHTML).toBe(was);
+    expect(inputElement(look, attributes).outerHTML).toMatchSnapshot();
   });
 
   it('a field holds its value as the property, as the preact Input does', () => {
@@ -76,7 +56,7 @@ describe('the plain leaves draw the markup of the preact ones', () => {
     );
   });
 
-  it.each<[string, ButtonProps]>([
+  it.each<[string, Parameters<typeof buttonElement>[0]]>([
     ['a plain button', {}],
     [
       'a primary large submit button with a class',
@@ -84,47 +64,30 @@ describe('the plain leaves draw the markup of the preact ones', () => {
     ],
     ['a dark link button with mixes', { kind: 'link', theme: 'dark', mix: ['a', 'b'] }],
   ])('the button: %s', (_, look) => {
-    const was = drawn(<Button {...look}>Go</Button>);
-    // the preact component's markup, which the plain one is held to once preact is gone
-    expect(was).toMatchSnapshot();
-    const button = buttonElement(look as Parameters<typeof buttonElement>[0]);
+    const button = buttonElement(look);
     button.textContent = 'Go';
 
-    expect(button.outerHTML).toBe(was);
+    expect(button.outerHTML).toMatchSnapshot();
   });
 
   it('the sign-in button, selected, with its suffix', () => {
-    const was = drawn(
-      <AuthButton className="auth-button" selected suffix={<ArrowIcon />}>
-        Sign in
-      </AuthButton>
-    );
-    // the preact component's markup, which the plain one is held to once preact is gone
-    expect(was).toMatchSnapshot();
     const button = authButtonElement({ className: 'auth-button', selected: true });
     button.append('Sign in', suffixElement(arrowIcon()));
 
-    expect(button.outerHTML).toBe(was);
+    expect(button.outerHTML).toMatchSnapshot();
   });
 
   it('the textarea, measured once on the page', () => {
-    const was = render(<TextareaAutosize name="token" className="t" placeholder="Paste" />).container.innerHTML;
-    // the preact component's markup, which the plain one is held to once preact is gone
-    expect(was).toMatchSnapshot();
     const field = textareaElement({ name: 'token', class: 't', placeholder: 'Paste' });
     document.body.append(field.textarea);
     field.resize();
 
-    expect(field.textarea.outerHTML).toBe(was);
+    expect(field.textarea.outerHTML).toMatchSnapshot();
     field.textarea.remove();
   });
 
   it('the textarea carries its id as the test id, as the preact one does', () => {
-    const was = render(<TextareaAutosize id="text" />).container.innerHTML;
-    // the preact component's markup, which the plain one is held to once preact is gone
-    expect(was.replace(' style="height: 0px;"', '')).toMatchSnapshot();
-
-    expect(textareaElement({ id: 'text' }).textarea.outerHTML).toBe(was.replace(' style="height: 0px;"', ''));
+    expect(textareaElement({ id: 'text' }).textarea.outerHTML).toMatchSnapshot();
   });
 
   it('a controlled textarea leaves the height to setValue, and an uncontrolled one measures on input', () => {
@@ -152,11 +115,7 @@ describe('the plain leaves draw the markup of the preact ones', () => {
   ])('the Telegram step %s', (_, width, locale, errorMessage) => {
     Object.defineProperty(window.screen, 'width', { value: width, configurable: true });
     const props = { bot: 'remark_bot', token: 'tok', onSubmit: jest.fn(), errorMessage };
-    const was = drawn(<TelegramLink {...props} />, locale);
-    // the preact component's markup, which the plain one is held to once preact is gone
-    expect(was).toMatchSnapshot();
-
-    expect(html(...telegramLink(props, createIntl(locale, en)).nodes())).toBe(was);
+    expect(html(...telegramLink(props, createIntl(locale, en)).nodes())).toMatchSnapshot();
   });
 
   it('the Telegram step loads no QR code on a narrow screen', () => {

@@ -13,12 +13,9 @@ const config = {
   // those files, and running them here would say nothing about whether they still work with no
   // bundler, which is the property they exist to hold
   testPathIgnorePatterns: ['/node_modules/', '\\.unit\\.test\\.ts$'],
-  // babel-jest would otherwise skip node_modules, where .babelrc.js does not reach: passing it as
-  // configFile applies the suites' own config to the ESM-only packages below as well
   transform: {
     '^.+\\.(t|j|mj)sx?$': ['babel-jest', { configFile: path.join(import.meta.dirname, '.babelrc.js') }],
   },
-  transformIgnorePatterns: ['node_modules/.pnpm/(?!(@testing-library|preact))'],
   moduleDirectories: ['node_modules', 'app'],
   moduleNameMapper: {
     '\\.css': 'identity-obj-proxy',

@@ -1,4 +1,4 @@
-import { waitFor } from '@testing-library/preact';
+import { waitFor } from '@testing-library/dom';
 
 import { mockStore } from '__stubs__/store';
 import * as api from 'common/api';

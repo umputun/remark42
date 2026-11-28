@@ -1,4 +1,5 @@
-import { act, fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
+import { act } from 'tests/utils';
 
 import en from 'locales/en.json';
 import { createIntl } from 'common/intl-message';

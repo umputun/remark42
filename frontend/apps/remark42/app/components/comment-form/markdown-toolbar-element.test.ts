@@ -1,4 +1,4 @@
-import { fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
 
 import { createIntl } from 'common/intl-message';
 import { resetInsertText } from './insert-text.js';

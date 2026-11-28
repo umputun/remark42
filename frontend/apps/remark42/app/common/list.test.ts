@@ -92,6 +92,33 @@ describe('keyedList', () => {
     parent.remove();
   });
 
+  // a node may be put on the page as it is made, so it can be drawn there before the list places it
+  it('moves none of the rows that stay when new rows put on the page at once land before them', () => {
+    const parent = document.createElement('ul');
+    document.body.append(parent);
+    const rows = keyedList<Item>(
+      parent,
+      (item) => item.id,
+      (item) => {
+        const li = parent.appendChild(document.createElement('li'));
+        li.tabIndex = 0;
+        li.textContent = item.id;
+        return li;
+      }
+    );
+    const set = (ids: string) => rows.update(ids.split('').map((id) => ({ id, label: id })));
+    set('a');
+    const kept = rows.node('a') as HTMLElement;
+    kept.focus();
+
+    set('xya');
+
+    expect(Array.from(parent.children, (li) => li.textContent).join('')).toBe('xya');
+    expect(rows.node('a')).toBe(kept);
+    expect(document.activeElement).toBe(kept);
+    parent.remove();
+  });
+
   it('empties the parent when the items run out', () => {
     const { parent, set } = list();
     set('abc');

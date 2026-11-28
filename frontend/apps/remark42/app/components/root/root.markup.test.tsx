@@ -1,16 +1,15 @@
-import { h } from 'preact';
-import { waitFor } from '@testing-library/preact';
+import { waitFor } from '@testing-library/dom';
 
 import * as api from 'common/api';
 import * as postMessage from 'utils/post-message';
 import type { Comment, User } from 'common/types';
 import type { StoreState } from 'store';
 import { render } from 'tests/utils';
-import { CommentForm } from 'components/comment-form';
+import { resetTextareaIds } from 'components/comment-form/form-deps';
 import * as emojiData from 'components/comment-form/emoji-data';
-import { Thread } from 'components/thread';
+import { mountThread } from 'components/thread/thread-element.js';
 
-import { ConnectedRoot } from './root';
+import { drawRoot } from 'tests/root';
 
 let mockMobile = false;
 jest.mock('common/constants', () => ({
@@ -35,18 +34,20 @@ jest.mock('common/settings', () => {
 });
 
 /** the widget as it draws a state, in a container on the page */
-function drawRoot(state: Partial<StoreState>, locale = 'en') {
-  return render(<ConnectedRoot />, state, locale).container;
+function drawWidget(state: Partial<StoreState>, locale = 'en') {
+  return render(drawRoot, state, locale).container;
 }
 
 /** a thread of the state, in the list root puts threads in */
 function drawThread(state: Partial<StoreState>, id: string) {
-  return render(
-    <div role="list">
-      <Thread id={id} level={0} getPreview={async () => ''} />
-    </div>,
-    state
-  ).container;
+  return render((root, { store, intl }) => {
+    const list = document.createElement('div');
+    list.setAttribute('role', 'list');
+    const item = document.createElement('div');
+    list.append(item);
+    root.append(list);
+    return mountThread(item, { id, level: 0 }, { store: store as never, intl, revealed: () => new Set() });
+  }, state).container;
 }
 
 /**
@@ -136,9 +137,17 @@ const threads: Entry[] = [
 ];
 
 const { IntersectionObserver } = window;
+let inView = true;
 
-/** every comment is in view, or none is */
-function setInView(inView: boolean) {
+/**
+ * Every comment is in view, or none is. The widget makes one observer for the page and keeps it,
+ * so the one class installed for the whole file reads the flag each time it observes a comment.
+ */
+function setInView(now: boolean) {
+  inView = now;
+}
+
+beforeAll(() => {
   window.IntersectionObserver = class {
     constructor(private callback: IntersectionObserverCallback) {}
     observe(target: Element) {
@@ -153,7 +162,10 @@ function setInView(inView: boolean) {
       // nothing to stop
     }
   } as unknown as typeof IntersectionObserver;
-}
+});
+afterAll(() => {
+  window.IntersectionObserver = IntersectionObserver;
+});
 
 /** waits until this many comments are drawn in full */
 async function settled(container: Element, articles: number) {
@@ -173,11 +185,10 @@ beforeEach(() => {
   setInView(true);
 });
 afterEach(() => {
-  CommentForm.textareaCounter = 0;
+  resetTextareaIds();
   mockMobile = false;
   mockMaxShown = undefined;
   mockNoFooter = false;
-  window.IntersectionObserver = IntersectionObserver;
   window.history.replaceState(null, '', window.location.pathname);
   localStorage.clear();
   jest.restoreAllMocks();
@@ -186,7 +197,7 @@ afterEach(() => {
 describe('root', () => {
   it('while the reader is fetched', () => {
     jest.spyOn(api, 'getUser').mockImplementation(() => new Promise(() => undefined));
-    expect(markup(drawRoot(state(threads)))).toMatchSnapshot();
+    expect(markup(drawWidget(state(threads)))).toMatchSnapshot();
   });
 
   it.each([
@@ -195,28 +206,28 @@ describe('root', () => {
     ['signed in as an admin', admin],
   ])('%s, with threads', async (_, user) => {
     jest.spyOn(api, 'getUser').mockResolvedValue(user);
-    const container = drawRoot(state(threads, { user }));
+    const container = drawWidget(state(threads, { user }));
     await settled(container, 5);
     expect(markup(container)).toMatchSnapshot();
   });
 
   it('signed out, with no comments', async () => {
     jest.spyOn(api, 'getUser').mockResolvedValue(null);
-    const container = drawRoot(state([]));
+    const container = drawWidget(state([]));
     await waitFor(() => expect(container.querySelector('[class*="threads"]')).not.toBeNull());
     expect(markup(container)).toMatchSnapshot();
   });
 
   it('while the comments load', async () => {
     jest.spyOn(api, 'getUser').mockResolvedValue(reader);
-    const container = drawRoot(state([], { user: reader }, { isFetching: true }));
+    const container = drawWidget(state([], { user: reader }, { isFetching: true }));
     await waitFor(() => expect(container.querySelector('[class*="threads"]')).not.toBeNull());
     expect(markup(container)).toMatchSnapshot();
   });
 
   it('on a read-only post', async () => {
     jest.spyOn(api, 'getUser').mockResolvedValue(reader);
-    const container = drawRoot(
+    const container = drawWidget(
       state(threads, { user: reader, info: { url: 'http://localhost/post/1', count: 5, read_only: true } })
     );
     await settled(container, 5);
@@ -225,7 +236,7 @@ describe('root', () => {
 
   it('with pinned comments', async () => {
     jest.spyOn(api, 'getUser').mockResolvedValue(reader);
-    const container = drawRoot(state(threads, { user: reader }, { pinnedComments: ['c1', 'c5'] }));
+    const container = drawWidget(state(threads, { user: reader }, { pinnedComments: ['c1', 'c5'] }));
     await settled(container, 7);
     expect(markup(container)).toMatchSnapshot();
   });
@@ -234,7 +245,7 @@ describe('root', () => {
     'sorted by %s',
     async (sort) => {
       jest.spyOn(api, 'getUser').mockResolvedValue(null);
-      const container = drawRoot(state([['c1', '']], {}, { sort }));
+      const container = drawWidget(state([['c1', '']], {}, { sort }));
       await settled(container, 1);
       expect(markup(container.querySelector('[data-nosnippet]')!.parentElement!)).toMatchSnapshot();
     }
@@ -242,7 +253,7 @@ describe('root', () => {
 
   it('in the dark theme', async () => {
     jest.spyOn(api, 'getUser').mockResolvedValue(reader);
-    const container = drawRoot(state(threads, { user: reader, theme: 'dark' }));
+    const container = drawWidget(state(threads, { user: reader, theme: 'dark' }));
     await settled(container, 5);
     expect(markup(container)).toMatchSnapshot();
   });
@@ -250,7 +261,7 @@ describe('root', () => {
   it('without the footer, in a right-to-left locale', async () => {
     mockNoFooter = true;
     jest.spyOn(api, 'getUser').mockResolvedValue(null);
-    const container = drawRoot(state([['c1', '']]), 'he');
+    const container = drawWidget(state([['c1', '']]), 'he');
     await settled(container, 1);
     expect(markup(container)).toMatchSnapshot();
   });
@@ -258,14 +269,14 @@ describe('root', () => {
   it('with comments out of view', async () => {
     setInView(false);
     jest.spyOn(api, 'getUser').mockResolvedValue(null);
-    const container = drawRoot(state(threads));
+    const container = drawWidget(state(threads));
     await waitFor(() => expect(container.querySelectorAll('article')).toHaveLength(5));
     expect(markup(container)).toMatchSnapshot();
   });
 
   it('with more comments on the server than it sent', async () => {
     jest.spyOn(api, 'getUser').mockResolvedValue(null);
-    const container = drawRoot(
+    const container = drawWidget(
       state(threads, {}, { page: { countLeft: 4, lastComment: 'c5', loaded: 3, undeleted: 3 } })
     );
     await settled(container, 5);
@@ -277,7 +288,7 @@ describe('root', () => {
   it('on a phone, without max_shown_comments', async () => {
     mockMobile = true;
     jest.spyOn(api, 'getUser').mockResolvedValue(null);
-    const container = drawRoot(state(many));
+    const container = drawWidget(state(many));
     await settled(container, 10);
     expect(markup(container)).toMatchSnapshot();
   });
@@ -285,7 +296,7 @@ describe('root', () => {
   it('on a desktop, with max_shown_comments', async () => {
     mockMaxShown = 3;
     jest.spyOn(api, 'getUser').mockResolvedValue(null);
-    const container = drawRoot(state(many));
+    const container = drawWidget(state(many));
     await settled(container, 3);
     expect(markup(container)).toMatchSnapshot();
   });
@@ -298,7 +309,7 @@ describe('root', () => {
       comments: [],
       info: { url: 'http://localhost/post/1', count: 5, read_only: false },
     });
-    const container = drawRoot(state(threads));
+    const container = drawWidget(state(threads));
     await waitFor(() => expect(container.querySelector('.comment_highlighting')).not.toBeNull());
     await settled(container, 5);
     expect(markup(container)).toMatchSnapshot();

@@ -1,13 +1,12 @@
-import { h } from 'preact';
-import { act, fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
+import { act, render } from 'tests/utils';
 
 import * as api from 'common/api';
 import { user, anonymousUser } from '__stubs__/user';
-import { render } from 'tests/utils';
 import { RequestError } from 'utils/errorUtils';
 import { sleep } from 'utils/sleep';
 
-import { SubscribeByTelegram } from '.';
+import { drawTelegram } from 'tests/subscriptions';
 
 const signedIn = { user, theme: 'light' } as const;
 
@@ -29,7 +28,7 @@ afterEach(() => {
 const settle = () => act(() => sleep(40));
 
 function opened(state: object = signedIn) {
-  const view = render(<SubscribeByTelegram />, state);
+  const view = render(drawTelegram, state);
   fireEvent.click(view.getByTitle('Subscribe by Telegram'));
   return view;
 }
@@ -41,7 +40,7 @@ describe('the Telegram subscription draws the markup of the preact component it 
     ['closed, signed in', signedIn],
     ['closed, anonymous', { ...signedIn, user: anonymousUser }],
   ] as const)('%s', (_, state) => {
-    expect(render(<SubscribeByTelegram />, state).container.innerHTML).toMatchSnapshot();
+    expect(render(drawTelegram, state).container.innerHTML).toMatchSnapshot();
   });
 
   it('loading the link, then the link', async () => {
