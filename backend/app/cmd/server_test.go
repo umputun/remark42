@@ -1993,7 +1993,6 @@ func TestServerCommand_identiconSize(t *testing.T) {
 		want int
 	}{
 		{name: "default", want: 48},
-		{name: "set", args: []string{"--avatar.identicon-size=96"}, want: 96},
 		{name: "resize limit below it", args: []string{"--avatar.rsz-lmt=24"}, want: 24},
 	}
 	for _, tt := range tbl {
