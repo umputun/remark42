@@ -492,30 +492,20 @@ export class Comment extends Component<CommentProps, State> {
         <div className={styles.body}>
           {(!props.collapsed || props.view === 'pinned') && (
 
-            !o.pendingApproval ? (
-              <div
-                className={clsx(styles.text, 'raw-content')}
-                ref={this.textNode}
-                // eslint-disable-next-line react/no-danger
-                dangerouslySetInnerHTML={{ __html: o.text }}
-                dir="auto"
-                // a deleted comment shows the widget's own sentence in place of its text
-                data-nosnippet={props.data.delete || undefined}
-              />
-            ) : isAdmin || isCurrentUser ? (
-              <div
-                className={clsx(styles.text, 'raw-content')}
-                ref={this.textNode}
-                // eslint-disable-next-line react/no-danger
-                dangerouslySetInnerHTML={{ __html: o.text }}
-                dir="auto"
-                // a deleted comment shows the widget's own sentence in place of its text
-                data-nosnippet={props.data.delete || undefined}
-              />
-            ) : (
+            !o.delete && o.pendingApproval && !(isAdmin || isCurrentUser) ? (
               <span className={styles.text}>
                 <FormattedMessage id="comment.pending-approval" defaultMessage="This comment pending approval" />
               </span>
+            ) : (
+              <div
+                className={clsx(styles.text, 'raw-content')}
+                ref={this.textNode}
+                // eslint-disable-next-line react/no-danger
+                dangerouslySetInnerHTML={{ __html: o.text }}
+                dir="auto"
+                // a deleted comment shows the widget's own sentence in place of its text
+                data-nosnippet={props.data.delete || undefined}
+              />
             )
           )}
 
