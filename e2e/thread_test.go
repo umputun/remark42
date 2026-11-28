@@ -3,7 +3,10 @@
 package e2e
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	neturl "net/url"
 	"strings"
 	"testing"
@@ -205,67 +208,78 @@ func TestThread_WidgetDocumentServesItsOwnChunks(t *testing.T) {
 	waitVisible(t, page.Locator(`text=Войти`))
 }
 
-// TestThread_LoadsInPages covers comments_page_size and the paging of /find behind it (#782).
-// The thread gets five top-level comments, one with a reply. A page holds whole threads and stops
-// before one that would overflow it, so with the size at two and newest first the pages are
-// paged 4; paged 3 with its reply; paged 2 and 1; paged 0. Each Show more brings the next one.
-// A page with no setting is the control: the default page of 100 takes the whole thread and
-// offers no button. A link to the oldest comment, which is on the last page,
-// has to bring it on screen in one go
+// seedComment posts a comment as the admin through the API, for a case that needs more comments
+// than it is worth typing, and returns its id. pid makes it a reply
+func seedComment(t *testing.T, url, text, pid string) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"text": text, "pid": pid, "locator": map[string]string{"site": "remark", "url": url}})
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.SetBasicAuth("admin", "password")
+	resp, err := probeClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusCreated, resp.StatusCode, "could not post %q", text)
+	var posted struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&posted))
+	return posted.ID
+}
+
+// TestThread_LoadsInPages covers the paging of /find behind the thread (#782). The widget asks for
+// 100 comments at a time, and a page holds whole top-level threads, stopping before one that would
+// overflow it. The thread gets 102 top-level comments and one reply, on the third oldest, so newest
+// first the 99 newest threads hold 99 comments, the next one with its reply would make 101, and the
+// first page stops before it. Show more brings the last four. A page
+// that still passes the removed comments_page_size option gets the same pages. A link to the oldest
+// comment, which is on the second page, has to bring it on screen in one go
 func TestThread_LoadsInPages(t *testing.T) {
 	t.Parallel()
 
-	page := newPage(t)
-	embedConfig(t, page, map[string]any{})
-	frame := widget(t, page)
-	signInAnon(t, page, frame, anonName("pages"))
+	url := threadURL(t)
 	text := func(i int) string { return fmt.Sprintf("paged %d %s", i, runID) }
-	for i := range 5 {
-		postComment(t, frame, text(i))
+	var oldest, replied string
+	for i := range 102 {
+		id := seedComment(t, url, text(i), "")
+		switch i {
+		case 0:
+			oldest = "remark42__comment-" + id
+		case 2:
+			replied = id
+		}
 	}
-	// a reply makes its thread two comments, a whole page
-	require.NoError(t, actions(frame, text(3)).GetByText("Reply").Click())
-	submitForm(t, replyForm(t, frame), "reply to paged 3 "+runID)
-	waitVisible(t, comment(frame, "reply to paged 3 "+runID))
+	seedComment(t, url, "reply to paged 2 "+runID, replied)
+
 	showMore := func(f playwright.FrameLocator) playwright.Locator {
 		return f.GetByRole(*playwright.AriaRoleButton, playwright.FrameLocatorGetByRoleOptions{Name: "Show more"})
 	}
-	// the control: a reader on a page with no setting gets the whole thread and no button
-	whole := newPage(t)
-	stubSignedOut(t, whole)
-	embedConfig(t, whole, map[string]any{})
-	wholeFrame := widget(t, whole)
-	eventually(t, waitTimeout, "the default page size did not take the whole thread", func() bool {
-		n, err := wholeFrame.Locator("article").Count()
-		return err == nil && n == 6
-	})
-	waitHidden(t, showMore(wholeFrame), "Show more was offered for a thread loaded whole")
-
-	paged := newPage(t)
-	stubSignedOut(t, paged)
-	embedConfig(t, paged, map[string]any{"comments_page_size": 2, "default_sort": sortNewestFirst})
-	pagedFrame := widget(t, paged)
-	more := showMore(pagedFrame)
-	waitVisible(t, more)
-	assert.Equal(t, 1, articleCount(t, pagedFrame), "comments_page_size=2 did not limit the first page")
-
-	for _, want := range []int{3, 5, 6} {
-		require.NoError(t, more.Click())
-		eventually(t, waitTimeout, fmt.Sprintf("Show more did not bring the thread to %d comments", want), func() bool {
-			n, err := pagedFrame.Locator("article").Count()
+	articles := func(f playwright.FrameLocator, want int, msg string) {
+		t.Helper()
+		eventually(t, waitTimeout, msg, func() bool {
+			n, err := f.Locator("article").Count()
 			return err == nil && n == want
 		})
 	}
-	waitHidden(t, more, "Show more stayed with the whole thread loaded")
 
-	// the oldest comment's id, for a link to it
-	oldest, err := comment(pagedFrame, text(0)).GetAttribute("id")
-	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(oldest, "remark42__comment-"), "unexpected comment id %q", oldest)
+	// a number the widget no longer reads: the pages are the widget's own, whatever the page passes
+	paged := newPage(t)
+	stubSignedOut(t, paged)
+	embedConfig(t, paged, map[string]any{"url": url, "comments_page_size": 2, "default_sort": sortNewestFirst})
+	pagedFrame := widget(t, paged)
+	more := showMore(pagedFrame)
+	waitVisible(t, more)
+	articles(pagedFrame, 99, "the first page did not stop before the thread that would overflow it")
+
+	require.NoError(t, more.Click())
+	articles(pagedFrame, 103, "Show more did not bring the rest of the thread")
+	waitHidden(t, more, "Show more stayed with the whole thread loaded")
 
 	linked := newPage(t)
 	stubSignedOut(t, linked)
-	embedConfigOn(t, linked, "/web/privacy.html#"+oldest, map[string]any{"comments_page_size": 2, "default_sort": sortNewestFirst})
+	embedConfigOn(t, linked, "/web/privacy.html#"+oldest, map[string]any{"url": url, "default_sort": sortNewestFirst})
 	linkedFrame := widget(t, linked)
 	waitVisible(t, comment(linkedFrame, text(0)))
 	waitHidden(t, showMore(linkedFrame), "the link loaded the rest of the thread and still offered more")

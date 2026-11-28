@@ -20,7 +20,6 @@ import {
 } from './types';
 import { setItem } from 'common/local-storage';
 import { LS_SORT_KEY } from 'common/constants';
-import { commentsPageSize } from 'common/settings';
 
 /** sets comments, and put pinned comments in cache */
 export const setComments =
@@ -100,18 +99,25 @@ export const removeComment =
     dispatch(editComments(comment));
   };
 
+/**
+ * how many comments the widget asks for at a time. The server answers with whole top-level threads,
+ * so a page can hold more, and a top-level comment with a long reply chain comes whole. At 100 a
+ * typical thread loads in one request, and the first response of a long flat one is around 85 KB
+ */
+export const COMMENTS_PAGE_SIZE = 100;
+
 /** how many comments to ask for from the start of the thread, measured as the request goes out; 0 asks for all */
 type Limit = (state: StoreState) => number;
 
-const firstPage: Limit = () => commentsPageSize;
+const firstPage: Limit = () => COMMENTS_PAGE_SIZE;
 
 /**
  * the loaded part of the thread: all of it when it was loaded to its end, otherwise as many comments
  * as are loaded and a page at least
  */
 const loadedPart: Limit = ({ comments: { page } }) => {
-  if (!commentsPageSize || (page.loaded > 0 && page.countLeft === 0)) return 0;
-  return Math.max(commentsPageSize, page.loaded);
+  if (page.loaded > 0 && page.countLeft === 0) return 0;
+  return Math.max(COMMENTS_PAGE_SIZE, page.loaded);
 };
 
 const isUndeleted = (comment: Comment) => !comment.delete;
@@ -253,7 +259,7 @@ const requestMoreComments =
       if (page.countLeft === 0) return;
       const request = threadRequests;
       const data = await api.getPostComments(sort, {
-        limit: rest ? 0 : commentsPageSize,
+        limit: rest ? 0 : COMMENTS_PAGE_SIZE,
         offsetId: page.lastComment,
       });
       if (request !== threadRequests) return;
@@ -262,7 +268,7 @@ const requestMoreComments =
       const added = dropLoadedThreads(data.comments, getState().comments.topComments);
       const countLeft = data.info.count_left || 0;
       if (added.length === 0 && countLeft > 0) {
-        await dispatch(requestComments(false, () => page.loaded + commentsPageSize));
+        await dispatch(requestComments(false, () => page.loaded + COMMENTS_PAGE_SIZE));
         return;
       }
 
