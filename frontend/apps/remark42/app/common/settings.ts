@@ -1,4 +1,5 @@
 import { parseQuery } from 'utils/parse-query';
+import { resolveLocale } from 'utils/getLocale';
 import { THEMES, DEFAULT_SORT } from './constants';
 import { parseMaxShownComments } from './max-shown-comments';
 import { parseSorting } from './sorting';
@@ -23,5 +24,6 @@ export const siteId = rawParams.site_id || 'remark';
 export const pageTitle = rawParams.page_title;
 export const url = rawParams.url;
 export const token = rawParams.token;
-export const locale = rawParams.locale || 'en';
+/** the standard tag of the locale the host page set, with the earlier `ua` and `bp` resolved */
+export const locale = resolveLocale(rawParams.locale);
 export const noFooter = rawParams.no_footer === 'true';

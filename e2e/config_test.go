@@ -3,10 +3,12 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"strings"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -228,6 +230,113 @@ func TestConfig_UnknownLocaleFallsBackToEnglish(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Your comment here", placeholder,
 		"an unrecognized locale did not fall back to the english defaults")
+}
+
+// TestConfig_LocaleCodesUseTheStandardTag covers the two codes the widget took before it used
+// standard language tags, `bp` and `ua`, next to the tags themselves. Each has to load the
+// renamed catalog, give the widget document that language and date a comment the way the
+// language does, which for `bp` was the browser's own default and for an English browser the
+// American order. The comment is posted through the API, as the sign-in labels are translated
+func TestConfig_LocaleCodesUseTheStandardTag(t *testing.T) {
+	t.Parallel()
+
+	const datedAt = "2026-11-28T12:00:00Z"
+
+	for _, tc := range []struct{ code, tag, placeholder string }{
+		{"bp", "pt-BR", "Seu comentário aqui"},
+		{"pt-BR", "pt-BR", "Seu comentário aqui"},
+		{"ua", "uk", "Написати коментар"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			url := threadURL(t)
+			body, err := json.Marshal(map[string]any{"text": "dated " + runID, "locator": map[string]string{"site": "remark", "url": url}})
+			require.NoError(t, err)
+			req, err := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.SetBasicAuth("admin", "password")
+			resp, err := probeClient.Do(req)
+			require.NoError(t, err)
+			var posted struct {
+				Time string `json:"time"`
+			}
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&posted))
+			require.NoError(t, resp.Body.Close())
+			require.Equal(t, http.StatusCreated, resp.StatusCode, "could not post the comment")
+
+			// a code the browser does not know falls back to the browser's own language, so that is
+			// pinned: under an en-GB default a raw bp would already read 28/11/2026
+			page := newPageInContext(t, browser, playwright.BrowserNewContextOptions{Locale: new("en-US")})
+			stubSignedOut(t, page)
+			// the comment is dated a fixed day above twelve: on 10 October, 11 November and 12 December
+			// the Brazilian and the American date read the same, and the case would prove nothing
+			require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+				// the fetch is made outside the browser, which is the only place the stack's name resolves
+				resp, ferr := route.Fetch(playwright.RouteFetchOptions{
+					URL: new(strings.Replace(route.Request().URL(), baseURL, probeURL, 1)),
+				})
+				if ferr != nil {
+					_ = route.Abort()
+					return
+				}
+				body, berr := resp.Body()
+				if berr != nil {
+					_ = route.Abort()
+					return
+				}
+				_ = route.Fulfill(playwright.RouteFulfillOptions{
+					Response: resp,
+					Body:     strings.ReplaceAll(string(body), posted.Time, datedAt),
+				})
+			}))
+			catalog := make(chan string, 4)
+			page.OnRequest(func(r playwright.Request) {
+				if strings.Contains(r.URL(), "/web/") && strings.HasSuffix(r.URL(), ".json") && !strings.HasSuffix(r.URL(), "/emoji.json") {
+					select {
+					case catalog <- r.URL():
+					default:
+					}
+				}
+			})
+			embedConfig(t, page, map[string]any{"url": url, "locale": tc.code})
+			// not widget(): it finds the form by its aria-label, which is translated
+			frame := page.FrameLocator("#remark42 iframe")
+			textarea := frame.Locator("form textarea").First()
+			waitVisible(t, textarea)
+
+			placeholder, err := textarea.GetAttribute("placeholder")
+			require.NoError(t, err)
+			assert.Equal(t, tc.placeholder, placeholder, "locale=%s did not load the %s catalog", tc.code, tc.tag)
+			select {
+			case got := <-catalog:
+				assert.True(t, strings.HasSuffix(got, "/web/"+tc.tag+".json"), "locale=%s asked for %s", tc.code, got)
+			default:
+				t.Fatalf("locale=%s asked for no catalog", tc.code)
+			}
+
+			lang, err := frame.Locator("html").GetAttribute("lang")
+			require.NoError(t, err)
+			assert.Equal(t, tc.tag, lang, "locale=%s gave the widget document the wrong language", tc.code)
+
+			// formatted in the page by the same Intl the widget uses, so this asserts which tag reached
+			// the formatter and not that two libraries agree on a format
+			want, err := page.Evaluate(`([iso, tag]) => [
+				new Intl.DateTimeFormat(tag).format(new Date(iso)),
+				new Intl.DateTimeFormat().format(new Date(iso)),
+			]`, []any{datedAt, tc.tag})
+			require.NoError(t, err)
+			days, ok := want.([]any)
+			require.True(t, ok && len(days) == 2, "unexpected shape from the page: %#v", want)
+			day, fallback := days[0].(string), days[1].(string)
+			require.NotEqual(t, fallback, day, "the browser's own language dates the day the same way, so the case would prove nothing")
+
+			// a comment out of view is an empty placeholder, and the widget sits below the fold here
+			require.NoError(t, frame.Locator("article").First().ScrollIntoViewIfNeeded())
+			shown, err := comment(frame, "dated "+runID).Locator(`a[href*="#remark42__comment-"]`).First().InnerText()
+			require.NoError(t, err)
+			assert.Contains(t, shown, day, "locale=%s dated the comment %q, not in %s", tc.code, shown, tc.tag)
+		})
+	}
 }
 
 // TestConfig_TimesRenderInTheReadersTimezone covers the one part of a comment's rendering that

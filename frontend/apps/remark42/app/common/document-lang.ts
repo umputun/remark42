@@ -1,7 +1,5 @@
-/** catalogue names that are not the BCP 47 tag of their language */
+/** catalogue names that are not the BCP 47 tag of their language in its usual casing */
 const LANGUAGE_TAGS: Readonly<Record<string, string>> = {
-  ua: 'uk',
-  bp: 'pt-BR',
   'zh-tw': 'zh-TW',
 };
 
