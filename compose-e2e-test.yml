@@ -306,9 +306,9 @@ services:
       # the widget is embedded from another origin here, so its cookies have to survive a
       # third-party frame; this is the setting that decides whether they do
       - AUTH_SAME_SITE=none
-      # and this is what gives the framed widget cookies it can keep: the backend repeats its
-      # pair in the partitioned form for it. Without it that does not happen on any https page in
-      # the stack, and every assertion about those cookies is vacuous
+      # header delivery on, so the TLS cases run with the token in X-JWT as well. The partitioned
+      # pair a framed widget keeps does not depend on it: remark42-https-cookie below is the same
+      # instance with the flag off
       - AUTH_SEND_JWT_HEADER=true
       # email as well as anonymous, so the flow most operators run off-domain is measured here
       # and not inferred from the anonymous one. the partitioned pair is added to whichever
@@ -324,6 +324,41 @@ services:
       - ./e2e/tls:/srv/tls:ro
     healthcheck:
       test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8443/ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # the same TLS instance with AUTH_SEND_JWT_HEADER and AUTH_SAME_SITE at their defaults, which is
+  # what an operator starts from. A widget framed by another site asks for partitioned cookies in
+  # either mode, and the cookies, not the header, are what keep it signed in across a reload, so
+  # this one has to give the framed reader a session it can keep as well. The token is short, so a
+  # case can see it renewed from the partitioned cookie
+  remark42-https-cookie:
+    image: ghcr.io/umputun/remark42:dev
+    container_name: "remark42-e2e-https-cookie"
+    pull_policy: never
+    depends_on:
+      remark42:
+        condition: service_started
+
+    ports:
+      - "127.0.0.1:8445:8445"
+
+    environment:
+      - REMARK_URL=https://remark42-https-cookie:8445
+      - SECRET=12345
+      - AUTH_ANON=true
+      - SSL_TYPE=static
+      - SSL_PORT=8445
+      - SSL_CERT=/srv/tls/cert.pem
+      - SSL_KEY=/srv/tls/key.pem
+      - AUTH_TTL_JWT=15s
+      - UPDATE_LIMIT=100
+    volumes:
+      - remark42-e2e-https-cookie-var:/srv/var
+      - ./e2e/tls:/srv/tls:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8445/ping"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -370,3 +405,4 @@ volumes:
   remark42-e2e-noauth-var:
   remark42-e2e-anonvote-var:
   remark42-e2e-https-var:
+  remark42-e2e-https-cookie-var:

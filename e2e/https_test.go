@@ -26,10 +26,10 @@ import (
 // cookies it wrote with __Host- on https pages, and that survived for exactly this reason.
 //
 // These run against the TLS pair in compose-e2e-test.yml, which carries a self-signed certificate
-// every context here accepts. That instance also runs with AUTH_SEND_JWT_HEADER, which is what
-// gives a widget framed by another site cookies it can keep: the backend repeats its own pair in
-// the partitioned form for it. Without the setting that does not happen on any https page in the
-// stack, and every assertion about those cookies is vacuous.
+// every context here accepts. The backend gives a widget framed by another site cookies it can
+// keep by repeating its own pair in the partitioned form for it, with AUTH_SEND_JWT_HEADER on or
+// off; remark42-https runs with the flag on and remark42-https-cookie with it off, and
+// cookiemode_test.go covers the two side by side.
 
 // An unpartitioned third-party cookie is refused only when storage partitioning is enforced, and
 // playwright's own default arguments disable it. Dropping that default and re-supplying it without
@@ -245,16 +245,15 @@ func TestHTTPS_SessionSurvivesThirdPartyCookieBlocking(t *testing.T) {
 
 			// the chain this case rests on, asserted before the reload can fail on the end of it:
 			// the widget says it is framed by another host, and the backend answers that with a
-			// partitioned copy of its cookies only under AUTH_SEND_JWT_HEADER. drop the flag from
-			// the service and the reload below signs nobody in, which reads as a defect in cookie
-			// handling instead of a stack that cannot test it
+			// partitioned copy of its cookies. Without that copy the reload below signs nobody in,
+			// which would read as a defect in cookie handling instead of a missing link in the chain
 			written, err := page.Context().Cookies()
 			require.NoError(t, err)
 			require.True(t, slices.ContainsFunc(written, func(c playwright.Cookie) bool {
 				return c.Name == "JWT" && c.PartitionKey != nil && c.HttpOnly
-			}), "the backend set no partitioned JWT cookie before the reload: remark42-https is most likely no "+
-				"longer configured with AUTH_SEND_JWT_HEADER, or the widget no longer sends "+
-				"X-Remark42-Partitioned-Cookie. stored: %v", cookieNames(written))
+			}), "the backend set no partitioned JWT cookie before the reload: the widget most likely no longer sends "+
+				"X-Remark42-Partitioned-Cookie, or remark42-https no longer serves over https. stored: %v",
+				cookieNames(written))
 
 			pauseForAuthLimit()
 			_, err = page.Reload()

@@ -251,10 +251,9 @@ func (s *Rest) routes() http.Handler {
 	authCookies := func(next http.Handler) http.Handler { return next }
 	if strings.HasPrefix(s.RemarkURL, "https://") {
 		// a partitioned cookie has to be Secure, so there is nothing to add over http. the names
-		// are the auth library's defaults, which the server does not override. the partitioned
-		// pair is issued in header mode only, and expired at sign-out in either mode, for a reader
-		// who was given one before the mode was switched off
-		authCookies = partitionedAuthCookies(s.SendJWTHeader, "JWT", "XSRF-TOKEN")
+		// are the auth library's defaults, which the server does not override. the pair is issued
+		// with AUTH_SEND_JWT_HEADER on or off: the header only adds a copy of the token for script
+		authCookies = partitionedAuthCookies("JWT", "XSRF-TOKEN")
 	}
 
 	router.Route(func(r *routegroup.Bundle) {

@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-pkgz/auth/v2"
+	"github.com/go-pkgz/auth/v2/avatar"
+	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
 	"github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
@@ -932,7 +935,6 @@ func TestPartitionedAuthCookies(t *testing.T) {
 	tbl := []struct {
 		name    string
 		header  string
-		noIssue bool // the server issues no partitioned pair, which is header mode switched off
 		handler http.HandlerFunc
 		want    []string
 	}{
@@ -991,18 +993,6 @@ func TestPartitionedAuthCookies(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			},
 			want: []string{expiredCopy, expiredLine}},
-		{name: "no pair is issued where the server issues none, header or not", header: "1", noIssue: true,
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				signIn(w, r)
-				w.WriteHeader(http.StatusOK)
-			},
-			want: []string{jwtLine, xsrfLine, otherLine}},
-		{name: "an expiry is copied where the server issues no pair", header: "", noIssue: true,
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				expire(w, r)
-				w.WriteHeader(http.StatusOK)
-			},
-			want: []string{expiredCopy, expiredLine}},
 	}
 
 	for _, tt := range tbl {
@@ -1012,7 +1002,7 @@ func TestPartitionedAuthCookies(t *testing.T) {
 				req.Header.Set(partitionedCookieHeader, tt.header)
 			}
 			rec := httptest.NewRecorder()
-			partitionedAuthCookies(!tt.noIssue, "JWT", "XSRF-TOKEN")(tt.handler).ServeHTTP(rec, req)
+			partitionedAuthCookies("JWT", "XSRF-TOKEN")(tt.handler).ServeHTTP(rec, req)
 			assert.Equal(t, tt.want, rec.Result().Header.Values("Set-Cookie"))
 		})
 	}
@@ -1028,7 +1018,21 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 		status int
 		header http.Header
 	}
-	headerMode := func(srv *Rest) { srv.SendJWTHeader = true }
+	// header mode as the server sets it up: the flag on the router and on the auth library, which is
+	// what sends X-JWT, with the provider the cases sign in through registered again on it
+	headerMode := func(srv *Rest) {
+		srv.SendJWTHeader = true
+		srv.Authenticator = auth.NewService(auth.Opts{
+			AdminPasswd:   "password",
+			SecretReader:  token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+			AvatarStore:   avatar.NewLocalFS(testAvatarDir(srv)),
+			JWTQuery:      "jwt",
+			SendJWTHeader: true,
+		})
+		srv.Authenticator.AddDirectProvider("anonymous", provider.CredCheckerFunc(func(_, _ string) (bool, error) {
+			return true, nil
+		}))
+	}
 	// the lines for one cookie name, in the order they were sent
 	lines := func(resp response, name string) (res []string) {
 		for _, line := range resp.header.Values("Set-Cookie") {
@@ -1058,6 +1062,9 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 			assert.Contains(t, got[0], "; Secure")
 			assert.NotContains(t, got[1], "Partitioned", "the %s set as before stays as it was", name)
 		}
+		// the token stays out of script in the partitioned form too; the XSRF id is what script reads
+		assert.Contains(t, lines(resp, "JWT")[0], "; HttpOnly", "the partitioned JWT has to be HttpOnly")
+		assert.NotContains(t, lines(resp, "XSRF-TOKEN")[0], "HttpOnly", "script reads the partitioned XSRF-TOKEN")
 	}
 	assertOneForm := func(t *testing.T, resp response) {
 		for _, name := range []string{"JWT", "XSRF-TOKEN"} {
@@ -1075,23 +1082,29 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 		resp := get(t, ts.URL+login, frame)
 		require.Equal(t, http.StatusOK, resp.status)
 		assertBothForms(t, resp)
+		assert.NotEmpty(t, resp.header.Get("X-JWT"), "header mode sends the token in X-JWT as well")
 	})
 
-	t.Run("renewal on an api route from a third-party frame", func(t *testing.T) {
-		ts, srv := startupT(t, headerMode)
-
-		// expired but validly signed, which is what the auth middleware renews for a cookie
+	// a request with an expired but validly signed token, which is what the auth middleware renews
+	// for a cookie
+	renew := func(t *testing.T, ts *httptest.Server, srv *Rest) response {
 		tkn, err := srv.Authenticator.TokenService().Token(token.Claims{
 			ID: "xsrf-id", Audience: jwt.ClaimStrings{"remark42"},
 			Issuer: "remark42", ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
 			User: &token.User{ID: "anonymous_reader", Name: "reader"},
 		})
 		require.NoError(t, err)
-
-		resp := get(t, ts.URL+"/api/v1/user?site=remark42", map[string]string{
+		return get(t, ts.URL+"/api/v1/user?site=remark42", map[string]string{
 			partitionedCookieHeader: "1", "Cookie": "JWT=" + tkn, "X-XSRF-TOKEN": "xsrf-id"})
+	}
+
+	t.Run("renewal on an api route from a third-party frame", func(t *testing.T) {
+		ts, srv := startupT(t, headerMode)
+
+		resp := renew(t, ts, srv)
 		require.Equal(t, http.StatusOK, resp.status)
 		assertBothForms(t, resp)
+		assert.NotEmpty(t, resp.header.Get("X-JWT"), "header mode sends the renewed token in X-JWT as well")
 	})
 
 	t.Run("sign-out from a third-party frame", func(t *testing.T) {
@@ -1126,9 +1139,9 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	t.Run("sign-out with header mode off", func(t *testing.T) {
 		ts, _ := startupT(t)
 
-		// a reader given the partitioned pair while header mode was on still holds it. its JWT is
-		// HttpOnly, so unless this response expires it, it outlives the sign-out and is sent ahead
-		// of the next session's cookie
+		// a framed reader holds the partitioned pair in either mode. its JWT is HttpOnly, so unless
+		// this response expires it, it outlives the sign-out and is sent ahead of the next
+		// session's cookie
 		for _, headers := range []map[string]string{frame, nil} {
 			resp := get(t, ts.URL+"/auth/logout", headers)
 			require.Equal(t, http.StatusOK, resp.status)
@@ -1141,16 +1154,51 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 		}
 	})
 
-	t.Run("sign-in with header mode off", func(t *testing.T) {
+	// the cookies keep a framed reader signed in across a reload whether or not the server also sends
+	// the token to script, so header mode off issues the same pair
+	t.Run("sign-in from a third-party frame with header mode off", func(t *testing.T) {
 		ts, _ := startupT(t)
 
 		resp := get(t, ts.URL+login, frame)
+		require.Equal(t, http.StatusOK, resp.status)
+		assertBothForms(t, resp)
+		assert.Empty(t, resp.header.Get("X-JWT"), "with header mode off the token goes to no script")
+	})
+
+	t.Run("renewal on an api route from a third-party frame with header mode off", func(t *testing.T) {
+		ts, srv := startupT(t)
+
+		resp := renew(t, ts, srv)
+		require.Equal(t, http.StatusOK, resp.status)
+		assertBothForms(t, resp)
+		assert.Empty(t, resp.header.Get("X-JWT"), "with header mode off the token goes to no script")
+	})
+
+	// this and the http case with header mode off guard what the change leaves alone, so they pass
+	// on the server before it as well: no pair without the header, and none over http
+	t.Run("sign-in without the header with header mode off", func(t *testing.T) {
+		ts, _ := startupT(t)
+
+		resp := get(t, ts.URL+login, nil)
 		require.Equal(t, http.StatusOK, resp.status)
 		assertOneForm(t, resp)
 	})
 
 	t.Run("served over http", func(t *testing.T) {
 		ts, _ := startupT(t, headerMode, func(srv *Rest) { srv.RemarkURL = "http://demo.remark42.com" })
+
+		// a partitioned cookie has to be Secure, and a browser refuses a Secure cookie over http
+		resp := get(t, ts.URL+login, frame)
+		require.Equal(t, http.StatusOK, resp.status)
+		assertOneForm(t, resp)
+
+		resp = get(t, ts.URL+"/auth/logout", frame)
+		require.Equal(t, http.StatusOK, resp.status)
+		assertOneForm(t, resp)
+	})
+
+	t.Run("served over http with header mode off", func(t *testing.T) {
+		ts, _ := startupT(t, func(srv *Rest) { srv.RemarkURL = "http://demo.remark42.com" })
 
 		// a partitioned cookie has to be Secure, and a browser refuses a Secure cookie over http
 		resp := get(t, ts.URL+login, frame)

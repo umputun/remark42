@@ -78,7 +78,7 @@ services:
 | image.resize-height            | IMAGE_RESIZE_HEIGHT            | `900`                   | height of a resized image                                |
 | auth.ttl.jwt                   | AUTH_TTL_JWT                   | `5m`                    | JWT TTL                                                  |
 | auth.ttl.cookie                | AUTH_TTL_COOKIE                | `200h`                  | TTL of the server-set auth cookie |
-| auth.send-jwt-header           | AUTH_SEND_JWT_HEADER           | `false`                 | also send JWT as a header and, for a widget embedded on another host, set the auth cookies a second time as `Partitioned`, so its session survives third-party cookie blocking; the server-set cookies are still sent. [See security considerations](#security-considerations-for-authsend-jwt-header). |
+| auth.send-jwt-header           | AUTH_SEND_JWT_HEADER           | `false`                 | also send the JWT in an `X-JWT` response header, which script can read; the server-set cookies are still sent. A widget embedded on another host keeps its session without it, through the partitioned cookies an https server sets. [See security considerations](#security-considerations-for-authsend-jwt-header). |
 | auth.same-site                 | AUTH_SAME_SITE                 | `default`               | SameSite attribute for the server-set auth cookies (`default`, `none`, `lax` or `strict`). `default` emits no attribute at all and leaves the choice to the browser, which is not the same as `lax` |
 | auth.apple.cid                 | AUTH_APPLE_CID                 |                         | Apple client ID (App ID or Services ID)                  |
 | auth.apple.tid                 | AUTH_APPLE_TID                 |                         | Apple Team ID                                            |
@@ -199,11 +199,11 @@ When `auth.send-jwt-header=true` is enabled:
 - **Vulnerability**: This increases vulnerability to XSS attacks compared to a session kept only in server-set HttpOnly cookies
 - **Implementation Mitigations**:
   - The widget writes the token to no cookie and to no storage. The cookies that carry the session are the server's own, and the `JWT` cookie is `HttpOnly`
-  - For a widget served over https and embedded on a page of another origin, a subdomain of the same site included, the server sets those cookies a second time as `SameSite=None; Secure; Partitioned`. `Partitioned` keys the cookie to the embedding top-level site, so a different site gets a separate cookie and cannot reach this one. Pages and subdomains under that same site do share it, since the partition key is the site rather than the page
+  - For a widget served over https and embedded on a page of another origin, a subdomain of the same site included, the server sets those cookies a second time as `SameSite=None; Secure; Partitioned`, whether this setting is on or off. `Partitioned` keys the cookie to the embedding top-level site, so a different site gets a separate cookie and cannot reach this one. Pages and subdomains under that same site do share it, since the partition key is the site rather than the page
   - Double Submit Cookie pattern with XSRF token matching the JWT ID
 
 This configuration should only be used when:
-1. You need cross-domain authentication support
+1. A client of yours needs the token in a response header; a widget embedded on another site does not
 2. You understand and accept the increased XSS risk
 3. You have implemented strong XSS protections on your site
 
