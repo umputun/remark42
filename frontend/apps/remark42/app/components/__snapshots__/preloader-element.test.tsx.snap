@@ -1,0 +1,5 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`preloaderElement draws the markup of the preact Preloader, with class extra 1`] = `"<div class="preloader extra" aria-label="Loading..." data-testid="preloader"></div>"`;
+
+exports[`preloaderElement draws the markup of the preact Preloader, with class undefined 1`] = `"<div class="preloader" aria-label="Loading..." data-testid="preloader"></div>"`;

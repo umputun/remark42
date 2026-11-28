@@ -51,6 +51,8 @@ describe('the plain leaves draw the markup of the preact ones', () => {
     ],
   ])('%s', (_, look, attributes) => {
     const was = drawn(<Input {...look} {...(attributes as Record<string, unknown>)} />);
+    // the preact component's markup, which the plain one is held to once preact is gone
+    expect(was).toMatchSnapshot();
 
     expect(inputElement(look, attributes).outerHTML).toBe(was);
   });
@@ -83,6 +85,8 @@ describe('the plain leaves draw the markup of the preact ones', () => {
     ['a dark link button with mixes', { kind: 'link', theme: 'dark', mix: ['a', 'b'] }],
   ])('the button: %s', (_, look) => {
     const was = drawn(<Button {...look}>Go</Button>);
+    // the preact component's markup, which the plain one is held to once preact is gone
+    expect(was).toMatchSnapshot();
     const button = buttonElement(look as Parameters<typeof buttonElement>[0]);
     button.textContent = 'Go';
 
@@ -95,6 +99,8 @@ describe('the plain leaves draw the markup of the preact ones', () => {
         Sign in
       </AuthButton>
     );
+    // the preact component's markup, which the plain one is held to once preact is gone
+    expect(was).toMatchSnapshot();
     const button = authButtonElement({ className: 'auth-button', selected: true });
     button.append('Sign in', suffixElement(arrowIcon()));
 
@@ -103,6 +109,8 @@ describe('the plain leaves draw the markup of the preact ones', () => {
 
   it('the textarea, measured once on the page', () => {
     const was = render(<TextareaAutosize name="token" className="t" placeholder="Paste" />).container.innerHTML;
+    // the preact component's markup, which the plain one is held to once preact is gone
+    expect(was).toMatchSnapshot();
     const field = textareaElement({ name: 'token', class: 't', placeholder: 'Paste' });
     document.body.append(field.textarea);
     field.resize();
@@ -113,6 +121,8 @@ describe('the plain leaves draw the markup of the preact ones', () => {
 
   it('the textarea carries its id as the test id, as the preact one does', () => {
     const was = render(<TextareaAutosize id="text" />).container.innerHTML;
+    // the preact component's markup, which the plain one is held to once preact is gone
+    expect(was.replace(' style="height: 0px;"', '')).toMatchSnapshot();
 
     expect(textareaElement({ id: 'text' }).textarea.outerHTML).toBe(was.replace(' style="height: 0px;"', ''));
   });
@@ -143,6 +153,8 @@ describe('the plain leaves draw the markup of the preact ones', () => {
     Object.defineProperty(window.screen, 'width', { value: width, configurable: true });
     const props = { bot: 'remark_bot', token: 'tok', onSubmit: jest.fn(), errorMessage };
     const was = drawn(<TelegramLink {...props} />, locale);
+    // the preact component's markup, which the plain one is held to once preact is gone
+    expect(was).toMatchSnapshot();
 
     expect(html(...telegramLink(props, createIntl(locale, en)).nodes())).toBe(was);
   });

@@ -16,6 +16,8 @@ describe('selectElement', () => {
     ['medium, the default size', {}],
   ] as const)('draws the markup of the preact Select: %s', (_, change) => {
     const was = render(<Select items={items} {...change} />).container.innerHTML;
+    // the preact component's markup, which the plain one is held to once preact is gone
+    expect(was).toMatchSnapshot();
     const now = selectElement({ items, ...change }).root.outerHTML;
 
     expect(now).toBe(was);
@@ -26,6 +28,8 @@ describe('selectElement', () => {
     act(() => was.querySelector('select')!.focus());
     const focusedWas = was.firstElementChild!.className;
     act(() => was.querySelector('select')!.blur());
+    // the preact component's classes focused and blurred, which the plain one is held to once preact is gone
+    expect([focusedWas, was.firstElementChild!.className]).toMatchSnapshot();
 
     const now = selectElement({ items, size: 'sm' }).root;
     document.body.append(now);

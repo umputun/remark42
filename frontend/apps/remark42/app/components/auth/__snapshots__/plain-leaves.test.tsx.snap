@@ -1,0 +1,25 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`the plain leaves draw the markup of the preact ones a text field 1`] = `"<input class="input" type="text">"`;
+
+exports[`the plain leaves draw the markup of the preact ones an invalid email field with attributes 1`] = `"<input class="f input invalid" type="email" name="email" required="" placeholder="Email" disabled="" dir="auto">"`;
+
+exports[`the plain leaves draw the markup of the preact ones the Telegram step in Japanese, with no spaces between its parts 1`] = `"<p class="telegram telegram">Open Telegram<a target="_blank" rel="noopener noreferrer" href="https://t.me/remark_bot/?start=tok">using this link</a>or by scanning the QR codeand click “Start” there.<br>Afterwards, click “Check” below.</p><img src="http://test.com/api/v1/qr/telegram?url=https://t.me/remark_bot/?start=tok" height="200" width="200" class="telegram-qr telegramQR" alt="Telegram QR-code"><button class="root kindPrimary sizeLarge auth-submit button" type="button">Check</button>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the Telegram step on a narrow screen 1`] = `"<p class="telegram telegram">Open Telegram <a target="_blank" rel="noopener noreferrer" href="https://t.me/remark_bot/?start=tok">using this link</a> and click “Start” there.<br>Afterwards, click “Check” below.</p><button class="root kindPrimary sizeLarge auth-submit button" type="button">Check</button>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the Telegram step on a wide screen, with the QR code 1`] = `"<p class="telegram telegram">Open Telegram <a target="_blank" rel="noopener noreferrer" href="https://t.me/remark_bot/?start=tok">using this link</a> or by scanning the QR code and click “Start” there.<br>Afterwards, click “Check” below.</p><img src="http://test.com/api/v1/qr/telegram?url=https://t.me/remark_bot/?start=tok" height="200" width="200" class="telegram-qr telegramQR" alt="Telegram QR-code"><button class="root kindPrimary sizeLarge auth-submit button" type="button">Check</button>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the Telegram step with an error 1`] = `"<p class="telegram telegram">Open Telegram <a target="_blank" rel="noopener noreferrer" href="https://t.me/remark_bot/?start=tok">using this link</a> and click “Start” there.<br>Afterwards, click “Check” below.</p><div class="auth-error error">not confirmed</div><button class="root kindPrimary sizeLarge auth-submit button" type="button">Check</button>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the button: a dark link button with mixes 1`] = `"<button class="root kindLink themeDark a b" type="button">Go</button>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the button: a plain button 1`] = `"<button class="root" type="button">Go</button>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the button: a primary large submit button with a class 1`] = `"<button class="root kindPrimary sizeLarge auth-submit button" type="submit">Go</button>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the sign-in button, selected, with its suffix 1`] = `"<button class="auth-button button selected">Sign in<div class="suffix"><svg width="14" height="14" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 11.5L14.5 19L22 11" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path></svg></div></button>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the textarea carries its id as the test id, as the preact one does 1`] = `"<textarea id="text" data-testid="text" dir="auto"></textarea>"`;
+
+exports[`the plain leaves draw the markup of the preact ones the textarea, measured once on the page 1`] = `"<textarea name="token" class="t" placeholder="Paste" dir="auto" style="height: 0px;"></textarea>"`;
