@@ -83,6 +83,10 @@ const (
 
 var handoffChallengeRe = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
+// handoffMaxSite bounds the site a transaction keeps where remark42 has no list of its sites, as with a
+// remote store, which decides which sites exist on its side
+const handoffMaxSite = 255
+
 type handoffState int
 
 const (
@@ -361,6 +365,21 @@ func (h *handoffs) loginURL(provider, from, site string) string {
 	return h.remarkURL + authRoutePrefix + url.PathEscape(provider) + "/login?" + url.Values{"from": {from}, "site": {site}}.Encode()
 }
 
+// servesSite reports whether a sign-in for site can complete: one of the configured sites where
+// remark42 keeps the data itself and the tokens are limited to them, and otherwise a site of a
+// reasonable length. The transaction records the account only from a token for its site, so any other
+// one would wait out its time in the store for nothing
+func (h *handoffs) servesSite(site string) bool {
+	if site == "" {
+		return false
+	}
+	if h.tokens == nil || h.tokens.AudienceReader == nil {
+		return len(site) <= handoffMaxSite
+	}
+	sites, err := h.tokens.AudienceReader.Get()
+	return err == nil && slices.Contains(sites, site)
+}
+
 func (h *handoffs) doneURL(id string) string {
 	return h.remarkURL + handoffDonePath + "?" + url.Values{"txn": {id}}.Encode()
 }
@@ -411,11 +430,13 @@ func (h *handoffs) startCtrl(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fallback, http.StatusFound) //nolint:gosec // remark42's own login, which checks "from" itself
 		return
 	}
-	if !handoffChallengeRe.MatchString(challenge) {
+	if !handoffChallengeRe.MatchString(challenge) || !h.servesSite(site) {
 		http.Redirect(w, r, fallback, http.StatusFound) //nolint:gosec // remark42's own login, which checks "from" itself
 		return
 	}
-	id, binding, err := h.store.create(challenge, site)
+	// copies: a value without escapes is a slice of the request line, which the transaction would
+	// otherwise keep whole for as long as it lives
+	id, binding, err := h.store.create(strings.Clone(challenge), strings.Clone(site))
 	if err != nil {
 		http.Redirect(w, r, fallback, http.StatusFound) //nolint:gosec // remark42's own login, which checks "from" itself
 		return

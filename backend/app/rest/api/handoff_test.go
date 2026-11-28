@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/go-pkgz/auth/v2"
 	"github.com/go-pkgz/auth/v2/provider"
@@ -520,6 +521,65 @@ func TestHandoff_FallsBackToTheOrdinaryLogin(t *testing.T) {
 		}
 	})
 
+	t.Run("a site no sign-in can complete for", func(t *testing.T) {
+		siteStart := func(site, challenge string) string {
+			return "/auth/handoff/start?" + url.Values{"provider": {"fake"}, "site": {site}, "from": {handoffFrom},
+				"challenge": {challenge}}.Encode()
+		}
+		siteFallback := func(site string) string {
+			return "https://demo.remark42.com/auth/fake/login?" + url.Values{"from": {handoffFrom}, "site": {site}}.Encode()
+		}
+		refused := func(t *testing.T, e *handoffEnv, site string) {
+			t.Helper()
+			_, challenge := newVerifier(t)
+			resp, set, body := e.do(e.popup, "GET", siteStart(site, challenge), nil, navigation)
+			require.Equal(t, http.StatusFound, resp.StatusCode, "site of %d bytes", len(site))
+			assert.Equal(t, siteFallback(site), resp.Header.Get("Location"))
+			assert.Empty(t, set, "no transaction, no binding cookie")
+			assert.NotContains(t, body, "data-txn")
+			h := e.srv.handoffsForTest()
+			h.store.mu.Lock()
+			defer h.store.mu.Unlock()
+			assert.Empty(t, h.store.recs, "nothing kept for it")
+		}
+		accepted := func(t *testing.T, e *handoffEnv, site string) {
+			t.Helper()
+			_, challenge := newVerifier(t)
+			resp, set, body := e.do(e.popup, "GET", siteStart(site, challenge), nil, navigation)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "site of %d bytes", len(site))
+			assert.Len(t, set, 1, "a binding cookie")
+			assert.Contains(t, body, "data-txn")
+		}
+
+		t.Run("longer than the bound, with no list of sites", func(t *testing.T) {
+			e := newHandoffEnv(t)
+			refused(t, e, strings.Repeat("s", handoffMaxSite+1))
+			refused(t, e, "")
+			accepted(t, e, strings.Repeat("s", handoffMaxSite))
+		})
+
+		t.Run("not one of the configured sites", func(t *testing.T) {
+			e := newHandoffEnv(t, func(srv *Rest) {
+				srv.Authenticator.TokenService().AudienceReader = token.AudienceFunc(func() ([]string, error) {
+					return []string{"remark42", "blog"}, nil
+				})
+			})
+			refused(t, e, "other")
+			refused(t, e, "Blog") // the bolt store keys sites by the exact name
+			accepted(t, e, "blog")
+		})
+
+		t.Run("a configured site longer than the bound", func(t *testing.T) {
+			long := strings.Repeat("s", 200) + "/" + strings.Repeat("s", 200) // a bolt site can name a path
+			e := newHandoffEnv(t, func(srv *Rest) {
+				srv.Authenticator.TokenService().AudienceReader = token.AudienceFunc(func() ([]string, error) {
+					return []string{long}, nil
+				})
+			})
+			accepted(t, e, long)
+		})
+	})
+
 	t.Run("unknown provider", func(t *testing.T) {
 		e := newHandoffEnv(t)
 		_, challenge := newVerifier(t)
@@ -654,6 +714,38 @@ func TestHandoffStore(t *testing.T) {
 }
 
 func (s *Rest) handoffsForTest() *handoffs { return s.handoffs }
+
+// TestHandoff_StartKeepsCopies checks the transaction keeps its own copies of the site and the
+// challenge. Without escapes, both are slices of the request line, which a record would otherwise hold
+// whole, up to the header limit, for as long as it lives
+func TestHandoff_StartKeepsCopies(t *testing.T) {
+	e := newHandoffEnv(t)
+	h := e.srv.handoffsForTest()
+	_, challenge := newVerifier(t)
+	r := httptest.NewRequest(http.MethodGet, "/auth/handoff/start?"+url.Values{"provider": {"fake"}, "site": {"remark42"},
+		"from": {handoffFrom}, "challenge": {challenge}, "padding": {strings.Repeat("p", 64<<10)}}.Encode(), http.NoBody)
+	r.Header.Set("Sec-Fetch-Mode", "navigate")
+	r.Header.Set("Sec-Fetch-Dest", "document")
+	w := httptest.NewRecorder()
+	h.startCtrl(w, r)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	line := r.URL.RawQuery
+	start := uintptr(unsafe.Pointer(unsafe.StringData(line)))
+	inLine := func(v string) bool {
+		p := uintptr(unsafe.Pointer(unsafe.StringData(v)))
+		return p >= start && p < start+uintptr(len(line))
+	}
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	require.Len(t, h.store.recs, 1)
+	for _, rec := range h.store.recs {
+		assert.Equal(t, "remark42", rec.site)
+		assert.Equal(t, challenge, rec.challenge)
+		assert.False(t, inLine(rec.site), "the site points into the request line")
+		assert.False(t, inLine(rec.challenge), "the challenge points into the request line")
+	}
+}
 
 // TestHandoff_WaitersAreCapped fills every waiting slot and checks a further status request answers
 // at once instead of holding one more of the server's connections
