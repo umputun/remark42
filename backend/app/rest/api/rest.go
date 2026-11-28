@@ -263,7 +263,7 @@ func (s *Rest) routes() http.Handler {
 		// sign-in and sign-out are not for an image or another embedded resource. Refused ahead of
 		// the limiter, so such requests do not use up what it allows the reader's own. singleAuthPath
 		// also goes ahead of the limiter and of validEmailAuth, which both go by the path
-		r.Use(logInfoWithBody, rejectEmbedded, singleAuthPath(s.authProviderRegistered), rateLimiter(2), R.NoCache)
+		r.Use(logInfoWithBody, rejectEmbedded, singleAuthPath(s.authProviderRegistered), authRateLimiter(), R.NoCache)
 		r.Use(validEmailAuth()) // reject suspicious email logins
 		r.Handle(authRoutePrefix, authHandler)
 	})
@@ -287,7 +287,8 @@ func (s *Rest) routes() http.Handler {
 	// open routes
 	rapi.Group().Route(func(ropen *routegroup.Bundle) {
 		ropen.Use(R.Timeout(30 * time.Second))
-		ropen.Use(rateLimiter(s.openRouteLimiter))
+		// every widget loads its configuration and its thread as it starts
+		ropen.Use(widgetLoadLimiter(s.openRouteLimiter, apiRoutePath+"/config", apiRoutePath+"/find"))
 		ropen.Use(authMiddleware.Trace, R.NoCache, logInfoWithBody)
 		ropen.HandleFunc("GET /config", s.configCtrl)
 		ropen.HandleFunc("GET /find", s.pubRest.findCommentsCtrl)
@@ -323,7 +324,8 @@ func (s *Rest) routes() http.Handler {
 
 	// protected routes, require auth
 	rapi.Group().Route(func(rauth *routegroup.Bundle) {
-		rauth.Use(rateLimiter(10))
+		// every widget of a signed-in reader asks for the reader as it starts
+		rauth.Use(widgetLoadLimiter(10, apiRoutePath+"/user"))
 		rauth.Use(authMiddleware.Auth, matchSiteID, R.NoCache, logInfoWithBody)
 
 		// GET /userdata streams a gzipped export of the user's data straight to the client, so it

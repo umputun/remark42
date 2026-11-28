@@ -414,6 +414,86 @@ func TestRest_AuthEndpointsHaveOnePath(t *testing.T) {
 	}
 }
 
+// TestRest_AuthStatusTakesAWidgetPerRequest checks the limits of the auth routes from one reader:
+// the session probe, which every comment widget on a page makes as it loads, takes 20 requests at
+// once, while a sign-in is still refused past its 2. The probes come first and the sign-ins after,
+// so the probes must not use up what the sign-ins are allowed either
+func TestRest_AuthStatusTakesAWidgetPerRequest(t *testing.T) {
+	ts, _ := startupT(t)
+
+	client := http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+	// the limiter announces its rate on every answer it lets through
+	limits := map[string]string{}
+	get := func(path string) int {
+		t.Helper()
+		resp, err := client.Get(ts.URL + path)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		limits[strings.SplitN(path, "?", 2)[0]] = resp.Header.Get("X-Rate-Limit-Limit")
+		return resp.StatusCode
+	}
+
+	// a full bucket takes its whole burst at once, however long the requests take
+	for i := range 20 {
+		require.Equal(t, http.StatusOK, get("/auth/status"), "status request %d of 20", i+1)
+	}
+	assert.Equal(t, "20.00", limits["/auth/status"], "the status probe is not limited to 20 a second")
+
+	// the sign-in bucket refills twice a second, so the first two pass and one of the next five
+	// is refused unless the five take two and a half seconds or more
+	const login = "/auth/email/login?user=someone&passwd=password&aud=remark42"
+	assert.Equal(t, http.StatusOK, get(login), "the first sign-in, after the status requests")
+	assert.Equal(t, http.StatusOK, get(login), "the second sign-in")
+	refused := 0
+	for range 5 {
+		if get(login) == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+	assert.Positive(t, refused, "sign-in past its allowance of 2 a second was not refused")
+	assert.Equal(t, "2.00", limits["/auth/email/login"], "sign-in is not limited to 2 a second")
+}
+
+// TestRest_WidgetLoadRoutesTakeTwentyAtOnce checks the limits of the routes every comment widget
+// calls as it loads, at the open routes' production limit of 10: the configuration, the thread
+// and, for a signed-in reader, the reader each take 20 requests from one client at once, while
+// the other routes in their groups keep their limit of 10
+func TestRest_WidgetLoadRoutesTakeTwentyAtOnce(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) { srv.openRouteLimiter = openRouteLimiter })
+
+	client := http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+	// the limiter announces its rate on every answer it lets through
+	get := func(path string) (status int, limit string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, ts.URL+path, http.NoBody)
+		require.NoError(t, err)
+		req.Header.Set("X-JWT", devToken)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		return resp.StatusCode, resp.Header.Get("X-Rate-Limit-Limit")
+	}
+
+	// a full bucket takes its whole burst at once, however long the requests take
+	for _, path := range []string{
+		"/api/v1/config?site=remark42", "/api/v1/find?site=remark42&url=https://radio-t.com/blah", "/api/v1/user?site=remark42",
+	} {
+		for i := range 20 {
+			status, limit := get(path)
+			require.Equal(t, http.StatusOK, status, "%s request %d of 20", path, i+1)
+			require.Equal(t, "20.00", limit, path)
+		}
+	}
+
+	// the other routes of both groups keep their limit, which the header names whatever the timing
+	for _, path := range []string{"/api/v1/count?site=remark42&url=https://radio-t.com/blah", "/api/v1/email?site=remark42"} {
+		_, limit := get(path)
+		assert.Equal(t, "10.00", limit, path)
+	}
+}
+
 // regression: a browser holding cached admin basic credentials replayed them for a cross-site page
 func TestRest_CrossSiteBasicAuthRejected(t *testing.T) {
 	ts, _ := startupT(t)
