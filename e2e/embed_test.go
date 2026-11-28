@@ -296,3 +296,46 @@ func TestEmbed_ThreeWidgetsKeepTheirOwnThreads(t *testing.T) {
 		assert.Equal(t, 1, articleCount(t, frame), "the %s thread holds a comment posted in another widget", ids[i])
 	}
 }
+
+// TestEmbed_RemountShowsTheNewThreadAndAStaleHandleLeavesIt covers a single-page site that mounts
+// into the same element on each route. A call for another thread in that element has to show that
+// thread, where the iframe used to stay on the first one, and the handle the first call returned
+// has to leave the new widget alone: its destroy() used to take the current iframe away
+func TestEmbed_RemountShowsTheNewThreadAndAStaleHandleLeavesIt(t *testing.T) {
+	t.Parallel()
+
+	first, next := threadURL(t)+"-first", threadURL(t)+"-next"
+	page := newPage(t)
+	stubSignedOut(t, page)
+	embedConfig(t, page, map[string]any{"url": first})
+	widget(t, page)
+
+	_, err := page.Evaluate(`([first, next]) => {
+		const node = document.getElementById('remark42');
+		window.__firstHandle = window.REMARK42.createInstance({ ...window.remark_config, node, url: first });
+		window.__nextHandle = window.REMARK42.createInstance({ ...window.remark_config, node, url: next });
+	}`, []any{first, next})
+	require.NoError(t, err)
+
+	iframes := page.Locator("#remark42 iframe")
+	count, err := iframes.Count()
+	require.NoError(t, err)
+	require.Equal(t, 1, count, "the element should show one widget after the second call")
+	shown, err := iframes.First().Evaluate(`(el) => new URL(el.src).searchParams.get('url')`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, next, shown, "the element went on showing the first thread")
+	frame := page.FrameLocator("#remark42 iframe")
+	waitVisible(t, frame.Locator(commentFormSel).First())
+
+	// the handle for the first thread no longer owns the element
+	_, err = page.Evaluate(`() => window.__firstHandle.destroy()`)
+	require.NoError(t, err)
+	count, err = iframes.Count()
+	require.NoError(t, err)
+	assert.Equal(t, 1, count, "the first call's handle took the current widget away")
+	waitVisible(t, frame.Locator(commentFormSel).First())
+
+	_, err = page.Evaluate(`() => window.__nextHandle.destroy()`)
+	require.NoError(t, err)
+	waitHidden(t, page.Locator("#remark42 iframe"), "the current handle left its iframe in the page")
+}
