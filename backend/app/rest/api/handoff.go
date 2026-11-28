@@ -386,31 +386,17 @@ func (h *handoffs) doneURL(id string) string {
 
 func (h *handoffs) secure() bool { return strings.HasPrefix(h.remarkURL, "https://") }
 
-// bindingName is the name of the popup's cookie for a transaction. Over https it carries the
-// __Host- prefix, which a browser accepts only from this host, Secure and on the root path, so a
-// page on a sibling subdomain or a forged plain-http response cannot plant one
-func (h *handoffs) bindingName(id string) string {
-	if h.secure() {
-		return "__Host-" + handoffBindingCookiePrefix + id
-	}
-	return handoffBindingCookiePrefix + id
-}
+// bindingName is the name of the popup's cookie for a transaction. Its __Host- prefix makes a browser
+// accept it only from this host, Secure and on the root path, so a page on a sibling subdomain or a
+// forged plain-http response cannot plant one
+func (h *handoffs) bindingName(id string) string { return "__Host-" + handoffBindingCookiePrefix + id }
 
 // bindingCookie is the popup's cookie for a transaction, sent back to the provider callback and to
-// cancel. Over https it is on the root path, which its prefix requires, and so reaches the
-// callback wherever remark42 is served. Over http it is on the auth routes as the browser sees
-// them, under REMARK_URL's path when remark42 is served below one
+// cancel. It is on the root path, which its prefix requires, and so reaches the callback wherever
+// remark42 is served
 func (h *handoffs) bindingCookie(id, value string, maxAge int) *http.Cookie {
-	path := "/"
-	if !h.secure() {
-		prefix := ""
-		if u, err := url.Parse(h.remarkURL); err == nil {
-			prefix = strings.TrimSuffix(u.EscapedPath(), "/")
-		}
-		path = prefix + authRoutePrefix
-	}
-	return &http.Cookie{Name: h.bindingName(id), Value: value, Path: path, MaxAge: maxAge, //nolint:gosec // Secure and SameSite as the auth library's own cookies
-		HttpOnly: true, Secure: h.secure(), SameSite: h.tokens.SameSite}
+	return &http.Cookie{Name: h.bindingName(id), Value: value, Path: "/", MaxAge: maxAge, //nolint:gosec // SameSite as the auth library's own cookies
+		HttpOnly: true, Secure: true, SameSite: h.tokens.SameSite}
 }
 
 // startCtrl is the page the widget opens the sign-in popup on.
@@ -423,6 +409,15 @@ func (h *handoffs) startCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fallback := h.loginURL(provider, from, site)
+	// over plain http there is no handoff to make: the frame's own session is Partitioned, which a
+	// browser takes only over https, and the ordinary login works wherever the frame sees remark42's
+	// cookies. The login is named relative to this page, so a browser that reached it over https
+	// through a proxy, with REMARK_URL saying http, stays on https and under the proxy's path
+	if !h.secure() {
+		w.Header().Set("Location", "../"+url.PathEscape(provider)+"/login?"+url.Values{"from": {from}, "site": {site}}.Encode())
+		w.WriteHeader(http.StatusFound)
+		return
+	}
 	// only the popup's own navigation gets a transaction. A page read any other way, by a fetch from
 	// another site, say, would hand that site the transaction id this page exists to keep to the
 	// frame. A browser that sends no fetch metadata gets the ordinary login

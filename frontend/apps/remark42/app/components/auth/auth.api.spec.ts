@@ -1,3 +1,8 @@
+/**
+ * @jest-environment-options {"url": "https://localhost/"}
+ *
+ * The widget is served over https here, as the handoff needs; over plain http it takes the login as it is
+ */
 import type { User } from 'common/types';
 import { apiFetcher, JWT_HEADER } from 'common/fetcher';
 import { user } from '__stubs__/user';
@@ -343,6 +348,12 @@ describe('oauthSignin with the handoff', () => {
   function calls(path: string) {
     return fetchMock.mock.calls.filter(([u]) => new URL(String(u)).pathname.endsWith(path)).length;
   }
+
+  it('opens a login on plain http as it is, with no start page', () => {
+    const login = 'http://remark42.example.com/auth/github/login?from=x&site=remark';
+    oauthSignin(login).catch(() => undefined);
+    expect((window.open as jest.Mock).mock.calls[0][0]).toBe(login);
+  });
 
   it('opens the start page with the challenge, and answers the start page from its own popup only', async () => {
     serve({ '/handoff/status': () => ({ body: { status: 'pending' } }) });

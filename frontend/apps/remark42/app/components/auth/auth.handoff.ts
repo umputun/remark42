@@ -60,7 +60,8 @@ export function takeHandoff(): HandoffPair | null {
 }
 
 /**
- * The start page for the provider login the widget links to, or null for a link that is not one.
+ * The start page for the provider login the widget links to, or null for a link that is not one, or
+ * one on plain http, where the frame cannot keep a session of its own and the login is used as it is.
  * It takes the same `from` and `site`, and goes on to exactly that login when it cannot hand over
  */
 export function handoffStartURL(loginURL: string, challenge: string): string | null {
@@ -71,7 +72,7 @@ export function handoffStartURL(loginURL: string, challenge: string): string | n
     return null;
   }
   const m = u.pathname.match(/^(.*)\/auth\/([^/]+)\/login$/);
-  if (!m) {
+  if (!m || u.protocol !== 'https:') {
     return null;
   }
   u.pathname = `${m[1]}/auth/handoff/start`;
@@ -80,11 +81,16 @@ export function handoffStartURL(loginURL: string, challenge: string): string | n
   return u.toString();
 }
 
+/** The longest transaction id taken from the start page; the id is the server's, and opaque here */
+const HANDOFF_TXN_MAX = 128;
+
 /** The transaction id a message from the start page carries, or null for any other message */
 export function handoffTxn(data: unknown): string | null {
   if (typeof data !== 'object' || data === null) {
     return null;
   }
   const { type, txn } = data as { type?: unknown; txn?: unknown };
-  return type === HANDOFF_MESSAGE && typeof txn === 'string' && /^[0-9a-f]{32}$/.test(txn) ? txn : null;
+  return type === HANDOFF_MESSAGE && typeof txn === 'string' && txn.length > 0 && txn.length <= HANDOFF_TXN_MAX
+    ? txn
+    : null;
 }

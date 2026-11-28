@@ -18,6 +18,11 @@ describe('handoffStartURL', () => {
     });
   });
 
+  it('leaves a login on plain http alone', () => {
+    expect(handoffStartURL('http://remark42.example.com/auth/github/login?site=s', 'c')).toBeNull();
+    expect(handoffStartURL('http://localhost:8080/auth/github/login?site=s', 'c')).toBeNull();
+  });
+
   it('leaves a link that is not a provider login alone', () => {
     expect(handoffStartURL('https://remark42.example.com/auth/github/callback', 'c')).toBeNull();
     expect(handoffStartURL('https://remark42.example.com/web/iframe.html', 'c')).toBeNull();
@@ -27,8 +32,12 @@ describe('handoffStartURL', () => {
 describe('handoffTxn', () => {
   it.each([
     [{ type: HANDOFF_MESSAGE, txn: 'a'.repeat(32) }, 'a'.repeat(32)],
-    [{ type: HANDOFF_MESSAGE, txn: 'A'.repeat(32) }, null],
-    [{ type: HANDOFF_MESSAGE, txn: 'a'.repeat(31) }, null],
+    // the id is the server's to shape
+    [{ type: HANDOFF_MESSAGE, txn: 'A-b.c_9' }, 'A-b.c_9'],
+    [{ type: HANDOFF_MESSAGE, txn: 'a'.repeat(128) }, 'a'.repeat(128)],
+    [{ type: HANDOFF_MESSAGE, txn: 'a'.repeat(129) }, null],
+    [{ type: HANDOFF_MESSAGE, txn: '' }, null],
+    [{ type: HANDOFF_MESSAGE, txn: 32 }, null],
     [{ type: 'other', txn: 'a'.repeat(32) }, null],
     ['remark42-handoff', null],
     [null, null],

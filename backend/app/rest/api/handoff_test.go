@@ -907,30 +907,44 @@ func TestHandoff_BadRequest(t *testing.T) {
 	}
 }
 
-// TestHandoff_BindingCookiePath checks the binding cookie reaches the provider callback where the
-// browser sees it, and over https carries the __Host- prefix no other host can plant a cookie under
+// TestHandoff_BindingCookiePath checks the binding cookie reaches the provider callback wherever
+// remark42 is served, and carries the __Host- prefix no other host can plant a cookie under
 func TestHandoff_BindingCookiePath(t *testing.T) {
-	tbl := []struct{ remarkURL, name, path string }{
-		{"https://demo.remark42.com", "__Host-remark42-handoff-abc", "/"},
-		{"https://example.com/remark42", "__Host-remark42-handoff-abc", "/"},
-		{"https://example.com/caf%C3%A9", "__Host-remark42-handoff-abc", "/"},
-		{"http://example.com", "remark42-handoff-abc", "/auth/"},
-		{"http://example.com/remark42", "remark42-handoff-abc", "/remark42/auth/"},
-		{"http://example.com/caf%C3%A9/", "remark42-handoff-abc", "/caf%C3%A9/auth/"},
-	}
-	for _, tt := range tbl {
-		h := &handoffs{remarkURL: strings.TrimSuffix(tt.remarkURL, "/"), tokens: &token.Service{}}
+	for _, remarkURL := range []string{"https://demo.remark42.com", "https://example.com/remark42", "https://example.com/caf%C3%A9"} {
+		h := &handoffs{remarkURL: remarkURL, tokens: &token.Service{}}
 		c := h.bindingCookie("abc", "v", 60)
-		assert.Equal(t, tt.name, c.Name, tt.remarkURL)
-		assert.Equal(t, tt.path, c.Path, tt.remarkURL)
-		assert.Equal(t, strings.HasPrefix(tt.remarkURL, "https"), c.Secure, tt.remarkURL)
+		assert.Equal(t, "__Host-remark42-handoff-abc", c.Name, remarkURL)
+		assert.Equal(t, "/", c.Path, remarkURL)
+		assert.True(t, c.Secure, remarkURL)
 		assert.Empty(t, c.Domain)
-		// what the browser is sent keeps the path as it is on the wire
-		assert.Contains(t, c.String(), "; Path="+tt.path, tt.remarkURL)
-		u, err := url.Parse(strings.TrimSuffix(tt.remarkURL, "/") + "/auth/github/callback")
-		require.NoError(t, err)
-		assert.True(t, strings.HasPrefix(u.EscapedPath(), c.Path), "the callback of %s is under the cookie's path", tt.remarkURL)
+		assert.Contains(t, c.String(), "; Path=/;", remarkURL)
 	}
+}
+
+// TestHandoff_PlainHTTPGoesToTheLogin checks a remark42 on plain http sends the popup straight to the
+// ordinary login: the frame's own session needs https, so there is nothing to hand over
+func TestHandoff_PlainHTTPGoesToTheLogin(t *testing.T) {
+	e := newHandoffEnv(t, func(srv *Rest) { srv.RemarkURL = "http://demo.remark42.com" })
+	_, challenge := newVerifier(t)
+	resp, set, body := e.do(e.popup, "GET", "/auth/handoff/start?"+url.Values{"provider": {"fake"}, "site": {"remark42"},
+		"from": {handoffFrom}, "challenge": {challenge}}.Encode(), nil, navigation)
+	require.Equal(t, http.StatusFound, resp.StatusCode, body)
+	// relative to the start page, so the browser keeps the scheme and the path it reached it by: a
+	// proxy may serve remark42 over https, and below a path, whatever REMARK_URL says
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	require.NoError(t, err)
+	assert.False(t, loc.IsAbs(), loc.String())
+	for _, page := range []string{"https://comments.example.com/auth/handoff/start", "https://example.com/remark42/auth/handoff/start"} {
+		base, err := url.Parse(page)
+		require.NoError(t, err)
+		want := strings.Replace(page, "/handoff/start", "/fake/login?", 1) + url.Values{"from": {handoffFrom}, "site": {"remark42"}}.Encode()
+		assert.Equal(t, want, base.ResolveReference(loc).String())
+	}
+	assert.Empty(t, set, "no transaction, no binding cookie")
+	h := e.srv.handoffsForTest()
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	assert.Empty(t, h.store.recs)
 }
 
 // TestHandoff_JSONFromItsOwnOrigin sends the calls the way only another site would: a form's
