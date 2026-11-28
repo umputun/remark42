@@ -212,7 +212,7 @@ func (s *Rest) makeHTTPServer(address string, port int, router http.Handler) *ht
 		IdleTimeout: 30 * time.Second,
 		// over HTTP/2 the deadline stalledWriteLimit sets is the stream's, and resetting a stream takes a frame
 		// written to the connection; a client that stops reading the connection blocks that write, so the
-		// connection itself is closed once a write to it makes no progress for that long
+		// connection itself is closed once a write to it makes no progress for writeStallTimeout
 		HTTP2: &http.HTTP2Config{WriteByteTimeout: s.stallTimeout()},
 		// a write blocked on a slow client returns as the client reads, so the timeouts above see its progress
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
@@ -220,6 +220,11 @@ func (s *Rest) makeHTTPServer(address string, port int, router http.Handler) *ht
 			return ctx
 		},
 	}
+}
+
+// stallLimit is stalledWriteLimit with the server's timeouts, http2StreamWait times as long for an HTTP/2 stream
+func (s *Rest) stallLimit() func(http.Handler) http.Handler {
+	return stalledWriteLimit(s.stallTimeout(), http2StreamWait*s.stallTimeout())
 }
 
 // stallTimeout is how long a write may wait for the client to read, writeStallTimeout unless a test set another
@@ -242,7 +247,7 @@ func (s *Rest) routes() http.Handler {
 		s.openRouteLimiter = openRouteLimiter
 	}
 	router := routegroup.New(http.NewServeMux())
-	router.Use(stalledWriteLimit(s.stallTimeout()), R.Throttle(1000), realIPMiddleware(s.TrustedProxies), recoverer(log.Default()))
+	router.Use(s.stallLimit(), R.Throttle(1000), realIPMiddleware(s.TrustedProxies), recoverer(log.Default()))
 	router.Use(ignoreQueryToken) // ahead of everything that authenticates a request
 	router.Use(securityHeadersMiddleware(s.ExternalImageProxy, s.AllowedAncestors))
 	if !s.DisableSignature {

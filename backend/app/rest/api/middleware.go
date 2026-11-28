@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -684,40 +685,102 @@ const writeStallTimeout = 30 * time.Second
 // writeStallChunk is the most a single write sends under one deadline, so a large write is timed by its progress
 const writeStallChunk = 16 * 1024
 
+// http2StreamWait is how many times writeStallTimeout a chunk of an HTTP/2 stream may take to leave. The streams of a
+// connection share it, so a chunk of one waits behind those of the others: streams of equal urgency, which covers
+// every client that sends no priority, take turns a frame at a time, and higher-urgency streams go first. Five minutes
+// is about six times what 24 streams at 8 KiB a second need, while the connection itself must still make progress
+// within writeStallTimeout; a client that withholds a stream's flow control credit holds its R.Throttle slot that long
+const http2StreamWait = 10
+
 // stalledWriteLimit cuts a response the client stops reading. Every request holds a slot of R.Throttle until its
 // response is written, and the server has no write timeout, as an export can take minutes, so clients that never
-// read their responses could otherwise hold all the slots. The write deadline is set before each chunk and cleared
-// after it, as on HTTP/2 a deadline that passes resets the stream even with no write in progress, so a handler may
-// take as long as it needs between writes. It is set once more when the handler returns, for the buffered rest the
-// server writes after it
-func stalledWriteLimit(timeout time.Duration) func(http.Handler) http.Handler {
+// read their responses could otherwise hold all the slots. Each chunk of a response has timeout to leave, streamTimeout
+// on HTTP/2, and the clock is stopped between writes, so a handler may take as long as it needs between them. The rest
+// of the response, buffered when the handler returns, gets the same time: over HTTP/1.1 under the connection's write
+// deadline, over HTTP/2 flushed here
+func stalledWriteLimit(timeout, streamTimeout time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rc := http.NewResponseController(w)
-			// a deadline left by the previous request on this connection must not cut this one
-			_ = rc.SetWriteDeadline(time.Time{})
-			defer func() { _ = rc.SetWriteDeadline(time.Now().Add(timeout)) }()
-			next.ServeHTTP(&stallWriter{ResponseWriter: w, rc: rc, timeout: timeout}, r)
+			if r.ProtoMajor == 2 {
+				sw := &stallWriter{ResponseWriter: w, d: &streamWatch{rc: rc, timeout: streamTimeout}}
+				next.ServeHTTP(sw, r)
+				if sw.err == nil {
+					sw.Flush() // the stream must not be touched once the handler is done
+				}
+				return
+			}
+			d := &connDeadline{rc: rc, timeout: timeout}
+			d.disarm() // a deadline left by the previous request on this connection must not cut this one
+			defer d.arm()
+			next.ServeHTTP(&stallWriter{ResponseWriter: w, d: d}, r)
 		})
 	}
 }
 
-// stallWriter renews the write deadline before each chunk of a response
-type stallWriter struct {
-	http.ResponseWriter
-	rc      *http.ResponseController
-	timeout time.Duration
-	err     error // the first failed write; the connection is gone after it
+// writeClock times a chunk of a response, from arm to disarm
+type writeClock interface {
+	arm()
+	disarm()
 }
 
-func (s *stallWriter) renew() { _ = s.rc.SetWriteDeadline(time.Now().Add(s.timeout)) }
+// connDeadline times a chunk with the connection's write deadline, which over HTTP/1.1 also covers what the server
+// writes after the handler returns
+type connDeadline struct {
+	rc      *http.ResponseController
+	timeout time.Duration
+}
 
-func (s *stallWriter) clear() { _ = s.rc.SetWriteDeadline(time.Time{}) }
+func (c *connDeadline) arm() { _ = c.rc.SetWriteDeadline(time.Now().Add(c.timeout)) }
+
+func (c *connDeadline) disarm() { _ = c.rc.SetWriteDeadline(time.Time{}) }
+
+// streamWatch times a chunk of an HTTP/2 stream on a clock of its own and, when it runs out, resets the stream with
+// a deadline already passed, which resets it at once. A deadline set ahead would start a timer of Go's server, and one
+// set on a stream that has just closed is never stopped and holds the connection until it fires
+type streamWatch struct {
+	rc      *http.ResponseController
+	timeout time.Duration
+	mu      sync.Mutex
+	gen     int // moves on with every arm and disarm, so a timer that fires after its chunk does nothing
+	timer   *time.Timer
+}
+
+func (s *streamWatch) arm() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	gen := s.gen
+	s.timer = time.AfterFunc(s.timeout, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.gen == gen {
+			_ = s.rc.SetWriteDeadline(time.Now().Add(-time.Second))
+		}
+	})
+}
+
+func (s *streamWatch) disarm() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+// stallWriter times each chunk of a response
+type stallWriter struct {
+	http.ResponseWriter
+	d   writeClock
+	err error // the first failed write; the connection or the stream is gone after it
+}
 
 func (s *stallWriter) WriteHeader(code int) {
-	s.renew()
+	s.d.arm()
 	s.ResponseWriter.WriteHeader(code)
-	s.clear()
+	s.d.disarm()
 }
 
 func (s *stallWriter) Write(b []byte) (int, error) {
@@ -727,8 +790,9 @@ func (s *stallWriter) Write(b []byte) (int, error) {
 	written := 0
 	for len(b) > 0 {
 		chunk := b[:min(len(b), writeStallChunk)]
-		s.renew()
+		s.d.arm()
 		n, err := s.ResponseWriter.Write(chunk)
+		s.d.disarm()
 		written += n
 		if err != nil {
 			s.err = err
@@ -736,15 +800,14 @@ func (s *stallWriter) Write(b []byte) (int, error) {
 		}
 		b = b[len(chunk):]
 	}
-	s.clear()
 	return written, nil
 }
 
-// Flush sends what is buffered, under a fresh deadline
+// Flush sends what is buffered, timed as a chunk
 func (s *stallWriter) Flush() {
-	s.renew()
-	_ = s.rc.Flush()
-	s.clear()
+	s.d.arm()
+	_ = http.NewResponseController(s.ResponseWriter).Flush()
+	s.d.disarm()
 }
 
 // Unwrap lets http.ResponseController reach the writer below
