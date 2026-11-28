@@ -95,12 +95,13 @@ list with the DOM API. What holds it there:
 - The files are `.js` with types in JSDoc comments. `tsconfig.json` has `allowJs` and `checkJs`, so
   `pnpm type-check` checks them like the rest, and `pnpm lint` and `pnpm format` cover `.js` already.
 - They import the helpers the rest of the widget uses (`common/constants.config.ts`,
-  `common/direction.ts`, `common/fetcher-core.ts`, `utils/loadLocale.ts`), by relative path with the
+  `common/direction.ts`, `common/fetcher-core.ts`, `utils/getLocale.ts`), by relative path with the
   extension. A helper may be imported there only while it reaches no package itself.
 - Whatever a commenter or a page supplied is set with `textContent`. The comment's HTML is parsed
   in a `<template>`, which loads none of its images, and only its text is used.
-- Its tests are in the e2e suite, `e2e/widgets_test.go`: the list is a few elements written into a
-  host page, which a browser test covers whole.
+- jest covers the list's DOM and its requests, in `app/components/list-comments/list-comments.test.ts`
+  and `app/last-comments.test.ts`; `e2e/widgets_test.go` covers what only a browser shows, the
+  stylesheet on a host page and the feed from another origin.
 
 ## The store is the widget's own
 
@@ -177,9 +178,7 @@ listed in `tasks/supportedLocales.json`, and never for English. `en.json` is not
 the English text is the `defaultMessage` in the code, `translation:generate` copies it into `en.json`,
 and the file exists as the reference translators work from and the extraction checks compare against.
 Change English text in the code and regenerate; an edit made only in `en.json` changes nothing on
-screen, and `extract-messages.unit.test.ts` fails until the two agree again. last-comments runs on the host page,
-so there the fetch is cross-origin and depends on the server's CORS headers, or the proxy's with
-`--proxy-cors`. Tests import a catalogue as `locales/<locale>.json`, which `tsconfig.json` and
+screen, and `extract-messages.unit.test.ts` fails until the two agree again. Tests import a catalogue as `locales/<locale>.json`, which `tsconfig.json` and
 `jest.config.mjs` map to that directory. The frontend build wins
 for any name present in both, which is what
 lets an operator override one by dropping a file next to the frontend files in `--web-root`. That

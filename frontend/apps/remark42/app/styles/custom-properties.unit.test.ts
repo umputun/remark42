@@ -23,7 +23,6 @@ const lastComments = blocks(source('./last-comments-properties.css'));
 // what last-comments.js bundles through components/list-comments/list-comments.js
 const lastCommentsStyles = [
   '../components/comment/comment.module.css',
-  '../components/comment/raw-content.css',
   '../components/list-comments/list-comments.module.css',
 ];
 

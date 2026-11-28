@@ -1,6 +1,5 @@
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { getDirection } from '../../common/direction.ts';
-import '../comment/raw-content.css';
 import commentStyles from '../comment/comment.module.css';
 
 import styles from './list-comments.module.css';
@@ -62,7 +61,10 @@ function renderComment(comment) {
     info.append(username);
   }
 
-  const text = element('div', [commentStyles.text, 'raw-content'], textSnippet(comment.text));
+  // raw-content stays on the snippet as the class a host page may style it by. Its stylesheet is
+  // not loaded: its rules are global and would reach the host page's own .raw-content, and the
+  // snippet is plain text, so the one rule it took from there, wrapping, is the list's own
+  const text = element('div', [commentStyles.text, styles.text, 'raw-content'], textSnippet(comment.text));
 
   text.dir = 'auto';
   body.append(info, ' ', text);
