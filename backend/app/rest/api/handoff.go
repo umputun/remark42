@@ -614,8 +614,9 @@ func (h *handoffs) cancelCtrl(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// recordHandoff wraps the auth handler. On a provider callback that redirects to the done page of a
-// transaction this browser started, it records the session that same response sets
+// recordHandoff wraps the auth routes, outside their timeout. On a provider callback that redirects to
+// the done page of a transaction this browser started, it records the session that same response sets,
+// as the response goes out: one the timeout replaced with a 504 records nothing
 func (h *handoffs) recordHandoff(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/callback") {

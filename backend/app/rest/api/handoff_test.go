@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -57,8 +58,9 @@ func (j browserJar) take(t *testing.T, hdr http.Header) map[string]*http.Cookie 
 }
 
 // fakeIDP is an OAuth2 provider on a third site. Its authorize step signs in whoever the test names
-// with the "as" parameter, and passes that name on through the code and the access token
-func fakeIDP(t *testing.T) *httptest.Server {
+// with the "as" parameter, and passes that name on through the code and the access token. A token
+// request waits for gate, when one is given
+func fakeIDP(t *testing.T, gate ...<-chan struct{}) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +69,9 @@ func fakeIDP(t *testing.T) *httptest.Server {
 			http.StatusFound)
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		for _, g := range gate {
+			<-g
+		}
 		require.NoError(t, r.ParseForm())
 		assert.NotEmpty(t, r.PostForm.Get("code_verifier"), "the library keeps using PKCE")
 		w.Header().Set("Content-Type", "application/json")
@@ -96,7 +101,12 @@ type handoffEnv struct {
 
 func newHandoffEnv(t *testing.T, hooks ...func(srv *Rest)) *handoffEnv {
 	t.Helper()
-	idp := fakeIDP(t)
+	return newHandoffEnvWith(t, fakeIDP(t), hooks...)
+}
+
+// newHandoffEnvWith is newHandoffEnv with a provider of the caller's
+func newHandoffEnvWith(t *testing.T, idp *httptest.Server, hooks ...func(srv *Rest)) *handoffEnv {
+	t.Helper()
 	hooks = append([]func(srv *Rest){func(srv *Rest) {
 		srv.handoffWait = 50 * time.Millisecond
 		srv.Authenticator.AddCustomProvider("fake", auth.Client{Cid: "cid", Csecret: "csecret"}, provider.CustomHandlerOpt{
@@ -745,6 +755,61 @@ func TestHandoff_StartKeepsCopies(t *testing.T) {
 		assert.False(t, inLine(rec.site), "the site points into the request line")
 		assert.False(t, inLine(rec.challenge), "the challenge points into the request line")
 	}
+}
+
+// TestHandoff_CallbackPastTheTimeout checks a callback that finishes after the auth routes' timeout
+// completes nothing. The popup got a 504 and no session, so the frame must not be told it signed in:
+// it would redeem a session of its own where the reader has none
+func TestHandoff_CallbackPastTheTimeout(t *testing.T) {
+	gate := make(chan struct{})
+	served := make(chan struct{})
+	var once sync.Once
+	idp := fakeIDP(t, gate)
+	// registered after the provider's own cleanup, so it runs first: a test failing before the gate
+	// opens would otherwise leave the provider's Close waiting on the parked token request for good
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	inner := idp.Config.Handler
+	idp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(w, r)
+		if r.URL.Path == "/user" {
+			once.Do(func() { close(served) })
+		}
+	})
+	e := newHandoffEnvWith(t, idp, func(srv *Rest) { srv.authTimeout = 200 * time.Millisecond })
+	verifier, challenge := newVerifier(t)
+	data := e.start(challenge)
+
+	resp, _, body := e.do(e.popup, "GET", data["next"], nil, nil)
+	require.Equal(t, http.StatusFound, resp.StatusCode, body)
+	resp, _, _ = e.do(browserJar{}, "GET", resp.Header.Get("Location")+"&as=bob", nil, nil)
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	callback, set, _ := e.do(e.popup, "GET", resp.Header.Get("Location"), nil, nil)
+	require.Equal(t, http.StatusGatewayTimeout, callback.StatusCode, "the callback waits on the provider past the timeout")
+	assert.NotContains(t, set, "JWT", "the popup gets no session")
+
+	// the callback goes on once the provider answers, and writes its redirect to a response already sent
+	release()
+	select {
+	case <-served:
+	case <-time.After(waitTimeout):
+		t.Fatal("the callback never asked the provider for the user")
+	}
+	h := e.srv.handoffsForTest()
+	txnState := func() handoffState {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		rec, ok := h.store.recs[data["txn"]]
+		if !ok {
+			return -1
+		}
+		return rec.state
+	}
+	require.Never(t, func() bool { return txnState() != handoffPending }, 500*time.Millisecond, pollInterval,
+		"a callback the popup never got must leave the sign-in pending")
+	code, status, _ := e.status(data["txn"], verifier)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "pending", status)
 }
 
 // TestHandoff_WaitersAreCapped fills every waiting slot and checks a further status request answers

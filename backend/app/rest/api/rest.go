@@ -81,6 +81,7 @@ type Rest struct {
 	rssRest          rss
 	openRouteLimiter float64
 	handoffWait      time.Duration // how long a handoff status request waits, handoffStatusWait when unset
+	authTimeout      time.Duration // how long an auth route may take, 5s when unset
 	handoffs         *handoffs     // set by routes
 }
 
@@ -285,13 +286,16 @@ func (s *Rest) routes() http.Handler {
 
 	router.Route(func(r *routegroup.Bundle) {
 		r.Use(authCookies)
-		r.Use(R.Timeout(5 * time.Second))
+		// outside the timeout, so it sees the response the popup gets: a callback that runs past the
+		// deadline answers 504 without its session, and must not complete the frame's sign-in either
+		r.Use(ho.recordHandoff)
+		r.Use(R.Timeout(cmp.Or(s.authTimeout, 5*time.Second)))
 		// sign-in and sign-out are not for an image or another embedded resource. Refused ahead of
 		// the limiter, so such requests do not use up what it allows the reader's own. singleAuthPath
 		// also goes ahead of the limiter and of validEmailAuth, which both go by the path
 		r.Use(logInfoWithBody, rejectEmbedded, singleAuthPath(s.authProviderRegistered), rateLimiter(2), R.NoCache)
 		r.Use(validEmailAuth()) // reject suspicious email logins
-		r.Handle(authRoutePrefix, ho.recordHandoff(authHandler))
+		r.Handle(authRoutePrefix, authHandler)
 	})
 
 	// avatars are served at the root, where pictures stored by older versions point, and under the api
