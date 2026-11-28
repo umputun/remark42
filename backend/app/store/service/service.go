@@ -1274,7 +1274,7 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 // User gets comment for given userID on siteID
 func (s *DataStore) User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error) {
 	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID,
-		Limit: limit, Skip: skip, Sort: "-time"}
+		Limit: limit, Skip: skip, Sort: "-time", AdminRequest: user.Admin}
 	comments, err := s.Engine.Find(req)
 	if err != nil {
 		return comments, err
@@ -1291,6 +1291,7 @@ func (s *DataStore) UserCount(siteID, userID string) (int, error) {
 // Last gets last comments for site, cross-post. Limited by count and optional since ts
 func (s *DataStore) Last(siteID string, limit int, since time.Time, user store.User) ([]store.Comment, error) {
 	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, Limit: limit, Since: since, Sort: "-time"}
+	req.AdminRequest = user.Admin
 	comments, err := s.Engine.Find(req)
 	if err != nil {
 		return comments, err

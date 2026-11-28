@@ -177,9 +177,9 @@ func (b *BoltDB) Find(req FindRequest) (comments []store.Comment, err error) {
 			})
 		})
 	case req.Locator.SiteID != "" && req.Locator.URL == "" && req.UserID == "": // find last comments for site
-		comments, err = b.lastComments(req.Locator.SiteID, req.Limit, req.Since)
+		comments, err = b.lastComments(req.Locator.SiteID, req.Limit, req.Since, req.AdminRequest)
 	case req.Locator.SiteID != "" && req.UserID != "": // find comments for user
-		comments, err = b.userComments(req.Locator.SiteID, req.UserID, req.Limit, req.Skip, false)
+		comments, err = b.userComments(req.Locator.SiteID, req.UserID, req.Limit, req.Skip, false, req.AdminRequest)
 	}
 
 	if err != nil {
@@ -377,7 +377,7 @@ func (b *BoltDB) ListFlags(req FlagRequest) (res []any, err error) {
 	// names come from the user's latest comment, read after the transaction above is closed.
 	// Deleted comments keep the user's name and are often all a blocked user has left.
 	for _, u := range blocked {
-		if comments, e := b.userComments(req.Locator.SiteID, u.ID, 1, 0, true); e == nil && len(comments) > 0 {
+		if comments, e := b.userComments(req.Locator.SiteID, u.ID, 1, 0, true, true); e == nil && len(comments) > 0 {
 			u.Name = comments[0].User.Name
 		}
 		res = append(res, u)
@@ -419,7 +419,7 @@ func (b *BoltDB) Close() error {
 }
 
 // Last returns up to max last comments for given siteID
-func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comments []store.Comment, err error) {
+func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time, adminRequest bool) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
 
 	if maximum > lastLimit || maximum == 0 {
@@ -460,6 +460,10 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comm
 			if comment.Deleted || (!since.IsZero() && !comment.Timestamp.After(since)) {
 				continue
 			}
+			// pending messages are only returned to admins
+			if !adminRequest && comment.PendingApproval {
+				continue
+			}
 			comments = append(comments, comment)
 			if len(comments) >= maximum {
 				break
@@ -475,8 +479,7 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comm
 // "users" bucket has sub-bucket for each userID, and keeps it as ts:ref.
 // Deleted comments keep their reference there; unless withDeleted is set they are passed over
 // and do not count towards limit or skip.
-// TODO here we pass a "withDeleted" flag, can we do the same for pending comments?
-func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDeleted bool) (comments []store.Comment, err error) {
+func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDeleted bool, adminReq bool) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
 
 	if limit == 0 || limit > userLimit {
@@ -511,13 +514,17 @@ func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDelete
 				continue
 			}
 			// a reference counts towards limit even if its comment can't be loaded
-			refs++
 			url, commentID, e := b.parseRef(v)
 			if e != nil {
+				refs++
 				return fmt.Errorf("can't parse reference %s: %w", v, e)
 			}
 			comment := store.Comment{}
 			if postBkt, e := b.getPostBucket(tx, url); e == nil && b.load(postBkt, commentID, &comment) == nil {
+				if comment.PendingApproval && !adminReq {
+					continue
+				}
+				refs++
 				comments = append(comments, comment)
 			}
 		}
@@ -533,7 +540,25 @@ func (b *BoltDB) countUserComments(tx *bolt.Tx, userIDBkt *bolt.Bucket) (count i
 	postsBkt := tx.Bucket([]byte(postsBucketName))
 	err = userIDBkt.ForEach(func(_, ref []byte) error {
 		live, e := b.isLiveRef(postsBkt, ref)
-		if live {
+		if e != nil {
+			return e
+		}
+
+		url, commentID, e := b.parseRef(ref)
+		if e != nil {
+			log.Printf("[WARN] skip user comment reference %s: %v", ref, e)
+			return nil
+		}
+		comment := store.Comment{}
+		postBkt := postsBkt.Bucket([]byte(url))
+		if postBkt == nil {
+			return nil
+		}
+		if e := b.load(postBkt, commentID, &comment); e != nil {
+			return e
+		}
+
+		if live && !comment.PendingApproval {
 			count++
 		}
 		return e
@@ -559,13 +584,12 @@ func (b *BoltDB) isLiveRef(postsBkt *bolt.Bucket, ref []byte) (bool, error) {
 		return false, nil
 	}
 	var c struct {
-		Deleted         bool `json:"delete"`
-		PendingApproval bool `json:"pendingApproval"`
+		Deleted bool `json:"delete"`
 	}
 	if err = json.Unmarshal(data, &c); err != nil {
 		return false, fmt.Errorf("failed to unmarshal comment %s: %w", ref, err)
 	}
-	return !c.Deleted && !c.PendingApproval, nil
+	return !c.Deleted, nil
 }
 
 func (b *BoltDB) checkFlag(req FlagRequest) (val bool) {

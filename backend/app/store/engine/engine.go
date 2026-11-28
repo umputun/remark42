@@ -51,12 +51,13 @@ type GetRequest struct {
 
 // FindRequest is the input for all find operations
 type FindRequest struct {
-	Locator store.Locator `json:"locator"`           // lack of URL means site operation
-	UserID  string        `json:"user_id,omitempty"` // presence of UserID treated as user-related find
-	Sort    string        `json:"sort,omitempty"`    // sort order with +/-field syntax
-	Since   time.Time     `json:"since"`             // time limit for found results
-	Limit   int           `json:"limit,omitempty"`
-	Skip    int           `json:"skip,omitempty"`
+	Locator      store.Locator `json:"locator"`           // lack of URL means site operation
+	UserID       string        `json:"user_id,omitempty"` // presence of UserID treated as user-related find
+	Sort         string        `json:"sort,omitempty"`    // sort order with +/-field syntax
+	Since        time.Time     `json:"since"`             // time limit for found results
+	Limit        int           `json:"limit,omitempty"`
+	Skip         int           `json:"skip,omitempty"`
+	AdminRequest bool `json:"admin_request,omitempty"`
 }
 
 // InfoRequest is the input of Info operation used to get meta data about posts

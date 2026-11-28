@@ -234,6 +234,112 @@ func (s suite) findForUser(t *testing.T) {
 	assert.Equal(t, `some text, <a href="http://radio-t.com">link</a>`, res[0].Text, "second comment")
 }
 
+func (s suite) findLastWithPending(t *testing.T) {
+	e := s.prep(t)
+	// add a pending comment
+	pending := store.Comment{ID: "id-pending", Text: "pending text", Timestamp: ts(24),
+		Locator: loc(postURL), User: store.User{ID: "user1", Name: "user name"}, PendingApproval: true}
+	_, err := e.Create(pending)
+	require.NoError(t, err)
+
+	// non-admin should not see the pending comment
+	res, err := e.Find(engine.FindRequest{Locator: site, Sort: "-time", AdminRequest: false})
+	require.NoError(t, err)
+	require.Len(t, res, 2, "non-admin should see only 2 approved comments")
+	for _, c := range res {
+		assert.False(t, c.PendingApproval, "non-admin should not see pending comments")
+	}
+
+	// admin should see all 3 comments including pending
+	res, err = e.Find(engine.FindRequest{Locator: site, Sort: "-time", AdminRequest: true})
+	require.NoError(t, err)
+	require.Len(t, res, 3, "admin should see all 3 comments including pending")
+}
+
+func (s suite) findLastPendingDoesNotConsumeLimit(t *testing.T) {
+	e := s.prep(t)
+	// add 2 more pending comments
+	for i := 1; i <= 2; i++ {
+		pending := store.Comment{ID: fmt.Sprintf("id-pending%d", i), Text: fmt.Sprintf("pending text %d", i),
+			Timestamp: ts(23 + i), Locator: loc(postURL), User: store.User{ID: "user1", Name: "user name"}, PendingApproval: true}
+		_, err := e.Create(pending)
+		require.NoError(t, err)
+	}
+
+	// non-admin with limit=2 should get 2 approved comments, not blocked by pending
+	res, err := e.Find(engine.FindRequest{Locator: site, Sort: "-time", Limit: 2, AdminRequest: false})
+	require.NoError(t, err)
+	require.Len(t, res, 2, "non-admin limit=2 should return 2 approved comments")
+	for _, c := range res {
+		assert.False(t, c.PendingApproval, "non-admin should not see pending comments")
+	}
+
+	// admin with limit=2 should get 2 comments (including pending)
+	res, err = e.Find(engine.FindRequest{Locator: site, Sort: "-time", Limit: 2, AdminRequest: true})
+	require.NoError(t, err)
+	require.Len(t, res, 2, "admin limit=2 should return 2 comments")
+}
+
+func (s suite) findForUserWithPending(t *testing.T) {
+	e := s.prep(t)
+	// add a pending comment for user1
+	pending := store.Comment{ID: "id-pending", Text: "pending text", Timestamp: ts(24),
+		Locator: loc(postURL), User: store.User{ID: "user1", Name: "user name"}, PendingApproval: true}
+	_, err := e.Create(pending)
+	require.NoError(t, err)
+
+	// non-admin should not see the pending comment
+	res, err := e.Find(engine.FindRequest{Locator: site, Sort: "-time", UserID: "user1", Limit: 5, AdminRequest: false})
+	require.NoError(t, err)
+	require.Len(t, res, 2, "non-admin should see only 2 approved comments for user1")
+	for _, c := range res {
+		assert.False(t, c.PendingApproval, "non-admin should not see pending comments")
+	}
+
+	// admin should see all 3 comments including pending
+	res, err = e.Find(engine.FindRequest{Locator: site, Sort: "-time", UserID: "user1", Limit: 5, AdminRequest: true})
+	require.NoError(t, err)
+	require.Len(t, res, 3, "admin should see all 3 comments for user1 including pending")
+}
+
+func (s suite) findForUserPendingDoesNotConsumeLimit(t *testing.T) {
+	e := s.prep(t)
+	// add 2 more pending comments for user1
+	for i := 1; i <= 2; i++ {
+		pending := store.Comment{ID: fmt.Sprintf("id-pending%d", i), Text: fmt.Sprintf("pending text %d", i),
+			Timestamp: ts(23 + i), Locator: loc(postURL), User: store.User{ID: "user1", Name: "user name"}, PendingApproval: true}
+		_, err := e.Create(pending)
+		require.NoError(t, err)
+	}
+
+	// non-admin with limit=2 should get 2 approved comments, not blocked by pending
+	res, err := e.Find(engine.FindRequest{Locator: site, Sort: "-time", UserID: "user1", Limit: 2, AdminRequest: false})
+	require.NoError(t, err)
+	require.Len(t, res, 2, "non-admin limit=2 should return 2 approved comments")
+	for _, c := range res {
+		assert.False(t, c.PendingApproval, "non-admin should not see pending comments")
+	}
+
+	// admin with limit=2 should get 2 comments (including pending)
+	res, err = e.Find(engine.FindRequest{Locator: site, Sort: "-time", UserID: "user1", Limit: 2, AdminRequest: true})
+	require.NoError(t, err)
+	require.Len(t, res, 2, "admin limit=2 should return 2 comments")
+}
+
+func (s suite) countUserWithPending(t *testing.T) {
+	e := s.prep(t)
+	// add a pending comment for user1
+	pending := store.Comment{ID: "id-pending", Text: "pending text", Timestamp: ts(24),
+		Locator: loc(postURL), User: store.User{ID: "user1", Name: "user name"}, PendingApproval: true}
+	_, err := e.Create(pending)
+	require.NoError(t, err)
+
+	// count should exclude pending comments
+	c, err := e.Count(engine.FindRequest{Locator: site, UserID: "user1"})
+	require.NoError(t, err)
+	assert.Equal(t, 2, c, "count should exclude pending comments")
+}
+
 func (s suite) findForUserPagination(t *testing.T) {
 	e := s.newEngine(t)
 	c := store.Comment{Locator: loc(postURL), User: store.User{ID: "user1", Name: "user name"}}

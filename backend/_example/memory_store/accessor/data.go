@@ -96,7 +96,7 @@ func (m *MemData) Find(req engine.FindRequest) (comments []store.Comment, err er
 		}
 
 		comments = m.match(m.posts[req.Locator.SiteID], func(c store.Comment) bool {
-			return !c.Deleted && c.Timestamp.After(req.Since)
+			return !c.Deleted && c.Timestamp.After(req.Since) && (req.AdminRequest || !c.PendingApproval)
 		})
 		comments = engine.SortComments(comments, "-time")
 		if len(comments) > req.Limit {
@@ -104,9 +104,9 @@ func (m *MemData) Find(req engine.FindRequest) (comments []store.Comment, err er
 		}
 		return comments, nil
 
-	case req.Locator.SiteID != "" && req.UserID != "": // find comments for user, deleted ones excluded as in Count
+	case req.Locator.SiteID != "" && req.UserID != "": // find comments for user, deleted and pending (for non-admins) excluded
 		comments = m.match(m.posts[req.Locator.SiteID], func(c store.Comment) bool {
-			return c.User.ID == req.UserID && !c.Deleted
+			return c.User.ID == req.UserID && !c.Deleted && (req.AdminRequest || !c.PendingApproval)
 		})
 	}
 
@@ -152,7 +152,7 @@ func (m *MemData) Count(req engine.FindRequest) (count int, err error) {
 		return len(comments), nil
 	case req.UserID != "":
 		comments := m.match(m.posts[req.Locator.SiteID], func(c store.Comment) bool {
-			return c.User.ID == req.UserID && !c.Deleted
+			return c.User.ID == req.UserID && !c.Deleted && !c.PendingApproval
 		})
 		return len(comments), nil
 	default:
