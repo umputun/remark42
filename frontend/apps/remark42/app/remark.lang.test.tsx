@@ -29,6 +29,19 @@ describe('the language of the widget document', () => {
     expect(document.documentElement.lang).toBe('uk');
   });
 
+  it.each([
+    ['ua', 'uk'],
+    ['uk', 'uk'],
+    ['bp', 'pt-BR'],
+    ['pt-BR', 'pt-BR'],
+  ])('is %s written as the standard tag %s', async (locale, lang) => {
+    mockCatalogue = { 'root.show-more': 'translated' };
+    await startIn(locale);
+
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(document.documentElement.lang).toBe(lang);
+  });
+
   it('is English when the catalogue does not load', async () => {
     mockCatalogue = {};
     await startIn('ru');

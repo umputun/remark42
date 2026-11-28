@@ -91,7 +91,7 @@ func TestWidgets_LastCommentsRendersIntoTheHostPage(t *testing.T) {
 
 	// the same feed on a page of another origin, in Russian. The list shows no message of its own,
 	// so it asks the server for the feed and for no message catalog
-	catalogPath := regexp.MustCompile(`/web/[a-z]{2}(-[a-z]{2})?\.json$`)
+	catalogPath := regexp.MustCompile(`/web/[a-z]{2}(-[A-Za-z]{2})?\.json$`)
 	var mu sync.Mutex
 	var catalogs []string
 	ru := newPage(t)
@@ -416,7 +416,7 @@ func TestWidgets_ProfileOpensInItsOwnIframe(t *testing.T) {
 func TestWidgets_EveryLocaleLoadsAndRenders(t *testing.T) {
 	t.Parallel()
 
-	catalogPath := regexp.MustCompile(`^/web/[a-z]{2}(-[a-z]{2})?\.json$`)
+	catalogPath := regexp.MustCompile(`^/web/[a-z]{2}(-[A-Za-z]{2})?\.json$`)
 
 	for _, locale := range supportedLocales(t) {
 		t.Run(locale, func(t *testing.T) {
