@@ -564,7 +564,7 @@ func TestNative_ImportWaitsForFreeWriter(t *testing.T) {
 	})
 }
 
-// blockingStore is a Store whose Create waits until release is closed
+// blockingStore is a nativeStore whose Create waits until release is closed
 type blockingStore struct {
 	release chan struct{}
 	started atomic.Int32

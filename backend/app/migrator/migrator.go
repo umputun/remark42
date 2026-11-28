@@ -1,6 +1,5 @@
-// Package migrator provides import/export functionality. It defines Importer and Exporter interfaces
-// amd implements for disqus (importer only) and "native" remark (both importer and exporter).
-// Also implements AutoBackup scheduler running exports as backups and saving them locally.
+// Package migrator imports comments from Disqus, WordPress and Commento exports, and exports and restores
+// remark42's own "native" backup format. AutoBackup runs native exports on a schedule and keeps them locally.
 package migrator
 
 import (
@@ -13,7 +12,6 @@ import (
 	log "github.com/go-pkgz/lgr"
 
 	"github.com/umputun/remark42/backend/app/store"
-	"github.com/umputun/remark42/backend/app/store/service"
 )
 
 // Importer defines interface to convert posts from external sources
@@ -36,22 +34,10 @@ type Mapper interface {
 // it returns error.
 type MapperMaker func(reader io.Reader) (Mapper, error)
 
-// Store defines minimal interface needed to export and import comments
+// Store is the part of the data store an import of another comment system writes to
 type Store interface {
 	Create(comment store.Comment) (commentID string, err error)
-	FindRaw(locator store.Locator) ([]store.Comment, error)
-	List(siteID string, limit, skip int) ([]store.PostInfo, error)
 	DeleteAll(siteID string) error
-	Metas(siteID string) (umetas []service.UserMetaData, pmetas []service.PostMetaData, err error)
-	SetMetas(siteID string, umetas []service.UserMetaData, pmetas []service.PostMetaData) error
-}
-
-// ImportParams defines everything needed to run import
-type ImportParams struct {
-	DataStore Store
-	InputFile string
-	Provider  string
-	SiteID    string
 }
 
 var adminUser = store.User{Admin: true}
@@ -193,38 +179,6 @@ func importComments(ds Store, r io.Reader, siteID string, convert converter) (pa
 	log.Printf("[DEBUG] imported %d comments to site %s", passed, siteID)
 
 	return passed, err
-}
-
-// ImportComments imports from given provider format and saves to store
-func ImportComments(p ImportParams) (int, error) {
-	log.Printf("[INFO] import from %s (%s) to %s", p.InputFile, p.Provider, p.SiteID)
-
-	var importer Importer
-	switch p.Provider {
-	case "disqus":
-		importer = &Disqus{DataStore: p.DataStore}
-	case "wordpress":
-		importer = &WordPress{DataStore: p.DataStore}
-	case "commento":
-		importer = &Commento{DataStore: p.DataStore}
-	case "native":
-		importer = &Native{DataStore: p.DataStore}
-	default:
-		return 0, fmt.Errorf("unsupported import provider %s", p.Provider)
-	}
-
-	fh, err := os.Open(p.InputFile)
-	if err != nil {
-		return 0, fmt.Errorf("can't open import file %s: %w", p.InputFile, err)
-	}
-
-	defer func() { //nolint:gosec // false positive on defer without error check when it's checked here
-		if err = fh.Close(); err != nil {
-			log.Printf("[WARN] can't close %s, %s", p.InputFile, err)
-		}
-	}()
-
-	return importer.Import(fh, p.SiteID)
 }
 
 // seekable returns r as an io.ReadSeeker together with the offset to rewind it to. A reader that can't seek,
