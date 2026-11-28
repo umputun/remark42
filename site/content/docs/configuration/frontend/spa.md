@@ -16,7 +16,7 @@ Load the widget script once, in your `index.html`, after a global `remark_config
 
 The examples below are written as Vue class components (`vue-property-decorator`); the same calls work in any framework.
 
-Create the instance when the element for the widget has appeared, usually in `mounted` or `componentDidMount` of the SPA lifecycle: `createInstance` puts the widget into the element passed as `node` or, without it, into the element with `id="remark42"`. Always destroy the previous instance first: a second `createInstance` into the same element reuses the widget it finds there, so the previous page's comments stay until `destroy()` is called. Set `url` to the current route on every call: `createInstance` writes the resolved `url` into the object it is given, the global `remark_config` included when the script creates the first instance, so a copied or reused configuration keeps the first page's address.
+Create the instance when the element for the widget has appeared, usually in `mounted` or `componentDidMount` of the SPA lifecycle: `createInstance` puts the widget into the element passed as `node` or, without it, into the element with `id="remark42"`. A second `createInstance` into the same element for another `url` replaces the widget there with one for that page, and a call with the same configuration returns the handle the first one gave. Destroying the previous instance first works as well. Set `url` to the current route on every call: `createInstance` writes the resolved `url` into the object it is given, the global `remark_config` included when the script creates the first instance, so a copied or reused configuration keeps the first page's address.
 
 `createInstance` returns an object with `destroy()`, which removes the widget, and `changeTheme(theme)`, which works as `window.REMARK42.changeTheme` does. It throws when `node` is given but is not a DOM element, when neither `node` nor a `remark42` element is there to mount into, or when the global `remark_config` or its `site_id` is missing. `node` is read from the object passed to `createInstance`, while `host` and the `site_id` check use the global `window.remark_config`.
 
@@ -46,7 +46,7 @@ Create the instance when the element for the widget has appeared, usually in `mo
   }
 ```
 
-The script dispatches `REMARK42::ready` when it initialises, even on a page without the `remark42` element, so it can be loaded on a route without comments and `REMARK42.createInstance` called when a route with comments opens. On such a page its first attempt still throws `Remark42: Can't find root node.`, which shows in the console and is expected.
+The script dispatches `REMARK42::ready` when it initialises, even on a page without the `remark42` element, so it can be loaded on a route without comments and `REMARK42.createInstance` called when a route with comments opens. On such a page the script mounts nothing by itself and logs no error.
 
 - Ensure that this is called every time route changes
 
@@ -89,9 +89,9 @@ A page can hold several comment widgets, each for a thread of its own, for examp
 </script>
 ```
 
-- Every widget needs its own `url`: a `createInstance` for a `url` another widget already shows replaces that widget.
+- Every widget needs an element of its own. Widgets in different elements are independent, whatever their `url` and `site_id`.
 - Up to about 20 widgets load at once for one reader. Each widget makes the same few requests to the server as it loads, and past that number the server's rate limits refuse some of them.
-- Mount each element once. A call into an element that already holds a widget keeps the thread that widget shows and loads it again, so a page that adds widgets later, such as one that loads more posts, mounts only the new elements.
-- Leave out the element with the id `remark42`, and keep `node` out of the global `remark_config`, as the example does. The script mounts a widget by itself as it loads, into `remark_config.node` or that element, for `remark_config.url` or the page's address, and a later `createInstance` into that element keeps the script's thread. Without the element, the script's own first attempt logs `Remark42: Can't find root node.`, as described above.
-- Each call returns the `destroy()` and `changeTheme(theme)` of its own widget. `window.REMARK42.destroy` and `window.REMARK42.changeTheme` act on the widget created last.
+- A call into an element that already holds a widget returns that widget's handle when the configuration is the same, and replaces the widget when the `url`, the `site_id` or another setting differs. A page that adds widgets later, such as one that loads more posts, can call it for every element again.
+- Leave out the element with the id `remark42`, and keep `node` out of the global `remark_config`, as the example does. With either of them, the script mounts a widget by itself as it loads, for `remark_config.url` or the page's address, and the first `createInstance` into another element replaces that widget.
+- Each call returns the `destroy()` and `changeTheme(theme)` of its own widget, and a handle whose widget was replaced or destroyed does nothing. `window.REMARK42.destroy` and `window.REMARK42.changeTheme` act on the widget the last call created or returned.
 - Signing out in one widget signs the others out without a reload, and a sign-in shows in the others wherever they share the session cookie. A link to a comment (`#remark42__comment-<id>`) is followed by the widget whose thread holds that comment.
