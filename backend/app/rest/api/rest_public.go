@@ -118,11 +118,12 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 
 		if format == "tree" {
 			withInfo := treeWithInfo{Tree: service.MakeTree(comments, sort, limit, offsetID), Info: commentsInfo}
-			if limit > 0 && offsetID == "" { // the first page lists the pins of the later ones too
-				withInfo.Pinned = pinnedComments(comments)
-			}
 			withInfo.Info.CountLeft = withInfo.CountLeft()
 			withInfo.Info.LastComment = withInfo.LastComment()
+			// a first page with more to come lists the pins of the later pages too; a whole thread holds its pins
+			if limit > 0 && offsetID == "" && withInfo.Info.CountLeft > 0 {
+				withInfo.Pinned = pinnedComments(comments)
+			}
 			if withInfo.Nodes == nil { // eliminate json nil serialization
 				withInfo.Nodes = []*service.Node{}
 			}

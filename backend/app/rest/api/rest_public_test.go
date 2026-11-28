@@ -385,6 +385,9 @@ func TestRest_FindListsPinnedCommentsOnFirstPage(t *testing.T) {
 	assert.NotContains(t, body, `"pinned"`, "later pages leave the list out")
 	_, body = find("")
 	assert.NotContains(t, body, `"pinned"`, "an unlimited tree is unchanged")
+	whole, body := find("limit=10")
+	assert.Zero(t, whole.Info.CountLeft)
+	assert.NotContains(t, body, `"pinned"`, "a first page holding the whole thread has its pins in the tree")
 }
 
 func TestRest_FindUserView(t *testing.T) {
