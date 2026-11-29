@@ -122,16 +122,21 @@ effect until the page is reloaded.
 
 **Note:** `custom_properties` technically accepts any CSS custom property the widget's stylesheets
 define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)).
-The supported ones are `--font-family` and the color variables listed in
+The supported ones are `--font-family` and the four color variables in
 [Changing the widget's colors](#changing-the-widgets-colors). Anything else is best-effort: `--font-size`,
-for example, isn't wired to anything, because most components set their own font size, and a property
-outside those two groups can change or stop working in a future version.
+for example, isn't wired to anything, because most components set their own font size, and any other
+property can be renamed, change what it colors or stop working in a future version.
 
 #### Changing the widget's colors
 
-`custom_properties` also takes the color variables the widget's stylesheets read. Each value is a
-comma-separated `r, g, b` triplet without `rgb()` around it; `--shadow-color` takes a fourth
-component, the opacity:
+`custom_properties` also takes four color variables:
+
+- `--primary-color`: the fill of buttons, and accents such as the outline of a focused text field;
+- `--primary-brighter-color`: the fill of a button under the pointer;
+- `--link-color`: links;
+- `--link-hover-color`: a link under the pointer.
+
+Each value is a comma-separated `r, g, b` triplet without `rgb()` around it:
 
 ```js
 var remark_config = {
@@ -140,40 +145,18 @@ var remark_config = {
 	custom_properties: {
 		"--primary-color": "0, 100, 200",
 		"--primary-brighter-color": "0, 120, 230",
-		"--shadow-color": "0, 0, 0, 0.2",
 	},
 }
 ```
 
-The variables are `--primary-color`, `--primary-brighter-color`, `--link-color`,
-`--link-hover-color`, `--primary-text-color`, `--secondary-text-color`, `--inverse-text-color`,
-`--lighter-text-color`, `--deactivated-color`, `--primary-background-color`,
-`--secondary-background-color`, `--highlight-color`, `--selection-color`, `--shadow-color`,
-`--line-color`, `--line-brighter-color`, `--upvote-color`, `--downvote-color`, `--verified-color`,
-`--ghost-color`, `--error-color`, `--error-background` and `--white-color`. Their default values are
-in
-[`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css).
-A variable left out keeps its default. In the light theme six of them start from darker values, set
-on `:root.light` in
-[`global.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/global.css)
-so text reads on white: `--primary-color`, `--primary-brighter-color`, `--link-color`,
-`--link-hover-color`, `--lighter-text-color` and `--deactivated-color`. A value passed here replaces
-those too, so check its contrast on white.
+A variable left out keeps its default, which differs between the light and the dark theme. A value
+passed here applies in both themes, so check that it reads on white and on the dark theme's dark
+grey.
 
 `custom_properties` reaches the comments widget only. The last comments widget renders into your
 page and keeps the defaults, and the counter takes its styling from your page.
 
-The dark theme sets eleven of them again: `--primary-color`, `--primary-brighter-color`,
-`--primary-text-color`, `--secondary-text-color`, `--primary-background-color`,
-`--secondary-background-color`, `--highlight-color`, `--line-color`, `--line-brighter-color`,
-`--error-color` and `--error-background`. A value passed for one of these applies in the light theme
-only; the other variables apply in both themes. Links read `--link-color` and `--link-hover-color`,
-which the dark theme does not set again, so a link color applies in both themes. Button fills read
-`--primary-color`.
-
-The note above covers the colors too: which element reads which variable can change between
-versions. The numbered variables, `--color0` to `--color48`, were replaced by the named ones and
-have no effect.
+The numbered variables, `--color0` to `--color48`, were replaced by named ones and have no effect.
 
 
 ### Locales

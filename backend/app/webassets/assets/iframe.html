@@ -38,8 +38,9 @@
           }
 
           document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-          // remark.css keys the colors of the light theme on this class, the preloader's included
+          // remark.css keys the colors of each theme on these classes, the preloader's included
           document.documentElement.classList.toggle('light', theme !== 'dark');
+          document.documentElement.classList.toggle('dark', theme === 'dark');
         } catch (e) {}
       })();
       (function () {
@@ -106,6 +107,7 @@
             remark_config.theme = data.theme;
             document.documentElement.style.colorScheme = data.theme;
             document.documentElement.classList.toggle('light', data.theme === 'light');
+            document.documentElement.classList.toggle('dark', data.theme === 'dark');
           }
         } catch (e) {}
       });

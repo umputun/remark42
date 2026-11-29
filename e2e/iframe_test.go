@@ -57,13 +57,14 @@ func TestIframe_ColorSchemeIsSetBeforeTheBundleRuns(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, tc.expected, computed)
 
-				// the stylesheet keys the colors of the light theme on this class, the preloader's
+				// the stylesheet keys the colors of each theme on these classes, the preloader's
 				// among them, and the preloader is on screen before the bundle runs
-				hasLight := func() bool {
-					v, lerr := page.Evaluate("() => document.documentElement.classList.contains('light')")
+				has := func(class string) bool {
+					v, lerr := page.Evaluate("(c) => document.documentElement.classList.contains(c)", class)
 					return lerr == nil && v == true
 				}
-				assert.Equal(t, tc.expected == "light", hasLight(), "the class of the theme in the address")
+				assert.Equal(t, tc.expected == "light", has("light"), "the light class of the theme in the address")
+				assert.Equal(t, tc.expected == "dark", has("dark"), "the dark class of the theme in the address")
 
 				// a theme the parent posts before the bundle runs: opened on its own, the document is
 				// its own parent
@@ -74,7 +75,7 @@ func TestIframe_ColorSchemeIsSetBeforeTheBundleRuns(t *testing.T) {
 				_, err = page.Evaluate("(theme) => window.postMessage({ theme }, '*')", posted)
 				require.NoError(t, err)
 				eventually(t, waitTimeout, "the class did not follow a theme posted before the bundle ran", func() bool {
-					return hasLight() == (posted == "light")
+					return has("light") == (posted == "light") && has("dark") == (posted == "dark")
 				})
 			})
 		}

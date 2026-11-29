@@ -29,7 +29,7 @@ const lastCommentsStyles = [
 describe('the palette of last comments', () => {
   for (const [own, from] of [
     ['.remark42__last-comments', ':root'],
-    ['.dark .remark42__last-comments, .remark42__last-comments.dark', ':root .dark'],
+    ['.dark .remark42__last-comments, .remark42__last-comments.dark', ':root.dark'],
   ]) {
     it(`gives ${own} the values ${from} has in custom-properties.css`, () => {
       const declared = lastComments.get(own);
@@ -57,8 +57,10 @@ describe('the palette of last comments', () => {
     const read = new Set(
       lastCommentsStyles.flatMap((path) => [...source(path).matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))
     );
+    const widgetDark = widget.get(':root.dark');
     assert.ok(dark);
-    for (const name of widget.get(':root .dark')?.keys() ?? []) {
+    assert.ok(widgetDark, 'custom-properties.css has no rule for :root.dark');
+    for (const name of widgetDark.keys()) {
       if (read.has(name)) {
         assert.ok(
           dark.has(name),

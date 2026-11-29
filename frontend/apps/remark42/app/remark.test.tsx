@@ -36,6 +36,8 @@ describe('remark', () => {
     const store = await start();
 
     expect(document.body.classList.contains('dark')).toBe(true);
+    // the class the dark theme's own colors are keyed on, on the element a site's colors are set on
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(document.documentElement.style.colorScheme).toBe('dark');
     expect(store.getState().theme).toBe('dark');
   });
@@ -45,11 +47,13 @@ describe('remark', () => {
     expect(store.getState().theme).toBe('light');
     // the class the light theme's own colors are keyed on
     expect(document.documentElement.classList.contains('light')).toBe(true);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
 
     window.dispatchEvent(new MessageEvent('message', { data: { theme: 'dark' }, source: window.parent }));
 
     expect(document.body.classList.contains('dark')).toBe(true);
     expect(document.documentElement.classList.contains('light')).toBe(false);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(document.documentElement.style.colorScheme).toBe('dark');
     expect(store.getState().theme).toBe('dark');
   });
