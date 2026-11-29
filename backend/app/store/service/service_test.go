@@ -1649,6 +1649,44 @@ func TestService_VoteSameIPRecordBelongsToVoter(t *testing.T) {
 		assert.EqualError(t, err, sameIP, "the record there holds a vote the other way, it is not the one of user2")
 	})
 
+	t.Run("restriction off, the record names no voter", func(t *testing.T) {
+		b := prep(t)
+		b.RestrictSameIPVotes.Enabled = false
+		_, err := vote(b, "user2", "123", true)
+		require.NoError(t, err)
+		c, err := b.Engine.Get(getReq(locator, "id-2"))
+		require.NoError(t, err)
+		require.Len(t, c.VotedIPs, 1, "the address is recorded as before")
+		for _, rec := range c.VotedIPs {
+			assert.Empty(t, rec.UserID, "no voter next to the address hash")
+			assert.True(t, rec.Value)
+			assert.False(t, rec.Timestamp.IsZero())
+		}
+
+		c, err = vote(b, "user2", "123", false)
+		require.NoError(t, err, "the user takes the vote back")
+		assert.Equal(t, 0, c.Score)
+		c, err = b.Engine.Get(getReq(locator, "id-2"))
+		require.NoError(t, err)
+		assert.Empty(t, c.VotedIPs, "the record of the vote taken back is gone")
+	})
+
+	t.Run("vote cast with the restriction off, taken back from another address after it is on", func(t *testing.T) {
+		b := prep(t)
+		b.RestrictSameIPVotes.Enabled = false
+		_, err := vote(b, "user2", "123", true)
+		require.NoError(t, err)
+		b.RestrictSameIPVotes.Enabled = true
+
+		_, err = vote(b, "user3", "123", true)
+		assert.EqualError(t, err, sameIP, "the earlier vote counts for its address")
+		c, err := vote(b, "user2", "456", false)
+		require.NoError(t, err, "user2 takes the vote back from another address")
+		assert.Equal(t, 0, c.Score)
+		_, err = vote(b, "user3", "123", true)
+		assert.EqualError(t, err, sameIP, "a record naming no voter keeps its address until the window ends")
+	})
+
 	t.Run("window ended for the first vote", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			b := prep(t)

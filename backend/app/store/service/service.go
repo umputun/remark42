@@ -460,8 +460,13 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 		delete(comment.Votes, req.UserID)
 		forgetVoteAddress(comment.VotedIPs, req.UserID, userIPHash, v)
 	} else {
-		// add ip hash to voted ip map
-		comment.VotedIPs[userIPHash] = store.VotedIPInfo{Timestamp: now, Value: req.Val, UserID: req.UserID}
+		// add ip hash to voted ip map; the voter is named only where the same-ip check needs it, to free
+		// the address of a vote its user takes back from another one
+		rec := store.VotedIPInfo{Timestamp: now, Value: req.Val}
+		if s.RestrictSameIPVotes.Enabled {
+			rec.UserID = req.UserID
+		}
+		comment.VotedIPs[userIPHash] = rec
 	}
 
 	// add to voted map if first vote
@@ -515,8 +520,9 @@ func voterNetwork(ip string) string {
 
 // forgetVoteAddress drops the address record of the vote userID takes back, a vote of direction val. The address
 // that vote came from is free again, and only that one: the record of another user's vote stays, whatever address
-// the change comes from. A record stored before records named their voter is taken for the user's own when no
-// record names the user, it is the one of the request's address ipHash and it holds a vote of that direction
+// the change comes from. A record that names no voter, stored with the same-ip restriction off or before records
+// named their voter, is taken for the user's own when no record names the user, it is the one of the request's
+// address ipHash and it holds a vote of that direction
 func forgetVoteAddress(votedIPs map[string]store.VotedIPInfo, userID, ipHash string, val bool) {
 	named := false
 	for hash, rec := range votedIPs {

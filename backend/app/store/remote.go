@@ -13,8 +13,7 @@ import (
 // reach the users in error responses. Such an error is logged in full and replaced by one that names the call
 // only; errors the store itself returned are kept.
 func HideRemoteAddress(method string, err error) error {
-	var netErr net.Error // the *url.Error of http.Client and errors of reading the response
-	if !errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); !ok {
 		return err
 	}
 	log.Printf("[WARN] remote store call %s failed, %v", method, err)
