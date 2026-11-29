@@ -20,7 +20,7 @@
     "format:check": "prettier --check \"./**/*.{js,mjs,ts,tsx,css,html}\""
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

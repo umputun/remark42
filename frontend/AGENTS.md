@@ -24,7 +24,7 @@ CI staying green does **not** mean every pin is consistent: CI compares only `.n
 - the versions stated in `site/content/docs/getting-started/installation/index.md` (checked by CI), `site/content/docs/contributing/frontend/index.md` and the release procedure in the root `AGENTS.md`
 - the dependency-free commands live in `package.json` as `test:unit`, `translation:extract`, `translation:check` and `size-check`, and are **repeated inline** in the `unit`, `translations-check` and `size-limit` jobs of `ci-frontend.yml`, which install no packages by design. Change a script and that job keeps running the old one, green
 
-`engines.node` states the major we support, currently `>=24`, which is the active LTS; 22 has dropped to maintenance. Individual dev dependencies can be stricter within that major; do not chase those patch floors into `engines` or the docs, or every lockfile refresh becomes a documentation change.
+`engines.node` states the major we support, currently `>=26`, which is the active LTS; 24 has dropped to maintenance. Individual dev dependencies can be stricter within that major; do not chase those patch floors into `engines` or the docs, or every lockfile refresh becomes a documentation change.
 
 ## One manifest, at `frontend/apps/remark42`
 

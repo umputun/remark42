@@ -5,7 +5,7 @@
 # a test needs must be fetched here.
 FROM golang:1.27.2-bookworm AS go-toolchain
 
-FROM node:24-bookworm
+FROM node:26-bookworm
 COPY --from=go-toolchain /usr/local/go /usr/local/go
 
 # CI=true is set as GitHub Actions sets it, so the tools here run as they do in CI

@@ -1,6 +1,5 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 export type Budget = { file: string; limit: number };
@@ -63,7 +62,7 @@ function main(): void {
   }
 }
 
-// run as a script, not when a test imports it. import.meta.main would say so, but only from node 24.2
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+// run as a script, not when a test imports it
+if (import.meta.main) {
   main();
 }

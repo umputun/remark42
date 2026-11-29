@@ -1,6 +1,5 @@
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 export type Source = { path: string; text: string };
 export type Extraction = { messages: Record<string, { defaultMessage: string }>; errors: string[] };
@@ -179,7 +178,7 @@ function main(): void {
   console.log(`${Object.keys(messages).length} messages written to ${relative(app, out)}`);
 }
 
-// run as a script, not when a test imports it. import.meta.main would say so, but only from node 24.2
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+// run as a script, not when a test imports it
+if (import.meta.main) {
   main();
 }
