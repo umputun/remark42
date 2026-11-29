@@ -18,10 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The profile overlay is a second document the widget opens against its own origin, and everything
-// about it beyond "it opens" is covered by jest alone: the comment list, the pagination and the
-// controls a reader is or is not offered. Those are the states a reader actually meets, and jsdom
-// sees none of the layout, none of the real API and none of the iframe boundary they live behind.
+// The profile overlay is a second document the widget opens against its own origin. The cases here
+// cover the states a reader actually meets in it: the comment list, the pagination and the controls
+// a reader is or is not offered, behind the real API and the iframe boundary.
 
 // profileFrame opens the overlay from a signed-in widget and hands back its frame. The overlay is
 // appended to the host page's body, outside the widget's container, so it is addressed through the
@@ -225,6 +224,7 @@ func TestProfile_PageLearnsNothingOfTheReader(t *testing.T) {
 			for _, key := range []string{"id", "name", "picture", "current"} {
 				assert.NotContains(t, m, key, "the page was told the %s of the reader: %v", key, m)
 			}
+			assertProfileKeysAllowed(t, m)
 		}
 
 		// the sidebar slides in once the widget frame has answered, and its close button is on it.
@@ -246,6 +246,7 @@ func TestProfile_PageLearnsNothingOfTheReader(t *testing.T) {
 		require.NotEmpty(t, messages, "the page saw no profile message, so nothing here was checked")
 		for _, m := range messages {
 			assert.NotContains(t, m, "current", "the page was told the author is the reader: %v", m)
+			assertProfileKeysAllowed(t, m)
 		}
 	})
 
@@ -269,6 +270,49 @@ func TestProfile_PageLearnsNothingOfTheReader(t *testing.T) {
 		assert.False(t, slices.ContainsFunc(cookies, func(c playwright.Cookie) bool { return c.Name == "JWT" }),
 			"the profile frame had a cookie session of its own, so this case does not show the widget frame answering")
 	})
+}
+
+// profileKeys are the only fields a profile message may carry to the page: what the profile frame
+// needs to show an author, and the token it asks the widget frame with. Anything else the comment
+// holds about its author, such as an address, a verified flag or a subscription, would reach every
+// page that frames the widget
+var profileKeys = []string{"id", "name", "picture", "token"}
+
+// assertProfileKeysAllowed fails on any field of a profile message outside profileKeys
+func assertProfileKeysAllowed(t *testing.T, m map[string]any) {
+	t.Helper()
+	for key := range m {
+		assert.Contains(t, profileKeys, key, "a profile message told the page the reader's %s: %v", key, m)
+	}
+}
+
+// TestProfile_SignOutInTheProfileSignsTheWidgetOut covers the sign-out the reader's own profile
+// offers. The profile is a document of its own and leaves the request to the widget frame, so the
+// widget has to act on the profile's message: it asks the server to end the session, the panel
+// shows the reader signed out, and a reload finds no session
+func TestProfile_SignOutInTheProfileSignsTheWidgetOut(t *testing.T) {
+	t.Parallel()
+
+	page, frame, _ := quietReader(t, threadURL(t), "profilesignout")
+	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+	signout := profileSignout(page)
+	waitVisible(t, signout)
+
+	pauseForAuthLimit()
+	// the widget clears its own cookies as well, so a reload alone would pass without the server
+	// ever being asked
+	resp, err := page.ExpectResponse("**/auth/logout**", func() error {
+		return signout.Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "signing out in the profile never asked the server to end the session")
+	require.Equal(t, http.StatusOK, resp.Status(), "the server refused to end the session")
+	waitVisible(t, frame.Locator(".auth-button"))
+	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the widget still shows the reader after the profile signed them out")
+
+	frame = reload(t, page)
+	waitVisible(t, frame.Locator(".auth-button"))
+	waitHidden(t, frame.Locator(`[title="Sign out"]`),
+		"the session survived a sign-out from the profile that the server accepted")
 }
 
 // quietReader signs a new reader in, posts a comment as them and starts recording every profile

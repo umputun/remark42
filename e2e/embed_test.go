@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -295,6 +296,36 @@ func TestEmbed_ThreeWidgetsKeepTheirOwnThreads(t *testing.T) {
 		waitVisible(t, comment(frame, texts[i]))
 		assert.Equal(t, 1, articleCount(t, frame), "the %s thread holds a comment posted in another widget", ids[i])
 	}
+}
+
+// TestEmbed_SignInInAnotherTabLoadsTheThreadAgain covers the widget that learns of a sign-in in
+// another tab of the same site. Votes and the actions offered on a comment depend on who reads it,
+// so showing the reader is not enough: the thread has to be loaded again for them, or it keeps
+// what it showed a guest until the reader reloads
+func TestEmbed_SignInInAnotherTabLoadsTheThreadAgain(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	first := newPage(t)
+	firstFrame := openURL(t, first, thread)
+	second := newTab(t, first)
+
+	var loads atomic.Int32
+	second.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/api/v1/find") {
+			loads.Add(1)
+		}
+	})
+	secondFrame := openURL(t, second, thread)
+	waitVisible(t, secondFrame.Locator(".auth-button"))
+	eventually(t, waitTimeout, "the second tab never loaded its thread", func() bool { return loads.Load() > 0 })
+	before := loads.Load()
+
+	signInAnon(t, first, firstFrame, anonName("tabreload"))
+	waitVisible(t, secondFrame.Locator(`[title="Sign out"]`))
+	eventually(t, waitTimeout, "the other tab showed the reader without loading the thread again for them", func() bool {
+		return loads.Load() > before
+	})
 }
 
 // TestEmbed_RemountShowsTheNewThreadAndAStaleHandleLeavesIt covers a single-page site that mounts

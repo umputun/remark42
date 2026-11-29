@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	neturl "net/url"
@@ -270,6 +271,72 @@ func TestComment_PostFailureKeepsTheText(t *testing.T) {
 
 	require.NoError(t, page.Unroute("**/api/v1/comment?**"))
 	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, text))
+}
+
+// zeroEditWindow serves the page the instance's config with a zero edit window, which is what the
+// widget reads the window from, and reports whether it did. No instance runs with EDIT_TIME=0
+func zeroEditWindow(t *testing.T, page playwright.Page, instance, probe string) *atomic.Bool {
+	t.Helper()
+	var rewritten atomic.Bool
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		// the fetch is made outside the browser, which is the only place the stack's name resolves
+		resp, err := route.Fetch(playwright.RouteFetchOptions{
+			URL: new(strings.Replace(route.Request().URL(), instance, probe, 1)),
+		})
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		var config map[string]any
+		body, err := resp.Body()
+		if err != nil || json.Unmarshal(body, &config) != nil {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+			return
+		}
+		config["edit_duration"] = 0
+		changed, _ := json.Marshal(config)
+		rewritten.Store(true)
+		_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp, Body: string(changed)})
+	}))
+	return &rewritten
+}
+
+// TestComment_ZeroEditWindowOffersNoEdit covers EDIT_TIME=0, which disables editing: the reader's
+// own comment, posted a moment ago, offers neither Edit nor Delete, since the server refuses both
+func TestComment_ZeroEditWindowOffersNoEdit(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	rewritten := zeroEditWindow(t, page, baseURL, probeURL)
+	frame := openThread(t, page)
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	signInAnon(t, page, frame, anonName("zeroedit"))
+	text := "zero edit window " + runID
+	postComment(t, frame, text)
+
+	// the actions are drawn, Reply among them, so the two missing are missing from a drawn row
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Reply")`))
+	for _, name := range []string{"Edit", "Delete"} {
+		n, err := actions(frame, text).Locator(`button:has-text("` + name + `")`).Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "a comment under a zero edit window offers %s", name)
+	}
+}
+
+// TestComment_ShortcutSendsForASignedInReader is the half of the shortcut a reader uses: Ctrl+Enter
+// in the field sends the comment, without the Send button
+func TestComment_ShortcutSendsForASignedInReader(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("shortcut"))
+
+	text := "sent with the shortcut " + runID
+	field := frame.Locator(commentFormSel).First().Locator("textarea")
+	require.NoError(t, field.Fill(text))
+	require.NoError(t, field.Press("Control+Enter"))
 	waitVisible(t, comment(frame, text))
 }
 

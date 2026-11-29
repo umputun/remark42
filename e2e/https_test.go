@@ -124,6 +124,26 @@ func TestHTTPS_CrossOriginSignInSurvivesAReload(t *testing.T) {
 			frame = widget(t, page)
 			assertSignedIn(t, page, frame)
 			waitVisible(t, comment(frame, text))
+
+			// signing out where the server refuses the logout. The JWT cookie is HttpOnly and stays,
+			// so the widget can end the session only by clearing XSRF-TOKEN, which a cookie session
+			// cannot authenticate without. The frame holds that cookie in the form for a third-party
+			// context, and clearing it under the other form, or under one form of the two, leaves the
+			// session alive. A working logout would expire the cookies itself and hide that
+			require.NoError(t, page.Route("**/auth/logout**", func(r playwright.Route) {
+				fulfillJSON(t, r, http.StatusForbidden, `{"error":"refused for the test"}`)
+			}))
+			pauseForAuthLimit()
+			require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+			waitVisible(t, frame.Locator(".auth-button"))
+
+			pauseForAuthLimit()
+			_, err = page.Reload()
+			require.NoError(t, err)
+			frame = widget(t, page)
+			waitVisible(t, frame.Locator(".auth-button"))
+			waitHidden(t, frame.Locator(`[title="Sign out"]`),
+				"the session survived a sign-out the server refused, so the widget cleared the wrong XSRF-TOKEN cookie")
 		})
 	}
 }

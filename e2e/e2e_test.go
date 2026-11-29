@@ -99,6 +99,7 @@ const (
 	httpsHostProbeURL = "https://127.0.0.1:8444"
 	oauthStubProbeURL = "http://127.0.0.1:8092"
 	mailpitURL        = "http://127.0.0.1:8025"
+	adminEditProbeURL = "http://127.0.0.1:8082"
 
 	composeFile = "../compose-e2e-test.yml"
 
@@ -404,7 +405,24 @@ func newPageInContext(t *testing.T, b playwright.Browser, opts playwright.Browse
 
 	page, err := ctx.NewPage()
 	require.NoError(t, err)
-	// before the first navigation, so nothing the page reports on its way up is missed
+	watchNewPage(t, page)
+	return page
+}
+
+// newTab opens another page in the context of the given one, as a second tab of the same browser
+// that shares its cookies, storage and broadcast channels
+func newTab(t *testing.T, page playwright.Page) playwright.Page {
+	t.Helper()
+	tab, err := page.Context().NewPage()
+	require.NoError(t, err)
+	watchNewPage(t, tab)
+	return tab
+}
+
+// watchNewPage reports what the page logs and what the rate limiter refuses it. Called before the
+// first navigation, so nothing the page reports on its way up is missed
+func watchNewPage(t *testing.T, page playwright.Page) {
+	t.Helper()
 	watchPage(t, page)
 	debug := os.Getenv("E2E_DEBUG") != ""
 	page.OnResponse(func(r playwright.Response) {
@@ -421,7 +439,6 @@ func newPageInContext(t *testing.T, b playwright.Browser, opts playwright.Browse
 			log.Printf("[DEBUG] HTTP %d %s %s", r.Status(), r.URL(), body)
 		}
 	})
-	return page
 }
 
 // forwardedReaderIP returns a globally routable-form address that stays inside the loopback-only
