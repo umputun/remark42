@@ -34,8 +34,9 @@ export function svgElement(name, attributes, children = []) {
 
 /**
  * Makes the children of parent exactly these nodes, in this order. Nodes that leave are removed
- * first and the rest are moved as `arrange` moves them, so the child holding the focus is never
- * detached.
+ * first, and the rest are put in place front to back, each moved only when out of place, so a node
+ * that stays where it was keeps its focus and selection. When that would move the child holding the
+ * focus, the rest is left to `arrange`, which moves the others round it.
  *
  * @param {Element} parent
  * @param {Node[]} children
@@ -47,7 +48,18 @@ export function placeChildren(parent, children) {
       node.remove();
     }
   }
-  arrange(parent, children, positions(parent));
+  const active = parent.ownerDocument.activeElement;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (parent.childNodes[i] === child) {
+      continue;
+    }
+    if (active && child.contains(active)) {
+      arrange(parent, children, positions(parent));
+      return;
+    }
+    parent.insertBefore(child, parent.childNodes[i] ?? null);
+  }
 }
 
 /**

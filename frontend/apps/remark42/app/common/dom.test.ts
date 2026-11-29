@@ -29,6 +29,22 @@ describe('placeChildren', () => {
     expect(b.parentNode).toBeNull();
   });
 
+  // the fewest moves took the child holding a selection out of the page, which collapses the selection
+  it('moves the children round one that holds a selection when they go ahead of it', () => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const [a, b, c] = ['a', 'b', 'c'].map(row);
+    parent.append(a, b, c);
+    document.getSelection()!.selectAllChildren(a);
+
+    const taken = detached(parent, () => placeChildren(parent, [b, c, a]));
+
+    expect(names(parent)).toBe('bca');
+    expect(taken).not.toContain(a);
+    expect(document.getSelection()!.toString()).toBe('a');
+    parent.remove();
+  });
+
   it.each([
     ['swapping two children', 'ab', 'ba', 'b'],
     ['bringing the focused child to the front', 'abc', 'cab', 'c'],
