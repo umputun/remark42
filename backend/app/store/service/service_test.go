@@ -2875,6 +2875,57 @@ func TestService_ReadMarksStoredLinksUGC(t *testing.T) {
 	assert.Equal(t, want, c.Text, "get")
 }
 
+// signerFunc is an ImageURLSigner made of a func
+type signerFunc func(string) string
+
+func (f signerFunc) SignURLs(commentHTML string) string { return f(commentHTML) }
+
+// every read of comments passes their text through ImageURLSigner, and the text stays as stored
+func TestService_ReadSignsImageURLs(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	const stored = `<img src="https://remark42.example.com/api/v1/img?src=aHR0cDovL3gueS9wLnBuZw=="/>`
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com"),
+		ImageURLSigner: signerFunc(func(text string) string { return strings.ReplaceAll(text, `=="`, `==&amp;sig=s"`) })}
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	_, err := b.Engine.Create(store.Comment{ID: "stored", Text: stored, Timestamp: time.Date(2017, 12, 20, 15, 18, 24, 0, time.UTC),
+		Locator: locator, User: store.User{ID: "user1", Name: "user name"}})
+	require.NoError(t, err)
+	want := `<img src="https://remark42.example.com/api/v1/img?src=aHR0cDovL3gueS9wLnBuZw==&amp;sig=s"/>`
+
+	res, err := b.Find(locator, "time", store.User{})
+	require.NoError(t, err)
+	require.Len(t, res, 3)
+	assert.Equal(t, want, res[2].Text, "find")
+
+	res, err = b.FindSince(locator, "time", store.User{}, time.Date(2017, 12, 20, 15, 18, 23, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, want, res[0].Text, "find since")
+
+	c, err := b.Get(locator, "stored", store.User{})
+	require.NoError(t, err)
+	assert.Equal(t, want, c.Text, "get")
+
+	res, err = b.Last("radio-t", 1, time.Time{}, store.User{})
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, want, res[0].Text, "last")
+
+	res, err = b.User("radio-t", "user1", 1, 0, store.User{})
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, want, res[0].Text, "user")
+
+	res, err = b.FindRaw(locator)
+	require.NoError(t, err)
+	require.Len(t, res, 3)
+	assert.Equal(t, stored, res[2].Text, "the raw text, which exports read, is not signed")
+	raw, err := b.Engine.Get(getReq(locator, "stored"))
+	require.NoError(t, err)
+	assert.Equal(t, stored, raw.Text, "and the stored text is unchanged")
+}
+
 func TestService_FindSince(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
 	eng, teardown := prepStoreEngine(t)

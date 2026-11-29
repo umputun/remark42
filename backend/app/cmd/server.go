@@ -659,6 +659,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	}
 	log.Printf("[DEBUG] image service for url=%s, EditDuration=%v", imageService.ImageAPI, imageService.EditDuration)
 
+	imgProxy, commentFormatter := s.makeCommentFormatter(imageService)
 	dataService := &service.DataStore{
 		Engine:                 storeEngine,
 		EditDuration:           s.EditDuration,
@@ -669,6 +670,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		MaxVotes:               s.MaxVotes,
 		PositiveScore:          s.PositiveScore,
 		ImageService:           imageService,
+		ImageURLSigner:         imgProxy, // the proxy serves the images of the comments read by their signed urls only
 		TitleExtractor:         service.NewTitleExtractor(http.Client{Timeout: time.Second * 5, Transport: safehttp.Transport()}, s.getAllowedDomains()),
 		RestrictedWordsMatcher: service.NewRestrictedWordsMatcher(restrictedWords),
 	}
@@ -744,8 +746,6 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	}
 
 	notifyService := s.makeNotifyService(dataService, notifyDestinations, telegramService)
-
-	imgProxy, commentFormatter := s.makeCommentFormatter(imageService)
 
 	sslConfig, err := s.makeSSLConfig()
 	if err != nil {
@@ -1042,6 +1042,7 @@ func (s *ServerCommand) makeCommentFormatter(imageService *image.Service) (*prox
 		RoutePath:     "/api/v1/img",
 		RemarkURL:     s.sanitizedRemarkURL(),
 		ImageService:  imageService,
+		Secret:        s.SharedSecret,
 	}
 	if s.ImageProxy.CacheExternal {
 		imageService.FetchExternal = imgProxy.Download

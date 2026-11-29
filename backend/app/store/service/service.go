@@ -39,7 +39,8 @@ type DataStore struct {
 	TitleExtractor         *TitleExtractor
 	RestrictedWordsMatcher *RestrictedWordsMatcher
 	ImageService           *image.Service
-	AdminEdits             bool // let admins edit their own comments with no edit window
+	ImageURLSigner         ImageURLSigner // signs the image proxy urls of the comments read, none when nil
+	AdminEdits             bool           // let admins edit their own comments with no edit window
 
 	// granular locks
 	scopedLocks struct {
@@ -47,6 +48,11 @@ type DataStore struct {
 		sync.Once
 		locks map[string]*scopedLock
 	}
+}
+
+// ImageURLSigner adds signatures to the image proxy urls of comment html, the image proxy serves no url without one
+type ImageURLSigner interface {
+	SignURLs(commentHTML string) string
 }
 
 // scopedLock is a lock for a single scope with the number of callers holding or waiting for it
@@ -1400,6 +1406,9 @@ func (s *DataStore) alterCommentCached(c store.Comment, user store.User, flags *
 	}
 	c.SanitizeEditSummary() // summaries stored before edits cleaned them
 	c.MarkLinksUGC()        // links stored before they were marked ugc
+	if s.ImageURLSigner != nil {
+		c.Text = s.ImageURLSigner.SignURLs(c.Text) // stored text holds proxied images without signatures
+	}
 	return c
 }
 
