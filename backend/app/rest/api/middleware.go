@@ -710,9 +710,9 @@ func stalledWriteLimit(timeout, streamTimeout time.Duration) func(http.Handler) 
 				}
 				return
 			}
-			d := &connDeadline{rc: rc, timeout: timeout}
+			d := &connDeadline{rc: rc, timeout: timeout, body: r.ContentLength != 0}
 			d.disarm() // a deadline left by the previous request on this connection must not cut this one
-			defer d.arm()
+			defer d.armWrite()
 			next.ServeHTTP(&stallWriter{ResponseWriter: w, d: d}, r)
 		})
 	}
@@ -725,15 +725,35 @@ type writeClock interface {
 }
 
 // connDeadline times a chunk with the connection's write deadline, which over HTTP/1.1 also covers what the server
-// writes after the handler returns
+// writes after the handler returns.
+//
+// For a request that declares a body, each chunk also gets the same time to read. Before the first chunk leaves with
+// the headers, the server reads what the handler left of the body, and a client that never sends it would block that
+// write on a read with no deadline. Both deadlines are cleared together, so the handler's own reads of the body stay
+// untimed. After the handler returns only the write deadline is set, as the request no longer holds an R.Throttle slot
 type connDeadline struct {
 	rc      *http.ResponseController
 	timeout time.Duration
+	body    bool // the request declares a body, of a length or chunked
 }
 
-func (c *connDeadline) arm() { _ = c.rc.SetWriteDeadline(time.Now().Add(c.timeout)) }
+func (c *connDeadline) arm() {
+	deadline := time.Now().Add(c.timeout)
+	if c.body {
+		_ = c.rc.SetReadDeadline(deadline)
+	}
+	_ = c.rc.SetWriteDeadline(deadline)
+}
 
-func (c *connDeadline) disarm() { _ = c.rc.SetWriteDeadline(time.Time{}) }
+// armWrite sets the write deadline alone, for what the server writes after the handler returns
+func (c *connDeadline) armWrite() { _ = c.rc.SetWriteDeadline(time.Now().Add(c.timeout)) }
+
+func (c *connDeadline) disarm() {
+	if c.body {
+		_ = c.rc.SetReadDeadline(time.Time{})
+	}
+	_ = c.rc.SetWriteDeadline(time.Time{})
+}
 
 // streamWatch times a chunk of an HTTP/2 stream on a clock of its own and, when it runs out, resets the stream with
 // a deadline already passed, which resets it at once. A deadline set ahead would start a timer of Go's server, and one

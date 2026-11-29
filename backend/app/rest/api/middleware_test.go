@@ -1249,6 +1249,40 @@ func testKeepsMovingResponse(t *testing.T, h2 bool) {
 	assert.Equal(t, 2*len("chunk")+len(big), total)
 }
 
+// a request with a body gets a read deadline with each chunk of its response; one left behind would fire in the pause
+// between chunks, in the server's read of the connection that follows the body, and cancel the request's context
+func TestStalledWriteLimit_KeepsContextOfRequestWithBody(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+	done := make(chan error, 1)
+	handler := stalledWriteLimit(timeout, timeout)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			done <- err
+			return
+		}
+		for range 2 {
+			if _, err := w.Write([]byte("chunk")); err != nil {
+				done <- err
+				return
+			}
+			_ = http.NewResponseController(w).Flush()
+			time.Sleep(3 * timeout)
+		}
+		done <- r.Context().Err()
+	}))
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Config = (&Rest{writeStallTimeout: timeout}).makeHTTPServer("127.0.0.1", 0, handler)
+	ts.Start()
+	defer ts.Close()
+
+	resp, err := ts.Client().Post(ts.URL, "text/plain", strings.NewReader("body"))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "chunkchunk", string(body))
+	require.NoError(t, <-done, "the request is not canceled while its response is written")
+}
+
 // a client reading steadily but slowly keeps its response. Without limitUnsent a blocked write waits for a large
 // part of an autotuned send buffer to drain, which at this rate takes longer than the timeout. limitUnsent is Linux
 // only; macOS wakes a blocked write every few hundred kilobytes either way, which at this rate comes close to the

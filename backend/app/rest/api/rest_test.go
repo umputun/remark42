@@ -590,6 +590,52 @@ func TestRest_StalledClientCut(t *testing.T) {
 	assert.Less(t, n, int64(size), "the server cut the response instead of waiting for the client")
 }
 
+func TestRest_WithheldBodyCut(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+	ts, srv := startupT(t, func(srv *Rest) { srv.writeStallTimeout = timeout })
+	// past the 2 KB the server buffers, so the headers, and the read of the body the handler left before them, come
+	// while the handler still holds its R.Throttle slot
+	size := 64 * 1024
+	require.NoError(t, os.WriteFile(filepath.Join(srv.WebRoot, "asset.bin"), make([]byte, size), 0o600))
+	const get = "GET /web/asset.bin HTTP/1.1\r\nHost: test\r\n"
+
+	dial := func(t *testing.T, req string) (net.Conn, *bufio.Reader) {
+		conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+		require.NoError(t, err)
+		t.Cleanup(func() { conn.Close() })
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(waitTimeout)))
+		_, err = conn.Write([]byte(req))
+		require.NoError(t, err)
+		return conn, bufio.NewReader(conn)
+	}
+
+	// a body is declared and never sent, on a connection the client keeps open
+	for name, req := range map[string]string{
+		"content length": get + "Content-Length: 10\r\n\r\n",
+		"chunked":        get + "Transfer-Encoding: chunked\r\n\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, br := dial(t, req)
+			_, err := io.ReadAll(br)
+			assert.NoError(t, err, "the server closes the connection instead of waiting for the body")
+		})
+	}
+
+	t.Run("body sent", func(t *testing.T) {
+		_, br := dial(t, get+"Content-Length: 10\r\n\r\n0123456789"+get+"\r\n")
+		for i := range 2 {
+			resp, err := http.ReadResponse(br, nil)
+			require.NoError(t, err, "response %d", i)
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			n, err := io.Copy(io.Discard, resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, int64(size), n, "the file is sent in full, response %d", i)
+			assert.False(t, resp.Close, "the connection is kept, response %d", i)
+			resp.Body.Close()
+		}
+	})
+}
+
 func TestRest_Shutdown(t *testing.T) {
 	srv := Rest{Authenticator: &auth.Service{}, ImageProxy: &proxy.Image{}}
 	port := chooseUnusedPort(t)
