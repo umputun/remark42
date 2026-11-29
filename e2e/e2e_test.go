@@ -82,6 +82,11 @@ const (
 	oauthURL = "https://remark42-oauth:8445"
 	// the stub provider, as the browser reaches it: over TLS, where it can cut the popup off
 	oauthStubURL = "https://oauth-stub:8493"
+	// the TLS instance with AUTH_SEND_JWT_HEADER off, embedded by post-https-cookie.html
+	httpsCookieURL = "https://remark42-https-cookie:8447"
+	// the TLS instance with AUTH_SAME_SITE=none and header delivery off, embedded by
+	// post-https-shared.html
+	httpsSharedURL = "https://remark42-https-shared:8446"
 
 	// what this process asks for, since it is not the browser and has no resolver rules
 	probeURL         = "http://127.0.0.1:8080"
@@ -433,7 +438,8 @@ func forwardedReaderIP(second byte, seq int64) string {
 // instances is every remark42 service in compose-e2e-test.yml, by the address the browser asks for.
 // The resolver rules, the authorities that get a reader address and the readiness probes all come
 // from it, so a new instance is one line here
-var instances = parseServices(baseURL, shortEditURL, adminEditURL, jwtHeaderURL, noAuthURL, anonVoteURL, telegramURL, httpsURL, oauthURL)
+var instances = parseServices(baseURL, shortEditURL, adminEditURL, jwtHeaderURL, noAuthURL, anonVoteURL, telegramURL,
+	httpsURL, oauthURL, httpsCookieURL, httpsSharedURL)
 
 // service is a compose service as the browser addresses it
 type service struct{ scheme, name, port string }

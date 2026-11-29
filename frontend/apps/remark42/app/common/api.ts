@@ -11,7 +11,7 @@ import type {
   Image,
   EmailSubVerificationStatus,
 } from './types';
-import { apiFetcher, adminFetcher, authFetcher, clearSessionCookies } from './fetcher';
+import { apiFetcher, adminFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher';
 
 /* API methods */
 
@@ -77,6 +77,7 @@ export const getPreview = (text: string): Promise<string> => apiFetcher.post('/p
 
 export async function getUser(): Promise<User | null> {
   // probe auth state via /auth/status (always 200, no console 401)
+  const session = currentSession();
   const status = await authFetcher.get<{ status: string }>('/status').catch(() => null);
   if (status === null) {
     // probe failed (network blip, transient 5xx) - leave cookies alone, treat as unknown
@@ -84,7 +85,7 @@ export async function getUser(): Promise<User | null> {
   }
   if (status.status !== 'logged in') {
     // explicit "not logged in" - clear stale cookies, preserving cleanup-on-probe behaviour previously triggered by /user 401
-    clearSessionCookies();
+    clearSessionCookies(false, session);
     return null;
   }
   return getSignedInUser().catch(() => null);

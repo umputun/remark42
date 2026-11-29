@@ -1,6 +1,13 @@
 import type { User } from 'common/types';
 
-import { authFetcher, dropSession, forgetToken, probeSignedInUser } from 'common/fetcher';
+import {
+  authFetcher,
+  currentSession,
+  dropSession,
+  forgetToken,
+  framedHeaders,
+  probeSignedInUser,
+} from 'common/fetcher';
 import { siteId } from 'common/settings';
 import { BASE_URL } from 'common/constants.config';
 import { getSignedInUser, getUser } from 'common/api';
@@ -109,15 +116,16 @@ export const HANDOFF_SETTLE_POLL_MS = 250;
 type HandoffStatus = { status: 'pending' | 'done' | 'canceled'; user?: string };
 
 /**
- * A call to the handoff routes. They answer the frame on its own origin and need none of what the
- * fetcher adds, and their status code is the answer, which the fetcher folds away for most codes.
+ * A call to the handoff routes. They answer the frame on its own origin and need nothing the fetcher
+ * adds but the header saying the frame is framed, and their status code is the answer, which the
+ * fetcher folds away for most codes.
  * A status that is not 2xx rejects with a RequestError carrying it
  */
 async function handoff<T>(call: 'status' | 'redeem' | 'cancel', body: { txn: string | null; verifier: string | null }) {
   const res = await fetch(`${BASE_URL}/auth/handoff/${call}`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...framedHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -431,10 +439,14 @@ function isRefused(e: unknown): boolean {
  *
  * Only the backend can expire its HttpOnly cookie, so a request that failed, on the network or at
  * the rate limit, is sent a second time. The cookie script can reach is cleared in both its forms
- * whatever came of the request
+ * whatever came of the request. A frame on its own session leaves the site's alone: the backend
+ * ends that one wherever the browser lets the frame reach it, and a script that cleared its XSRF
+ * cookie where the browser keeps its JWT out of the frame would leave remark42's site half signed in
  */
 export function logout(): Promise<void> {
   const request = () => authFetcher.get<void>('/logout');
+  // read now: the response expires the frame's own pair
+  const session = currentSession() === 'embedded' ? 'embedded' : 'both';
 
   return request()
     .catch((e) => {
@@ -444,5 +456,5 @@ export function logout(): Promise<void> {
       return new Promise((resolve) => setTimeout(resolve, LOGOUT_RETRY_DELAY_MS)).then(request);
     })
     .catch(() => undefined)
-    .finally(() => dropSession(true));
+    .finally(() => dropSession(true, session));
 }

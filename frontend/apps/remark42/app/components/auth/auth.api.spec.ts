@@ -5,6 +5,7 @@
  */
 import type { User } from 'common/types';
 import { apiFetcher, JWT_HEADER } from 'common/fetcher';
+import * as fetcher from 'common/fetcher';
 import { user } from '__stubs__/user';
 import { RequestError } from 'utils/errorUtils';
 
@@ -202,6 +203,19 @@ describe('logout', () => {
     jest.restoreAllMocks();
   });
 
+  it.each([
+    ['its own session', 'embedded', 'embedded'],
+    ['the site session', 'ordinary', 'both'],
+  ] as const)('clears the cookies of %s when the frame signs out', async (_, on, cleared) => {
+    // read before the request, whose response expires the frame's own pair
+    jest.spyOn(fetcher, 'currentSession').mockReturnValueOnce(on);
+    const drop = jest.spyOn(fetcher, 'dropSession');
+    fetchMock.mockResponseOnce('{}', { headers: { 'Content-Type': 'application/json' } });
+
+    await logout();
+    expect(drop).toHaveBeenCalledWith(true, cleared);
+  });
+
   it('forgets a header-held session even when the server refuses the logout', async () => {
     // a token delivered as a header is what the fetcher keeps in memory and sends back
     jest.spyOn(window, 'atob').mockReturnValueOnce(JSON.stringify({ jti: 'jti' }));
@@ -380,6 +394,8 @@ describe('oauthSignin with the handoff', () => {
   it('redeems the sign-in when the frame does not see the account', async () => {
     // a 401 on the way must not clear the cookies the sign-in has just set
     const clear = jest.spyOn(cookies, 'clearAuthCookie');
+    // the handoff calls say the frame is framed, as every other request of the widget does
+    jest.spyOn(fetcher, 'framedHeaders').mockReturnValue({ 'X-Remark42-Partitioned-Cookie': '1' });
     let redeemed = false;
     serve({
       '/handoff/status': () => ({ body: { status: 'done', user: user.id } }),
@@ -398,6 +414,7 @@ describe('oauthSignin with the handoff', () => {
     expect(clear).not.toHaveBeenCalled();
     const redeem = fetchMock.mock.calls.find(([u]) => String(u).includes('/handoff/redeem'));
     expect(JSON.parse(String(redeem?.[1]?.body))).toMatchObject({ txn, verifier: 'the-verifier' });
+    expect(redeem?.[1]?.headers).toMatchObject({ 'X-Remark42-Partitioned-Cookie': '1' });
   });
 
   it('keeps the session the frame already sees when it is the account that signed in', async () => {

@@ -13,9 +13,7 @@ import {
   XSRF_COOKIE,
   XSRF_HEADER,
   JWT_HEADER_MARGIN_MS,
-  EMBEDDED_MARKER_COOKIE,
   EMBEDDED_XSRF_COOKIE,
-  dropSession,
 } from './fetcher';
 import * as cookies from './cookies';
 
@@ -596,63 +594,26 @@ describe('fetcher', () => {
   });
 
   /**
-   * A frame on its embedded session reads that session's XSRF cookie and nothing of the ordinary
-   * pair, which belongs to remark42's own site and may be the site's other account
+   * A page that is not framed by another host is never served from the embedded session, though a
+   * browser may send it that cookie, so it reads the ordinary XSRF cookie. The framed case is in
+   * fetcher.framed.test.ts
    */
-  describe('embedded session', () => {
-    const jar: Record<string, string> = {};
-    const lastHeaders = () => {
-      const { calls } = (window.fetch as jest.Mock).mock;
-      return calls[calls.length - 1][1].headers;
-    };
+  it('reads the ordinary xsrf cookie on a page that is not framed, embedded cookie or not', async () => {
+    const jar: Record<string, string> = { [XSRF_COOKIE]: 'site-id', [EMBEDDED_XSRF_COOKIE]: 'embedded-id' };
+    jest.spyOn(cookies, 'getCookie').mockImplementation((name) => jar[name]);
+    mockFetch();
+    await apiFetcher.get(apiUri);
+    const { calls } = (window.fetch as jest.Mock).mock;
+    expect(calls[calls.length - 1][1].headers[XSRF_HEADER]).toBe('site-id');
+  });
 
-    beforeEach(() => {
-      Object.keys(jar).forEach((k) => delete jar[k]);
-      jest.spyOn(cookies, 'getCookie').mockImplementation((name) => jar[name]);
-    });
-
-    it.each([
-      ['the marker', { [EMBEDDED_MARKER_COOKIE]: '1', [EMBEDDED_XSRF_COOKIE]: 'embedded-id' }, 'embedded-id'],
-      ['its xsrf cookie alone', { [EMBEDDED_XSRF_COOKIE]: 'embedded-id' }, 'embedded-id'],
-      ['the marker alone', { [EMBEDDED_MARKER_COOKIE]: '1' }, undefined],
-    ])('sends the embedded xsrf token and no JWT header, told by %s', async (_, cookieSet, xsrf) => {
-      // a token in memory from before the frame moved over, and the site's own pair beside it
-      mockFetch({ headers: { [JWT_HEADER]: 'site.jwt.token' } });
-      await apiFetcher.get(apiUri);
-      Object.assign(jar, { [XSRF_COOKIE]: 'site-id' }, cookieSet);
-
-      mockFetch();
-      await apiFetcher.get(apiUri);
-      expect(lastHeaders()).not.toHaveProperty(JWT_HEADER);
-      if (xsrf) {
-        expect(lastHeaders()[XSRF_HEADER]).toBe(xsrf);
-      } else {
-        expect(lastHeaders()).not.toHaveProperty(XSRF_HEADER);
-      }
-      dropSession();
-    });
-
-    it('clears only its own xsrf cookie, and keeps the marker', () => {
-      const clear = jest.spyOn(cookies, 'clearAuthCookie').mockImplementation(jest.fn());
-      Object.assign(jar, {
-        [EMBEDDED_MARKER_COOKIE]: '1',
-        [EMBEDDED_XSRF_COOKIE]: 'embedded-id',
-        [XSRF_COOKIE]: 'site-id',
-      });
-
-      dropSession(true);
-      expect(clear.mock.calls).toEqual([[EMBEDDED_XSRF_COOKIE, true]]);
-    });
-
-    it('clears the ordinary pair as before without one', () => {
-      const clear = jest.spyOn(cookies, 'clearAuthCookie').mockImplementation(jest.fn());
-      Object.assign(jar, { [XSRF_COOKIE]: 'site-id' });
-
-      dropSession(true);
-      expect(clear.mock.calls).toEqual([
-        [JWT_COOKIE_NAME, true],
-        [XSRF_COOKIE, true],
-      ]);
-    });
+  it('leaves the embedded xsrf cookie alone on a page that is not framed', async () => {
+    const clear = jest.spyOn(cookies, 'clearAuthCookie').mockImplementation(jest.fn());
+    const { dropSession } = await import('./fetcher');
+    dropSession(true);
+    expect(clear.mock.calls).toEqual([
+      [JWT_COOKIE_NAME, true],
+      [XSRF_COOKIE, true],
+    ]);
   });
 });

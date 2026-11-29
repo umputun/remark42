@@ -77,11 +77,12 @@ export function sameOrigin(url: string, origin: string): boolean {
  * The header the widget's frame sends with every request when another host frames it, and nothing
  * otherwise.
  *
- * The backend answers it by setting its auth cookies a second time in the partitioned form, the
- * only one a browser blocking third-party cookies keeps. Script cannot be relied on to write that
- * cookie itself: WebKit refuses a partitioned `JWT` from script while an HttpOnly cookie of that
- * name exists for the same host outside the frame. Over http there is nothing to ask for, since a
- * partitioned cookie has to be Secure.
+ * The backend answers it with the frame's own pair of cookies, `__Host-JWT-EMBEDDED` and
+ * `__Host-XSRF-TOKEN-EMBEDDED`, set as Partitioned, the only form a browser blocking third-party
+ * cookies keeps, unless the frame sends remark42's own session for the same account. Script cannot
+ * be relied on to write such a cookie itself: WebKit refuses a partitioned `JWT` from script while
+ * an HttpOnly cookie of that name exists for the same host outside the frame. Over http there is
+ * nothing to ask for, since a partitioned cookie has to be Secure.
  *
  * Only a document on the api's own origin asks. The fetcher also runs on a host page, in the
  * last-comments widget, where the request is cross-origin: a header outside the backend's CORS
