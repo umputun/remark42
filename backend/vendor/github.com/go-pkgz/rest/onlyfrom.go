@@ -12,6 +12,7 @@ import (
 // OnlyFrom middleware allows access for limited list of source IPs.
 // Rules can be complete IPs (like 192.168.1.12), textual prefixes (129.168.), or CIDRs (192.168.0.0/16).
 // Complete IPs use semantic address equality, CIDRs use network containment, and all other rules use prefix matching.
+// An empty rule matches nothing; called without any rules, it places no restriction.
 func OnlyFrom(onlyIps ...string) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +47,9 @@ func matchSourceIP(r *http.Request, ips []string) (result bool, match string, er
 	parsedIP := net.ParseIP(ip)
 	// check for cidr, complete ip, or ip prefix
 	for _, exclIP := range ips {
+		if exclIP == "" {
+			continue // an empty prefix would match every ip
+		}
 		if _, cidrnet, err := net.ParseCIDR(exclIP); err == nil {
 			if cidrnet.Contains(parsedIP) {
 				return true, ip, nil
