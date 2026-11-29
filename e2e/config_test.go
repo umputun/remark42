@@ -439,6 +439,38 @@ func TestConfig_PageTitleReachesTheStoredComment(t *testing.T) {
 		"the host page's title never reached the stored comment")
 }
 
+// TestConfig_ClearedPageTitleIsNotSent covers a host page that empties its title after the widget
+// is up. The widget used to keep the title it had before, and a comment then carried a title the
+// page no longer had, where an empty one lets the backend read the page
+func TestConfig_ClearedPageTitleIsNotSent(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	embedConfig(t, page, map[string]any{})
+	frame := widget(t, page)
+
+	_, err := page.Evaluate(`(t) => { document.title = t; }`, "A title the page drops "+runID)
+	require.NoError(t, err)
+	_, err = page.Evaluate(`() => { document.title = ''; }`)
+	require.NoError(t, err)
+
+	signInAnon(t, page, frame, anonName("cleared"))
+	req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
+		submitForm(t, frame.Locator(commentFormSel).First(), "cleared "+runID)
+		return nil
+	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	raw, err := req.PostData()
+	require.NoError(t, err)
+
+	var sent struct {
+		Title *string `json:"title"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
+	require.NotNil(t, sent.Title, "the request carried no title field: %s", raw)
+	assert.Empty(t, *sent.Title, "the widget sent the title the host page had before it cleared it")
+}
+
 // TestConfig_StandaloneWidgetSendsNoPlaceholderTitle covers the widget document opened on its own,
 // with no host page to post a title into it. Its own title is the placeholder in iframe.html, and
 // sent with a comment it was stored as the thread's title "Comments", because the backend reads

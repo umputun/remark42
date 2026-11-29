@@ -89,6 +89,26 @@ describe('embed', () => {
     delete window.remark_config.theme;
   });
 
+  it('posts the whole title when one of its text nodes changes', async () => {
+    const title = document.createElement('title');
+    const badge = document.createTextNode(' (3)');
+    title.append(document.createTextNode('Inbox'), badge);
+    document.head.appendChild(title);
+    try {
+      const root = await mount();
+      const posted = jest.spyOn(root.querySelector<HTMLIFrameElement>(MARKED)!.contentWindow!, 'postMessage');
+
+      badge.data = '';
+      // the observer reports in a microtask; jest's fake timers leave promise jobs alone
+      await Promise.resolve();
+
+      expect(posted).toHaveBeenCalledWith({ title: 'Inbox' }, '*');
+      window.REMARK42.destroy!();
+    } finally {
+      title.remove();
+    }
+  });
+
   it('reuses its own iframe on a second createInstance', async () => {
     const root = await mount();
     const first = root.querySelector(MARKED);

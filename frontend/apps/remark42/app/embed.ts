@@ -180,7 +180,9 @@ function createInstance(config: typeof window.remark_config, auto = false): Hand
   const titleElement = document.querySelector('title');
 
   if (titleElement) {
-    titleObserver = new MutationObserver((mutations) => postTitleToIframe(mutations[0].target.textContent!));
+    // the whole title, not the node that changed: a title can be several text nodes, one of them
+    // emptied while the others still name the page
+    titleObserver = new MutationObserver(() => postTitleToIframe(document.title));
     titleObserver.observe(titleElement, {
       subtree: true,
       characterData: true,
