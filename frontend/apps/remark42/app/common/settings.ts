@@ -2,7 +2,6 @@ import { parseQuery } from 'utils/parse-query';
 import { THEMES, DEFAULT_SORT } from './constants';
 import { parseMaxShownComments } from './max-shown-comments';
 import { parseSorting } from './sorting';
-import { parseCommentsPageSize } from './comments-page-size';
 
 function includes<T extends U, U>(coll: ReadonlyArray<T>, el: U): el is T {
   return coll.includes(el as T);
@@ -15,8 +14,6 @@ export const defaultSort = parseSorting(rawParams.default_sort) ?? DEFAULT_SORT;
  * undefined when it set none, and the root then picks a default for the device
  */
 export const maxShownComments = parseMaxShownComments(rawParams.max_shown_comments);
-/** comments loaded at a time, whole top-level threads only; 0 loads the thread in one request */
-export const commentsPageSize = parseCommentsPageSize(rawParams.comments_page_size);
 export const isEmailSubscription = rawParams.show_email_subscription !== 'false';
 export const isTelegramSubscription = rawParams.show_telegram_subscription !== 'false';
 export const isRssSubscription =
