@@ -121,11 +121,11 @@ The widget reads this once, when it loads. Changing it after the widget is alrea
 effect until the page is reloaded.
 
 **Note:** `custom_properties` technically accepts any CSS custom property the widget's stylesheets
-define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)), not only `--font-family`. Only `--font-family` is supported,
-though — `--font-size`, for example, isn't wired to anything: most components hardcode their own
-font-size instead of reading a variable, so setting it has no visible effect. Even a property that
-does work today isn't guaranteed to keep working, or keep meaning the same thing, in a future
-version. Treat anything beyond `--font-family` as unsupported and best-effort, not a documented API.
+define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)).
+The supported ones are `--font-family` and the color variables listed in
+[Changing the widget's colors](#changing-the-widgets-colors). Anything else is best-effort: `--font-size`,
+for example, isn't wired to anything, because most components set their own font size, and a property
+outside those two groups can change or stop working in a future version.
 
 #### Changing the widget's colors
 
