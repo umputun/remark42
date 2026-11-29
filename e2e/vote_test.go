@@ -386,3 +386,145 @@ func TestVote_ArrowsAreDrawn(t *testing.T) {
 			"%s: namespace, a 14px box, a path with an area, no class named undefined", title)
 	}
 }
+
+// anonVoteLoopback is the instance that takes anonymous votes, at the address every engine reaches:
+// only Chromium resolves the instances' names
+func anonVoteLoopback() string {
+	return "http://" + parseServices(anonVoteURL)[0].loopback()
+}
+
+// TestVote_ScoreThresholdsDimAndCollapseAComment covers LOW_SCORE and CRITICAL_SCORE, which decide
+// how a reader sees a comment others voted down: one below the low score is dimmed, and one at the
+// critical score or under it comes collapsed, its text and its replies put away until the reader
+// opens it. No instance runs with thresholds one vote can reach, so each page is served the
+// instance's config with one threshold moved next to a comment at -1. The comment beside it, at
+// zero, is the control: without it a page that dimmed or collapsed everything would pass.
+//
+// It runs in every engine, since the dimming is the stylesheet's and the collapse the widget's
+func TestVote_ScoreThresholdsDimAndCollapseAComment(t *testing.T) {
+	t.Parallel()
+
+	instance := anonVoteLoopback()
+	thread := threadURLOn(t, instance)
+	low := "voted down " + runID
+	level := "left at zero " + runID
+	reply := "under the one voted down " + runID
+
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("scoreauthor"))
+	postComment(t, authorFrame, level)
+	postComment(t, authorFrame, low)
+	require.NoError(t, actions(authorFrame, low).Locator(`button:has-text("Reply")`).Click())
+	submitForm(t, replyForm(t, authorFrame), reply)
+	waitVisible(t, comment(authorFrame, reply))
+	// by id from here on: a collapsed comment shows no text to find it by
+	lowID, err := comment(authorFrame, low).First().GetAttribute("id")
+	require.NoError(t, err)
+	levelID, err := comment(authorFrame, level).GetAttribute("id")
+	require.NoError(t, err)
+	require.NotEmpty(t, lowID)
+	require.NotEmpty(t, levelID)
+
+	voter := newPage(t)
+	voterFrame := openURL(t, voter, thread)
+	signInAnon(t, voter, voterFrame, anonName("scorevoter"))
+	require.NoError(t, voterFrame.Locator("#"+lowID).Locator(`button[title="Vote down"]`).Click())
+	waitText(t, voterFrame.Locator("#"+lowID).Locator(`[title="Score"]`).First(), "-1", "the downvote did not register")
+	voterFrame = reload(t, voter)
+	waitText(t, voterFrame.Locator("#"+lowID).Locator(`[title="Score"]`).First(), "-1", "the downvote was not stored")
+
+	// the least opacity between a comment's text and the comment itself: the dimming is on a part
+	// of the comment whose class the build hashes, so it is read as the reader sees it
+	const opacityJS = `el => {
+		const text = el.querySelector('.raw-content');
+		if (!text) return -1;
+		let least = 1;
+		for (let node = text; node && node !== el.parentElement; node = node.parentElement) {
+			least = Math.min(least, parseFloat(getComputedStyle(node).opacity));
+		}
+		return least;
+	}`
+	opacity := func(frame playwright.FrameLocator, id string) float64 {
+		got, evalErr := frame.Locator("#"+id).Evaluate(opacityJS, nil, playwright.LocatorEvaluateOptions{
+			Timeout: new(float64(pollTimeout.Milliseconds())),
+		})
+		if evalErr != nil {
+			return -1
+		}
+		switch v := got.(type) {
+		case float64:
+			return v
+		case int:
+			return float64(v)
+		}
+		return -1
+	}
+	// a comment out of the window is an empty article, with no text to read the dimming from, so
+	// the window is made tall enough for the whole thread
+	const tallWindow = 2400
+	toggleSel := func(id string) string {
+		return fmt.Sprintf(`[role="listitem"]:has(> article#%s) > [role="button"]`, id)
+	}
+
+	t.Run("low score", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, page playwright.Page) {
+			stubSignedOut(t, page)
+			require.NoError(t, page.SetViewportSize(1280, tallWindow))
+			rewritten := configWith(t, page, instance, instance, map[string]any{"low_score": 0, "critical_score": -10})
+			frame := openURL(t, page, thread)
+			require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+			waitVisible(t, frame.Locator("#"+lowID).Locator(".raw-content"))
+			waitVisible(t, frame.Locator("#"+levelID).Locator(".raw-content"))
+
+			// the opacity eases in, so the settled value is waited for
+			eventually(t, waitTimeout, "the comment under the low score was not dimmed", func() bool {
+				return opacity(frame, lowID) == 0.35
+			})
+			assert.InDelta(t, 1.0, opacity(frame, levelID), 0, "a comment at the low score itself was dimmed")
+			// dimmed, and still whole: the thread stays open with the reply under it
+			expanded, aerr := pollAttr(frame.Locator(toggleSel(lowID)), "aria-expanded")
+			require.NoError(t, aerr)
+			assert.Equal(t, "true", expanded, "a comment over the critical score came collapsed")
+			waitVisible(t, comment(frame, reply))
+		})
+	})
+
+	t.Run("critical score", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, page playwright.Page) {
+			stubSignedOut(t, page)
+			require.NoError(t, page.SetViewportSize(1280, tallWindow))
+			rewritten := configWith(t, page, instance, instance, map[string]any{"low_score": -5, "critical_score": -1})
+			frame := openURL(t, page, thread)
+			require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+			waitVisible(t, frame.Locator("#"+levelID).Locator(".raw-content"))
+
+			toggle := frame.Locator(toggleSel(lowID))
+			eventually(t, waitTimeout, "the comment at the critical score did not come collapsed", func() bool {
+				v, aerr := pollAttr(toggle, "aria-expanded")
+				return aerr == nil && v == "false"
+			})
+			// counted, not found by text: the two comments are there and the reply is not drawn
+			assert.Equal(t, 2, articleCount(t, frame), "a collapsed thread drew its replies")
+			n, cerr := frame.Locator("#" + lowID).Locator(".raw-content").Count()
+			require.NoError(t, cerr)
+			assert.Zero(t, n, "a collapsed comment showed its text")
+			expanded, aerr := pollAttr(frame.Locator(toggleSel(levelID)), "aria-expanded")
+			require.NoError(t, aerr)
+			assert.Equal(t, "true", expanded, "a comment over the critical score came collapsed")
+
+			// put away, not gone: the reader opens it and gets the text and the reply
+			require.NoError(t, toggle.Click())
+			waitText(t, frame.Locator("#"+lowID).Locator(".raw-content"), low, "opening the collapsed comment did not show its text")
+			waitVisible(t, comment(frame, reply))
+
+			// the same comment at -1 is over this page's low score of -5, so it is not dimmed: the
+			// dimming follows the setting, not a fixed zero. The pointer is moved off the widget
+			// first, since a dimmed comment under the pointer shows in full
+			require.NoError(t, page.Mouse().Move(0, 0))
+			eventually(t, waitTimeout, "a comment over the low score was dimmed", func() bool {
+				return opacity(frame, lowID) == 1
+			})
+		})
+	})
+}
