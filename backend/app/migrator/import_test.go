@@ -295,10 +295,10 @@ func TestDisqus_ImportRepliesToRemovedComments(t *testing.T) {
 }
 
 func TestCommento_ImportCodeBlockTheHighlighterPanicsOn(t *testing.T) {
-	// the lexer of yang panics on this block, the import must still bring in every comment
+	// the lexer of raku panics on this block, the import must still bring in every comment
 	export := `{"version":1,"comments":[
 {"commentHex":"c1","domain":"example.com","url":"/p1","commenterHex":"u1","markdown":"first","parentHex":"root","state":"approved","creationDate":"2021-03-17T12:00:01Z"},
-{"commentHex":"c2","domain":"example.com","url":"/p1","commenterHex":"u1","markdown":"**see**\n\n` + "```" + `yang\n/* /*\n` + "```" + `","parentHex":"root","state":"approved","creationDate":"2021-03-17T12:00:02Z"},
+{"commentHex":"c2","domain":"example.com","url":"/p1","commenterHex":"u1","markdown":"**see**\n\n` + "```" + `raku\n=begin pod\n` + "```" + `","parentHex":"root","state":"approved","creationDate":"2021-03-17T12:00:02Z"},
 {"commentHex":"c3","domain":"example.com","url":"/p1","commenterHex":"u1","markdown":"reply","parentHex":"c2","state":"approved","creationDate":"2021-03-17T12:00:03Z"}
 ],"commenters":[{"commenterHex":"u1","name":"User One","photo":"undefined"}]}`
 	ds := newImportStore(t)
@@ -311,7 +311,7 @@ func TestCommento_ImportCodeBlockTheHighlighterPanicsOn(t *testing.T) {
 
 	c, err := ds.Get(store.Locator{SiteID: "test", URL: "https://example.com/p1"}, "c2", adminUser)
 	require.NoError(t, err)
-	assert.Equal(t, "<p><strong>see</strong></p>\n\n<pre><code>/* /*\n</code></pre>\n", c.Text,
+	assert.Equal(t, "<p><strong>see</strong></p>\n\n<pre><code>=begin pod\n</code></pre>\n", c.Text,
 		"the block is shown as plain code, the rest of the comment keeps its formatting")
 }
 

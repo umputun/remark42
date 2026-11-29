@@ -1,0 +1,174 @@
+<lexer>
+  <config>
+    <name>ArangoDB AQL</name>
+    <alias>aql</alias>
+    <filename>*.aql</filename>
+    <mime_type>text/x-aql</mime_type>
+    <case_insensitive>true</case_insensitive>
+    <dot_all>true</dot_all>
+    <ensure_nl>true</ensure_nl>
+  </config>
+  <rules>
+    <state name="comments-and-whitespace">
+      <rule pattern="\s+">
+        <token type="Text"/>
+      </rule>
+      <rule pattern="//.*?\n">
+        <token type="CommentSingle"/>
+      </rule>
+      <rule pattern="/\*">
+        <token type="CommentMultiline"/>
+        <push state="multiline-comment"/>
+      </rule>
+    </state>
+    <state name="multiline-comment">
+      <rule pattern="[^*]+">
+        <token type="CommentMultiline"/>
+      </rule>
+      <rule pattern="\*/">
+        <token type="CommentMultiline"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="\*">
+        <token type="CommentMultiline"/>
+      </rule>
+    </state>
+    <state name="double-quote">
+      <rule pattern="\\.">
+        <token type="LiteralStringDouble"/>
+      </rule>
+      <rule pattern="[^&#34;\\]+">
+        <token type="LiteralStringDouble"/>
+      </rule>
+      <rule pattern="&#34;">
+        <token type="LiteralStringDouble"/>
+        <pop depth="1"/>
+      </rule>
+    </state>
+    <state name="single-quote">
+      <rule pattern="\\.">
+        <token type="LiteralStringSingle"/>
+      </rule>
+      <rule pattern="[^&#39;\\]+">
+        <token type="LiteralStringSingle"/>
+      </rule>
+      <rule pattern="&#39;">
+        <token type="LiteralStringSingle"/>
+        <pop depth="1"/>
+      </rule>
+    </state>
+    <state name="backtick">
+      <rule pattern="\\.">
+        <token type="Name"/>
+      </rule>
+      <rule pattern="[^`\\]+">
+        <token type="Name"/>
+      </rule>
+      <rule pattern="`">
+        <token type="Name"/>
+        <pop depth="1"/>
+      </rule>
+    </state>
+    <state name="forwardtick">
+      <rule pattern="\\.">
+        <token type="Name"/>
+      </rule>
+      <rule pattern="[^´\\]+">
+        <token type="Name"/>
+      </rule>
+      <rule pattern="´">
+        <token type="Name"/>
+        <pop depth="1"/>
+      </rule>
+    </state>
+    <state name="identifier">
+      <rule pattern="(?:\$?|_+)[a-z]+[_a-z0-9]*">
+        <token type="Name"/>
+      </rule>
+      <rule pattern="`">
+        <token type="Name"/>
+        <push state="backtick"/>
+      </rule>
+      <rule pattern="´">
+        <token type="Name"/>
+        <push state="forwardtick"/>
+      </rule>
+    </state>
+    <state name="root">
+      <rule>
+        <include state="comments-and-whitespace"/>
+      </rule>
+      <rule pattern="0b[01]+">
+        <token type="LiteralNumberBin"/>
+      </rule>
+      <rule pattern="0x[0-9a-f]+">
+        <token type="LiteralNumberHex"/>
+      </rule>
+      <rule pattern="(?:0|[1-9][0-9]*)(?!\.[0-9]|e[\-\+]?[0-9])">
+        <token type="LiteralNumberInteger"/>
+      </rule>
+      <rule pattern="(?:(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|\.[0-9]+)(?:e[\-\+]?[0-9]+)?">
+        <token type="LiteralNumberFloat"/>
+      </rule>
+      <rule pattern="@@(?:_+[a-z0-9]+[a-z0-9_]*|[a-z0-9][a-z0-9_]*)">
+        <token type="NameVariableGlobal"/>
+      </rule>
+      <rule pattern="@(?:_+[a-z0-9]+[a-z0-9_]*|[a-z0-9][a-z0-9_]*)">
+        <token type="NameVariable"/>
+      </rule>
+      <rule pattern="=~|!~|[=!&lt;&gt;]=?|[%?:/*+-]|\.\.|&amp;&amp;|\|\|?">
+        <token type="Operator"/>
+      </rule>
+      <rule pattern="[.,(){}\[\]]">
+        <token type="Punctuation"/>
+      </rule>
+      <rule pattern="[a-zA-Z0-9][a-zA-Z0-9_]*(?:::[a-zA-Z0-9_]+)+(?=\s*\()">
+        <token type="NameFunction"/>
+      </rule>
+      <rule pattern="(WITH)(\s+)(COUNT)(\s+)(INTO)\b">
+        <bygroups>
+          <token type="KeywordReserved"/>
+          <token type="Text"/>
+          <token type="KeywordPseudo"/>
+          <token type="Text"/>
+          <token type="KeywordReserved"/>
+        </bygroups>
+      </rule>
+      <rule words="KEEP PRUNE SEARCH TO WHERE" suffix="\b">
+        <token type="KeywordPseudo"/>
+      </rule>
+      <rule pattern="OPTIONS(?=\s*\{)">
+        <token type="KeywordPseudo"/>
+      </rule>
+      <rule pattern="(?:AGGREGATE|ALL|ALL_SHORTEST_PATHS|AND|ANY|ASC|AT LEAST|COLLECT|DESC|DISTINCT|FILTER|FOLD|FOR|GRAPH|IN|INBOUND|INNER_JOIN|INSERT|INTO|K_PATHS|K_SHORTEST_PATHS|LEFT_JOIN|LIKE|LIMIT|MATCH|NONE|NOT|OR|OUTBOUND|OUTER_JOIN|REMOVE|REPLACE|RETURN|RIGHT_JOIN|SCAN|SHORTEST_PATH|SORT|UNTIL|UPDATE|UPSERT|WHILE|WINDOW|WITH)\b">
+        <token type="KeywordReserved"/>
+      </rule>
+      <rule pattern="LET\b">
+        <token type="KeywordDeclaration"/>
+      </rule>
+      <rule words="true false null" suffix="\b">
+        <token type="KeywordConstant"/>
+      </rule>
+      <rule pattern="(?-i)(?:CURRENT|NEW|OLD)\b">
+        <token type="NameBuiltinPseudo"/>
+      </rule>
+      <rule words="abs acos analyzer append apply approx_near_cosine approx_near_inner_product approx_near_l2 asin assert atan atan2 attributes average avg bit_and bit_construct bit_deconstruct bit_from_string bit_negate bit_or bit_popcount bit_shift_left bit_shift_right bit_test bit_to_string bit_xor bm25 boost call ceil char_length check_document collection_count collections concat concat_separator contains contains_array cos cosine_similarity count count_distinct count_unique crc32 current_database current_user date_add date_compare date_day date_dayofweek date_dayofyear date_days_in_month date_diff date_format date_hour date_iso8601 date_isoweek date_isoweekyear date_leapyear date_localtoutc date_millisecond date_minute date_month date_now date_quarter date_round date_second date_subtract date_timestamp date_timezone date_timezones date_trunc date_utctolocal date_year decay_exp decay_gauss decay_linear decode_rev degrees distance document encode_uri_component entries exists exp exp2 fail find_first find_last first first_document first_list flatten floor fnv64 fulltext geo_area geo_contains geo_distance geo_equals geo_in_range geo_intersects geo_linestring geo_multilinestring geo_multipoint geo_multipolygon geo_point geo_polygon has hash in_range interleave intersection ipv4_from_number ipv4_to_number is_array is_bool is_datestring is_document is_in_polygon is_ipv4 is_key is_list is_null is_number is_object is_same_collection is_string jaccard json_parse json_stringify keep keep_recursive keys l1_distance l2_distance last left length levenshtein_distance levenshtein_match like log log10 log2 lower ltrim matches max md5 median merge merge_recursive min min_match minhash minhash_count minhash_error minhash_match minus near ngram_match ngram_positional_similarity ngram_similarity noeval noopt not_null nth offset_info outersection parse_collection parse_identifier parse_key partition passthru percentile phrase pi pop position pow pregel_result product push radians rand random random_token range regex_matches regex_replace regex_split regex_test remove_nth remove_value remove_values repeat replace_nth reverse right round rtrim schema_get schema_validate sha1 sha256 sha512 shard_id shift sin sleep slice sorted sorted_unique soundex split sqrt starts_with stddev stddev_population stddev_sample substitute substring substring_bytes sum tan tfidf to_array to_base64 to_bool to_char to_hex to_list to_number to_string tokens translate trim typename union union_distinct union_distinct_stable unique unset unset_recursive unshift upper uuid v8 value values variance variance_population variance_sample version warn within within_rectangle zip" suffix="(?=\s*\()">
+        <token type="NameFunction"/>
+      </rule>
+      <rule pattern="&#34;">
+        <token type="LiteralStringDouble"/>
+        <push state="double-quote"/>
+      </rule>
+      <rule pattern="&#39;">
+        <token type="LiteralStringSingle"/>
+        <push state="single-quote"/>
+      </rule>
+      <rule pattern="#\d+\b">
+        <token type="NameLabel"/>
+      </rule>
+      <rule>
+        <include state="identifier"/>
+      </rule>
+    </state>
+  </rules>
+</lexer>

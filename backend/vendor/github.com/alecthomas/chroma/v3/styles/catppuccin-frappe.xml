@@ -1,0 +1,83 @@
+<style name="catppuccin-frappe">
+  <entry type="Background" style="bg:#303446 #c6d0f5"/>
+  <entry type="CodeLine" style="#c6d0f5"/>
+  <entry type="Error" style="#e78284"/>
+  <entry type="Other" style="#c6d0f5"/>
+  <entry type="LineTableTD" style=""/>
+  <entry type="LineTable" style=""/>
+  <entry type="LineHighlight" style="bg:#51576d"/>
+  <entry type="LineNumbersTable" style="#838ba7"/>
+  <entry type="LineNumbers" style="#838ba7"/>
+  <entry type="Keyword" style="#ca9ee6"/>
+  <entry type="KeywordReserved" style="#ca9ee6"/>
+  <entry type="KeywordPseudo" style="#f4b8e4"/>
+  <entry type="KeywordConstant" style="#ca9ee6"/>
+  <entry type="KeywordDeclaration" style="italic #e78284"/>
+  <entry type="KeywordNamespace" style="#ca9ee6"/>
+  <entry type="KeywordType" style="#e5c890"/>
+  <entry type="Name" style="#c6d0f5"/>
+  <entry type="NameClass" style="#e5c890"/>
+  <entry type="NameConstant" style="#c6d0f5"/>
+  <entry type="NameDecorator" style="bold #c6d0f5"/>
+  <entry type="NameEntity" style="#c6d0f5"/>
+  <entry type="NameException" style="#e5c890"/>
+  <entry type="NameFunction" style="#8caaee"/>
+  <entry type="NameFunctionMagic" style="#8caaee"/>
+  <entry type="NameLabel" style="italic #81c8be"/>
+  <entry type="NameNamespace" style="#c6d0f5"/>
+  <entry type="NameProperty" style="#ef9f76"/>
+  <entry type="NameTag" style="#8caaee"/>
+  <entry type="NameVariable" style="italic #c6d0f5"/>
+  <entry type="NameVariableClass" style="italic #e5c890"/>
+  <entry type="NameVariableGlobal" style="italic #c6d0f5"/>
+  <entry type="NameVariableInstance" style="italic #c6d0f5"/>
+  <entry type="NameVariableMagic" style="#f2d5cf"/>
+  <entry type="NameAttribute" style="#a6d189"/>
+  <entry type="NameBuiltin" style="italic #e78284"/>
+  <entry type="NameBuiltinPseudo" style="#e78284"/>
+  <entry type="NameOther" style="#c6d0f5"/>
+  <entry type="Literal" style="#c6d0f5"/>
+  <entry type="LiteralDate" style="#c6d0f5"/>
+  <entry type="LiteralString" style="#a6d189"/>
+  <entry type="LiteralStringChar" style="#a6d189"/>
+  <entry type="LiteralStringSingle" style="#a6d189"/>
+  <entry type="LiteralStringDouble" style="#a6d189"/>
+  <entry type="LiteralStringBacktick" style="#a6d189"/>
+  <entry type="LiteralStringOther" style="#a6d189"/>
+  <entry type="LiteralStringSymbol" style="#a6d189"/>
+  <entry type="LiteralStringInterpol" style="#a6d189"/>
+  <entry type="LiteralStringAffix" style="#e78284"/>
+  <entry type="LiteralStringDelimiter" style="#8caaee"/>
+  <entry type="LiteralStringEscape" style="#f4b8e4"/>
+  <entry type="LiteralStringRegex" style="#f4b8e4"/>
+  <entry type="LiteralStringDoc" style="#a6d189"/>
+  <entry type="LiteralStringHeredoc" style="#a6d189"/>
+  <entry type="LiteralNumber" style="#ef9f76"/>
+  <entry type="LiteralNumberBin" style="#ef9f76"/>
+  <entry type="LiteralNumberHex" style="#ef9f76"/>
+  <entry type="LiteralNumberInteger" style="#ef9f76"/>
+  <entry type="LiteralNumberFloat" style="#ef9f76"/>
+  <entry type="LiteralNumberIntegerLong" style="#ef9f76"/>
+  <entry type="LiteralNumberOct" style="#ef9f76"/>
+  <entry type="Operator" style="bold #99d1db"/>
+  <entry type="OperatorWord" style="bold #ca9ee6"/>
+  <entry type="Comment" style="italic #949cbb"/>
+  <entry type="CommentSingle" style="italic #949cbb"/>
+  <entry type="CommentMultiline" style="italic #949cbb"/>
+  <entry type="CommentSpecial" style="italic #949cbb"/>
+  <entry type="CommentHashbang" style="italic #949cbb"/>
+  <entry type="CommentPreproc" style="italic #f4b8e4"/>
+  <entry type="CommentPreprocFile" style="bold #f4b8e4"/>
+  <entry type="Generic" style="#c6d0f5"/>
+  <entry type="GenericInserted" style="bg:#414559 #a6d189"/>
+  <entry type="GenericDeleted" style="bg:#414559 #e78284"/>
+  <entry type="GenericEmph" style="italic #c6d0f5"/>
+  <entry type="GenericStrong" style="bold #c6d0f5"/>
+  <entry type="GenericUnderline" style="underline #c6d0f5"/>
+  <entry type="GenericHeading" style="bold #ef9f76"/>
+  <entry type="GenericSubheading" style="bold #ef9f76"/>
+  <entry type="GenericOutput" style="#c6d0f5"/>
+  <entry type="GenericPrompt" style="#c6d0f5"/>
+  <entry type="GenericError" style="#e78284"/>
+  <entry type="GenericTraceback" style="#e78284"/>
+</style>
