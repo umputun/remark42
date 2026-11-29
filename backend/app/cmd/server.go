@@ -1013,7 +1013,11 @@ func (s *ServerCommand) makeDataStore() (result engine.Interface, err error) {
 		}
 		result, err = engine.NewBoltDB(bolt.Options{Timeout: s.Store.Bolt.Timeout}, sites...)
 	case "rpc":
-		return &engine.RPC{Client: s.Store.RPC.client()}, nil
+		remote := &engine.RPC{Client: s.Store.RPC.client()}
+		if checkErr := s.checkGithubAccountSupport(remote); checkErr != nil {
+			return nil, checkErr
+		}
+		return remote, nil
 	default:
 		return nil, fmt.Errorf("unsupported store type %s", s.Store.Type)
 	}
