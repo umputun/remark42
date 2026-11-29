@@ -1,11 +1,13 @@
 // A list of DOM nodes kept in step with a list of items, for the widget's plain JavaScript
 // components.
 
+import { arrange, positions } from './dom.js';
+
 /**
  * Keeps the children of parent in step with a list of items, one node per key. A node is built
  * once for its key and kept while the key stays; the nodes whose keys leave are removed; and the
- * fewest nodes are moved to bring the rest into order. A node already in its place relative to
- * the others is never detached, so it keeps its focus, selection and any transition.
+ * rest are brought into order as `arrange` in `dom.js` moves them: the fewest moves that leave the
+ * node holding the focus where it is.
  *
  * @template T
  * @param {Element} parent  holds this list's nodes and nothing else
@@ -51,74 +53,4 @@ export function keyedList(parent, keyOf, create, refresh) {
       return nodes.get(key);
     },
   };
-}
-
-/**
- * @param {Element} parent
- * @returns {Map<Node, number>} where each child of parent stands
- */
-function positions(parent) {
-  /** @type {Map<Node, number>} */
-  const position = new Map();
-  Array.from(parent.childNodes).forEach((node, i) => position.set(node, i));
-  return position;
-}
-
-/**
- * Puts the nodes into parent in this order, moving only those outside the longest run that is
- * already in order.
- *
- * @param {Element} parent
- * @param {Element[]} order
- * @param {Map<Node, number>} position  where the nodes stood; one missing is out of place
- */
-function arrange(parent, order, position) {
-  const stay = longestIncreasing(order.map((node) => position.get(node) ?? -1));
-
-  /** @type {Node | null} */
-  let after = null;
-  for (let i = order.length - 1; i >= 0; i--) {
-    if (!stay.has(i)) {
-      parent.insertBefore(order[i], after);
-    }
-    after = order[i];
-  }
-}
-
-/**
- * The indexes of the longest strictly increasing run of values, skipping negative ones.
- *
- * @param {number[]} values
- * @returns {Set<number>}
- */
-function longestIncreasing(values) {
-  /** @type {number[]} index of the smallest tail of a run of each length */
-  const tails = [];
-  /** @type {number[]} */
-  const previous = new Array(values.length).fill(-1);
-
-  values.forEach((value, i) => {
-    if (value < 0) {
-      return;
-    }
-    let low = 0;
-    let high = tails.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (values[tails[middle]] < value) {
-        low = middle + 1;
-      } else {
-        high = middle;
-      }
-    }
-    previous[i] = low > 0 ? tails[low - 1] : -1;
-    tails[low] = i;
-  });
-
-  /** @type {Set<number>} */
-  const run = new Set();
-  for (let i = tails.length > 0 ? tails[tails.length - 1] : -1; i >= 0; i = previous[i]) {
-    run.add(i);
-  }
-  return run;
 }

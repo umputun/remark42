@@ -266,6 +266,22 @@ describe('the plain widget', () => {
     root.destroy();
   });
 
+  // a reload bringing a thread to the top under the sort by activity moved the thread holding the focus
+  it('keeps the focus in a thread the store brings to the top', async () => {
+    const store = testStore(state(['c1', 'c2']));
+    const root = await draw(store);
+    const later = article('c2')!;
+    const button = later.querySelector('button')!;
+    button.focus();
+
+    store.set(state(['c2', 'c1']));
+
+    expect(Array.from(node.querySelectorAll('article[id]'), (a) => a.id.split('-').pop())).toEqual(['c2', 'c1']);
+    expect(article('c2')).toBe(later);
+    expect(document.activeElement).toBe(button);
+    root.destroy();
+  });
+
   it('counts a thread the store holds twice once against max_shown_comments', async () => {
     mockMaxShown = 2;
     const store = testStore(state(['c1']));

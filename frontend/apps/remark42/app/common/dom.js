@@ -34,8 +34,8 @@ export function svgElement(name, attributes, children = []) {
 
 /**
  * Makes the children of parent exactly these nodes, in this order. Nodes that leave are removed
- * first and the rest are moved only when out of place, so a node that stays where it was is never
- * detached and keeps its focus.
+ * first and the rest are moved as `arrange` moves them, so the child holding the focus is never
+ * detached.
  *
  * @param {Element} parent
  * @param {Node[]} children
@@ -47,9 +47,92 @@ export function placeChildren(parent, children) {
       node.remove();
     }
   }
-  children.forEach((child, i) => {
-    if (parent.childNodes[i] !== child) {
-      parent.insertBefore(child, parent.childNodes[i] ?? null);
+  arrange(parent, children, positions(parent));
+}
+
+/**
+ * @param {Element} parent
+ * @returns {Map<Node, number>} where each child of parent stands
+ */
+export function positions(parent) {
+  /** @type {Map<Node, number>} */
+  const position = new Map();
+  Array.from(parent.childNodes).forEach((node, i) => position.set(node, i));
+  return position;
+}
+
+/**
+ * Puts the nodes into parent in this order with the fewest moves that leave the child holding the
+ * focus where it is, when that child was already in parent. The move is an insertBefore, which
+ * takes the node out of the page first, and a focused element taken out loses its focus and caret.
+ *
+ * @param {Element} parent
+ * @param {Node[]} order
+ * @param {Map<Node, number>} position  where the nodes stood; one missing is out of place
+ */
+export function arrange(parent, order, position) {
+  if (order.length === parent.childNodes.length && order.every((node, i) => parent.childNodes[i] === node)) {
+    return;
+  }
+  const values = order.map((node) => position.get(node) ?? -1);
+  const active = parent.ownerDocument.activeElement;
+  const focused = active ? order.findIndex((node) => node.contains(active)) : -1;
+  if (focused >= 0 && values[focused] >= 0) {
+    // a node out of order with the focused one cannot stay with it, so the longest run left
+    // always takes the focused one in
+    const at = values[focused];
+    values.forEach((value, i) => {
+      if ((i < focused && value > at) || (i > focused && value < at)) {
+        values[i] = -1;
+      }
+    });
+  }
+  const stay = longestIncreasing(values);
+
+  /** @type {Node | null} */
+  let after = null;
+  for (let i = order.length - 1; i >= 0; i--) {
+    if (!stay.has(i)) {
+      parent.insertBefore(order[i], after);
     }
+    after = order[i];
+  }
+}
+
+/**
+ * The indexes of the longest strictly increasing run of values, skipping negative ones.
+ *
+ * @param {number[]} values
+ * @returns {Set<number>}
+ */
+function longestIncreasing(values) {
+  /** @type {number[]} index of the smallest tail of a run of each length */
+  const tails = [];
+  /** @type {number[]} */
+  const previous = new Array(values.length).fill(-1);
+
+  values.forEach((value, i) => {
+    if (value < 0) {
+      return;
+    }
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (values[tails[middle]] < value) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    previous[i] = low > 0 ? tails[low - 1] : -1;
+    tails[low] = i;
   });
+
+  /** @type {Set<number>} */
+  const run = new Set();
+  for (let i = tails.length > 0 ? tails[tails.length - 1] : -1; i >= 0; i = previous[i]) {
+    run.add(i);
+  }
+  return run;
 }
