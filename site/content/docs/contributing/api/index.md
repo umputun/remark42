@@ -18,12 +18,14 @@ With `SUBSCRIBERS_ONLY` set, creating, editing and previewing comments, voting, 
 
 ## Errors and limits
 
-Requests are rate-limited per client address and URL path, so that, for example, each comment ID has its own counter. The limits in requests per second are:
+Requests are rate-limited per client address and URL path, so that, for example, each comment ID has its own counter. The limits are not part of the API and can change between releases. At present, in requests per second, they are:
 
-- 2 under `/auth/`;
-- 10 on the open `/api/v1` calls, on `GET /api/v1/user` and `GET /api/v1/userdata`, on `/api/v1/img`, `/api/v1/picture/{user}/{id}` and `/api/v1/qr/telegram`, and on the admin calls;
+- 2 under `/auth/`, except 20 on `GET /auth/status`;
+- 10 on the open `/api/v1` calls, except 20 on `GET /api/v1/config` and `GET /api/v1/find`;
+- 20 on `GET /api/v1/user`, and 10 on `GET /api/v1/userdata` and `GET /api/v1/email`;
+- 10 on `/api/v1/img`, `/api/v1/picture/{user}/{id}` and `/api/v1/qr/telegram`, and on the admin calls;
 - `UPDATE_LIMIT` (0.5 by default, 10 when it is 0) on the other calls that need auth: comment changes, preview, votes, picture upload, email and Telegram subscription, and `POST /api/v1/deleteme`;
-- 100 on avatars, 50 on `/robots.txt` and `/email/unsubscribe.html`, and 20 on `/web/`.
+- 100 on avatars, 50 on `/robots.txt`, `/email/unsubscribe.html`, `/email/subscribe.html` and `/email/login.html`, and 20 on `/web/`.
 
 A request over the limit gets 429 with a plain-text body.
 
@@ -61,6 +63,7 @@ const (
 
 - `GET /auth/{provider}/login?from=http://url&site=site_id&session=1` - perform "social" login with one of [supported providers](https://remark42.com/docs/configuration/authorization/#oauth-providers) and redirect to `url`. The host of `url` has to be the `REMARK_URL` host (any port) or one of `ALLOWED_HOSTS`, where entries with `*` do not count; for another host, the login completes without the redirect. A non-empty `session` value other than `0` makes the cookies session-only instead of using the default expiration
 - `GET /auth/email/login?site=site-id&user=name&address=user@example.org` - send a sign-in token to the address, with `AUTH_EMAIL_ENABLE` set; see [email authentication](https://remark42.com/docs/configuration/email/). Returns `{"user": "name", "address": "user@example.org"}`. The address has to be a bare one: with a display name, a comment, a group, a quoted local part, a second address or spaces around it the call gets 403. `GET /auth/email/login?token=token` then signs the user in, within 30 minutes; a token used once gets 403
+- `GET /email/login.html?tkn=token` - the page the sign-in link in the login email opens, answers with an HTML page. `GET` shows whom the link signs in, and `POST` with the same query signs in the browser that sends it. The link works once, within 30 minutes, and leaves the token to paste valid
 - `GET /auth/telegram/login?site=site-id` - start Telegram sign-in, with `AUTH_TELEGRAM` set. Returns `{"token": "token", "bot": "bot-name"}`; the user sends `/start token` to the bot. `GET /auth/telegram/login?site=site-id&token=token` then signs the user in. Both steps have to finish within 10 minutes; the call answers 404 while the bot has no message, and for an unknown, expired or already used token
 - `GET /auth/anonymous/login?user=name&aud=site-id` - sign in anonymously, with `AUTH_ANON` set. The [authorization page](https://remark42.com/docs/configuration/authorization/#anonymous) describes the accepted names
 - `GET /auth/user` - the signed-in user as stored in the token, 401 without a valid token or for a session the server refuses, such as a blocked user's. Admin Basic credentials, accepted when `ADMIN_PASSWD` is set, take precedence over the token and return the admin user
@@ -293,6 +296,7 @@ _returned ID should be appended to load image URL on the caller side_
   With email notifications configured, a user with an email set is notified about every reply in the threads under their comments, at any depth, except their own replies
 
 - `DELETE /api/v1/email?site=site-id` - removes user's email, _auth required_
+- `GET /email/subscribe.html?tkn=token` - the page the link in the subscription confirmation email opens, answers with an HTML page. `GET` shows the confirmation button, and `POST` with the same query sets the address, within 30 minutes
 - `GET /email/unsubscribe.html?site=site-id&tkn=token` - unsubscribe from the link in a notification email, answers with an HTML page. `POST` with the same query does the same
 
 ## Telegram Subscription
