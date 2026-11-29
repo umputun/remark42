@@ -42,11 +42,14 @@ func TestNative_Export(t *testing.T) {
 
 	m := struct {
 		Version int                    `json:"version"`
+		Site    string                 `json:"site"`
 		Users   []service.UserMetaData `json:"users"`
 		Posts   []service.PostMetaData `json:"posts"`
 	}{}
 
 	require.NoError(t, dec.Decode(&m), "decode meta")
+	assert.Equal(t, 1, m.Version)
+	assert.Equal(t, "radio-t", m.Site, "the header names the site the backup was made from")
 
 	require.Equal(t, 2, len(m.Users))
 	assert.Equal(t, "user1", m.Users[0].ID)
@@ -129,6 +132,133 @@ func TestNative_ImportSkipsCommentsOfAnotherSite(t *testing.T) {
 	comments, err = b.Last("other", 10, time.Time{}, store.User{})
 	require.NoError(t, err)
 	assert.Empty(t, comments, "nothing is written into the site the import did not clear")
+}
+
+func TestNative_ImportRefusesBackupOfAnotherSite(t *testing.T) {
+	// the backup's metadata differs from the destination's in every field, so a restore that applied it shows
+	const users = `"users":[{"id":"user1","blocked":{"status":false},"verified":false},` +
+		`{"id":"user3","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"}}],` +
+		`"posts":[{"url":"https://radio-t.com/2","read_only":true}]`
+	const otherComment = `{"id":"c1","text":"another site","user":{"name":"user name","id":"user1"},` +
+		`"locator":{"site":"other","url":"https://other.com"},"time":"2017-12-20T15:18:22-06:00"}`
+	const ownComment = `{"id":"c2","text":"own site","user":{"name":"user name","id":"user1"},` +
+		`"locator":{"site":"radio-t","url":"https://radio-t.com"},"time":"2017-12-20T15:18:23-06:00"}`
+	tbl := []struct{ name, inp string }{
+		{"site in the header", `{"version":1,"site":"other",` + users + "}\n" + otherComment},
+		{"header names the site, comments don't", `{"version":1,"site":"other",` + users + "}\n" + ownComment},
+		{"older backup, site of the first comment", `{"version":1,` + users + "}\n" + otherComment + "\n" + ownComment},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			b, teardown := prep(t) // write 2 comments
+			defer teardown()
+			readOnly := store.Locator{SiteID: "radio-t", URL: "https://radio-t.com"}
+			other := store.Locator{SiteID: "radio-t", URL: "https://radio-t.com/2"}
+			require.NoError(t, b.SetReadOnly(readOnly, true))
+			require.NoError(t, b.SetVerified("radio-t", "user1", true))
+			require.NoError(t, b.SetBlock("radio-t", "user2", true, time.Hour))
+
+			size, err := (&Native{DataStore: b}).Import(strings.NewReader(tt.inp), "radio-t")
+			require.ErrorIs(t, err, ErrSiteMismatch)
+			assert.EqualError(t, err, `site mismatch: the backup is of site "other", not "radio-t"`)
+			assert.Equal(t, 0, size)
+
+			comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+			require.NoError(t, err)
+			assert.Len(t, comments, 2, "the comments of the site stay")
+			assert.True(t, b.IsVerified("radio-t", "user1"), "the verified mark stays")
+			assert.True(t, b.IsBlocked("radio-t", "user2"), "the block stays")
+			assert.False(t, b.IsBlocked("radio-t", "user3"), "no block from the backup")
+			assert.True(t, b.IsReadOnly(readOnly), "the read-only post stays")
+			assert.False(t, b.IsReadOnly(other), "no read-only post from the backup")
+		})
+	}
+}
+
+func TestNative_ImportOlderBackups(t *testing.T) {
+	t.Run("site of the first comment", func(t *testing.T) {
+		b, teardown := prep(t)
+		defer teardown()
+		inp := `{"version":1,"users":[{"id":"user3","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"}}],"posts":[]}` + "\n" +
+			`{"id":"c1","text":"own site","user":{"name":"user name","id":"user1"},` +
+			`"locator":{"site":"radio-t","url":"https://radio-t.com/3"},"time":"2017-12-20T15:18:22-06:00"}`
+		size, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
+		require.NoError(t, err)
+		assert.Equal(t, 1, size)
+		comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+		require.NoError(t, err)
+		require.Len(t, comments, 1, "the site holds the backup's comment only")
+		assert.Equal(t, "c1", comments[0].ID)
+		assert.True(t, b.IsBlocked("radio-t", "user3"), "metadata restored")
+	})
+
+	t.Run("metadata only, no site to compare", func(t *testing.T) {
+		b, teardown := prep(t)
+		defer teardown()
+		inp := `{"version":1,"users":[{"id":"user3","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"}}],` +
+			`"posts":[{"url":"https://radio-t.com/2","read_only":true}]}`
+		size, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
+		require.NoError(t, err)
+		assert.Equal(t, 0, size)
+		comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+		require.NoError(t, err)
+		assert.Empty(t, comments, "the site is cleared as before")
+		assert.True(t, b.IsBlocked("radio-t", "user3"), "metadata restored")
+		assert.True(t, b.IsReadOnly(store.Locator{SiteID: "radio-t", URL: "https://radio-t.com/2"}), "read-only post restored")
+	})
+
+	t.Run("site of a first comment with a wrong value elsewhere", func(t *testing.T) {
+		b, teardown := prep(t)
+		defer teardown()
+		inp := `{"version":1,"users":[],"posts":[]}
+	{"id":"c1","locator":{"site":"other","url":42}}`
+		_, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
+		require.ErrorIs(t, err, ErrSiteMismatch, "the site is read from the locator alone")
+		comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+		require.NoError(t, err)
+		assert.Len(t, comments, 2, "the site keeps its comments")
+	})
+
+	// the header names no site and the first comment can't be read for one: refused, as the site can't be checked
+	head := `{"version":1,"users":[{"id":"user3","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"}}],"posts":[]}` + "\n"
+	unknown := []struct{ name, first string }{
+		{"cut off", `{"id":"c1","text":"some te`},
+		{"invalid json", `{"id":"c1", text}`},
+		{"locator not an object", `{"id":"c1","locator":"not a locator"}`},
+		{"no site in the locator", `{"id":"c1","locator":{"url":"https://radio-t.com"}}`},
+	}
+	for _, tt := range unknown {
+		t.Run("first comment unreadable, "+tt.name, func(t *testing.T) {
+			b, teardown := prep(t)
+			defer teardown()
+			_, err := (&Native{DataStore: b}).Import(strings.NewReader(head+tt.first), "radio-t")
+			require.ErrorIs(t, err, ErrSiteUnknown)
+			comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+			require.NoError(t, err)
+			assert.Len(t, comments, 2, "the site keeps its comments")
+			assert.False(t, b.IsBlocked("radio-t", "user3"), "no metadata from the backup")
+		})
+	}
+}
+
+func TestNative_ExportImportKeepsSiteThroughMapper(t *testing.T) {
+	b, teardown := prep(t)
+	defer teardown()
+	buf := &bytes.Buffer{}
+	_, err := (&Native{DataStore: b}).Export(buf, "radio-t")
+	require.NoError(t, err)
+	mapper, err := NewURLMapper(strings.NewReader("https://radio-t.com* https://rdt.c*"))
+	require.NoError(t, err)
+
+	mapped, err := io.ReadAll(WithMapper(bytes.NewReader(buf.Bytes()), mapper))
+	require.NoError(t, err)
+	var m meta
+	require.NoError(t, json.NewDecoder(bytes.NewReader(mapped)).Decode(&m))
+	assert.Equal(t, "radio-t", m.Site, "the remapped header still names the site")
+
+	size, err := (&Native{DataStore: b}).Import(bytes.NewReader(mapped), "radio-t")
+	require.NoError(t, err, "a remap restores into the site it exported")
+	assert.Equal(t, 2, size)
 }
 
 func TestNative_ImportWithMapperBadRecord(t *testing.T) {

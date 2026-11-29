@@ -110,7 +110,16 @@ func (m *Migrator) startImport(w http.ResponseWriter, r *http.Request, save func
 	if tmpfile = save(); tmpfile == "" {
 		return
 	}
-	go m.runImport(siteID, r.URL.Query().Get("provider"), tmpfile)
+	provider := r.URL.Query().Get("provider")
+	if err := checkBackupSite(provider, siteID, tmpfile); err != nil {
+		if e := os.Remove(tmpfile); e != nil {
+			log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, e)
+		}
+		tmpfile = ""
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "import rejected", rest.ErrActionRejected)
+		return
+	}
+	go m.runImport(siteID, provider, tmpfile)
 
 	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "import request accepted"})
 }
@@ -247,6 +256,34 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "convert request accepted"})
 }
 
+// checkBackupSite refuses a native backup made from a site other than siteID, or one whose header names no site
+// and whose first comment can't be read for one, so the request gets the answer the background import would
+// only log. Anything else about the file is left for the import to report.
+func checkBackupSite(provider, siteID, tmpfile string) error {
+	if !nativeProvider(provider) {
+		return nil
+	}
+	fh, err := os.Open(tmpfile) //nolint:gosec // the name comes from os.CreateTemp
+	if err != nil {
+		return nil // the import reports it
+	}
+	defer fh.Close()
+	err = migrator.CheckNativeSite(fh, siteID)
+	if errors.Is(err, migrator.ErrSiteMismatch) || errors.Is(err, migrator.ErrSiteUnknown) {
+		return err
+	}
+	return nil
+}
+
+// nativeProvider reports whether the provider query parameter names the native backup format
+func nativeProvider(provider string) bool {
+	switch provider {
+	case "", "native", "remark":
+		return true
+	}
+	return false
+}
+
 // importer returns the importer for the provider query parameter. The native backup format is the default,
 // and "native" and "remark" name it explicitly.
 func (m *Migrator) importer(provider string) (migrator.Importer, bool) {
@@ -257,7 +294,8 @@ func (m *Migrator) importer(provider string) (migrator.Importer, bool) {
 		return m.WordPressImporter, true
 	case "commento":
 		return m.CommentoImporter, true
-	case "", "native", "remark":
+	}
+	if nativeProvider(provider) {
 		return m.NativeImporter, true
 	}
 	return nil, false

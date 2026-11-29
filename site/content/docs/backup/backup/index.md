@@ -23,6 +23,6 @@ This command writes `userbackup-{site ID}-{YYYYMMDDTHHMMSS}.gz` to `${BACKUP_PAT
 
 ## Backup format
 
-The backup file is a text file with one JSON record per line. The first line is a metadata record, `{"version":1,"users":[…],"posts":[…]}`: the blocked and verified users, the email addresses and Telegram accounts users subscribed to notifications with, and the posts with comments disabled. Each following line is one comment, marshalled from the `Comment` struct (see [here](https://remark42.com/docs/contributing/api/#commenting)). Deleted comments and the votes of each comment are included; the hashes of the voters' IP addresses are not.
+The backup file is a text file with one JSON record per line. The first line is a metadata record, `{"version":1,"site":"site-id","users":[…],"posts":[…]}`: the site the backup was made from, the blocked and verified users, the email addresses and Telegram accounts users subscribed to notifications with, and the posts with comments disabled. Each following line is one comment, marshalled from the `Comment` struct (see [here](https://remark42.com/docs/contributing/api/#commenting)). Deleted comments and the votes of each comment are included; the hashes of the voters' IP addresses are not.
 
 Avatars and images are stored separately. By default avatars are stored in `./var/avatars` and images in `./var/pictures` and need to be backed up, as well. For more information, check the [technical details of the backend documentation](https://remark42.com/docs/contributing/backend/#technical-details).

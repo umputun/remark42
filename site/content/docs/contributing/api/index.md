@@ -317,7 +317,7 @@ type BlockedUser struct {
 ```
 
 - `GET /api/v1/admin/export?site=site-id&mode=[stream|file]` - export all comments to JSON stream or gz file
-- `POST /api/v1/admin/import?site=site-id&provider=native` - import comments from the backup, uses post body. `provider` is `native` (the default when omitted), `disqus`, `wordpress` or `commento`; any other value is rejected with 400. `remark` is accepted as `native`. Returns 202 once the upload is saved and runs the import in the background; while another import or remap runs on the site, the answer is 409
+- `POST /api/v1/admin/import?site=site-id&provider=native` - import comments from the backup, uses post body. `provider` is `native` (the default when omitted), `disqus`, `wordpress` or `commento`; any other value is rejected with 400. `remark` is accepted as `native`. Returns 202 once the upload is saved and runs the import in the background; while another import or remap runs on the site, the answer is 409. A native backup of another site is refused with 400 before anything is changed, and so is one whose metadata line names no site and whose first comment can't be read for one
 - `POST /api/v1/admin/import/form?site=site-id&provider=native` - import comments from the backup sent as `multipart/form-data` in the part named `file`, `provider` and responses as above
 - `POST /api/v1/admin/remap?site=site-id` - remap comments to different URLs. Expect a list of "from-url new-url" pairs separated by \n. From-url and new-url parts are separated by space. If URLs end with an asterisk (\*), it means matching the prefix. Remap procedure based on export/import chain so make the backup first
 
