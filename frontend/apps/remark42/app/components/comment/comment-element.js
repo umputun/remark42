@@ -9,6 +9,7 @@ import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts'
 import { webAssetUrl } from '../../common/web-asset.ts';
 import { StaticStore } from '../../common/static-store.ts';
 import { copy } from '../../common/copy.ts';
+import { sizeImages } from '../../common/sized-images.js';
 import { CommentMode } from '../../common/types.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
@@ -715,6 +716,7 @@ export function mountComment(root, initial, initialDeps) {
       // only when it differs: setting it again would replace the nodes, and reload the images
       if (html !== textHtml) {
         text.innerHTML = html;
+        sizeImages(text);
         textHtml = html;
       }
       // a deleted comment shows the widget's own sentence in place of its text

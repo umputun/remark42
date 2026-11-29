@@ -210,10 +210,11 @@ func TestService_SetSizes(t *testing.T) {
 	}{
 		{"uploaded", [2]string{`<img src="` + pic("user1/wide.png") + `" alt="a"/>`,
 			`<img src="` + pic("user1/wide.png") + `" alt="a" width="600" height="200" class="sized"/>`}},
-		{"taller than drawn, scaled down", [2]string{`<img src="` + pic("user1/tall.png") + `"/>`,
-			`<img src="` + pic("user1/tall.png") + `" width="67" height="300" class="sized"/>`}},
-		{"width of a capped image rounded up", [2]string{`<img src="` + pic("user1/sliver.png") + `"/>`,
-			`<img src="` + pic("user1/sliver.png") + `" width="22" height="300" class="sized"/>`}},
+		// the widget scales a tall image down when it draws it, so the stored size is the picture's own
+		{"taller than the widget draws it", [2]string{`<img src="` + pic("user1/tall.png") + `"/>`,
+			`<img src="` + pic("user1/tall.png") + `" width="200" height="900" class="sized"/>`}},
+		{"narrow and tall", [2]string{`<img src="` + pic("user1/sliver.png") + `"/>`,
+			`<img src="` + pic("user1/sliver.png") + `" width="50" height="700" class="sized"/>`}},
 		{"class of its own replaced", [2]string{`<img src="` + pic("user1/wide.png") + `" class="x"/>`,
 			`<img src="` + pic("user1/wide.png") + `" class="sized" width="600" height="200"/>`}},
 		{"jpeg with exif pixel dimensions other than its size", unchanged(`<img src="` + pic("user1/dense.jpg") + `"/>`)},

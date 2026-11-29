@@ -148,6 +148,18 @@ describe('mountCommentForm', () => {
     expect(view.root.querySelector('.raw-content')!.innerHTML).toBe('<p>neu</p>');
   });
 
+  it('gives a sized image of the preview the size the stylesheet scales it by', async () => {
+    const getPreview = jest.fn(() =>
+      Promise.resolve('<p><img src="x.png" width="200" height="900" class="sized"></p>')
+    );
+    const view = mount({}, deps({ getPreview }));
+    type(view.field, 'text');
+    fireEvent.click(button(view.root, 'Preview'));
+    await act(() => sleep(0));
+    const img = view.root.querySelector<HTMLImageElement>('.raw-content img')!;
+    expect([img.style.getPropertyValue('--width'), img.style.getPropertyValue('--height')]).toEqual(['200', '900']);
+  });
+
   it('cancels through the deps passed last when an edit is sent unchanged', async () => {
     const view = mount({ mode: 'edit', value: 'same' });
     const onCancel = jest.fn();
