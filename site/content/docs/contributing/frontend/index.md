@@ -17,7 +17,7 @@ While developing, we set up environment which imitates real world example. We se
 You must have at least 2GB RAM or swap enabled for building.
 
 - install [Go](https://go.dev/dl/), the release named in `frontend/build/go.mod` or a newer one: the widget is compiled by a Go program
-- install [Node.js 24](https://nodejs.org/en/) or higher (we recommend using [NVM](https://github.com/nvm-sh/nvm) for node version autoswitch) for the translation scripts and the dependency-free tests, which use no packages
+- install [Node.js 26](https://nodejs.org/en/) or higher (we recommend using [NVM](https://github.com/nvm-sh/nvm) for node version autoswitch) for the translation scripts and the dependency-free tests, which use no packages
 - install [Docker](https://docs.docker.com/get-docker/) for the source checks, which install their packages inside an image
 
 No package is installed on your machine: npm runs only inside the checks image, described under [Code Style](#code-style).

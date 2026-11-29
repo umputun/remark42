@@ -28,7 +28,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        node: [24]
+        node: [26]
 
     steps:
       - name: Checkout
@@ -95,7 +95,7 @@ jobs:
       - name: Install node
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Set up Go
         uses: ./.github/actions/setup-go
@@ -148,7 +148,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        node: [24]
+        node: [26]
 
     steps:
       - name: Checkout

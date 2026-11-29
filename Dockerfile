@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-deps
+FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend-deps
 
 ARG SKIP_FRONTEND_TEST
 # CI=true is set as GitHub Actions sets it, so the tools here run as they do in CI; the test stage
