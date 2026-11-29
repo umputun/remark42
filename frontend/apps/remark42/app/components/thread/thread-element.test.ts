@@ -207,6 +207,45 @@ describe('the plain thread', () => {
     expect(document.activeElement).toBe(field);
   });
 
+  // a reload putting a reader's own reply back in server order moved the reply with the open form
+  it('keeps the focus and caret in a reply form when a reload swaps the reply with the one before it', () => {
+    const mode = { activeComment: { id: 'a', state: CommentMode.Reply } };
+    const first = state(
+      [
+        ['c1', ''],
+        ['a', 'c1'],
+        ['new', 'c1'],
+      ],
+      mode
+    );
+    first.comments.childComments.c1 = ['new', 'a'];
+    const store = testStore(first);
+    const { root, thread } = draw(store);
+    const field = article(root, 'a').querySelector('textarea')!;
+    field.focus();
+    field.value = 'a reply in progress';
+    field.setSelectionRange(2, 7);
+    fireEvent.input(field);
+
+    store.set(
+      state(
+        [
+          ['c1', ''],
+          ['a', 'c1'],
+          ['new', 'c1'],
+        ],
+        mode
+      )
+    );
+    thread.update();
+
+    expect(order(root)).toEqual(['c1', 'a', 'new']);
+    expect(article(root, 'a').querySelector('textarea')).toBe(field);
+    expect(field.value).toBe('a reply in progress');
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([2, 7]);
+  });
+
   it('stops watching every comment it drew once it is destroyed', () => {
     const store = testStore(
       state([

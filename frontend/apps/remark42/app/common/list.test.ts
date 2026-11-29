@@ -27,15 +27,16 @@ function list() {
   return { parent, rows, created, set, texts };
 }
 
-// the nodes removed from or put into the parent, counted by watching its child list
-function moves(parent: Element, change: () => void) {
+function detached(parent: Element, change: () => void): Node[] {
   const observer = new MutationObserver(() => {});
   observer.observe(parent, { childList: true });
   change();
   const records = observer.takeRecords();
   observer.disconnect();
-  return records.reduce((n, r) => n + r.removedNodes.length, 0);
+  return records.flatMap((r) => Array.from(r.removedNodes));
 }
+
+const moves = (parent: Element, change: () => void) => detached(parent, change).length;
 
 describe('keyedList', () => {
   it('builds a node per item, in order', () => {
@@ -89,6 +90,25 @@ describe('keyedList', () => {
     set('cbda');
 
     expect(document.activeElement).toBe(rows.node('b'));
+    parent.remove();
+  });
+
+  it.each([
+    ['swapping two rows', 'ba', 'ab', 'a'],
+    ['moving the focused row from the front to the end', 'abcd', 'bcda', 'a'],
+    ['reversing round the focused row', 'abcd', 'dcba', 'b'],
+  ])('%s keeps the focused row in place and focused', (_, from, to, focused) => {
+    const { parent, rows, set, texts } = list();
+    document.body.append(parent);
+    set(from);
+    const row = rows.node(focused) as HTMLElement;
+    row.focus();
+
+    const taken = detached(parent, () => set(to));
+
+    expect(texts()).toBe(to.split('').join(' '));
+    expect(taken).not.toContain(row);
+    expect(document.activeElement).toBe(row);
     parent.remove();
   });
 

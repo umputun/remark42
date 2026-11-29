@@ -266,6 +266,73 @@ describe('the plain widget', () => {
     root.destroy();
   });
 
+  // a reload bringing a thread to the top under the sort by activity moved the thread holding the focus
+  it('keeps the focus in a thread the store brings to the top', async () => {
+    const store = testStore(state(['c1', 'c2']));
+    const root = await draw(store);
+    const later = article('c2')!;
+    const button = later.querySelector('button')!;
+    button.focus();
+
+    store.set(state(['c2', 'c1']));
+
+    expect(Array.from(node.querySelectorAll('article[id]'), (a) => a.id.split('-').pop())).toEqual(['c2', 'c1']);
+    expect(article('c2')).toBe(later);
+    expect(document.activeElement).toBe(button);
+    root.destroy();
+  });
+
+  // threads put on the page before they were placed made the thread already there look out of place
+  it('keeps a thread with a selection in it in place while newer threads arrive above it', async () => {
+    const store = testStore(state(['c1']));
+    const root = await draw(store);
+    const kept = article('c1')!;
+    const list = kept.closest('[role="list"]')!;
+    const text = kept.querySelector('p')!;
+    document.getSelection()!.selectAllChildren(text);
+    const observer = new MutationObserver(() => {});
+    observer.observe(list, { childList: true });
+
+    store.set(state(['new1', 'new2', 'c1']));
+
+    const taken = observer.takeRecords().flatMap((r) => Array.from(r.removedNodes));
+    observer.disconnect();
+    expect(Array.from(node.querySelectorAll('article[id]'), (a) => a.id.split('-').pop())).toEqual([
+      'new1',
+      'new2',
+      'c1',
+    ]);
+    expect(taken.some((n) => n.contains(kept))).toBe(false);
+    expect(document.getSelection()!.toString()).toBe('c1');
+    root.destroy();
+  });
+
+  // pinned comments put on the page before they were placed made the one already there look out of place
+  it('keeps a pinned comment with a selection in it in place while newer pinned comments arrive above it', async () => {
+    const pinned = (ids: string[]) => {
+      const next = state(['c1', 'p1', 'p2', 'p3']);
+      next.comments.pinnedComments = ids;
+      return next;
+    };
+    const store = testStore(pinned(['p3']));
+    const root = await draw(store);
+    const region = node.querySelector('[role="region"]')!;
+    const kept = region.children[0];
+    document.getSelection()!.selectAllChildren(kept.querySelector('p')!);
+    const observer = new MutationObserver(() => {});
+    observer.observe(region, { childList: true });
+
+    store.set(pinned(['p1', 'p2', 'p3']));
+
+    const taken = observer.takeRecords().flatMap((r) => Array.from(r.removedNodes));
+    observer.disconnect();
+    expect(Array.from(region.children, (a) => a.querySelector('p')!.textContent)).toEqual(['p1', 'p2', 'p3']);
+    expect(region.children[2]).toBe(kept);
+    expect(taken.some((n) => n.contains(kept))).toBe(false);
+    expect(document.getSelection()!.toString()).toBe('p3');
+    root.destroy();
+  });
+
   it('counts a thread the store holds twice once against max_shown_comments', async () => {
     mockMaxShown = 2;
     const store = testStore(state(['c1']));
