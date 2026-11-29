@@ -40,5 +40,6 @@ services:
       - ADMIN_SHARED_ID=dev_user # set admin flag for default user on local oauth2
       - AUTH_ANON=true
       - AUTH_EMAIL_ENABLE=true
+      - AUTH_EMAIL_FROM=remark42@example.com # email sign-in is off without a sender
     volumes:
       - ./var:/srv/var

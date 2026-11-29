@@ -73,6 +73,8 @@ NOTIFY_EMAIL_FROM="Remark42 notifications"<notify@example.com>
 ADMIN_SHARED_EMAIL=admin@example.com
 ```
 
+`NOTIFY_EMAIL_FROM` is required for both user and admin notifications. Without it, the server logs a warning naming it at start, sends no notification by email and does not offer readers an email subscription.
+
 `ADMIN_SHARED_EMAIL` is required here: its default `admin@` address is not used for notifications. Without it, the server logs `notifications are not fully set up` at start and sends no admin email.
 
 ### Mailgun
@@ -216,7 +218,7 @@ AUTH_EMAIL_SUBJ ("remark42 confirmation" by default)
 AUTH_EMAIL_CONTENT_TYPE ("text/html" by default)
 ```
 
-After you set `SMTP_` variables, you can allow email authentication by setting the first two:
+After you set `SMTP_` variables, you can allow email authentication by setting the first two. `AUTH_EMAIL_FROM` is required: without it, the server logs a warning naming it at start and does not offer email sign-in.
 
 ```yaml
 - AUTH_EMAIL_ENABLE=true

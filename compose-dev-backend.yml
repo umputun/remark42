@@ -58,6 +58,7 @@ services:
       - ANON_VOTE=true
       - VOTES_IP=true
       - AUTH_EMAIL_ENABLE=true
+      - AUTH_EMAIL_FROM=remark42@example.com # email sign-in is off without a sender
       # Telegram sign-in needs a working bot token in TELEGRAM_TOKEN; without one the server does not start
       # - AUTH_TELEGRAM=true
       - AUTH_ANON=true

@@ -332,9 +332,10 @@ func TestServerCommand_AddAuthProvidersCount(t *testing.T) {
 		want int
 	}{
 		{name: "nothing enabled", args: nil, want: 0},
-		{name: "email only", args: []string{"--auth.email.enable"}, want: 1},
+		{name: "email only", args: []string{"--auth.email.enable", "--auth.email.from=from@example.org"}, want: 1},
+		{name: "email without a sender", args: []string{"--auth.email.enable"}, want: 0},
 		{name: "anonymous only", args: []string{"--auth.anon"}, want: 1},
-		{name: "email and anonymous", args: []string{"--auth.email.enable", "--auth.anon"}, want: 2},
+		{name: "email and anonymous", args: []string{"--auth.email.enable", "--auth.email.from=from@example.org", "--auth.anon"}, want: 2},
 		{name: "oauth2 and anonymous", args: []string{"--auth.github.cid=cid", "--auth.github.csec=csec", "--auth.anon"}, want: 2},
 		{name: "telegram only", args: []string{"--auth.telegram", "--telegram.token=token"}, want: 1},
 	}
@@ -636,8 +637,9 @@ func TestServerApp_InvalidCustomOAuthProviderName(t *testing.T) {
 
 // go-pkgz/email refuses a mail without a sender, and an unset from address gave no warning at startup
 func TestServerCommand_checkEmailSenders(t *testing.T) {
-	const authErr = "--auth.email.from (AUTH_EMAIL_FROM) is not set, email login can't send a mail without a sender"
-	const notifyErr = "--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, email notifications can't be sent without a sender"
+	const authErr = "--auth.email.from (AUTH_EMAIL_FROM) is not set, so email login is off: it can't send a mail without a sender"
+	const notifyErr = "--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, so email notifications are off: " +
+		"they can't be sent without a sender"
 	tbl := []struct {
 		name string
 		args []string
@@ -649,6 +651,8 @@ func TestServerCommand_checkEmailSenders(t *testing.T) {
 		{"user email notifications", []string{"--notify.users=email"}, []string{notifyErr}},
 		{"admin email notifications", []string{"--notify.admins=email"}, []string{notifyErr}},
 		{"notifications with sender", []string{"--notify.users=email", "--notify.email.from_address=from@example.org"}, nil},
+		{"blank senders", []string{"--auth.email.enable", "--auth.email.from= ", "--notify.admins=email", "--notify.email.from_address= "},
+			[]string{authErr, notifyErr}},
 		{"both", []string{"--auth.email.enable", "--notify.users=email"}, []string{authErr, notifyErr}},
 	}
 	for _, tt := range tbl {
@@ -1871,6 +1875,7 @@ func prepServerApp(t *testing.T, fn func(o ServerCommand) ServerCommand) (*serve
 	cmd.Auth.Patreon.CSEC, cmd.Auth.Patreon.CID = "csec", "cid"
 	cmd.Auth.Discord.CSEC, cmd.Auth.Discord.CID = "csec", "cid"
 	cmd.Auth.Email.Enable = true
+	cmd.Auth.Email.From = "auth@example.org"
 	cmd.Auth.Email.MsgTemplate = "testdata/email.tmpl"
 	cmd.BackupLocation = tmp
 	cmd.Notify.Users = []string{"email"}
@@ -2157,6 +2162,7 @@ func TestServerCommand_makeNotifyDestinationsBrokenWebhookKeepsOthers(t *testing
 			cmd := ServerCommand{}
 			cmd.Notify.Admins = []string{"webhook", "slack", "email"}
 			cmd.Notify.Users = []string{"email"}
+			cmd.Notify.Email.From = "notify@example.com"
 			cmd.Admin.Shared.Email = []string{"admin@example.com"}
 			cmd.Notify.Webhook.URL = tt.url
 			cmd.Notify.Webhook.Template = tt.template
@@ -2201,6 +2207,7 @@ func TestServerCommand_makeNotifyDestinationsAdminEmailMissing(t *testing.T) {
 			cmd := ServerCommand{
 				RemarkURL: "https://remark42.example.com"}
 			cmd.Notify.Admins = []string{"email"}
+			cmd.Notify.Email.From = "notify@example.com"
 			cmd.Admin.Shared.Email = tt.emails
 
 			destinations, err := cmd.makeNotifyDestinations(nil)
@@ -2220,6 +2227,7 @@ func TestServerCommand_makeNotifyDestinationsAdminEmailMissing(t *testing.T) {
 	t.Run("user notifications only", func(t *testing.T) {
 		cmd := ServerCommand{}
 		cmd.Notify.Users = []string{"email"}
+		cmd.Notify.Email.From = "notify@example.com"
 		_, err := cmd.makeNotifyDestinations(nil)
 		require.NoError(t, err, "no admin address is needed without admin email notifications")
 	})
@@ -2231,6 +2239,7 @@ func TestServerCommand_makeNotifyDestinationsAdminEmailMissing(t *testing.T) {
 func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	cmd := ServerCommand{RemarkURL: "https://remark42.example.com/"} // a picture URL has no double slash
 	cmd.Notify.Users = []string{"email"}
+	cmd.Notify.Email.From = "notify@example.com"
 	authenticator := cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil)
 
 	destinations, err := cmd.makeNotifyDestinations(authenticator)
@@ -2249,6 +2258,7 @@ func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	// a host name that is not ASCII: the picture is stored through the URL sanitizer, which escapes the name
 	cmd = ServerCommand{RemarkURL: "https://комменты.example.com"}
 	cmd.Notify.Users = []string{"email"}
+	cmd.Notify.Email.From = "notify@example.com"
 	authenticator = cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil)
 	destinations, err = cmd.makeNotifyDestinations(authenticator)
 	require.NoError(t, err)
@@ -2262,6 +2272,121 @@ func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	require.NotEqual(t, picture, c.User.Picture, "the stored picture has the host name escaped")
 	assert.Contains(t, e.AvatarURLs, strings.TrimSuffix(picture, path.Base(picture)), "the picture as the proxy makes it")
 	assert.Contains(t, e.AvatarURLs, strings.TrimSuffix(c.User.Picture, path.Base(c.User.Picture)), "the picture as stored")
+}
+
+// TestServerCommand_makeNotifyDestinationsFromMissing covers email notifications without a sender: the
+// mail library refuses to send a mail without one, so no email destination is set up, while the others are
+func TestServerCommand_makeNotifyDestinationsFromMissing(t *testing.T) {
+	for _, from := range []string{"", " "} {
+		t.Run(fmt.Sprintf("from %q", from), func(t *testing.T) {
+			cmd := ServerCommand{}
+			cmd.Notify.Admins = []string{"slack", "email"}
+			cmd.Notify.Users = []string{"email"}
+			cmd.Admin.Shared.Email = []string{"admin@example.com"}
+			cmd.Notify.Email.From = from
+
+			destinations, err := cmd.makeNotifyDestinations(nil)
+			require.NoError(t, err, "the missing sender is reported by checkEmailSenders")
+			require.Len(t, destinations, 1)
+			assert.IsType(t, &notify.Slack{}, destinations[0], "slack is set up without the email destination")
+			assert.False(t, hasEmailDestination(destinations))
+		})
+	}
+
+	t.Run("no sender and no admin address", func(t *testing.T) {
+		cmd := ServerCommand{}
+		cmd.Notify.Admins = []string{"email"}
+		destinations, err := cmd.makeNotifyDestinations(nil)
+		require.EqualError(t, err, "admin email notifications are on, but --admin.shared.email (ADMIN_SHARED_EMAIL) "+
+			"has no address, so no admin is notified by email", "the missing address is reported along with the sender")
+		assert.Empty(t, destinations)
+	})
+
+	t.Run("from set", func(t *testing.T) {
+		cmd := ServerCommand{}
+		cmd.Notify.Users = []string{"email"}
+		cmd.Notify.Email.From = `"Remark42" <notify@example.com>`
+		destinations, err := cmd.makeNotifyDestinations(nil)
+		require.NoError(t, err)
+		assert.True(t, hasEmailDestination(destinations))
+	})
+}
+
+// TestServerApp_EmailLoginNeedsSender covers email login without a sender: its confirmation mail would
+// fail on every send, so the provider is not offered
+func TestServerApp_EmailLoginNeedsSender(t *testing.T) {
+	hasEmail := func(app *serverApp) bool {
+		for _, p := range app.authenticator.Providers() {
+			if p.Name() == "email" {
+				return true
+			}
+		}
+		return false
+	}
+	app := startServerApp(t, nil)
+	assert.True(t, hasEmail(app), "a sender is set in the shared setup")
+
+	app = startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Auth.Email.From = " "
+		return o
+	})
+	assert.False(t, hasEmail(app), "no email login without a sender")
+}
+
+// TestServerApp_EmailSubscriptionNeedsSender covers what the widget is told: it offers readers an email
+// subscription only when email notifications are set up, as the verification mail can't go out otherwise
+func TestServerApp_EmailSubscriptionNeedsSender(t *testing.T) {
+	app := startServerApp(t, nil)
+	assert.True(t, app.restSrv.EmailNotifications, "a sender is set in the shared setup")
+
+	app = startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Notify.Email.From = ""
+		return o
+	})
+	assert.False(t, app.restSrv.EmailNotifications, "no subscription without a sender")
+}
+
+// TestServerApp_MailReachesStoredAddress sends a reply notification through the notify library to an SMTP
+// server and checks the address each mail goes to. The library percent-decodes the recipients of a mailto
+// destination, so an address stored with a % in it reaches that address only when it is escaped for it.
+func TestServerApp_MailReachesStoredAddress(t *testing.T) {
+	smtpSrv := startSMTPCapture(t) // before the app, so it is closed after the app stops
+	app := startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.port()
+		o.SMTP.Username, o.SMTP.Password = "", "" // the capture server offers no AUTH
+		o.Notify.Admins = nil
+		return o
+	})
+
+	// thread a <- b <- c <- d <- e <- f, the authors of a to e subscribed, f's reply is the one notified about
+	locator := store.Locator{SiteID: "remark", URL: "https://example.org/post"}
+	parentID := ""
+	var last store.Comment
+	for _, userID := range []string{"email_a", "email_b", "email_c", "email_d", "email_e", "email_f"} {
+		id, err := app.dataService.Create(store.Comment{Locator: locator, ParentID: parentID, PostTitle: "post",
+			Text: "comment of " + userID, User: store.User{ID: userID, Name: userID}})
+		require.NoError(t, err)
+		last, err = app.dataService.Get(locator, id, store.User{})
+		require.NoError(t, err)
+		parentID = id
+	}
+	addresses := map[string]string{"email_a": "a%2Btag@example.org", "email_b": "b+tag@example.org", "email_c": "c&co=x%20@example.org",
+		"email_d": "d@[IPv6:2001:db8::1]", "email_e": "/e@example.org"}
+	for user, address := range addresses {
+		_, err := app.dataService.SetUserEmail("remark", user, address)
+		require.NoError(t, err)
+	}
+
+	app.notifyService.Submit(notify.Request{Comment: last})
+	require.Eventually(t, func() bool { return len(smtpSrv.messages()) == len(addresses) }, serverStartTimeout, serverStartPoll,
+		"mail to a, b, c, d and e")
+	var to []string
+	for _, m := range smtpSrv.messages() {
+		to = append(to, m.to...)
+	}
+	assert.ElementsMatch(t, []string{"a%2Btag@example.org", "b+tag@example.org", "c&co=x%20@example.org", "d@[IPv6:2001:db8::1]",
+		"/e@example.org"}, to,
+		"each mail goes to the address as stored")
 }
 
 func TestServerCommand_makeTelegramNotifyNoChannel(t *testing.T) {
