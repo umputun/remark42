@@ -63,16 +63,10 @@ func NewPremoderator(strategy string, store PremoderationStore) (Premoderator, e
 	return Premoderator{strategy: strat, store: store}, nil
 }
 
-// MaskComment clears the comment text and original text.
-func MaskComment(c *store.Comment) {
-	c.Text = ""
-	c.Orig = ""
-}
-
 // premoderateComment sets PendingApproval on the comment according to the active strategy.
 func (p *Premoderator) premoderateComment(comment store.Comment, user store.User) (store.Comment, error) {
 	// admin messages are approved by default
-	if user.Admin {
+	if user.Admin || p.store.IsVerified(comment.Locator.SiteID, comment.User.ID) {
 		comment.PendingApproval = false
 		return comment, nil
 	}
@@ -80,10 +74,6 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 	// if previous comments were approved and the strategy is "first" approve other comments by default
 	switch p.strategy {
 	case PremoderationLinks:
-		if comment.User.Admin || p.store.IsVerified(comment.Locator.SiteID, comment.User.ID) {
-			comment.PendingApproval = false
-			return comment, nil
-		}
 
 		hasLink, err := comment.ContainsLinks()
 		if err != nil {
@@ -156,6 +146,11 @@ func (p Premoderator) ApproveComment(locator store.Locator, id string, approveSt
 // UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false
 func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (bool, error) {
 	// TODO do we want to only apply this behavior for the PremoderationLinks?
+	user := currComment.User
+	if user.Admin || p.store.IsVerified(currComment.Locator.SiteID, user.ID) {
+		return false, nil
+	}
+
 	switch p.strategy {
 	case PremoderationAll:
 		// we always want to check what is being posted
@@ -167,7 +162,8 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 		// else put it in pendingApproval
 		return true, nil
 	case PremoderationLinks:
-		// we want to safeguard for links that are added/modified after the comment is approved.
+
+		// If not user or verififed we want to safeguard for links that are added/modified after the comment is approved.
 		newLinks, err := edited.Hrefs(false)
 		if err != nil {
 			return true, err
@@ -184,12 +180,7 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 		}
 
 		if maps.Equal(oldLinks, newLinks) {
-			return false, nil
-		}
-		// links changed, check if the author is admin or verified
-		user := currComment.User
-		if user.Admin || p.store.IsVerified(currComment.Locator.SiteID, user.ID) {
-			return false, nil
+			return currComment.PendingApproval, nil
 		}
 
 		return true, nil

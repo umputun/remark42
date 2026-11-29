@@ -785,7 +785,7 @@ func (b *BoltDB) deleteComment(bdb *bolt.DB, locator store.Locator, commentID st
 			return fmt.Errorf("can't load key %s from bucket %s: %w", commentID, locator.URL, e)
 		}
 
-		if !comment.Deleted {
+		if !comment.Deleted && !comment.PendingApproval {
 			// decrement comments count for post url
 			if _, e = b.count(tx, comment.Locator.URL, -1); e != nil {
 				return fmt.Errorf("failed to decrement count for %s: %w", comment.Locator, e)

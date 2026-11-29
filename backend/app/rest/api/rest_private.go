@@ -317,6 +317,7 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		editReq.ApprovalStatus, err = s.premoderator.UpdateNeedApproval(currComment, edited)
 		if err != nil {
 			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, err.Error(), rest.ErrCommentValidation)
+			return
 		}
 	}
 

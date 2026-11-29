@@ -30,7 +30,6 @@ type public struct {
 	readOnlyAge      int
 	commentFormatter *store.CommentFormatter
 	imageService     *image.Service
-	premoderation    Premoderation
 	premoderator     Premoderator
 }
 
@@ -100,16 +99,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 
 		unfilteredComments := slices.Clone(comments)
-		switch s.premoderation {
-		case PremoderationNone:
-		default:
-			if !user.Admin { // todo this might be redundant now
-				log.Printf("[DEBUG] premoderation enabled (%s) and user is not admin. Hiding comments", s.premoderation)
-
-				comments = s.premoderator.FilterVisibleTo(unfilteredComments, user)
-			}
-		}
-
+		comments = s.premoderator.FilterVisibleTo(unfilteredComments, user)
 		comments = s.applyView(comments, view)
 
 		var commentsInfo store.PostInfo
@@ -213,7 +203,8 @@ func (s *public) commentByIDCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !s.premoderator.VisibleTo(comment, user) {
-		comment = store.Comment{} // todo check this makes sense
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get comment by id", rest.ErrCommentNotFound)
+		return
 	}
 
 	if err = R.RenderJSONWithHTML(w, r, comment); err != nil {

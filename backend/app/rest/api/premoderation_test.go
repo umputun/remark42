@@ -90,13 +90,6 @@ func TestNewPremoderator(t *testing.T) {
 	})
 }
 
-func TestMaskComment(t *testing.T) {
-	c := store.Comment{Text: "hello", Orig: "world"}
-	MaskComment(&c)
-	assert.Empty(t, c.Text)
-	assert.Empty(t, c.Orig)
-}
-
 func TestPremoderateComment(t *testing.T) {
 	adminUser := store.User{ID: "admin", Admin: true}
 	regularUser := store.User{ID: "user1", SiteID: "site1"}
@@ -322,13 +315,13 @@ func TestPremoderatorUpdateNeedApproval(t *testing.T) {
 			curr:   store.Comment{Text: `<a href="https://a.com">x</a> <a href="https://b.com">y</a>`},
 			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: true},
 		{name: "first strategy: no link check", strategy: PremoderationFirst,
-			curr: store.Comment{Text: "text"},
+			curr:   store.Comment{Text: "text"},
 			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: false},
 		{name: "all strategy: same links", strategy: PremoderationAll,
-			curr: store.Comment{Text: `<a href="https://a.com">x</a>`},
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
 			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: false},
 		{name: "all strategy: link changed", strategy: PremoderationAll,
-			curr: store.Comment{Text: `<a href="https://a.com">x</a>`},
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
 			edited: store.Comment{Text: `<a href="https://b.com">x</a>`}, want: true},
 	}
 	for _, tt := range tbl {

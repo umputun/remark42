@@ -831,9 +831,7 @@ func (s *DataStore) ApproveComments(locator store.Locator, commentID string, app
 		return comment, released, nil
 	}
 
-	// grab the user and all his messages, pending ones included, as they are the ones to release. The engine
-	// is called directly rather than through Find: Find leaves AdminRequest unset, which hides the pending
-	// comments, and it alters what it returns, clearing the votes the update below would then write back
+	// grab the user and all his messages, pending ones included, as they are the ones to release.
 	user := comment.User
 	comments, err := s.Engine.Find(engine.FindRequest{
 		Locator: store.Locator{SiteID: locator.SiteID}, UserID: user.ID, Sort: "-time", AdminRequest: true,
