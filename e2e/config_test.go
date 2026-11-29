@@ -233,21 +233,25 @@ func TestConfig_UnknownLocaleFallsBackToEnglish(t *testing.T) {
 }
 
 // TestConfig_LocaleCodesUseTheStandardTag covers the two codes the widget took before it used
-// standard language tags, `bp` and `ua`, next to the tags themselves. Each has to load the
-// renamed catalog, give the widget document that language and date a comment the way the
-// language does, which for `bp` was the browser's own default and for an English browser the
-// American order. The comment is posted through the API, as the sign-in labels are translated
+// standard language tags, `bp` and `ua`, next to the tags themselves and a tag in another case,
+// `pt-br`, which has to find the `pt-BR` catalog. Each has to load the renamed catalog, give the
+// widget document that language and date a comment the way the language does, which for `bp` was
+// the browser's own default and for an English browser the American order. The comment is posted
+// through the API, as the sign-in labels are translated
 func TestConfig_LocaleCodesUseTheStandardTag(t *testing.T) {
 	t.Parallel()
 
 	const datedAt = "2026-11-28T12:00:00Z"
 
-	for _, tc := range []struct{ code, tag, placeholder string }{
-		{"bp", "pt-BR", "Seu comentário aqui"},
-		{"pt-BR", "pt-BR", "Seu comentário aqui"},
-		{"ua", "uk", "Написати коментар"},
+	// each case is named apart from its code: threadURL lowercases the name of a case, so a case
+	// named pt-br would share the thread of pt-BR
+	for _, tc := range []struct{ name, code, tag, placeholder string }{
+		{"bp", "bp", "pt-BR", "Seu comentário aqui"},
+		{"pt-BR", "pt-BR", "pt-BR", "Seu comentário aqui"},
+		{"lowercase-pt-br", "pt-br", "pt-BR", "Seu comentário aqui"},
+		{"ua", "ua", "uk", "Написати коментар"},
 	} {
-		t.Run(tc.code, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			url := threadURL(t)
 			body, err := json.Marshal(map[string]any{"text": "dated " + runID, "locator": map[string]string{"site": "remark", "url": url}})
 			require.NoError(t, err)
