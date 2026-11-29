@@ -1,8 +1,8 @@
-import { parseQuery } from 'utils/parse-query';
-import { resolveLocale } from 'utils/getLocale';
-import { THEMES, DEFAULT_SORT } from './constants';
-import { parseMaxShownComments } from './max-shown-comments';
-import { parseSorting } from './sorting';
+import { parseQuery } from '../utils/parse-query.ts';
+import { resolveLocale } from '../utils/getLocale.ts';
+import { THEMES, DEFAULT_SORT } from './constants.ts';
+import { parseMaxShownComments } from './max-shown-comments.ts';
+import { parseSorting } from './sorting.ts';
 
 function includes<T extends U, U>(coll: ReadonlyArray<T>, el: U): el is T {
   return coll.includes(el as T);

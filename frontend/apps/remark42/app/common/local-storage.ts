@@ -1,5 +1,5 @@
-import { IS_STORAGE_AVAILABLE } from './constants';
-import { readJson, updateJson, writeJson } from './json-store';
+import { IS_STORAGE_AVAILABLE } from './constants.ts';
+import { readJson, updateJson, writeJson } from './json-store.ts';
 
 /**
  * Where the JSON helpers in json-store.ts meet localStorage, plus the guarded accessors used
