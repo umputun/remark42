@@ -85,7 +85,7 @@
 .warning {
   margin-inline-start: 8px;
   vertical-align: middle;
-  color: rgb(var(--secondary-text-color));
+  color: rgb(var(--downvote-color));
 }
 
 .status {
