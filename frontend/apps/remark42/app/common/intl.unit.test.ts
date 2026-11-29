@@ -10,8 +10,7 @@ import { createIntl, defineMessages } from './intl.ts';
  * placeholder, and surviving those is what this code is for. Rendering a locale in a browser proves
  * the catalogue loads; it says nothing about what happens to a catalogue like that.
  *
- * It runs with no bundler, no jsdom and no `node_modules`: `node --test` and `bun test` both take it
- * unchanged, straight from source.
+ * It runs with no bundler, no jsdom and no packages: `deno test` takes it straight from source.
  */
 
 const bold = (chunk: string) => ({ tag: 'b', chunk });

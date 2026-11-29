@@ -32,7 +32,7 @@
   }
 }
 
-/* stylelint-disable-next-line block-no-empty -- selector-only class for test targeting */
+/* selector-only class for test targeting */
 .auth-panel-admin-action {
 }
 

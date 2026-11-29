@@ -1,5 +1,5 @@
-import { getJsonItem, setJsonItem } from 'common/local-storage';
-import { LS_SAVED_COMMENT_VALUE } from 'common/constants';
+import { getJsonItem, setJsonItem } from '../../common/local-storage.ts';
+import { LS_SAVED_COMMENT_VALUE } from '../../common/constants.ts';
 
 export function getPersistedComments() {
   return getJsonItem<Record<string, string>>(LS_SAVED_COMMENT_VALUE);

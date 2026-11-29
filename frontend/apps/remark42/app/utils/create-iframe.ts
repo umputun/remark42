@@ -1,7 +1,7 @@
-import { BASE_URL } from 'common/constants.config';
-import { parseMessage } from 'utils/post-message';
-import type { StylesDeclaration } from 'utils/set-dom-props';
-import { setStyles, setAttributes } from 'utils/set-dom-props';
+import { BASE_URL } from '../common/constants.config.ts';
+import { parseMessage } from './post-message.ts';
+import type { StylesDeclaration } from './set-dom-props.ts';
+import { setStyles, setAttributes } from './set-dom-props.ts';
 
 type Params = {
   [key: string]: unknown;

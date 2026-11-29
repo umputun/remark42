@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const app = join(import.meta.dirname, '..');
+const app = join(import.meta.dirname!, '..');
 
 /** A stylesheet with its comments taken out. */
 export function withoutComments(css: string): string {

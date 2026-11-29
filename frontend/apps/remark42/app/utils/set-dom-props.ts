@@ -12,7 +12,7 @@ export function setStyles(element: HTMLElement, styles: StylesDeclaration = {}) 
   const entr = Object.entries(styles);
 
   entr.forEach(([p, v]) => {
-    element.style[p as keyof StylesDeclaration] = `${v}`;
+    (element.style as unknown as Record<string, string>)[p] = `${v}`;
   });
 }
 

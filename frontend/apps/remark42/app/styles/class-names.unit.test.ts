@@ -27,7 +27,7 @@ import {
   withoutTestIds,
 } from '../tests/class-names.ts';
 
-const app = join(import.meta.dirname, '..');
+const app = join(import.meta.dirname!, '..');
 const read = (file: string) => readFileSync(join(app, file), 'utf8');
 const files = (readdirSync(app, { recursive: true }) as string[]).map((file) => file.replaceAll('\\', '/')).sort();
 

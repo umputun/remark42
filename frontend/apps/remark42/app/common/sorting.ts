@@ -1,4 +1,4 @@
-import type { Sorting } from './types';
+import type { Sorting } from './types.ts';
 
 /** every order the sort picker offers, also the values `default_sort` accepts */
 export const SORTINGS: ReadonlyArray<Sorting> = [

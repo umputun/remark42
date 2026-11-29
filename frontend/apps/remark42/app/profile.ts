@@ -1,7 +1,7 @@
-import type { StylesDeclaration } from 'utils/set-dom-props';
-import { setAttributes, setStyles } from 'utils/set-dom-props';
-import { createIframe } from 'utils/create-iframe';
-import type { ProfileRequest } from 'common/types';
+import type { StylesDeclaration } from './utils/set-dom-props.ts';
+import { setAttributes, setStyles } from './utils/set-dom-props.ts';
+import { createIframe } from './utils/create-iframe.ts';
+import type { ProfileRequest } from './common/types.ts';
 
 const PROFILE_TITLE = 'Profile | Remark42';
 

@@ -9,7 +9,7 @@ export type Extraction = { messages: Record<string, { defaultMessage: string }>;
 const string = (name: string) =>
   String.raw`(?<${name}Q>['"\x60])(?<${name}>(?:\\[\s\S]|(?!\k<${name}Q>)[^\\])*)\k<${name}Q>`;
 
-// a key, bare or quoted, and the `:` after it in an object literal. The spacing is prettier's, which CI
+// a key, bare or quoted, and the `:` after it in an object literal. The spacing is the formatter's, which CI
 // enforces: nothing before `:`. That is what tells a key from a ternary (`a ? key : 'x'`), which is not a
 // message
 const key = (name: string, label: string) => String.raw`(?<![\w$.])(?<${label}K>['"]?)${name}\k<${label}K>:\s*`;
@@ -131,7 +131,7 @@ export function sourcesIn(root: string): Source[] {
 }
 
 function main(): void {
-  const app = join(import.meta.dirname, '..');
+  const app = join(import.meta.dirname!, '..');
   const out = join(app, 'extracted-messages', 'messages.json');
   const { messages, errors } = extractMessages(sourcesIn(join(app, 'app')));
 
@@ -150,8 +150,10 @@ function main(): void {
   if (dropped.length && !process.argv.includes('--allow-removal')) {
     console.error(
       `${dropped.length} of the ${Object.keys(english).length} messages in en.json are no longer in the source: ` +
-        `${dropped.join(', ')}.\nIf they were removed on purpose, run "node ./tasks/extract-messages.ts --allow-removal" ` +
-        `and then "node ./tasks/generateDictionary.js".`
+        `${
+          dropped.join(', ')
+        }.\nIf they were removed on purpose, run "deno task translation:extract --allow-removal" ` +
+        `and then "deno task translation:generate".`,
     );
     process.exit(1);
   }

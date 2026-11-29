@@ -10,7 +10,7 @@ import type {
   BlockTTL,
   Image,
   EmailSubVerificationStatus,
-} from './types';
+} from './types.ts';
 import { apiFetcher, adminFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher.ts';
 
 /* API methods */

@@ -1,4 +1,0 @@
-# the checks image needs only the manifest and the lockfile
-*
-!package.json
-!package-lock.json

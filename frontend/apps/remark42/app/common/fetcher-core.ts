@@ -83,7 +83,7 @@ export function jwtLifetimeMs(payload: Record<string, unknown> | null): number |
 export function sameOrigin(url: string, origin: string): boolean {
   try {
     return new URL(url).origin === origin;
-  } catch (e) {
+  } catch {
     return false;
   }
 }

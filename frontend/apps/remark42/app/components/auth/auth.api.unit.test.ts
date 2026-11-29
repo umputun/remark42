@@ -55,7 +55,7 @@ Object.assign(window, {
   dispatchEvent: windowEvents.dispatchEvent.bind(windowEvents),
   // the real WebCrypto, with the digest it was last asked for kept, so a case can wait for the pair
   crypto: {
-    getRandomValues: <T extends ArrayBufferView>(a: T) => globalThis.crypto.getRandomValues(a),
+    getRandomValues: <T extends ArrayBufferView<ArrayBuffer>>(a: T) => globalThis.crypto.getRandomValues(a),
     subtle: {
       digest: (algorithm: AlgorithmIdentifier, data: BufferSource) => {
         digesting = globalThis.crypto.subtle.digest(algorithm, data);

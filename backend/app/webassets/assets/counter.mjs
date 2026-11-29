@@ -2,11 +2,13 @@
 // comments on its page, the page named by the element's data-url, remark_config.url or the current
 // location. A plain script served as written, with no module syntax, because the server answers the
 // legacy counter.js name with these same bytes and an old integration loads that as a classic script.
+// deno-lint-ignore-file no-var no-inner-declarations no-unused-vars
 (function () {
   'use strict';
 
   // the instance this script belongs to: remark_config.host when the page sets it, otherwise the address
   // the server fills in when it serves this file
+  /** @param {string} host */
   function baseUrl(host) {
     if (!host) {
       throw new Error("Remark42: remark_config.host wasn't configured.");
@@ -34,6 +36,7 @@
   }
 
   function init() {
+    /** @type {HTMLElement[]} */
     var nodes = Array.prototype.slice.call(document.getElementsByClassName('remark42__counter'));
     var config = window.remark_config;
 
@@ -51,6 +54,7 @@
       instance = window.location.origin;
     }
     var base = baseUrl(config.host != null ? config.host : instance);
+    /** @type {Record<string, HTMLElement[]>} */
     var byUrl = {};
 
     nodes.forEach(function (node) {
@@ -64,7 +68,7 @@
         return;
       }
       try {
-        JSON.parse(request.responseText).forEach(function (item) {
+        JSON.parse(request.responseText).forEach(function (/** @type {{ url: string, count: number }} */ item) {
           byUrl[item.url].forEach(function (node) {
             node.innerHTML = item.count.toString(10);
           });

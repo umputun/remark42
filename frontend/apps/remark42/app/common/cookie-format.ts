@@ -104,7 +104,7 @@ export function readCookie(cookies: string, name: string): string | undefined {
 
   try {
     return decodeURIComponent(matches[1]);
-  } catch (e) {
+  } catch {
     return matches[1];
   }
 }

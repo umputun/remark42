@@ -5,9 +5,9 @@ import { join } from 'node:path';
 
 import { createIntl } from './intl.ts';
 
-const localesDir = join(import.meta.dirname, '..', '..', '..', '..', '..', 'backend', 'app', 'webassets', 'assets');
+const localesDir = join(import.meta.dirname!, '..', '..', '..', '..', '..', 'backend', 'app', 'webassets', 'assets');
 const supportedLocales: string[] = JSON.parse(
-  readFileSync(join(import.meta.dirname, '..', '..', 'tasks', 'supportedLocales.json'), 'utf8')
+  readFileSync(join(import.meta.dirname!, '..', '..', 'tasks', 'supportedLocales.json'), 'utf8'),
 );
 const catalogues = readdirSync(localesDir)
   .filter((file) => supportedLocales.includes(file.replace('.json', '')))
@@ -30,7 +30,7 @@ test('every supported locale has a catalogue to check', () => {
 
 // reads the real files, so a malformed entry added to any locale later fails here: the binding
 // falls back to English on one, and the assertion below expects the locale's own words.
-// structural validation of every other value is checkTranslation.js's job
+// structural validation of every other value is tasks/checkTranslation.ts's job
 for (const [locale, messages] of catalogues) {
   test(`${locale} renders its own words in its rich-text messages`, () => {
     const intl = createIntl(locale, messages);

@@ -1,4 +1,4 @@
-import type { Sorting, Theme } from './types';
+import type { Sorting, Theme } from './types.ts';
 
 export { BASE_URL, API_BASE, NODE_ID, COMMENT_NODE_CLASSNAME_PREFIX } from './constants.config.ts';
 export const MAX_SHOWN_ROOT_COMMENTS = 10;
@@ -31,7 +31,7 @@ export const IS_STORAGE_AVAILABLE: boolean = (() => {
   try {
     localStorage.setItem('localstorage_availability_test', '');
     localStorage.removeItem('localstorage_availability_test');
-  } catch (e) {
+  } catch {
     return false;
   }
   return true;
@@ -44,7 +44,7 @@ export const IS_STORAGE_AVAILABLE: boolean = (() => {
 export const IS_THIRD_PARTY: boolean = (() => {
   try {
     return window.parent.location.host !== window.location.host;
-  } catch (e) {
+  } catch {
     return true;
   }
 })();

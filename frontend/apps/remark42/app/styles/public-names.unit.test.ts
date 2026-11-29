@@ -10,7 +10,7 @@ import { describe, it } from 'node:test';
 
 import { classesOf, customProperties, HOOKS, imported, stylesheets } from '../tests/class-names.ts';
 
-const app = join(import.meta.dirname, '..');
+const app = join(import.meta.dirname!, '..');
 const LIST = 'app/styles/public-names.json';
 const DOCS_PATH = 'site/content/docs/configuration/frontend/custom-styles.md';
 // the documentation is outside the widget's directory, and an image built from that directory

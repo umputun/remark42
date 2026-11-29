@@ -1,4 +1,4 @@
-import { webAssetUrl } from 'common/web-asset';
+import { webAssetUrl } from '../../../common/web-asset.ts';
 
 export const OAUTH_DATA = {
   apple: {

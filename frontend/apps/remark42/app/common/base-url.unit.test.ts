@@ -63,7 +63,7 @@ describe('resolveBaseUrl', () => {
   it('refuses a javascript url', (t) => {
     const errors = t.mock.method(console, 'error', () => {});
 
-    // eslint-disable-next-line no-script-url -- the scheme is the input under test
+    // the scheme is the input under test
     assert.throws(() => resolveBaseUrl('javascript:alert(1)', 'http:'), /Invalid host URL/);
     assert.ok(messages(errors).includes('Remark42: Wrong protocol in host URL.'));
   });

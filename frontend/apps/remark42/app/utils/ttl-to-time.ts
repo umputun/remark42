@@ -1,4 +1,4 @@
-import type { BlockTTL } from 'common/types';
+import type { BlockTTL } from '../common/types.ts';
 
 /** When a block for this long ends, from now. */
 export function ttlToTime(ttl: BlockTTL): string {

@@ -53,17 +53,38 @@ e2e-ui:
 e2e-cover:
 	./e2e/coverage.sh
 
-# the widget's source checks (the type check, eslint, stylelint and prettier) in an image built on
-# the spot from frontend/apps/remark42/Dockerfile.checks. npm runs inside it and never on the host;
-# CHECKS picks some of them, for example `make frontend-checks CHECKS="types lint"`
+# everything that checks the widget's sources without a build: the type check, the linter, the
+# format check, the translation check and the unit tests, all run by deno in an image built on
+# the spot from frontend/apps/remark42/Dockerfile.checks. Nothing is installed on the host.
+# CHECKS picks any of the tasks in frontend/apps/remark42/deno.json, for example
+# `make frontend-checks CHECKS="types lint"`, or `CHECKS=size` after a build
+CHECKS ?= check translation:check test
 frontend-checks:
+	@[ -n "$(strip $(CHECKS))" ] || { echo "CHECKS names no task" >&2; exit 2; }
 	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
-		docker run --rm -v "$(CURDIR):/repo:ro" "$$id" $(CHECKS)
+		for check in $(CHECKS); do \
+			docker run --rm -v "$(CURDIR):/repo:ro" "$$id" "$$check" || exit 1; \
+		done
 
-# applies what prettier, eslint and stylelint can fix, in the same image, and writes the changed
+# the two targets below write into the checkout, as the user who runs make: the image's own user
+# is root, and a file it created would belong to root on Linux. Rootless Docker maps the root of
+# a container to that user already, and any other user to an id that cannot write to the checkout
+FRONTEND_WRITE = docker run --rm \
+	$$(docker info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless || echo --user "$$(id -u):$$(id -g)") \
+	-v "$(CURDIR):/repo"
+
+# applies what the formatter and the linter can fix, in the same image, and writes the changed
 # files back into frontend/apps/remark42
 frontend-format:
 	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
-		docker run --rm -v "$(CURDIR):/repo:ro" -v "$(CURDIR)/frontend/apps/remark42:/out" "$$id" fix
+		$(FRONTEND_WRITE) "$$id" fix
 
-.PHONY: bin docker release race_test backend rundev e2e e2e-up e2e-down e2e-ui e2e-cover frontend-checks frontend-format
+# reads the messages out of the widget's sources and writes them into every catalogue in
+# backend/app/webassets/assets, in the same image. It stops when a message of en.json is no
+# longer in the sources; ARGS=--allow-removal confirms the removal
+frontend-translations:
+	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
+		$(FRONTEND_WRITE) "$$id" translation:extract $(ARGS) && \
+		$(FRONTEND_WRITE) "$$id" translation:generate
+
+.PHONY: bin docker release race_test backend rundev e2e e2e-up e2e-down e2e-ui e2e-cover frontend-checks frontend-format frontend-translations

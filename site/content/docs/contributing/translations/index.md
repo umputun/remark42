@@ -17,7 +17,7 @@ directory, one `<code>.json` file per language, with content like the following.
 ```
 
 `en.json` is different from the other files: the widget never loads it. The English text lives in
-the widget's code, and `node ./tasks/generateDictionary.js` copies it into `en.json`, which serves as the
+the widget's code, and `make frontend-translations` copies it into `en.json`, which serves as the
 reference that every other file translates. To change an English message, change it in the code
 and run the extraction and generation steps below; an edit made only in `en.json`
 does not reach the page, and CI fails until the file and the code agree again.
@@ -62,11 +62,10 @@ below to have your translation available to all remark42 users and included in t
     mirrors its layout for that locale automatically; no other change is needed.
     {{< /note >}}
 
-1.  Run `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ./tasks/extract-messages.ts` in the `frontend/apps/remark42` folder. It needs Node 26 or newer and no installed packages. It stops when a message in `en.json` is no longer in the code; if you removed that message on purpose, add `--allow-removal`
-1.  Run `node ./tasks/generateDictionary.js` in the `frontend/apps/remark42` folder
+1.  Run `make frontend-translations` in the root directory of your fork. It needs Docker and installs nothing: it reads the messages out of the widget's code and writes them into every catalogue, creating the file for the new language. It stops when a message in `en.json` is no longer in the code; if you removed that message on purpose, run `make frontend-translations ARGS=--allow-removal`. With [deno](https://deno.com) installed, `deno task translation:extract` and then `deno task translation:generate` in the `frontend/apps/remark42` folder do the same without Docker
 1.  Translate all values in the newly created JSON file in
     [backend/app/webassets/assets/](https://github.com/umputun/remark42/tree/master/backend/app/webassets/assets)
-1.  Run `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ./tasks/extract-messages.ts && node ./tasks/checkTranslation.js` in `frontend/apps/remark42` to validate the translation keys, tags and placeholders
+1.  Run `make frontend-checks CHECKS=translation:check` in the root directory of your fork (or `deno task translation:check` in `frontend/apps/remark42`) to validate the translation keys, tags and placeholders
 1.  Update the [documented locale list](https://github.com/umputun/remark42/blob/master/site/content/docs/configuration/frontend/_index.md#locales) with the language name and code
 1.  Commit all changes above in your fork
 1.  Test your changes in the interface:

@@ -40,7 +40,7 @@ export async function copy(content: string): Promise<void> {
   let success = false;
   try {
     success = document.execCommand('copy');
-  } catch (err) {}
+  } catch {}
 
   if (selection) {
     selection.removeAllRanges();

@@ -1,8 +1,8 @@
-import { NODE_ID } from 'common/constants';
-import { approveDeleteMe, getUser } from 'common/api';
-import { siteId, token } from 'common/settings';
-import type { ApiError } from 'common/types';
-import type { RequestError } from 'utils/errorUtils';
+import { NODE_ID } from './common/constants.ts';
+import { approveDeleteMe, getUser } from './common/api.ts';
+import { siteId, token } from './common/settings.ts';
+import type { ApiError } from './common/types.ts';
+import type { RequestError } from './utils/errorUtils.ts';
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);

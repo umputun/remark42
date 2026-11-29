@@ -15,7 +15,7 @@ import { signInErrorText } from './sign-in-error.ts';
  */
 const catalogue: Record<string, string> = JSON.parse(
   readFileSync(
-    join(import.meta.dirname, '..', '..', '..', '..', '..', '..', 'backend', 'app', 'webassets', 'assets', 'ru.json'),
+    join(import.meta.dirname!, '..', '..', '..', '..', '..', '..', 'backend', 'app', 'webassets', 'assets', 'ru.json'),
     'utf8'
   )
 );

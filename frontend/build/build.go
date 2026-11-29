@@ -117,11 +117,36 @@ func compile(appDir string, dev bool) (map[string][]byte, error) {
 		// esbuild has printed each error with its location already
 		return nil, fmt.Errorf("build failed with %d error(s)", len(result.Errors))
 	}
+	if err := refuseMisspelledCSS(result.Warnings); err != nil {
+		return nil, err
+	}
 	if err := refusePackages(result.Metafile); err != nil {
 		return nil, err
 	}
 
 	return outputs(opts.Outdir, result.OutputFiles)
+}
+
+// refuseMisspelledCSS fails a build over a property esbuild takes for a misspelling of one it
+// knows, colr for color, which it only warns about: the browser drops such a declaration without
+// a word, and no other check reads the names of the properties. A name that resembles no known
+// property passes, as esbuild says nothing about it.
+func refuseMisspelledCSS(warnings []api.Message) error {
+	var found []string
+	for _, w := range warnings {
+		if w.ID != "unsupported-css-property" {
+			continue
+		}
+		where := ""
+		if w.Location != nil {
+			where = fmt.Sprintf("%s:%d: ", w.Location.File, w.Location.Line)
+		}
+		found = append(found, where+w.Text)
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return fmt.Errorf("a stylesheet misspells a property: %s", strings.Join(found, "; "))
 }
 
 // refusePackages fails a build in which an entry bundles a file from node_modules, in its script

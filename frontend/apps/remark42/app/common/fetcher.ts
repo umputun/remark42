@@ -192,7 +192,7 @@ async function responseError(res: Response): Promise<unknown> {
   try {
     body = JSON.parse(await res.text());
     isJSON = true;
-  } catch (e) {
+  } catch {
     // not JSON, or the body could not be read: the status is all there is to go on
   }
 

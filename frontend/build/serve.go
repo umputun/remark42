@@ -101,6 +101,9 @@ func devOutputs(outDir string, result *api.BuildResult) (map[string][]byte, erro
 	if len(result.Errors) > 0 {
 		return nil, errBuildFailed
 	}
+	if err := refuseMisspelledCSS(result.Warnings); err != nil {
+		return nil, err
+	}
 	if err := refusePackages(result.Metafile); err != nil {
 		return nil, err
 	}

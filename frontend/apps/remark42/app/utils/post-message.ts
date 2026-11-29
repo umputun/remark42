@@ -1,4 +1,4 @@
-import type { Theme, ProfileRequest } from 'common/types';
+import type { Theme, ProfileRequest } from '../common/types.ts';
 
 type ParentMessage = {
   /** the iframe document bootstrapped: drives placeholder removal and iframe reveal */

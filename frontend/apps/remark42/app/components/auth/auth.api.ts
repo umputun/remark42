@@ -1,4 +1,4 @@
-import type { User } from 'common/types';
+import type { User } from '../../common/types.ts';
 
 import {
   authFetcher,
@@ -315,7 +315,7 @@ export function oauthSignin(url: string): Promise<User | null> {
             // is through, and the done page closes itself anyway
             try {
               a.popup.close();
-            } catch (err) {
+            } catch {
               // the provider may have cut the popup off from this frame
             }
             resolve(user);

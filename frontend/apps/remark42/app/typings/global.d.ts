@@ -1,4 +1,4 @@
-import type { Sorting, ThemeSetting } from 'common/types';
+import type { Sorting, ThemeSetting } from '../common/types.ts';
 
 type RemarkConfig = {
   // URL of Remark42 server including the scheme, same as REMARK_URL in backend config, e.g. "https://demo.remark42.com".

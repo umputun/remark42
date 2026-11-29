@@ -33,7 +33,7 @@
      in a table cell a percentage there has nothing to resolve against before the image loads. contain
      keeps the picture's shape in a box a stored rounded size makes a fraction off */
   & img.sized {
-    /* stylelint-disable-next-line csstools/value-no-unknown-custom-properties -- set by common/sized-images.ts */
+    /* set by common/sized-images.ts */
     width: min(calc(var(--width) * 1px), calc(var(--max-height) * var(--width) / var(--height)));
     height: auto;
     object-fit: contain;

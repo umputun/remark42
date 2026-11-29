@@ -98,7 +98,6 @@ describe('extractMessages', () => {
 
   it('fails on a template literal with an expression in it', () => {
     // the expression is the text under test, not one to fill in here
-    // eslint-disable-next-line no-template-curly-in-string
     const { messages, errors } = one('{ id: `a`, defaultMessage: `Hello ${name}` }');
 
     assert.deepEqual(messages, {});

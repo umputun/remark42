@@ -23,17 +23,17 @@ import (
 // widget and of last comments, the list of stylesheets of each of the two, stylesheets written
 // the way the widget's are, and a package the entries must not reach
 var fixture = map[string]string{
-	"tsconfig.json":                             `{"compilerOptions": {"baseUrl": "app", "target": "es6", "strict": true}}`,
+	"tsconfig.json":                             `{"compilerOptions": {"target": "es6", "strict": true}}`,
 	"app/embed.ts":                              `console.log('embed marker');`,
 	"app/deleteme.ts":                           `console.log('deleteme marker');`,
-	"app/last-comments.ts":                      `import { title } from 'shared'; console.log('last-comments marker', title);`,
+	"app/last-comments.ts":                      `import { title } from './shared.ts'; console.log('last-comments marker', title);`,
 	"app/styles/custom-properties.css":          `:root { --fixture-color: #123456; }`,
 	"app/styles/last-comments-properties.css":   `.remark42__last-comments { --fixture-color: #123456; }`,
 	"node_modules/fixture-package/package.json": `{"name": "fixture-package", "main": "index.js"}`,
 	"node_modules/fixture-package/index.js":     `console.log('package marker');`,
-	// imported through baseUrl, as the widget imports its own modules
+	// imported by a relative path with its extension, as the widget imports its own modules
 	"app/shared.ts": `export const title: string = ['fixture-name', 'fixture-first'].join(' ');`,
-	"app/remark.ts": `import { title } from 'shared';
+	"app/remark.ts": `import { title } from './shared.ts';
 const instance = process.env.NODE_ENV === 'development' ? 'development-only marker' : '{% REMARK_URL %}';
 console.log('remark marker', title, instance);`,
 	// the widget's list names two stylesheets after its custom properties, the other widget's one
@@ -331,6 +331,63 @@ func TestBuildFailsOnBrokenSource(t *testing.T) {
 	}
 	if read(t, filepath.Join(out, "embed.mjs")) != before {
 		t.Error("a build that failed replaced the files of the one before it")
+	}
+}
+
+func TestBuildRefusesAMisspelledCSSProperty(t *testing.T) {
+	app := writeFixture(t)
+	out := filepath.Join(app, "public")
+	if err := build(app, out); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, filepath.Join(out, "remark.css"))
+
+	// a misspelled property in a module, and one in a plain stylesheet
+	for _, tc := range []struct{ file, css, property string }{
+		{file: "app/other/shared.module.css", css: ".fixtureTitle { colr: red; }", property: "colr"},
+		{file: "app/styles/custom-properties.css", css: ":root { --fixture-color: #123456; widht: 1px; }", property: "widht"},
+	} {
+		t.Run(tc.property, func(t *testing.T) {
+			path := filepath.Join(app, filepath.FromSlash(tc.file))
+			original := read(t, path)
+			if err := os.WriteFile(path, []byte(tc.css), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}()
+
+			err := build(app, out)
+			if err == nil {
+				t.Fatalf("a stylesheet that sets %q built without an error", tc.property)
+			}
+			for _, want := range []string{tc.property, filepath.Base(tc.file)} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the error does not name %q: %v", want, err)
+				}
+			}
+			if read(t, filepath.Join(out, "remark.css")) != before {
+				t.Error("a build that failed replaced the files of the one before it")
+			}
+
+			// the development server refuses it too, and keeps serving the build before it
+			err = devBuild(t, app, "remark.css")
+			if err == nil || !strings.Contains(err.Error(), tc.property) {
+				t.Errorf("a development build of a stylesheet that sets %q: %v", tc.property, err)
+			}
+		})
+	}
+
+	// what esbuild reports is a near miss of a property it knows: a name that resembles none
+	// builds, and so does the fixture once it is restored
+	path := filepath.Join(app, "app", "other", "shared.module.css")
+	if err := os.WriteFile(path, []byte(fixture["app/other/shared.module.css"]+"\n.fixtureTitle { zzqqx: 1px; }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := build(app, out); err != nil {
+		t.Fatalf("a property that resembles no known one did not build: %v", err)
 	}
 }
 

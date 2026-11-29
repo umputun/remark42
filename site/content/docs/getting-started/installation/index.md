@@ -82,7 +82,7 @@ For a clean persistent setup without lengthy command line parameters:
 ### Build from the source
 
 - to build a Docker image, run `make docker`. It produces an image tagged both `umputun/remark42` and `ghcr.io/umputun/remark42`
-- to build a single binary for direct execution, run `make OS=<linux|darwin|freebsd|windows> ARCH=<amd64|arm64|386>` (`linux` and `amd64` by default). This requires Go 1.27 and Git, builds the frontend assets locally with the Go program in `frontend/build` and produces an executable `remark42` file with everything embedded. The frontend's own checks run in Docker with `make frontend-checks`, which installs their packages inside the image; the few that need no packages run on Node 26+
+- to build a single binary for direct execution, run `make OS=<linux|darwin|freebsd|windows> ARCH=<amd64|arm64|386>` (`linux` and `amd64` by default). This requires Go 1.27 and Git, builds the frontend assets locally with the Go program in `frontend/build` and produces an executable `remark42` file with everything embedded. The frontend's own checks and tests run in Docker with `make frontend-checks`, in an image that holds one [deno](https://deno.com) binary and installs no packages
 
 ## Setup on Your Website
 

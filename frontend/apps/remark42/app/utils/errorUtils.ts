@@ -1,6 +1,6 @@
 import type { IntlShape } from '../common/intl.ts';
 import { defineMessages } from '../common/intl.ts';
-import type { ApiError } from '../common/types';
+import type { ApiError } from '../common/types.ts';
 
 export const errorMessages = defineMessages<string | number>({
   'fetch-error': {

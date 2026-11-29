@@ -17,20 +17,23 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
   - Run all tests: `cd backend/app && go test -timeout=300s -count 1 ./...`
   - Run single test: `cd backend/app && go test -run TestName ./path/to/package`
   - **IMPORTANT**: Run example tests: `cd backend/_example/memory_store && go test -race ./... && go build -race ./...`
-- **Frontend**: npm is never run on the host. Packages are installed only inside the checks image.
+- **Frontend**: the widget has no `package.json` and installs no packages, on the host or in an image.
+  Go builds it; one deno binary does the rest, as the tasks in `frontend/apps/remark42/deno.json`. Node is not used.
   - Development: `cd frontend/apps/remark42 && go -C ../../build run . -serve`
   - Build: `cd frontend/apps/remark42 && go -C ../../build run .`, the go program in `frontend/build`
     (esbuild through its go API). Its own tests: `cd frontend/build && go test ./...`
-  - Source checks (type check, eslint, stylelint, prettier): `make frontend-checks`, in an image
-    built on the spot from `frontend/apps/remark42/Dockerfile.checks`. `CHECKS="types lint"` picks some;
-    `make frontend-format` applies what prettier, eslint and stylelint can fix.
-  - Tests: `cd frontend/apps/remark42 && node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"`.
-    The widget's tests are these and the e2e suite; there is no jest. `*.unit.test.ts` files run
-    straight from source with no `node_modules`, and the `unit` CI job installs nothing so a test
-    that needs `node_modules` goes red. Their **value** imports write the extension in full
-    (`./types.ts`) and use a relative path, never the `common/…` alias, because node resolves
-    neither; a type-only import erases and keeps the ordinary style. A test of a module that reads
-    the browser as it loads imports `app/tests/browser-globals.ts` first. See `frontend/AGENTS.md`.
+  - Checks: `make frontend-checks` runs the type check, the linter, the format check, the translation
+    check and the unit tests, in an image built on the spot from `frontend/apps/remark42/Dockerfile.checks`,
+    which holds the deno binary. `CHECKS="types lint"` picks some, or any other task; `make frontend-format`
+    applies what the formatter and the linter can fix.
+  - Tests alone: `make frontend-checks CHECKS=test`, or `deno task test` in `frontend/apps/remark42` with deno
+    installed. The widget's tests are these and the e2e suite. `*.unit.test.ts` files use `node:test`,
+    which deno provides, and run straight from source; the task refuses any import that would have
+    to be fetched, so a test that needs a package goes red. A test of a module that reads the
+    browser as it loads imports `app/tests/browser-globals.ts` first.
+  - Translations: `make frontend-translations` writes the catalogues from the sources;
+    `make frontend-checks CHECKS=translation:check` checks them.
+  - Imports are relative and name the extension, `./types.ts`, in every file. See `frontend/AGENTS.md`.
 - **End-to-end**: `make e2e` drives the widget in a real browser; see `e2e/README.md`. Build-tagged, so `go test ./...` never runs it.
 - **Lint**:
   - Backend: `cd backend && golangci-lint run`
@@ -99,7 +102,7 @@ For local artifact runs, install GoReleaser and Go 1.27, then use `make release`
 ## Code Style
 - **API**: No futureproofing: every endpoint and API field must be in use. Do not add one for a future client.
 - **Backend**: Formatting with golangci-lint, strict error handling
-- **Frontend**: TypeScript, with ESLint, Stylelint and Prettier. The widget uses no framework: its parts are plain modules, most of which draw into an element they are given and return `update` and `destroy`, and no entry imports a package; see `frontend/AGENTS.md`
+- **Frontend**: TypeScript, checked, linted and formatted by deno. The widget uses no framework: its parts are plain modules, most of which draw into an element they are given and return `update` and `destroy`, and no entry imports a package; see `frontend/AGENTS.md`
 - **Imports**: Group stdlib, external packages, then internal packages
 - **CSS**: Plain stylesheets with fixed class names. Nothing renames a class: the name in a stylesheet is the name a script writes as a string and the name in the page. A component's stylesheet sits beside it (`comment.css`), and its classes start with the component's name: `comment` for the block, `comment-body` for an element, `comment_collapsed` for a modifier. Names older than this scheme stay exactly as they are (`auth-button`, `profile-emptyState`), since sites' own styles and the browser tests find elements by them. No script imports a stylesheet: `app/remark.css` and `app/last-comments.css` list each widget's files with `@import`, and the build joins them in that order, which matters wherever a component is given a class of another's. Write every class name out whole, never put together from pieces, and use `classes()` from `app/common/dom.ts` for conditional ones. `app/styles/class-names.unit.test.ts` fails on a class two stylesheets have (in any case), an animation two stylesheets define, a class no stylesheet has that a script writes where a class goes (`className`, `class`, `mix`, a variable whose name ends in `Class`, `classes()`, `classList`, the helpers that take a class such as `preloaderElement()`, a component's `KIND`/`SIZE`/`VARIANT` tables, the list `element()` takes in last comments) or that extends a name the stylesheets have, a class no script puts on an element in one of those places, a stylesheet on neither list, and a rule or at-rule of last comments that could reach the site's page. The theme is the bare `.dark`/`.light` on the root of the widget's document and on the widget, and a component styles itself under `.dark`. The last comments widget renders into the site's own page, so its palette sits on its node instead of the page's `:root` (`app/styles/last-comments-properties.css`) and every class of its stylesheet starts with `remark42__last-comments`. `app/remark.css` imports every file into the `remark42` cascade layer, so the instance owner's `custom.css`, which `iframe.html` links after it, wins over every built-in rule; no built-in rule may be `!important`, and last comments stays unlayered. Every class and colour variable is listed in `app/styles/public-names.json`, a contract with site owners: `app/styles/public-names.unit.test.ts` fails when one disappears or a new one is not listed, and checks the Custom styles page of the documentation lists the same
 - **Docs**: Site docs describe what master does, in the present tense, without release markers.

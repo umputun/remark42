@@ -38,7 +38,7 @@ export function resolveBaseUrl(host: string | undefined, pageProtocol: string): 
       console.error('Remark42: Query or fragment in host URL.');
       throw new Error();
     }
-  } catch (e) {
+  } catch {
     throw new Error('Remark42: Invalid host URL.');
   }
 

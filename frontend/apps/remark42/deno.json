@@ -1,0 +1,56 @@
+{
+  "tasks": {
+    "check": "deno task types && deno task lint && deno task format",
+    "types": "deno check --no-remote --no-npm app tasks ../../../backend/app/webassets/assets/counter.mjs",
+    "lint": "deno lint --config deno.json app tasks ../../../backend/app/webassets/assets/counter.mjs",
+    "format": "deno fmt --check app tasks deno.json",
+    "fix": "deno fmt app tasks deno.json && deno lint --config deno.json --fix app tasks",
+    "test": "deno test --no-remote --no-npm --no-check --allow-read --allow-write --allow-env app tasks",
+    "translation:extract": "deno run --no-remote --no-npm --allow-read --allow-write=extracted-messages tasks/extract-messages.ts",
+    "translation:generate": "deno run --no-remote --no-npm --allow-read --allow-write=../../../backend/app/webassets/assets tasks/generateDictionary.ts",
+    "translation:check": "deno run --no-remote --no-npm --allow-read tasks/checkTranslation.ts",
+    "size": "deno run --no-remote --no-npm --allow-read tasks/check-size.ts"
+  },
+  "compilerOptions": {
+    "lib": [
+      "es2021",
+      "dom"
+    ],
+    "strict": true,
+    "erasableSyntaxOnly": true
+  },
+  "exclude": [
+    "public/"
+  ],
+  "lint": {
+    "rules": {
+      "tags": [
+        "recommended"
+      ],
+      "include": [
+        "guard-for-in",
+        "no-eval",
+        "no-non-null-asserted-optional-chain",
+        "no-self-compare",
+        "no-sparse-arrays",
+        "no-throw-literal",
+        "no-useless-rename",
+        "verbatim-module-syntax"
+      ],
+      "exclude": [
+        "no-empty",
+        "no-window",
+        "no-window-prefix",
+        "require-await"
+      ]
+    }
+  },
+  "fmt": {
+    "lineWidth": 120,
+    "indentWidth": 2,
+    "useTabs": false,
+    "semiColons": true,
+    "singleQuote": true,
+    "proseWrap": "preserve"
+  }
+}

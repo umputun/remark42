@@ -50,7 +50,7 @@ export function report(results: Result[]): string {
 }
 
 function main(): void {
-  const output = join(import.meta.dirname, '..', 'public');
+  const output = join(import.meta.dirname!, '..', 'public');
   const results = checkSizes(BUDGETS, (file) => gzippedSize(join(output, file)));
 
   console.log(report(results));

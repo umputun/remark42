@@ -12,7 +12,7 @@ export type AttributeValue = string | number | boolean | null | undefined;
 export function setAttributes(node: Element, attributes: Record<string, AttributeValue>) {
   for (const [name, value] of Object.entries(attributes)) {
     if (name === 'value' || name === 'checked') {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the field takes the value as given, whatever its type
+      // deno-lint-ignore no-explicit-any -- the field takes the value as given, whatever its type
       (node as any)[name] = value;
     } else if (value === undefined || value === null || value === false) {
       node.removeAttribute(name);
