@@ -122,8 +122,8 @@ func TestHandoff_CrossSiteOAuthSignsTheFrameIn(t *testing.T) {
 				user := asStubUser(t, page, anonName("handoff"), coop)
 				signInStub(t, page, frame, user, coop)
 
-				// the frame's own session, and the marker that keeps the frame on it
-				for _, name := range []string{"__Host-JWT-EMBEDDED", "__Host-XSRF-TOKEN-EMBEDDED", "__Host-REMARK42-EMBEDDED"} {
+				// the frame's own session
+				for _, name := range []string{"__Host-JWT-EMBEDDED", "__Host-XSRF-TOKEN-EMBEDDED"} {
 					c := storedCookie(t, page, name)
 					require.NotNil(t, c, "no %s cookie after the sign-in", name)
 					assert.NotNil(t, c.PartitionKey, "%s is not partitioned", name)
@@ -152,7 +152,7 @@ func TestHandoff_SameOriginKeepsTheOrdinarySession(t *testing.T) {
 	signInStub(t, page, frame, user, false)
 
 	require.NotNil(t, storedCookie(t, page, "JWT"), "the popup's own session")
-	for _, name := range []string{"__Host-JWT-EMBEDDED", "__Host-XSRF-TOKEN-EMBEDDED", "__Host-REMARK42-EMBEDDED"} {
+	for _, name := range []string{"__Host-JWT-EMBEDDED", "__Host-XSRF-TOKEN-EMBEDDED"} {
 		assert.Nil(t, storedCookie(t, page, name), "%s set for a widget on remark42's own site", name)
 	}
 
@@ -160,12 +160,11 @@ func TestHandoff_SameOriginKeepsTheOrdinarySession(t *testing.T) {
 	assertSignedIn(t, page, frame)
 }
 
-// TestHandoff_FrameSignOutLeavesTheSite signs the frame out of its own session and checks it stays
-// out after a reload, with the marker kept. remark42's own site, which the popup signed in, is
-// still signed in afterwards; under this blocking policy the browser would not let the frame's
-// response touch the site's cookies anyway, so the server's half of that is
-// TestHandoff_SessionsStayApart in the backend
-func TestHandoff_FrameSignOutLeavesTheSite(t *testing.T) {
+// TestHandoff_FrameSignOutStaysOut signs the frame out of its own session and checks it stays out
+// after a reload. The sign-out expires remark42's own session as well, but under this blocking
+// policy the browser does not let the frame's response touch the site's cookies, so the site the
+// popup signed in is still signed in afterwards
+func TestHandoff_FrameSignOutStaysOut(t *testing.T) {
 	t.Parallel()
 
 	page := newPageOn(t, blockingChromium(t))
@@ -182,7 +181,7 @@ func TestHandoff_FrameSignOutLeavesTheSite(t *testing.T) {
 	frame = reload(t, page)
 	waitVisible(t, frame.Locator(".auth-button"))
 	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the frame is signed in again after its sign-out")
-	assert.NotNil(t, storedCookie(t, page, "__Host-REMARK42-EMBEDDED"), "the marker outlives the sign-out")
+	assert.Nil(t, storedCookie(t, page, "__Host-JWT-EMBEDDED"), "the frame's session is expired")
 
 	site, err := page.Context().NewPage()
 	require.NoError(t, err)
@@ -208,7 +207,7 @@ func TestHandoff_StartPageWithoutAnOpener(t *testing.T) {
 	require.NoError(t, page.Locator("#signin").Click())
 	// the callback goes back to the from of the ordinary login, not to the handoff's done page
 	require.NoError(t, page.WaitForURL(from+"*"))
-	assert.Nil(t, storedCookie(t, page, "__Host-REMARK42-EMBEDDED"))
+	assert.Nil(t, storedCookie(t, page, "__Host-JWT-EMBEDDED"))
 
 	frame := openURL(t, page, threadURLOn(t, oauthURL))
 	assertSignedIn(t, page, frame)

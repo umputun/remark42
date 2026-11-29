@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -227,10 +228,11 @@ func (e *handoffEnv) status(txn, verifier string) (code int, status, user string
 	return resp.StatusCode, out.Status, out.User
 }
 
-// user asks /api/v1/user from jar as the widget does, with the xsrf token of the cookie it reads
+// user asks /api/v1/user from jar as a widget framed by another host does, with the xsrf token of
+// the cookie it reads. A header in hdr set to "" leaves it out
 func (e *handoffEnv) user(jar browserJar, xsrfCookie string, hdr ...map[string]string) (code int, id string) {
 	e.t.Helper()
-	h := map[string]string{"X-XSRF-TOKEN": jar[xsrfCookie]}
+	h := map[string]string{"X-XSRF-TOKEN": jar[xsrfCookie], partitionedCookieHeader: "1"}
 	for _, m := range hdr {
 		for k, v := range m {
 			h[k] = v
@@ -282,7 +284,7 @@ func TestHandoff_CrossSite(t *testing.T) {
 
 	resp, set, body := e.do(e.frame, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode, body)
-	for _, name := range []string{embeddedJWTCookie, embeddedXSRFCookie, embeddedMarkerCookie} {
+	for _, name := range []string{embeddedJWTCookie, embeddedXSRFCookie} {
 		require.Contains(t, set, name)
 		assert.True(t, set[name].Partitioned, name)
 		assert.True(t, set[name].Secure, name)
@@ -341,58 +343,52 @@ func TestHandoff_SessionsStayApart(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "fake_alice", id, "and the site stays alice")
 
-	t.Run("either embedded cookie removed never shows the site's account", func(t *testing.T) {
-		for _, gone := range []string{embeddedJWTCookie, embeddedMarkerCookie, embeddedXSRFCookie} {
-			jar := browserJar{}
-			for k, v := range both {
-				jar[k] = v
-			}
-			xsrf := jar[embeddedXSRFCookie]
-			delete(jar, gone)
-			code, id := e.user(jar, "", map[string]string{"X-XSRF-TOKEN": xsrf})
-			switch gone {
-			case embeddedJWTCookie:
-				assert.Equal(t, http.StatusUnauthorized, code, "without its JWT the frame is signed out")
-			default:
-				require.Equal(t, http.StatusOK, code, gone)
-				assert.Equal(t, "fake_bob", id, gone)
-			}
-			code, _ = e.user(jar, "XSRF-TOKEN")
-			assert.NotEqual(t, http.StatusOK, code, "the site's pair is not read in place of the frame's, %s gone", gone)
+	t.Run("the frame's pair needs both its cookies", func(t *testing.T) {
+		jar := browserJar{}
+		for k, v := range both {
+			jar[k] = v
 		}
+		xsrf := jar[embeddedXSRFCookie]
+
+		// the JWT left behind by a sign-out the widget made and the server never saw: the widget
+		// reads the site's xsrf cookie, the server serves the site's session to match and expires
+		// the leftover
+		delete(jar, embeddedXSRFCookie)
+		code, id := e.user(jar, "XSRF-TOKEN")
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, "fake_alice", id)
+		assert.NotContains(t, jar, embeddedJWTCookie, "the leftover JWT is expired")
+		code, _ = e.user(jar, "", map[string]string{"X-XSRF-TOKEN": xsrf})
+		assert.Equal(t, http.StatusUnauthorized, code, "the frame's xsrf token does not open the site's session")
 	})
 
 	t.Run("a JWT header of the site's session is not read either", func(t *testing.T) {
 		alice := e.popup["JWT"]
-		jar := browserJar{embeddedMarkerCookie: "1", "JWT": alice, "XSRF-TOKEN": e.popup["XSRF-TOKEN"]}
-		code, _ := e.user(jar, "XSRF-TOKEN", map[string]string{"X-JWT": alice})
-		assert.Equal(t, http.StatusUnauthorized, code)
-		code, id := e.user(browserJar{}, "", map[string]string{"X-JWT": alice})
+		code, id := e.user(both, embeddedXSRFCookie, map[string]string{"X-JWT": alice})
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, "fake_bob", id, "the frame stays on its own session")
+		code, id = e.user(browserJar{}, "", map[string]string{"X-JWT": alice})
 		require.Equal(t, http.StatusOK, code, "the same header outside the embedded session")
 		assert.Equal(t, "fake_alice", id)
 	})
 
-	t.Run("signing the frame out leaves the site and keeps the frame out of it", func(t *testing.T) {
-		resp, set, body := e.do(both, "GET", "/auth/logout", nil, map[string]string{"X-XSRF-TOKEN": both[embeddedXSRFCookie]})
+	t.Run("signing the frame out ends both sessions it was sent", func(t *testing.T) {
+		resp, set, body := e.do(both, "GET", "/auth/logout", nil,
+			map[string]string{"X-XSRF-TOKEN": both[embeddedXSRFCookie], partitionedCookieHeader: "1"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, body)
-		require.Contains(t, set, embeddedJWTCookie)
-		assert.Negative(t, set[embeddedJWTCookie].MaxAge)
+		for _, name := range []string{embeddedJWTCookie, embeddedXSRFCookie, "JWT", "XSRF-TOKEN"} {
+			require.Contains(t, set, name)
+			assert.Negative(t, set[name].MaxAge, name)
+		}
 		assert.True(t, set[embeddedJWTCookie].Partitioned, "the expiry addresses the partitioned cookie")
-		assert.NotContains(t, set, "JWT")
-		assert.NotContains(t, set, "XSRF-TOKEN")
-		assert.NotContains(t, set, embeddedMarkerCookie, "the choice survives the sign-out")
-		require.Equal(t, "1", both[embeddedMarkerCookie])
 
-		code, _ := e.user(both, "XSRF-TOKEN")
-		assert.Equal(t, http.StatusUnauthorized, code, "the frame is signed out, not alice")
-		code, id := e.user(e.popup, "XSRF-TOKEN")
-		require.Equal(t, http.StatusOK, code)
-		assert.Equal(t, "fake_alice", id, "the site is untouched")
+		code, _ := e.user(both, embeddedXSRFCookie)
+		assert.Equal(t, http.StatusUnauthorized, code, "nothing is left to sign the frame back in")
 	})
 }
 
 // TestHandoff_EmbeddedRenewal renews an expired embedded token: the fresh one goes to the embedded
-// pair and the marker, never the ordinary pair
+// pair, never the ordinary pair
 func TestHandoff_EmbeddedRenewal(t *testing.T) {
 	e := newHandoffEnv(t, func(srv *Rest) { srv.Authenticator.TokenService().SendJWTHeader = true })
 	claims := token.Claims{User: &token.User{ID: "fake_bob", Name: "bob"}, RegisteredClaims: jwt.RegisteredClaims{
@@ -401,14 +397,14 @@ func TestHandoff_EmbeddedRenewal(t *testing.T) {
 	}}
 	tkn, err := e.srv.Authenticator.TokenService().Token(claims)
 	require.NoError(t, err)
-	jar := browserJar{embeddedJWTCookie: tkn, embeddedXSRFCookie: "old-id", embeddedMarkerCookie: "1", "JWT": "ordinary", "XSRF-TOKEN": "x"}
+	jar := browserJar{embeddedJWTCookie: tkn, embeddedXSRFCookie: "old-id", "JWT": "ordinary", "XSRF-TOKEN": "x"}
 
-	resp, set, body := e.do(jar, "GET", "/api/v1/user?site=remark42", nil, map[string]string{"X-XSRF-TOKEN": "old-id"})
+	resp, set, body := e.do(jar, "GET", "/api/v1/user?site=remark42", nil,
+		map[string]string{"X-XSRF-TOKEN": "old-id", partitionedCookieHeader: "1"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, body)
 	require.Contains(t, set, embeddedJWTCookie, "renewed")
 	assert.NotEqual(t, tkn, set[embeddedJWTCookie].Value)
 	assert.True(t, set[embeddedJWTCookie].Partitioned)
-	assert.Contains(t, set, embeddedMarkerCookie, "the marker lasts as long as the session it marks")
 	assert.NotContains(t, set, "JWT")
 	assert.Equal(t, "ordinary", jar["JWT"])
 	assert.Empty(t, resp.Header.Get("X-JWT"), "header mode hands no token to script in an embedded session")
@@ -876,30 +872,153 @@ func TestHandoff_RedeemRefusedWhileTheCallbackSettles(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, resp.StatusCode, "%s", body)
 	assert.Empty(t, set, "no embedded pair before the callback's session reached the browser")
 
-	// a frame already on its embedded session reads none of the site's cookies, and gets its own
-	embedded := browserJar{name: binding, embeddedMarkerCookie: "1"}
-	resp, set, body = e.do(embedded, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, nil)
-	require.Equal(t, http.StatusNoContent, resp.StatusCode, "the refusal kept the transaction: %s", body)
-	assert.Contains(t, set, embeddedJWTCookie)
+	// a page of remark42's own site, which never reads the embedded pair, is refused and leaves it
+	// to the frames that use it
+	own := browserJar{name: binding, embeddedJWTCookie: e.frameToken(t, "fake_carol", "c"), embeddedXSRFCookie: "c"}
+	resp, set, body = e.do(own, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, nil)
+	require.Equal(t, http.StatusConflict, resp.StatusCode, "%s", body)
+	assert.NotContains(t, set, embeddedJWTCookie)
+
+	// a frame on an embedded session of another account that shares the popup's cookies is refused
+	// as well, and loses that pair: once the callback's session arrives it is served from that one
+	embedded := browserJar{name: binding, embeddedJWTCookie: e.frameToken(t, "fake_carol", "c"), embeddedXSRFCookie: "c"}
+	resp, set, body = e.do(embedded, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, map[string]string{partitionedCookieHeader: "1"})
+	require.Equal(t, http.StatusConflict, resp.StatusCode, "%s", body)
+	require.Contains(t, set, embeddedJWTCookie)
+	assert.Negative(t, set[embeddedJWTCookie].MaxAge)
+
+	// the refusal kept the transaction for a frame that does not share those cookies
+	resp, _, body = e.do(e.frame, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, nil)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, "%s", body)
 }
 
-// TestHandoff_RedeemOnTheEmbeddedSession signs a frame in again after it signed out of its embedded
-// session, in a browser that now sends it the site's session for the same account as well. The
-// frame's requests read its embedded session alone, so the site's is no use to it: it is given its
-// own, and does not loop on refusals until the marker expires
-func TestHandoff_RedeemOnTheEmbeddedSession(t *testing.T) {
+// TestHandoff_EmbeddedPairGivesWayToTheSitesSession sends a frame's embedded session together with
+// the site's session for the same account, as a frame on the same site gets both after a sign-in in
+// it. The frame sees the site's session, so it is served from that one, its embedded pair is
+// expired, and a handoff redeem is refused, so the widget takes the session it sees
+func TestHandoff_EmbeddedPairGivesWayToTheSitesSession(t *testing.T) {
 	e := newHandoffEnv(t)
 	verifier, challenge := newVerifier(t)
 	data := e.start(challenge)
 	e.login(data["next"], "bob")
 
-	jar := browserJar{embeddedMarkerCookie: "1", "JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"]}
-	resp, set, body := e.do(jar, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, nil)
-	require.Equal(t, http.StatusNoContent, resp.StatusCode, body)
-	assert.Contains(t, set, embeddedJWTCookie)
-	code, id := e.user(jar, embeddedXSRFCookie)
+	jar := browserJar{embeddedJWTCookie: e.popup["JWT"], embeddedXSRFCookie: e.popup["XSRF-TOKEN"],
+		"JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"]}
+	resp, set, body := e.do(jar, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, map[string]string{partitionedCookieHeader: "1"})
+	require.Equal(t, http.StatusConflict, resp.StatusCode, body)
+	require.Contains(t, set, embeddedJWTCookie)
+	assert.Negative(t, set[embeddedJWTCookie].MaxAge, "the frame's pair is expired")
+	require.Contains(t, set, embeddedXSRFCookie)
+	assert.Negative(t, set[embeddedXSRFCookie].MaxAge)
+	assert.NotContains(t, jar, embeddedJWTCookie)
+
+	code, id := e.user(jar, "XSRF-TOKEN")
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "fake_bob", id)
+
+	// the same account on another session, as a frame handed a session of its own gets once the
+	// browser starts sending it the site's: the frame moves to the site's session, and the request
+	// that still carries the embedded xsrf token is checked against the site's
+	jar = browserJar{embeddedJWTCookie: e.frameToken(t, "fake_bob", "other-id"), embeddedXSRFCookie: "other-id",
+		"JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"]}
+	code, id = e.user(jar, embeddedXSRFCookie)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "fake_bob", id)
+	assert.NotContains(t, jar, embeddedJWTCookie, "the frame's pair is expired")
+	code, _ = e.user(jar, "", map[string]string{"X-XSRF-TOKEN": "other-id"})
+	assert.Equal(t, http.StatusUnauthorized, code, "the embedded token is no proof once the pair is gone")
+	code, id = e.user(jar, "XSRF-TOKEN")
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "fake_bob", id)
+
+	// of another account, the embedded pair stays the frame's
+	carol, err := e.srv.Authenticator.TokenService().Token(token.Claims{User: &token.User{ID: "fake_carol"},
+		RegisteredClaims: jwt.RegisteredClaims{ID: "c", Audience: []string{"remark42"}, Issuer: "remark42"}})
+	require.NoError(t, err)
+	jar[embeddedJWTCookie], jar[embeddedXSRFCookie] = carol, "c"
+	code, id = e.user(jar, embeddedXSRFCookie)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "fake_carol", id)
+}
+
+// frameToken returns a token for user on the remark42 site with the session id id
+func (e *handoffEnv) frameToken(t *testing.T, user, id string) string {
+	t.Helper()
+	tkn, err := e.srv.Authenticator.TokenService().Token(token.Claims{User: &token.User{ID: user},
+		RegisteredClaims: jwt.RegisteredClaims{ID: id, Audience: []string{"remark42"}, Issuer: "remark42"}})
+	require.NoError(t, err)
+	return tkn
+}
+
+// TestHandoff_RedeemFromAnotherEmbeddedSession redeems bob's sign-in from a frame still holding an
+// embedded session of carol's, in a browser that sends it the site's session for bob, which the
+// popup just wrote. The frame sees bob already, so it is refused and loses carol's pair, and its
+// next request is served from the site's session
+func TestHandoff_RedeemFromAnotherEmbeddedSession(t *testing.T) {
+	e := newHandoffEnv(t)
+	verifier, challenge := newVerifier(t)
+	data := e.start(challenge)
+	e.login(data["next"], "bob")
+
+	jar := browserJar{embeddedJWTCookie: e.frameToken(t, "fake_carol", "c"), embeddedXSRFCookie: "c", "JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"]}
+	resp, set, body := e.do(jar, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, map[string]string{partitionedCookieHeader: "1"})
+	require.Equal(t, http.StatusConflict, resp.StatusCode, body)
+	require.Contains(t, set, embeddedJWTCookie)
+	assert.Negative(t, set[embeddedJWTCookie].MaxAge, "carol's pair goes with the refusal")
+	assert.NotContains(t, set, "JWT", "the site's session is left alone")
+
+	code, id := e.user(jar, "XSRF-TOKEN")
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "fake_bob", id)
+}
+
+// TestEmbeddingWriter_ResetKeepsTheSitesSession covers the expiries of a response: a reset by the
+// auth library expires the session it was served from alone, a sign-out both
+func TestEmbeddingWriter_ResetKeepsTheSitesSession(t *testing.T) {
+	expire := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: authJWTCookie, Path: "/", MaxAge: -1, HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: authXSRFCookie, Path: "/", MaxAge: -1})
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	for _, tc := range []struct {
+		on, logout         bool
+		ordinary, embedded bool
+	}{
+		{on: true, logout: false, ordinary: false, embedded: true},
+		{on: true, logout: true, ordinary: true, embedded: true},
+		{on: false, logout: false, ordinary: true, embedded: false},
+		{on: false, logout: true, ordinary: true, embedded: true},
+	} {
+		rec := httptest.NewRecorder()
+		w := &embeddingWriter{ResponseWriter: rec, st: &frameState{on: tc.on, logout: tc.logout}}
+		expire.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+		lines := rec.Result().Header.Values("Set-Cookie")
+		names := make([]string, 0, len(lines))
+		for _, line := range lines {
+			c, err := http.ParseSetCookie(line)
+			require.NoError(t, err)
+			assert.Negative(t, c.MaxAge, line)
+			names = append(names, c.Name)
+		}
+		assert.Equal(t, tc.embedded, slices.Contains(names, embeddedJWTCookie), "%+v: the frame's JWT expired", tc)
+		assert.Equal(t, tc.embedded, slices.Contains(names, embeddedXSRFCookie), "%+v", tc)
+		assert.Equal(t, tc.ordinary, slices.Contains(names, authJWTCookie), "%+v: the site's JWT expired", tc)
+	}
+}
+
+// TestHandoff_PopupCancelLeavesTheFramesPair sends the cancel the popup makes when it has no frame to
+// hand the sign-in to, from a browser holding the site's session and an embedded pair of the same
+// account as ordinary cookies of the host, as one without Partitioned support does. The popup is a
+// page of remark42's own site, not a frame, so the pair other frames use is left alone
+func TestHandoff_PopupCancelLeavesTheFramesPair(t *testing.T) {
+	e := newHandoffEnv(t)
+	e.login("/auth/fake/login?"+url.Values{"from": {handoffFrom}, "site": {"remark42"}}.Encode(), "bob")
+	_, challenge := newVerifier(t)
+	data := e.start(challenge)
+	e.popup[embeddedJWTCookie], e.popup[embeddedXSRFCookie] = e.popup["JWT"], e.popup["XSRF-TOKEN"]
+	_, set, _ := e.do(e.popup, "POST", "/auth/handoff/cancel", handoffRequest{Txn: data["txn"]}, nil)
+	assert.NotContains(t, set, embeddedJWTCookie)
+	assert.NotContains(t, set, embeddedXSRFCookie)
 }
 
 // TestHandoff_NoCORS checks no other site may read a handoff response, whatever origin it names
@@ -1031,21 +1150,29 @@ func TestHandoff_SeenInAnyJWTCookie(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
 }
 
-// TestHandoff_PlantedMarkerIsIgnored sends the embedded cookies' names without the __Host- prefix,
-// as a page on a sibling subdomain could plant them with a Domain attribute. They are not the
+// TestHandoff_PlantedEmbeddedCookieIsIgnored sends the embedded JWT's name without the __Host-
+// prefix, as a page on a sibling subdomain could plant it with a Domain attribute. It is not the
 // embedded session, and the ordinary session is read as before
-func TestHandoff_PlantedMarkerIsIgnored(t *testing.T) {
+func TestHandoff_PlantedEmbeddedCookieIsIgnored(t *testing.T) {
 	e := newHandoffEnv(t)
 	e.login("/auth/fake/login?"+url.Values{"from": {handoffFrom}, "site": {"remark42"}}.Encode(), "alice")
-	for _, planted := range []string{"REMARK42-EMBEDDED", "JWT-EMBEDDED"} {
-		jar := browserJar{"JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"], planted: "1"}
-		code, id := e.user(jar, "XSRF-TOKEN")
-		require.Equal(t, http.StatusOK, code, planted)
-		assert.Equal(t, "fake_alice", id, planted)
-	}
-	jar := browserJar{"JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"], embeddedMarkerCookie: "1"}
-	code, _ := e.user(jar, "XSRF-TOKEN")
-	assert.Equal(t, http.StatusUnauthorized, code, "the control: the prefixed marker does switch")
+	carol, err := e.srv.Authenticator.TokenService().Token(token.Claims{User: &token.User{ID: "fake_carol"},
+		RegisteredClaims: jwt.RegisteredClaims{ID: "c", Audience: []string{"remark42"}, Issuer: "remark42"}})
+	require.NoError(t, err)
+	jar := browserJar{"JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"], "JWT-EMBEDDED": carol}
+	code, id := e.user(jar, "XSRF-TOKEN")
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "fake_alice", id)
+
+	jar = browserJar{"JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"], embeddedJWTCookie: carol, embeddedXSRFCookie: "c"}
+	code, _ = e.user(jar, "XSRF-TOKEN")
+	assert.Equal(t, http.StatusUnauthorized, code, "the control: the prefixed one does switch a frame")
+
+	// remark42's own pages are not framed, and never read the embedded pair, which a browser
+	// without Partitioned support sends them as an ordinary cookie of the host
+	code, id = e.user(jar, "XSRF-TOKEN", map[string]string{partitionedCookieHeader: ""})
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "fake_alice", id)
 }
 
 // TestHandoff_OwnOriginAsTheBrowserWritesIt runs the frame's own call against REMARK_URL spelled

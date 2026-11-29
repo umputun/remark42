@@ -640,41 +640,29 @@ func (p panicLog) Logf(format string, args ...any) {
 	rest.MaskedLog{L: p.l}.Logf(format, args...)
 }
 
-// partitionedCookieHeader is what a client sends, with the value "1", to be given its auth cookies
-// in the partitioned form as well. The widget sends it when the page framing it is on another host
+// partitionedCookieHeader is what a client sends, with the value "1", to be given the cookies of a
+// framed widget, see handoffs.sessions. The widget sends it when the page framing it is on another host
 const partitionedCookieHeader = "X-Remark42-Partitioned-Cookie"
 
-// partitionedAuthCookies gives a widget framed by another host a session it can keep. With issue
-// set, for a request carrying partitionedCookieHeader, every Set-Cookie for one of the named cookies
-// is repeated in its third-party form: Partitioned, Secure and SameSite=None. A browser that blocks
-// third-party cookies drops the original and keeps the copy, keyed to the embedding site.
-//
-// The copy goes before the original, so a browser that does not know Partitioned reads both lines
-// as one cookie and ends up with the original and its configured SameSite.
-//
-// An expiry is repeated whoever asks. A partitioned cookie is also sent to a top-level page of the
-// site it is keyed to, so signing out on remark42's own page has to clear the pair a widget framed
-// by another host of that site was given, and that request does not carry the header.
-// Nothing else changes in a response to a request without it.
-//
-// An expiry is repeated without issue as well. A reader may still hold a pair issued before the
-// server stopped issuing them, and its JWT is HttpOnly, so only the server can clear it. Left
-// behind by a sign-out, it is sent ahead of the cookie of the next session and that session is
-// refused for as long as the stale one lasts.
-func partitionedAuthCookies(issue bool, names ...string) func(http.Handler) http.Handler {
+// partitionedAuthCookies repeats every expiry of one of the named cookies in its partitioned form:
+// Partitioned, Secure and SameSite=None. A widget framed by another host used to keep its session
+// in partitioned cookies of the ordinary names, written by the widget itself in header mode. Their
+// JWT is HttpOnly, so only the server can clear it, and left behind by a sign-out it is sent ahead
+// of the cookie of the next session, which is then refused for as long as the stale one lasts. A
+// partitioned cookie is also sent to a top-level page of the site it is keyed to, so the expiry goes
+// out whoever asks. Nothing else in a response changes
+func partitionedAuthCookies(names ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			asked := issue && r.Header.Get(partitionedCookieHeader) == "1"
-			next.ServeHTTP(&partitioningWriter{ResponseWriter: w, names: names, asked: asked}, r)
+			next.ServeHTTP(&partitioningWriter{ResponseWriter: w, names: names}, r)
 		})
 	}
 }
 
-// partitioningWriter adds the partitioned copies just before the headers are sent
+// partitioningWriter adds the partitioned expiries just before the headers are sent
 type partitioningWriter struct {
 	http.ResponseWriter
 	names []string
-	asked bool // the request carried partitionedCookieHeader
 	done  bool
 }
 
@@ -707,7 +695,7 @@ func (p *partitioningWriter) addCopies() {
 	out := make([]string, 0, len(lines)*2)
 	for _, line := range lines {
 		c, err := http.ParseSetCookie(line)
-		if err == nil && slices.Contains(p.names, c.Name) && !c.Partitioned && (p.asked || c.MaxAge < 0) {
+		if err == nil && slices.Contains(p.names, c.Name) && !c.Partitioned && c.MaxAge < 0 {
 			c.Partitioned, c.Secure, c.SameSite = true, true, http.SameSiteNoneMode
 			out = append(out, c.String())
 		}

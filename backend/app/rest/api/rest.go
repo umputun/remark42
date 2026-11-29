@@ -274,24 +274,22 @@ func (s *Rest) routes() http.Handler {
 
 	authHandler, avatarHandler := s.Authenticator.Handlers()
 
-	// on the two groups where the auth library writes its cookies: sign-in and sign-out under
-	// /auth, renewal and reset by the auth middleware under /api/v1
-	authCookies := func(next http.Handler) http.Handler { return next }
-	if strings.HasPrefix(s.RemarkURL, "https://") {
-		// a partitioned cookie has to be Secure, so there is nothing to add over http. the names
-		// are the auth library's defaults, which the server does not override. the partitioned
-		// pair is issued in header mode only, and expired at sign-out in either mode, for a reader
-		// who was given one before the mode was switched off
-		authCookies = partitionedAuthCookies(s.SendJWTHeader, "JWT", "XSRF-TOKEN")
-		partitioned := authCookies
-		// inside the partitioned copies, so a frame on its embedded session gets none of them
-		authCookies = func(next http.Handler) http.Handler { return partitioned(embeddedSession(next)) }
-	}
-
 	ho := &handoffs{store: newHandoffStore(), tokens: s.Authenticator.TokenService(), remarkURL: strings.TrimSuffix(s.RemarkURL, "/"),
 		registered: s.authProviderRegistered, wait: cmp.Or(s.handoffWait, handoffStatusWait),
 		waiters: make(chan struct{}, handoffMaxWaiters)}
 	s.handoffs = ho
+
+	// on the groups where the auth library writes its cookies: sign-in and sign-out under /auth,
+	// renewal and reset by the auth middleware under /api/v1, and the handoff's redeem
+	authCookies := func(next http.Handler) http.Handler { return next }
+	if strings.HasPrefix(s.RemarkURL, "https://") {
+		// a partitioned cookie has to be Secure, so over http a framed widget has no session of its
+		// own. With AUTH_SEND_JWT_HEADER on or off: the header only adds a copy of the token for
+		// script. The names are the auth library's defaults, which the server does not override
+		authCookies = func(next http.Handler) http.Handler {
+			return partitionedAuthCookies(authJWTCookie, authXSRFCookie)(ho.sessions(next))
+		}
+	}
 
 	// the OAuth popup of a framed widget, see handoff.go. A group of its own: these paths are not the
 	// auth handler's, so singleAuthPath would refuse them, and the status request waits longer than
