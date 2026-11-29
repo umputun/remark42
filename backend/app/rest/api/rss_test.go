@@ -234,6 +234,45 @@ func TestServer_RssReplyQuotesParentAsText(t *testing.T) {
 	}
 }
 
+// a reply quotes its parent, but a parent held for premoderation is quoted only for those who can see it,
+// and the feed of a reader who sees held comments is not served to the others
+func TestServer_RssReplyDoesNotQuoteHeldParent(t *testing.T) {
+	ts, rst := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}
+	parent := store.Comment{ID: "parent", Text: "<p>held parent text</p>", Locator: locator, Timestamp: time.Now(),
+		User: store.User{ID: "u1", Name: "developer one"}, PendingApproval: true}
+	reply := store.Comment{ID: "reply", ParentID: "parent", Text: "<p>reply</p>", Locator: locator,
+		Timestamp: time.Now().Add(time.Millisecond), User: store.User{ID: "u2", Name: "developer two"}, PendingApproval: true}
+	_, err := rst.DataService.Create(parent)
+	require.NoError(t, err)
+	_, err = rst.DataService.Create(reply)
+	require.NoError(t, err)
+
+	feedURL := ts.URL + "/api/v1/rss/post?site=remark42&url=" + locator.URL
+
+	// the anonymous feed is built first, so an admin feed cached under the same key would be served to it
+	res, code := get(t, feedURL)
+	assert.Equal(t, http.StatusOK, code)
+	assert.NotContains(t, res, "held parent text", "anonymous reader sees neither the held parent nor its quote")
+	assert.NotContains(t, res, "reply", "anonymous reader sees neither the held parent nor the reply")
+
+	// an admin sees both comments and the quote of the held parent
+	res, code = call(t, http.MethodGet, feedURL, "", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, res, "held parent text")
+	assert.Contains(t, res, html.EscapeString("<blockquote><p>held parent text</p></blockquote>"))
+
+	// and the anonymous feed is still its own, not the admin one
+	res, code = get(t, feedURL)
+	assert.Equal(t, http.StatusOK, code)
+	assert.NotContains(t, res, "held parent text")
+}
+
 func TestServer_RssReplies(t *testing.T) {
 	ts, srv := startupT(t)
 
