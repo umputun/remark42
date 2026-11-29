@@ -928,12 +928,26 @@ func TestPartitionedAuthCookies(t *testing.T) {
 			Secure: true, SameSite: http.SameSiteLaxMode})
 		http.SetCookie(w, &http.Cookie{Name: "other", Value: "v", Path: "/"})
 	}
+	// AUTH_SAME_SITE=none, the configuration in which a framed renewal could write the shared pair
+	const (
+		jwtNoneLine  = "JWT=tkn; Path=/; Max-Age=720000; HttpOnly; Secure; SameSite=None"
+		xsrfNoneLine = "XSRF-TOKEN=id; Path=/; Max-Age=720000; Secure; SameSite=None"
+	)
+	signInNone := func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "JWT", Value: "tkn", Path: "/", MaxAge: 720000, HttpOnly: true,
+			Secure: true, SameSite: http.SameSiteNoneMode})
+		http.SetCookie(w, &http.Cookie{Name: "XSRF-TOKEN", Value: "id", Path: "/", MaxAge: 720000,
+			Secure: true, SameSite: http.SameSiteNoneMode})
+		http.SetCookie(w, &http.Cookie{Name: "other", Value: "v", Path: "/"})
+	}
 	expire := func(w http.ResponseWriter, _ *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "JWT", Path: "/", MaxAge: -1, Expires: time.Unix(0, 0), HttpOnly: true})
 	}
 
+	const signInPath, renewalPath = "/auth/anonymous/login", "/api/v1/user"
 	tbl := []struct {
 		name    string
+		path    string // signInPath when empty
 		header  string
 		handler http.HandlerFunc
 		want    []string
@@ -993,11 +1007,61 @@ func TestPartitionedAuthCookies(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			},
 			want: []string{expiredCopy, expiredLine}},
+		// any other response to the frame renews at most, and a renewal written to the shared pair
+		// would sign back in a reader who signed out on another site
+		{name: "a renewal from a frame carries the copy alone", path: renewalPath, header: "1",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				signInNone(w, r)
+				w.WriteHeader(http.StatusOK)
+			},
+			want: []string{jwtCopy, xsrfCopy, otherLine}},
+		{name: "a renewal by the status probe from a frame carries the copy alone", path: "/auth/status", header: "1",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				signInNone(w, r)
+				w.WriteHeader(http.StatusOK)
+			},
+			want: []string{jwtCopy, xsrfCopy, otherLine}},
+		{name: "an api route ending in login is a renewal too", path: "/api/v1/id/login", header: "1",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				signInNone(w, r)
+				w.WriteHeader(http.StatusOK)
+			},
+			want: []string{jwtCopy, xsrfCopy, otherLine}},
+		{name: "a sign-in from a frame keeps a SameSite=None original", header: "1",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				signInNone(w, r)
+				w.WriteHeader(http.StatusOK)
+			},
+			want: []string{jwtCopy, jwtNoneLine, xsrfCopy, xsrfNoneLine, otherLine}},
+		// a frame on another site refuses a Lax or Strict cookie, and a browser without Partitioned
+		// support keeps its SameSite from the original, which goes last
+		{name: "a renewal from a frame keeps a Lax original", path: renewalPath, header: "1",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				signIn(w, r)
+				w.WriteHeader(http.StatusOK)
+			},
+			want: []string{jwtCopy, jwtLine, xsrfCopy, xsrfLine, otherLine}},
+		{name: "a renewal without the header is left alone", path: renewalPath, header: "",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				signInNone(w, r)
+				w.WriteHeader(http.StatusOK)
+			},
+			want: []string{jwtNoneLine, xsrfNoneLine, otherLine}},
+		{name: "an expiry from a frame outside sign-in keeps both forms", path: renewalPath, header: "1",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				expire(w, r)
+				w.WriteHeader(http.StatusOK)
+			},
+			want: []string{expiredCopy, expiredLine}},
 	}
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+			path := tt.path
+			if path == "" {
+				path = signInPath
+			}
+			req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 			if tt.header != "" {
 				req.Header.Set(partitionedCookieHeader, tt.header)
 			}
@@ -1066,6 +1130,19 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 		assert.Contains(t, lines(resp, "JWT")[0], "; HttpOnly", "the partitioned JWT has to be HttpOnly")
 		assert.NotContains(t, lines(resp, "XSRF-TOKEN")[0], "HttpOnly", "script reads the partitioned XSRF-TOKEN")
 	}
+	// a renewal answering a frame: the live pair goes out partitioned and nowhere else, so a copy
+	// surviving in the frame's partition after a sign-out elsewhere cannot write the shared pair
+	assertCopyOnly := func(t *testing.T, resp response) {
+		for _, name := range []string{"JWT", "XSRF-TOKEN"} {
+			got := lines(resp, name)
+			require.Len(t, got, 1, "%s has to be set once, partitioned: %v", name, got)
+			assert.Contains(t, got[0], "; Partitioned", "the renewed %s is partitioned", name)
+			assert.Contains(t, got[0], "; SameSite=None")
+			assert.Contains(t, got[0], "; Secure")
+		}
+		assert.Contains(t, lines(resp, "JWT")[0], "; HttpOnly", "the partitioned JWT has to be HttpOnly")
+		assert.NotContains(t, lines(resp, "XSRF-TOKEN")[0], "HttpOnly", "script reads the partitioned XSRF-TOKEN")
+	}
 	assertOneForm := func(t *testing.T, resp response) {
 		for _, name := range []string{"JWT", "XSRF-TOKEN"} {
 			got := lines(resp, name)
@@ -1087,15 +1164,21 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 
 	// a request with an expired but validly signed token, which is what the auth middleware renews
 	// for a cookie
-	renew := func(t *testing.T, ts *httptest.Server, srv *Rest) response {
+	renewOn := func(t *testing.T, ts *httptest.Server, srv *Rest, path string, framed bool) response {
 		tkn, err := srv.Authenticator.TokenService().Token(token.Claims{
 			ID: "xsrf-id", Audience: jwt.ClaimStrings{"remark42"},
 			Issuer: "remark42", ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
 			User: &token.User{ID: "anonymous_reader", Name: "reader"},
 		})
 		require.NoError(t, err)
-		return get(t, ts.URL+"/api/v1/user?site=remark42", map[string]string{
-			partitionedCookieHeader: "1", "Cookie": "JWT=" + tkn, "X-XSRF-TOKEN": "xsrf-id"})
+		headers := map[string]string{"Cookie": "JWT=" + tkn, "X-XSRF-TOKEN": "xsrf-id"}
+		if framed {
+			headers[partitionedCookieHeader] = "1"
+		}
+		return get(t, ts.URL+path, headers)
+	}
+	renew := func(t *testing.T, ts *httptest.Server, srv *Rest) response {
+		return renewOn(t, ts, srv, "/api/v1/user?site=remark42", true)
 	}
 
 	t.Run("renewal on an api route from a third-party frame", func(t *testing.T) {
@@ -1103,8 +1186,31 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 
 		resp := renew(t, ts, srv)
 		require.Equal(t, http.StatusOK, resp.status)
-		assertBothForms(t, resp)
+		assertCopyOnly(t, resp)
 		assert.NotEmpty(t, resp.header.Get("X-JWT"), "header mode sends the renewed token in X-JWT as well")
+	})
+
+	// the status probe every widget makes as it loads renews an expired token as well
+	t.Run("renewal by the status probe from a third-party frame", func(t *testing.T) {
+		ts, srv := startupT(t)
+
+		resp := renewOn(t, ts, srv, "/auth/status", true)
+		require.Equal(t, http.StatusOK, resp.status)
+		assertCopyOnly(t, resp)
+	})
+
+	// remark42's own page sends no header: a renewal there keeps writing the shared pair. A frame
+	// holding only the shared pair, as an OAuth popup leaves it, sends the header and is renewed
+	// from that cookie by the cases above, which cannot tell it from a partitioned one: the request
+	// is answered, and the renewed token goes to the frame's partition
+	t.Run("renewal without the header", func(t *testing.T) {
+		ts, srv := startupT(t)
+
+		for _, path := range []string{"/api/v1/user?site=remark42", "/auth/status"} {
+			resp := renewOn(t, ts, srv, path, false)
+			require.Equal(t, http.StatusOK, resp.status)
+			assertOneForm(t, resp)
+		}
 	})
 
 	t.Run("sign-out from a third-party frame", func(t *testing.T) {
@@ -1170,7 +1276,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 
 		resp := renew(t, ts, srv)
 		require.Equal(t, http.StatusOK, resp.status)
-		assertBothForms(t, resp)
+		assertCopyOnly(t, resp)
 		assert.Empty(t, resp.header.Get("X-JWT"), "with header mode off the token goes to no script")
 	})
 

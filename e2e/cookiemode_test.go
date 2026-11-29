@@ -170,3 +170,160 @@ func signOutAndReload(t *testing.T, page playwright.Page, frame playwright.Frame
 	require.NoError(t, err)
 	assert.Zero(t, n, "the reader is signed in again after a reload")
 }
+
+// partitioningWithThirdPartyCookies launches a Chromium that keeps partitioned cookies under their
+// partition key and still takes ordinary third-party cookies, which is Chrome's own default for a
+// reader. Playwright's default arguments disable partitioning, and a partitioned cookie is then
+// filed as the shared one, so the case below would have nothing to tell apart
+func partitioningWithThirdPartyCookies(t *testing.T) playwright.Browser {
+	t.Helper()
+
+	b, err := pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
+		Headless:          new(os.Getenv("E2E_HEADLESS") != "false"),
+		IgnoreDefaultArgs: []string{playwrightDisabledFeatures},
+		Args:              []string{withPartitioningEnabled(t), hostResolverRules()},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = b.Close() })
+	return b
+}
+
+// assertThirdPartyCookiesWithPartitions proves, from inside the widget frame, that the browser
+// stores an ordinary third-party cookie and a partitioned one apart: both survive, and the
+// partitioned one carries the embedding site as its key. Without the first the shared session does
+// not exist here; without the second the frame's copy is the shared cookie itself
+func assertThirdPartyCookiesWithPartitions(t *testing.T, page playwright.Page, api string) {
+	t.Helper()
+
+	raw, err := page.FrameLocator("#remark42 iframe").Locator("body").Evaluate(`() => {
+		document.cookie = 'e2eshared=1; Path=/; Secure; SameSite=None';
+		document.cookie = 'e2epartitioned=1; Path=/; Secure; SameSite=None; Partitioned';
+		return document.cookie.split(';').map((c) => c.trim().split('=')[0]);
+	}`, nil)
+	require.NoError(t, err)
+	names, ok := raw.([]any)
+	require.True(t, ok, "expected a list of names from the frame, got %T", raw)
+	require.Contains(t, names, "e2eshared", "the browser refused an ordinary third-party cookie, so there is no shared session to test")
+	require.Contains(t, names, "e2epartitioned", "the browser refused a partitioned cookie")
+
+	cookies, err := page.Context().Cookies(api)
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(cookies, func(c playwright.Cookie) bool {
+		return c.Name == "e2epartitioned" && c.PartitionKey != nil
+	}), "the partitioned cookie carries no partition key, so partitioning is off and the frame's copy "+
+		"would be the shared cookie: see playwrightDisabledFeatures. stored: %v", cookieNames(cookies))
+}
+
+// sharedJWT is the reader's unpartitioned JWT for remark42-https-shared, nil when there is none
+func sharedJWT(t *testing.T, page playwright.Page) *playwright.Cookie {
+	t.Helper()
+
+	cookies, err := page.Context().Cookies(httpsSharedURL)
+	require.NoError(t, err)
+	i := slices.IndexFunc(cookies, func(c playwright.Cookie) bool { return c.Name == "JWT" && c.PartitionKey == nil })
+	if i < 0 {
+		return nil
+	}
+	return &cookies[i]
+}
+
+// TestHTTPS_SignOutStaysOverAFramedRenewal covers a reader in a browser that still takes
+// third-party cookies, on an instance with AUTH_SAME_SITE=none: a sign-in in site A's frame leaves
+// the shared pair, which remark42's own page and every other site read, and A's partitioned copy.
+// Signing out on remark42's own page expires the shared pair and leaves A's copy, which the page
+// cannot reach. Once the token has expired, the next request from A's frame renews it from that
+// copy, and the renewal must not write the shared pair again: remark42's own page has to stay
+// signed out.
+func TestHTTPS_SignOutStaysOverAFramedRenewal(t *testing.T) {
+	t.Parallel()
+
+	page := newPageOn(t, partitioningWithThirdPartyCookies(t))
+	siteA := fmt.Sprintf("%s/post-https-shared.html?e2e=signout-%s", httpsHostSiteURL, runID)
+	own := fmt.Sprintf("%s/web/?e2e=signout-own-%s", httpsSharedURL, runID)
+
+	_, err := page.Goto(siteA)
+	require.NoError(t, err)
+	frame := widget(t, page)
+	assertThirdPartyCookiesWithPartitions(t, page, httpsSharedURL)
+	signInAnon(t, page, frame, anonName("signoutshared"))
+	require.NotNil(t, sharedJWT(t, page), "a sign-in in the frame left no shared JWT, so there is "+
+		"nothing for this case to sign out of")
+	framed := assertPartitionedPair(t, page, httpsSharedURL)
+
+	// remark42's own page reads the shared pair, and signing out there expires it. A's partitioned
+	// copy is out of that page's reach and stays, which is the point of the case
+	own1 := newPageInContextOf(t, page)
+	ownFrame := openURL(t, own1, own)
+	assertSignedIn(t, own1, ownFrame)
+	pauseForAuthLimit()
+	require.NoError(t, ownFrame.Locator(`[title="Sign out"]`).Click())
+	waitHidden(t, ownFrame.Locator(`[title="Sign out"]`), "remark42's own page still offers sign-out after signing out")
+	eventually(t, waitTimeout, "the sign-out left the shared JWT", func() bool { return sharedJWT(t, page) == nil })
+	ownFrame = reload(t, own1)
+	waitVisible(t, ownFrame.Locator(".auth-button"))
+
+	// A's frame renews once its copy's token has run out
+	waitUntil(time.Now().Add(tokenLifetime(t, framed.Value) + time.Second))
+	_, err = page.Reload()
+	require.NoError(t, err)
+	widget(t, page)
+	eventually(t, waitTimeout, "the frame on site A did not renew its token", func() bool {
+		renewed := assertPartitionedPair(t, page, httpsSharedURL)
+		return renewed.Value != framed.Value
+	})
+	assert.Nil(t, sharedJWT(t, page), "the renewal in the frame on site A wrote the shared JWT again")
+
+	ownFrame = reload(t, own1)
+	waitVisible(t, ownFrame.Locator(".auth-button"))
+	n, err := ownFrame.Locator(`[title="Sign out"]`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "remark42's own page is signed in again after a renewal in a frame on another site")
+}
+
+// TestHTTPS_FramedRenewalFromTheSharedCookie is the session cross-site OAuth leaves: signed in at
+// the top level, so the reader holds the shared pair and no partitioned copy, and a frame on another
+// site reads that pair. Once the token has expired, the frame renews from the shared cookie and the
+// reader stays signed in there, across a reload and a post
+func TestHTTPS_FramedRenewalFromTheSharedCookie(t *testing.T) {
+	t.Parallel()
+
+	page := newPageOn(t, partitioningWithThirdPartyCookies(t))
+	ownFrame := openURL(t, page, fmt.Sprintf("%s/web/?e2e=shared-own-%s", httpsSharedURL, runID))
+	signInAnon(t, page, ownFrame, anonName("sharedrenew"))
+	shared := sharedJWT(t, page)
+	require.NotNil(t, shared, "a sign-in on remark42's own page left no shared JWT")
+
+	siteA := newPageInContextOf(t, page)
+	_, err := siteA.Goto(fmt.Sprintf("%s/post-https-shared.html?e2e=shared-%s", httpsHostSiteURL, runID))
+	require.NoError(t, err)
+	frame := widget(t, siteA)
+	assertThirdPartyCookiesWithPartitions(t, siteA, httpsSharedURL)
+	assertSignedIn(t, siteA, frame)
+
+	waitUntil(time.Now().Add(tokenLifetime(t, shared.Value) + time.Second))
+	frame = reload(t, siteA)
+	assertSignedIn(t, siteA, frame)
+	// the frame renewed the expired token into its own partition and left the shared pair as the
+	// top-level sign-in wrote it; only remark42's own page renews that one
+	renewed := assertPartitionedPair(t, siteA, httpsSharedURL)
+	assert.NotEqual(t, shared.Value, renewed.Value, "the frame holds the expired token, not a renewed one")
+	still := sharedJWT(t, siteA)
+	require.NotNil(t, still, "the renewal in the frame removed the shared JWT")
+	assert.Equal(t, shared.Value, still.Value, "the renewal in the frame rewrote the shared JWT")
+	text := "posted from a frame on the shared session after the token expired " + runID
+	postComment(t, frame, text)
+	frame = reload(t, siteA)
+	assertSignedIn(t, siteA, frame)
+	waitVisible(t, comment(frame, text))
+}
+
+// newPageInContextOf opens another page in the context of page, so the two share one cookie jar
+// the way two tabs of a reader's browser do
+func newPageInContextOf(t *testing.T, page playwright.Page) playwright.Page {
+	t.Helper()
+
+	p, err := page.Context().NewPage()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+	return p
+}

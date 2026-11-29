@@ -630,30 +630,48 @@ func (p panicLog) Logf(format string, args ...any) {
 const partitionedCookieHeader = "X-Remark42-Partitioned-Cookie"
 
 // partitionedAuthCookies gives a widget framed by another host a session it can keep. For a request
-// carrying partitionedCookieHeader, every Set-Cookie for one of the named cookies is repeated in its
+// carrying partitionedCookieHeader, every Set-Cookie for one of the named cookies is written in its
 // third-party form: Partitioned, Secure and SameSite=None, with its other attributes, HttpOnly
-// included, kept as they were. A browser that blocks third-party cookies drops the original and
-// keeps the copy, keyed to the embedding site. The pair is issued whether or not the server also
-// sends the token in the X-JWT header: the cookies are what keep a reader signed in across a
-// reload, and the header is a second way for script to receive the token.
+// included, kept as they were. A browser that blocks third-party cookies keeps that copy, keyed to
+// the embedding site. The pair is issued whether or not the server also sends the token in the
+// X-JWT header: the cookies are what keep a reader signed in across a reload, and the header is a
+// second way for script to receive the token.
 //
-// The copy goes before the original, so a browser that does not know Partitioned reads both lines
-// as one cookie and ends up with the original and its configured SameSite, where it accepts the
-// original. In a frame on another site with AUTH_SAME_SITE lax or strict, or left unset where the
-// browser reads a missing SameSite as Lax, it refuses the original and keeps the copy as an
-// ordinary SameSite=None cookie of the remark42 host, where it still takes third-party cookies.
+// Only a sign-in, at a provider's login path, also keeps the original: there the reader asked for
+// a session, which a browser still taking third-party cookies then shares with every site and with
+// remark42's own page. Any other response to the frame, a renewal by the status probe or an api
+// route above all, carries the copy alone, unless the original is set Lax or Strict: a frame on
+// another site refuses such a cookie anyway, and keeping it holds the configured SameSite in a
+// browser without Partitioned support. An original with no SameSite is not kept, so a browser that
+// reads a missing SameSite as Lax and has no Partitioned support, Chrome before 114, ends up with
+// the copy's SameSite=None after a renewal in a frame of the same site. The XSRF header still
+// guards every cookie-authenticated request there. A session signed out on another site or on remark42's
+// own page expires the shared pair and that page's partition only, and a copy surviving in this
+// frame's partition is renewed there and nowhere else; writing the shared pair from it would sign
+// the reader back in everywhere. The server cannot tell which of the two cookies a frame sent, and
+// does not need to, since both carry the same session id the XSRF check reads. A browser without
+// Partitioned support files the copy as the shared cookie itself, so there a renewal in a frame
+// still writes the shared pair.
 //
-// An expiry is repeated whoever asks. A partitioned cookie is also sent to a top-level page of the
-// site it is keyed to, so signing out on remark42's own page has to clear the pair a widget framed
-// by another host of that site was given, and that request does not carry the header. Its JWT is
-// HttpOnly, so only the server can clear it, and left behind by a sign-out it is sent ahead of the
-// cookie of the next session, which is then refused for as long as the stale one lasts.
+// On a sign-in the copy goes before the original, so a browser that does not know Partitioned reads
+// both lines as one cookie and ends up with the original and its configured SameSite, where it
+// accepts the original. In a frame on another site with AUTH_SAME_SITE lax or strict, or left unset
+// where the browser reads a missing SameSite as Lax, it refuses the original and keeps the copy as
+// an ordinary SameSite=None cookie of the remark42 host, where it still takes third-party cookies.
+//
+// An expiry is repeated in both forms whoever asks. A partitioned cookie is also sent to a top-level
+// page of the site it is keyed to, so signing out on remark42's own page has to clear the pair a
+// widget framed by another host of that site was given, and that request does not carry the header.
+// Its JWT is HttpOnly, so only the server can clear it, and left behind by a sign-out it is sent
+// ahead of the cookie of the next session, which is then refused for as long as the stale one lasts.
 // Nothing else changes in a response to a request without the header.
 func partitionedAuthCookies(names ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			asked := r.Header.Get(partitionedCookieHeader) == "1"
-			next.ServeHTTP(&partitioningWriter{ResponseWriter: w, names: names, asked: asked}, r)
+			// the auth routes only: an api route can end in /login as well, /api/v1/id/login among them
+			signIn := strings.HasPrefix(r.URL.Path, authRoutePrefix) && strings.HasSuffix(r.URL.Path, "/login")
+			next.ServeHTTP(&partitioningWriter{ResponseWriter: w, names: names, asked: asked, copyOnly: asked && !signIn}, r)
 		})
 	}
 }
@@ -661,9 +679,10 @@ func partitionedAuthCookies(names ...string) func(http.Handler) http.Handler {
 // partitioningWriter adds the partitioned copies just before the headers are sent
 type partitioningWriter struct {
 	http.ResponseWriter
-	names []string
-	asked bool // the request carried partitionedCookieHeader
-	done  bool
+	names    []string
+	asked    bool // the request carried partitionedCookieHeader
+	copyOnly bool // a live cookie not set Lax or Strict goes out in the partitioned form alone, see partitionedAuthCookies
+	done     bool
 }
 
 func (p *partitioningWriter) WriteHeader(code int) {
@@ -693,15 +712,23 @@ func (p *partitioningWriter) addCopies() {
 
 	lines := p.Header().Values("Set-Cookie")
 	out := make([]string, 0, len(lines)*2)
+	changed := false
 	for _, line := range lines {
 		c, err := http.ParseSetCookie(line)
 		if err == nil && slices.Contains(p.names, c.Name) && !c.Partitioned && (p.asked || c.MaxAge < 0) {
+			// an original set Lax or Strict is refused by a frame on another site, so keeping it cannot
+			// write the shared pair there, and in a browser without Partitioned support it is what keeps
+			// the configured SameSite on the one cookie that browser makes of the two lines
+			keep := c.MaxAge < 0 || c.SameSite == http.SameSiteLaxMode || c.SameSite == http.SameSiteStrictMode
 			c.Partitioned, c.Secure, c.SameSite = true, true, http.SameSiteNoneMode
-			out = append(out, c.String())
+			out, changed = append(out, c.String()), true
+			if p.copyOnly && !keep {
+				continue
+			}
 		}
 		out = append(out, line)
 	}
-	if len(out) > len(lines) {
+	if changed {
 		p.Header()["Set-Cookie"] = out
 	}
 }

@@ -363,6 +363,41 @@ services:
       timeout: 3s
       retries: 30
 
+  # the TLS instance a reader in a browser still taking third-party cookies shares one session with:
+  # AUTH_SAME_SITE=none with header delivery off, so a sign-in in a frame leaves the shared pair as
+  # well as the frame's partitioned copy. Signing out on remark42's own page has to stay signed out
+  # after a renewal in that frame, and the short token is what makes the frame renew
+  remark42-https-shared:
+    image: ghcr.io/umputun/remark42:dev
+    container_name: "remark42-e2e-https-shared"
+    pull_policy: never
+    depends_on:
+      remark42:
+        condition: service_started
+
+    ports:
+      - "127.0.0.1:8446:8446"
+
+    environment:
+      - REMARK_URL=https://remark42-https-shared:8446
+      - SECRET=12345
+      - AUTH_ANON=true
+      - SSL_TYPE=static
+      - SSL_PORT=8446
+      - SSL_CERT=/srv/tls/cert.pem
+      - SSL_KEY=/srv/tls/key.pem
+      - AUTH_SAME_SITE=none
+      - AUTH_TTL_JWT=15s
+      - UPDATE_LIMIT=100
+    volumes:
+      - remark42-e2e-https-shared-var:/srv/var
+      - ./e2e/tls:/srv/tls:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8446/ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # and a host page for it, on its own name, so the embed is genuinely cross-site over TLS
   host-site-https:
     image: nginx:1.29-alpine
@@ -406,3 +441,4 @@ volumes:
   remark42-e2e-anonvote-var:
   remark42-e2e-https-var:
   remark42-e2e-https-cookie-var:
+  remark42-e2e-https-shared-var:
