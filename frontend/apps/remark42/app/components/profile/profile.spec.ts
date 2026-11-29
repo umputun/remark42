@@ -297,7 +297,7 @@ describe('the profile', () => {
     });
   });
 
-  it('sets dir on the root element from the active locale (direction mapping itself is covered by common/direction.test.ts)', () => {
+  it('sets dir on the root element from the active locale (direction mapping itself is covered by common/direction.unit.test.ts)', () => {
     jest.spyOn(pq, 'parseQuery').mockImplementation(() => ({ ...userParamsStub }));
 
     const { container } = render(drawProfile, {}, 'he');

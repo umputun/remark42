@@ -1,9 +1,4 @@
-import { readdirSync, readFileSync } from 'fs';
-import { join } from 'path';
-
 import { screen } from '@testing-library/dom';
-
-import supportedLocales from '../../tasks/supportedLocales.json';
 
 import { createIntl, type MessageDescriptor } from './intl';
 
@@ -90,50 +85,5 @@ describe('a message with rich text', () => {
     const { container } = renderWith('th', { 'powered-by': 'ระบบแสดงความคิดเห็นโดย <a>Remark42</a' });
 
     expect(container.textContent).toBe('Powered by Remark42');
-  });
-});
-
-describe('every shipped catalogue', () => {
-  const localesDir = join(__dirname, '..', '..', '..', '..', '..', 'backend', 'app', 'webassets', 'assets');
-  const catalogues = readdirSync(localesDir)
-    .filter((file) => supportedLocales.includes(file.replace('.json', '')))
-    .map(
-      (file) =>
-        [file.replace('.json', ''), JSON.parse(readFileSync(join(localesDir, file), 'utf8'))] as [
-          string,
-          Record<string, string>,
-        ]
-    );
-
-  const richText = [
-    { id: 'root.powered-by', defaultMessage: 'Powered by <a>Remark42</a>' },
-    { id: 'commentForm.notice-about-styling', defaultMessage: '<a>Markdown</a> can be used for formatting' },
-  ];
-
-  // only the handled tag is stripped; a self-closing tag stays, as the binding keeps it
-  const withoutTags = (message: string) => message.replace(/<\/?a>/g, '');
-
-  // reads the real files, so a malformed entry added to any locale later fails here: the
-  // binding falls back to English on one, and the assertion below expects the locale's own
-  // words. structural validation of every other value is checkTranslation.js's job
-  it.each(catalogues)('%s renders its own words in its rich-text messages', (locale, messages) => {
-    const intl = createIntl(locale, messages);
-
-    richText.forEach((descriptor) => {
-      const rendered = ([] as unknown[])
-        .concat(intl.formatMessage(descriptor, { a: (chunk: string) => chunk }) as never)
-        .join('');
-      // an empty entry counts as missing, matching the binding
-      const translated = messages[descriptor.id] || undefined;
-
-      expect(rendered).toBe(withoutTags(translated ?? descriptor.defaultMessage));
-    });
-  });
-
-  it('formats dates and times in the widget locale rather than always in English', () => {
-    const at = new Date(2026, 0, 2, 15, 4);
-
-    expect(createIntl('ru', {}).formatDate(at)).not.toBe(createIntl('en', {}).formatDate(at));
-    expect(createIntl('ru', {}).formatTime(at)).not.toBe(createIntl('en', {}).formatTime(at));
   });
 });

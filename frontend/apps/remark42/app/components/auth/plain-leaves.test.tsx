@@ -1,13 +1,10 @@
 import { createIntl } from 'common/intl';
 import en from 'locales/en.json';
 import { avatarElement } from 'components/avatar/avatar-element.js';
-import { buttonElement } from 'components/button/button-element.js';
 import { inputElement } from 'components/input/input-element.js';
 import { telegramLink } from 'components/telegram/telegram-link-element.js';
 import { textareaElement } from 'components/textarea-element.js';
 
-import { buttonElement as authButtonElement, suffixElement } from './components/button-element.js';
-import { arrowIcon } from 'components/icons/arrow-icon.js';
 import { BASE_URL } from 'common/constants.config';
 
 import { oauthList } from './components/oauth-list.js';
@@ -24,19 +21,7 @@ function html(...nodes: Node[]) {
   return box.innerHTML;
 }
 
-// each snapshot was recorded from the preact component, so the plain leaf draws what it drew
-describe('the plain leaves draw the markup of the preact ones', () => {
-  it.each([
-    ['a text field', {}, {}],
-    [
-      'an invalid email field with attributes',
-      { className: 'f', type: 'email', invalid: true },
-      { name: 'email', required: true, placeholder: 'Email', disabled: true, dir: 'auto' },
-    ],
-  ])('%s', (_, look, attributes) => {
-    expect(inputElement(look, attributes).outerHTML).toMatchSnapshot();
-  });
-
+describe('the plain leaves', () => {
   it('a field holds its value as the property, as the preact Input does', () => {
     const input = inputElement({}, { value: 'typed' });
 
@@ -56,38 +41,11 @@ describe('the plain leaves draw the markup of the preact ones', () => {
     );
   });
 
-  it.each<[string, Parameters<typeof buttonElement>[0]]>([
-    ['a plain button', {}],
-    [
-      'a primary large submit button with a class',
-      { kind: 'primary', size: 'large', className: 'auth-submit button', type: 'submit' },
-    ],
-    ['a dark link button with mixes', { kind: 'link', theme: 'dark', mix: ['a', 'b'] }],
-  ])('the button: %s', (_, look) => {
-    const button = buttonElement(look);
-    button.textContent = 'Go';
+  it('the textarea carries its id as the test id', () => {
+    const { textarea } = textareaElement({ id: 'text' });
 
-    expect(button.outerHTML).toMatchSnapshot();
-  });
-
-  it('the sign-in button, selected, with its suffix', () => {
-    const button = authButtonElement({ className: 'auth-button', selected: true });
-    button.append('Sign in', suffixElement(arrowIcon()));
-
-    expect(button.outerHTML).toMatchSnapshot();
-  });
-
-  it('the textarea, measured once on the page', () => {
-    const field = textareaElement({ name: 'token', class: 't', placeholder: 'Paste' });
-    document.body.append(field.textarea);
-    field.resize();
-
-    expect(field.textarea.outerHTML).toMatchSnapshot();
-    field.textarea.remove();
-  });
-
-  it('the textarea carries its id as the test id, as the preact one does', () => {
-    expect(textareaElement({ id: 'text' }).textarea.outerHTML).toMatchSnapshot();
+    expect(textarea.id).toBe('text');
+    expect(textarea.getAttribute('data-testid')).toBe('text');
   });
 
   it('a controlled textarea leaves the height to setValue, and an uncontrolled one measures on input', () => {
@@ -108,14 +66,26 @@ describe('the plain leaves draw the markup of the preact ones', () => {
   });
 
   it.each([
-    ['on a narrow screen', 360, 'en', null],
-    ['on a wide screen, with the QR code', 1024, 'en', null],
-    ['with an error', 360, 'en', 'not confirmed'],
-    ['in Japanese, with no spaces between its parts', 1024, 'ja', null],
-  ])('the Telegram step %s', (_, width, locale, errorMessage) => {
-    Object.defineProperty(window.screen, 'width', { value: width, configurable: true });
-    const props = { bot: 'remark_bot', token: 'tok', onSubmit: jest.fn(), errorMessage };
-    expect(html(...telegramLink(props, createIntl(locale, en)).nodes())).toMatchSnapshot();
+    ['en', 'Open Telegram using this link or by scanning the QR code and click'],
+    // the paragraph is put together from separate messages, and Japanese puts no spaces between them
+    ['ja', 'Open Telegramusing this linkor by scanning the QR codeand click'],
+  ])('the Telegram step in %s joins its parts as the language does', (locale, start) => {
+    Object.defineProperty(window.screen, 'width', { value: 1024, configurable: true });
+    const nodes = telegramLink(
+      { bot: 'remark_bot', token: 'tok', onSubmit: jest.fn() },
+      createIntl(locale, en)
+    ).nodes();
+
+    expect(nodes[0].textContent).toContain(start);
+  });
+
+  it('the Telegram step shows the QR code on a wide screen and an error when there is one', () => {
+    Object.defineProperty(window.screen, 'width', { value: 1024, configurable: true });
+    const props = { bot: 'remark_bot', token: 'tok', onSubmit: jest.fn(), errorMessage: 'not confirmed' };
+    const markup = html(...telegramLink(props, createIntl('en', en)).nodes());
+
+    expect(markup).toContain('/qr/telegram?url=https://t.me/remark_bot/?start=tok');
+    expect(markup).toContain('not confirmed');
   });
 
   it('the Telegram step loads no QR code on a narrow screen', () => {

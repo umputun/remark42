@@ -245,7 +245,7 @@ where they are not; `''` simply stays as two apostrophes.
 
 `translation:check` validates every translated value's markup and placeholders against the
 English string it translates, mirroring the binding's rule, and the catalogue sweep in
-`app/common/intl.test.tsx` additionally renders the two messages that carry a link.
+`app/common/intl-catalogues.unit.test.ts` additionally formats the two messages that carry a link in every shipped catalogue.
 `app/common/intl-message.unit.test.ts` covers the formatter's own edge cases -- broken markup, an
 unclosed tag, a regex metacharacter in a tag name -- which are the ones no shipped catalogue can
 produce and so no sweep can reach. What

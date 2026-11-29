@@ -109,7 +109,7 @@ describe('the widget', () => {
     }
   });
 
-  it('sets dir on the root element from the active locale (direction mapping itself is covered by common/direction.test.ts)', () => {
+  it('sets dir on the root element from the active locale (direction mapping itself is covered by common/direction.unit.test.ts)', () => {
     jest.spyOn(api, 'getUser').mockImplementation(() => new Promise(() => undefined));
     jest.spyOn(api, 'getPostComments').mockImplementation(() => new Promise(() => undefined));
 
