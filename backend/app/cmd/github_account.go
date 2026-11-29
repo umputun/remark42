@@ -3,6 +3,7 @@ package cmd
 import (
 	"crypto/sha1" //nolint:gosec // the login-based id is the provider's own sha1 hash, kept as it is
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"sync"
 
@@ -32,8 +33,16 @@ type githubAccountStore interface {
 	IsBlocked(siteID, userID string) bool
 }
 
-// githubClaims keeps two sign-ins from recording different accounts for one login-based ID
-var githubClaims sync.Mutex
+// githubClaims keeps two sign-ins from recording different accounts for one login-based ID. A login takes
+// one of the locks by its hash, so a slow store holds up only the sign-ins that share that lock
+var githubClaims [64]sync.Mutex
+
+// githubClaim returns the lock of a login-based ID on a site
+func githubClaim(siteID, loginID string) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(siteID + "/" + loginID))
+	return &githubClaims[h.Sum32()%uint32(len(githubClaims))]
+}
 
 // bindGithubAccount gives a GitHub user at a sign-in the login-based ID that has comments on the site, or a
 // block, from before the ID was made from the account. The provider makes the user ID from the numeric
@@ -54,8 +63,9 @@ func bindGithubAccount(u *token.User, siteID string, st githubAccountStore) {
 	if accountID == loginID {
 		return // GitHub sent no account number, and the provider made the ID from the login
 	}
-	githubClaims.Lock()
-	defer githubClaims.Unlock()
+	claim := githubClaim(siteID, loginID)
+	claim.Lock()
+	defer claim.Unlock()
 	bound, err := st.GetUserGithubAccount(siteID, loginID)
 	if err != nil {
 		log.Printf("[WARN] can't read the github account of %s on %s, signed in as %s: %v", loginID, siteID, accountID, err)
