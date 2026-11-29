@@ -1,8 +1,16 @@
 package cmd
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/engine"
 )
 
@@ -22,12 +31,16 @@ const (
 	otherAccountID = "github_8e7c4795e6e5ab66ee0aab2bd2aed7d447943d44" // account 1
 )
 
-// githubAccountsMock keeps the accounts per site and user, and fails reads or writes on request
+// githubAccountsMock keeps the accounts, the comment counts and the blocks per site and user, and fails
+// reads, writes or counts on request
 type githubAccountsMock struct {
 	accounts map[string]string
+	comments map[string]int
+	blocked  map[string]bool
 	writes   int
 	readErr  error
 	writeErr error
+	countErr error
 }
 
 func (m *githubAccountsMock) GetUserGithubAccount(siteID, userID string) (string, error) {
@@ -46,6 +59,21 @@ func (m *githubAccountsMock) SetUserGithubAccount(siteID, userID, value string) 
 	return value, nil
 }
 
+func (m *githubAccountsMock) IsBlocked(siteID, userID string) bool {
+	return m.blocked[siteID+"/"+userID]
+}
+
+// UserCount answers as the bolt engine does for a user without comments: with an error
+func (m *githubAccountsMock) UserCount(siteID, userID string) (int, error) {
+	if m.countErr != nil {
+		return 0, m.countErr
+	}
+	if n := m.comments[siteID+"/"+userID]; n > 0 {
+		return n, nil
+	}
+	return 0, fmt.Errorf("no comments for user %s in store for %s site", userID, siteID)
+}
+
 func TestGithubLoginID(t *testing.T) {
 	assert.Equal(t, octocatLoginID, githubLoginID("octocat"), "the id the GitHub provider has always made from the login")
 }
@@ -57,9 +85,10 @@ func TestBindGithubAccount(t *testing.T) {
 		u.SetStrAttr(githubLoginAttr, login)
 		return u
 	}
+	posted := map[string]int{"site/" + octocatLoginID: 2} // the login-based id has comments on site
 
-	t.Run("first sign-in records the account and keeps the login-based id", func(t *testing.T) {
-		st := &githubAccountsMock{accounts: map[string]string{}}
+	t.Run("a login-based id with comments goes to the first account and stays with it", func(t *testing.T) {
+		st := &githubAccountsMock{accounts: map[string]string{}, comments: posted}
 		u := signIn(octocatID, "octocat")
 		bindGithubAccount(u, "site", st)
 		assert.Equal(t, octocatLoginID, u.ID)
@@ -72,29 +101,43 @@ func TestBindGithubAccount(t *testing.T) {
 		assert.Equal(t, 1, st.writes, "recorded once")
 	})
 
+	t.Run("without comments the account-based id, and nothing recorded", func(t *testing.T) {
+		st := &githubAccountsMock{accounts: map[string]string{}, comments: posted}
+		u := signIn(octocatID, "octocat")
+		bindGithubAccount(u, "other-site", st)
+		assert.Equal(t, octocatID, u.ID)
+		assert.NotContains(t, u.Attributes, githubLoginAttr, "the login does not go into the token")
+		assert.Zero(t, st.writes)
+	})
+
+	// a permanent block deletes the comments of the id, the block has to keep it from the next sign-in
+	t.Run("a blocked login-based id without comments goes to the first account, with the block", func(t *testing.T) {
+		st := &githubAccountsMock{accounts: map[string]string{}, comments: map[string]int{},
+			blocked: map[string]bool{"site/" + octocatLoginID: true}}
+		u := signIn(octocatID, "octocat")
+		bindGithubAccount(u, "site", st)
+		assert.Equal(t, octocatLoginID, u.ID)
+		assert.Equal(t, octocatID, st.accounts["site/"+octocatLoginID])
+	})
+
 	t.Run("another account under the same login keeps its own id", func(t *testing.T) {
-		st := &githubAccountsMock{accounts: map[string]string{"site/" + octocatLoginID: octocatID}}
+		st := &githubAccountsMock{accounts: map[string]string{"site/" + octocatLoginID: octocatID}, comments: posted}
 		u := signIn(otherAccountID, "octocat")
 		bindGithubAccount(u, "site", st)
 		assert.Equal(t, otherAccountID, u.ID)
 		assert.Equal(t, octocatID, st.accounts["site/"+octocatLoginID], "the record stays with the first account")
 		assert.Zero(t, st.writes)
-
-		u = signIn(otherAccountID, "octocat")
-		bindGithubAccount(u, "site", st)
-		assert.Equal(t, otherAccountID, u.ID, "and keeps it at the next sign-in")
 	})
 
-	t.Run("the record is per site", func(t *testing.T) {
-		st := &githubAccountsMock{accounts: map[string]string{"site/" + octocatLoginID: octocatID}}
-		u := signIn(otherAccountID, "octocat")
-		bindGithubAccount(u, "other-site", st)
-		assert.Equal(t, octocatLoginID, u.ID, "first sign-in of the login on the other site")
-		assert.Equal(t, otherAccountID, st.accounts["other-site/"+octocatLoginID])
+	t.Run("an account recorded before keeps the login-based id without comments", func(t *testing.T) {
+		st := &githubAccountsMock{accounts: map[string]string{"site/" + octocatLoginID: octocatID}, comments: map[string]int{}}
+		u := signIn(octocatID, "octocat")
+		bindGithubAccount(u, "site", st)
+		assert.Equal(t, octocatLoginID, u.ID)
 	})
 
 	t.Run("a refresh is left alone", func(t *testing.T) {
-		st := &githubAccountsMock{accounts: map[string]string{"site/" + octocatLoginID: octocatID}}
+		st := &githubAccountsMock{accounts: map[string]string{"site/" + octocatLoginID: octocatID}, comments: posted}
 		u := &token.User{ID: otherAccountID, Name: "octocat"}
 		u.SetBoolAttr("blocked", false)
 		bindGithubAccount(u, "site", st)
@@ -106,7 +149,7 @@ func TestBindGithubAccount(t *testing.T) {
 	})
 
 	t.Run("another provider is left alone", func(t *testing.T) {
-		st := &githubAccountsMock{accounts: map[string]string{}}
+		st := &githubAccountsMock{accounts: map[string]string{}, comments: posted}
 		u := &token.User{ID: "google_1234"}
 		u.SetStrAttr(githubLoginAttr, "octocat")
 		bindGithubAccount(u, "site", st)
@@ -114,28 +157,45 @@ func TestBindGithubAccount(t *testing.T) {
 		assert.Zero(t, st.writes)
 	})
 
-	// when the account can't be checked the user signs in under the login-based id, as before the check
-	t.Run("no numeric account id", func(t *testing.T) {
-		st := &githubAccountsMock{accounts: map[string]string{"site/" + octocatLoginID: octocatID}}
+	t.Run("no numeric account id, the provider's login-based id", func(t *testing.T) {
+		st := &githubAccountsMock{accounts: map[string]string{"site/" + octocatLoginID: octocatID}, comments: posted}
 		u := signIn(octocatLoginID, "octocat")
 		bindGithubAccount(u, "site", st)
 		assert.Equal(t, octocatLoginID, u.ID)
 		assert.Zero(t, st.writes, "nothing recorded without an account")
 	})
 
-	t.Run("store read fails", func(t *testing.T) {
-		st := &githubAccountsMock{accounts: map[string]string{}, readErr: errors.New("read failed")}
-		u := signIn(otherAccountID, "octocat")
-		bindGithubAccount(u, "site", st)
-		assert.Equal(t, octocatLoginID, u.ID)
-		assert.Zero(t, st.writes)
-	})
+	// when the store can't tell whose the login-based id is, nobody gets it
+	for name, st := range map[string]*githubAccountsMock{
+		"store read fails":  {accounts: map[string]string{}, comments: posted, readErr: errors.New("read failed")},
+		"store count fails": {accounts: map[string]string{}, comments: posted, countErr: errors.New("count failed")},
+		"store write fails": {accounts: map[string]string{}, comments: posted, writeErr: errors.New("unsupported detail")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := signIn(octocatID, "octocat")
+			bindGithubAccount(u, "site", st)
+			assert.Equal(t, octocatID, u.ID)
+		})
+	}
 
-	t.Run("store write fails", func(t *testing.T) {
-		st := &githubAccountsMock{accounts: map[string]string{}, writeErr: errors.New("unsupported detail")}
-		u := signIn(octocatID, "octocat")
-		bindGithubAccount(u, "site", st)
-		assert.Equal(t, octocatLoginID, u.ID)
+	t.Run("two accounts at once under one login, one gets the login-based id", func(t *testing.T) {
+		st := &githubAccountsMock{accounts: map[string]string{}, comments: posted}
+		ids := make([]string, 2)
+		var wg sync.WaitGroup
+		for i, account := range []string{octocatID, otherAccountID} {
+			wg.Go(func() {
+				u := signIn(account, "octocat")
+				bindGithubAccount(u, "site", st)
+				ids[i] = u.ID
+			})
+		}
+		wg.Wait()
+		assert.Equal(t, 1, st.writes, "one record")
+		winner := slices.Index(ids, octocatLoginID)
+		require.NotEqual(t, -1, winner, "one account has the login-based id, %v", ids)
+		accounts := []string{octocatID, otherAccountID}
+		assert.Equal(t, accounts[winner], st.accounts["site/"+octocatLoginID], "recorded for it")
+		assert.Equal(t, accounts[1-winner], ids[1-winner], "the other keeps its own id")
 	})
 }
 
@@ -181,26 +241,126 @@ func TestServerApp_GithubAccount(t *testing.T) {
 		return *claims.User
 	}
 
+	recorded := func() string {
+		t.Helper()
+		account, getErr := app.dataService.GetUserGithubAccount("remark", octocatLoginID)
+		require.NoError(t, getErr)
+		return account
+	}
+
 	u := signIn(octocatID)
-	assert.Equal(t, octocatLoginID, u.ID, "first sign-in keeps the login-based id")
+	assert.Equal(t, octocatID, u.ID, "a login-based id without comments is not given out")
 	assert.NotContains(t, u.Attributes, githubLoginAttr, "and the login stays out of the token")
-	account, err := app.dataService.GetUserGithubAccount("remark", octocatLoginID)
+	assert.False(t, u.IsAdmin(), "nor its admin right")
+	assert.Empty(t, recorded(), "and nothing is recorded")
+
+	// a comment from before the ids were made from the account
+	_, err = app.dataService.Create(store.Comment{Text: "earlier", User: store.User{ID: octocatLoginID, Name: "octocat"},
+		Locator: store.Locator{SiteID: "remark", URL: "https://radio-t.com/blah"}})
 	require.NoError(t, err)
-	assert.Equal(t, octocatID, account, "the account is recorded")
+	u = signIn(octocatID)
+	assert.Equal(t, octocatLoginID, u.ID, "the login-based id with comments")
+	assert.True(t, u.IsAdmin(), "with its admin right")
+	assert.Equal(t, octocatID, recorded(), "goes to the account that signed in first")
+	assert.Equal(t, octocatLoginID, signIn(octocatID).ID, "and stays with it")
 
-	assert.Equal(t, octocatLoginID, signIn(octocatID).ID, "the same account again")
-	assert.True(t, u.IsAdmin(), "the login-based id is an admin")
-
-	// the admin right and the block of the login-based id stay with its account, also after a deletion of
-	// its data, and do not pass to the next holder of the login
-	require.NoError(t, app.dataService.SetBlock("remark", octocatLoginID, true, 0))
-	require.NoError(t, app.dataService.DeleteUserDetail("remark", octocatLoginID, engine.AllUserDetails))
+	require.NoError(t, app.dataService.SetBlock("remark", octocatLoginID, true, time.Hour))
 	other := signIn(otherAccountID)
 	assert.Equal(t, otherAccountID, other.ID, "another account under the login keeps its own id")
 	assert.False(t, other.IsAdmin(), "without the admin right of the earlier holder")
 	assert.False(t, other.BoolAttr("blocked"), "and without the block")
 	owner := signIn(octocatID)
-	assert.Equal(t, octocatLoginID, owner.ID, "the account the login-based id belongs to")
-	assert.True(t, owner.IsAdmin(), "keeps the admin right")
-	assert.True(t, owner.BoolAttr("blocked"), "and the block")
+	assert.True(t, owner.BoolAttr("blocked"), "the block stays with the earlier holder")
+
+	// a deletion of the user's data keeps the record, as it keeps the block and the admin right of the id
+	require.NoError(t, app.dataService.DeleteUser("remark", octocatLoginID, store.HardDelete))
+	require.NoError(t, app.dataService.DeleteUserDetail("remark", octocatLoginID, engine.AllUserDetails))
+	assert.Equal(t, octocatID, recorded())
+	assert.Equal(t, otherAccountID, signIn(otherAccountID).ID, "another account still keeps its own id")
+	assert.Equal(t, octocatLoginID, signIn(octocatID).ID, "and the earlier holder its login-based one")
+
+	// a permanent block from before the ids were made from the account: the comments are deleted and
+	// no account is recorded, and the block still holds whoever signs in first under the login
+	blockedLoginID := githubLoginID("blocked")
+	_, err = app.dataService.Create(store.Comment{Text: "spam", User: store.User{ID: blockedLoginID, Name: "blocked"},
+		Locator: store.Locator{SiteID: "remark", URL: "https://radio-t.com/blah"}})
+	require.NoError(t, err)
+	require.NoError(t, app.dataService.SetBlock("remark", blockedLoginID, true, 0))
+	require.NoError(t, app.dataService.DeleteUser("remark", blockedLoginID, store.SoftDelete))
+	blocked := token.User{ID: otherAccountID, Name: "blocked"}
+	blocked.SetStrAttr(githubLoginAttr, "blocked")
+	tkn, err := app.restSrv.Authenticator.TokenService().Token(token.Claims{
+		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
+		User:             &blocked,
+	})
+	require.NoError(t, err)
+	claims, err := app.restSrv.Authenticator.TokenService().Parse(tkn)
+	require.NoError(t, err)
+	assert.Equal(t, blockedLoginID, claims.User.ID, "the blocked login-based id")
+	assert.True(t, claims.User.BoolAttr("blocked"), "with its block")
+}
+
+func TestServerCommand_checkGithubAccountSupport(t *testing.T) {
+	unsupported := errors.New(`unsupported detail "github_account"`)
+	tbl := []struct {
+		name      string
+		github    bool
+		readErr   error
+		wantErr   bool
+		wantReads bool
+	}{
+		{name: "remote store without the detail", github: true, readErr: unsupported, wantErr: true, wantReads: true},
+		{name: "remote store with the detail", github: true, wantReads: true},
+		{name: "remote store out of reach", github: true, readErr: errors.New("remote call failed"), wantReads: true},
+		{name: "github sign-in off", readErr: unsupported},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := ServerCommand{}
+			cmd.Sites = []string{"remark"}
+			if tt.github {
+				cmd.Auth.Github.CID, cmd.Auth.Github.CSEC = "cid", "csec"
+			}
+			remote := &engine.InterfaceMock{UserDetailFunc: func(req engine.UserDetailRequest) ([]engine.UserDetailEntry, error) {
+				assert.Equal(t, engine.UserGithubAccount, req.Detail)
+				assert.Equal(t, "remark", req.Locator.SiteID)
+				return nil, tt.readErr
+			}}
+			err := cmd.checkGithubAccountSupport(remote)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "update the remote store before Remark42")
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantReads, len(remote.UserDetailCalls()) > 0, "the store is read only for github sign-in")
+		})
+	}
+}
+
+// TestServerApp_RefusesRemoteStoreWithoutGithubAccount starts the server against a remote store that answers
+// as one written before the github_account detail does
+func TestServerApp_RefusesRemoteStoreWithoutGithubAccount(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req := struct {
+			Method string `json:"method"`
+		}{}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Method == "store.user_detail" {
+			_, _ = w.Write([]byte(`{"error":"unsupported detail \"github_account\""}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"result":null}`))
+	}))
+	defer ts.Close()
+	defer http.DefaultClient.CloseIdleConnections()
+
+	tmp := t.TempDir()
+	opts := ServerCommand{}
+	parseCmd(t, &opts, "https://demo.remark42.com", "--admin-passwd=password", "--cache.type=none",
+		"--store.type=rpc", "--store.rpc.api="+ts.URL, "--port="+strconv.Itoa(chooseUnusedPort(t)), "--avatar.fs.path="+tmp)
+	opts.BackupLocation, opts.Image.FS.Path = tmp, tmp
+
+	opts.Auth.Github.CSEC, opts.Auth.Github.CID = "csec", "cid"
+	_, err := opts.newServerApp(context.Background())
+	require.ErrorContains(t, err, `does not support the "github_account" user detail`)
 }

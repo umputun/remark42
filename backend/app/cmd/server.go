@@ -127,7 +127,7 @@ type ServerCommand struct {
 		Anonymous bool               `long:"anon" env:"ANON" description:"enable anonymous login"`
 		Email     struct {
 			Enable       bool          `long:"enable" env:"ENABLE" description:"enable auth via email"`
-			From         string        `long:"from" env:"FROM" description:"from email address"`
+			From         string        `long:"from" env:"FROM" description:"from email address, required for email login"`
 			Subject      string        `long:"subj" env:"SUBJ" default:"remark42 confirmation" description:"email's subject"`
 			ContentType  string        `long:"content-type" env:"CONTENT_TYPE" default:"text/html" description:"content type"`
 			Host         string        `long:"host" env:"HOST" description:"[deprecated, use --smtp.host] SMTP host"`
@@ -285,7 +285,7 @@ type NotifyGroup struct {
 		Timeout time.Duration `long:"timeout" env:"TIMEOUT" default:"5s" description:"[deprecated, use --telegram.timeout] telegram timeout"`
 	} `group:"telegram" namespace:"telegram" env-namespace:"TELEGRAM"`
 	Email struct {
-		From                string `long:"from_address" env:"FROM" description:"from email address"`
+		From                string `long:"from_address" env:"FROM" description:"from email address, required for email notifications"`
 		VerificationSubject string `long:"verification_subj" env:"VERIFICATION_SUBJ" description:"verification message subject"`
 		AdminNotifications  bool   `long:"notify_admin" env:"ADMIN" description:"[deprecated, use --notify.admins=email] notify admin on new comments via ADMIN_SHARED_EMAIL"`
 	} `group:"email" namespace:"email" env-namespace:"EMAIL"`
@@ -771,7 +771,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		SSLConfig:                  sslConfig,
 		UpdateLimiter:              s.UpdateLimit,
 		ImageService:               imageService,
-		EmailNotifications:         contains("email", s.Notify.Users),
+		EmailNotifications:         s.offerEmailSubscription(notifyDestinations),
 		TelegramNotifications:      contains("telegram", s.Notify.Users) && telegramService != nil,
 		EmojiEnabled:               s.EnableEmoji,
 		AnonVote:                   s.AnonymousVote && s.RestrictVoteIP,
@@ -1013,7 +1013,11 @@ func (s *ServerCommand) makeDataStore() (result engine.Interface, err error) {
 		}
 		result, err = engine.NewBoltDB(bolt.Options{Timeout: s.Store.Bolt.Timeout}, sites...)
 	case "rpc":
-		return &engine.RPC{Client: s.Store.RPC.client()}, nil
+		remote := &engine.RPC{Client: s.Store.RPC.client()}
+		if checkErr := s.checkGithubAccountSupport(remote); checkErr != nil {
+			return nil, checkErr
+		}
+		return remote, nil
 	default:
 		return nil, fmt.Errorf("unsupported store type %s", s.Store.Type)
 	}
@@ -1143,17 +1147,30 @@ func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 }
 
 // checkEmailSenders reports email login and email notifications set up without a from address:
-// go-pkgz/email rejects a mail without a sender, so every such send fails
+// go-pkgz/email rejects a mail without a sender, so every such send would fail, and both are left off
 func (s *ServerCommand) checkEmailSenders() error {
 	var errs []error
-	if s.Auth.Email.Enable && strings.TrimSpace(s.Auth.Email.From) == "" {
-		errs = append(errs, errors.New("--auth.email.from (AUTH_EMAIL_FROM) is not set, email login can't send a mail without a sender"))
+	if s.Auth.Email.Enable && !s.hasAuthEmailSender() {
+		errs = append(errs, errors.New("--auth.email.from (AUTH_EMAIL_FROM) is not set, so email login is off: it can't send a mail without a sender"))
 	}
-	emailNotify := contains("email", s.Notify.Users) || contains("email", s.Notify.Admins)
-	if emailNotify && strings.TrimSpace(s.Notify.Email.From) == "" {
-		errs = append(errs, errors.New("--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, email notifications can't be sent without a sender"))
+	if s.emailNotifications() && !s.hasNotifyEmailSender() {
+		errs = append(errs, errors.New("--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, so email notifications are off: "+
+			"they can't be sent without a sender"))
 	}
 	return errors.Join(errs...)
+}
+
+// hasAuthEmailSender tells whether email login has the from address it needs to send a mail
+func (s *ServerCommand) hasAuthEmailSender() bool { return strings.TrimSpace(s.Auth.Email.From) != "" }
+
+// hasNotifyEmailSender tells whether email notifications have the from address they need to be sent
+func (s *ServerCommand) hasNotifyEmailSender() bool {
+	return strings.TrimSpace(s.Notify.Email.From) != ""
+}
+
+// emailNotifications tells whether email notifications are configured for users or admins
+func (s *ServerCommand) emailNotifications() bool {
+	return contains("email", s.Notify.Users) || contains("email", s.Notify.Admins)
 }
 
 // addAuthProviders registers the configured sign-in providers and returns how many the authenticator
@@ -1260,7 +1277,7 @@ func (s *ServerCommand) addAuthProviders(authenticator *auth.Service) (int, erro
 		authenticator.AddDevProvider(u.Hostname(), 8084)
 	}
 
-	if s.Auth.Email.Enable {
+	if s.Auth.Email.Enable && s.hasAuthEmailSender() { // without a sender every mail fails, checkEmailSenders reports it
 		params := sender.EmailParams{
 			Host:               s.SMTP.Host,
 			Port:               s.SMTP.Port,
@@ -1417,9 +1434,28 @@ func (s *ServerCommand) makeNotifyDestinations(authenticator *auth.Service) ([]n
 	// with logic below admin notifications enable notifications for users on the backend even if they
 	// are not enabled explicitly, however they won't be visible to the users in the frontend
 	// because api.Rest.EmailNotifications would be set to false.
-	if contains("email", s.Notify.Users) || contains("email", s.Notify.Admins) {
+	if s.emailNotifications() {
+		var adminEmails []string
+		if contains("email", s.Notify.Admins) {
+			// the admin@ default of makeAdminStore is not used here: it is a guess, and notifications
+			// carry comment text, so they go only to addresses the operator has set
+			for _, email := range s.Admin.Shared.Email {
+				if strings.TrimSpace(email) != "" {
+					adminEmails = append(adminEmails, email)
+				}
+			}
+			if len(adminEmails) == 0 {
+				errs = append(errs, errors.New("admin email notifications are on, but --admin.shared.email (ADMIN_SHARED_EMAIL) "+
+					"has no address, so no admin is notified by email"))
+			}
+		}
+		if !s.hasNotifyEmailSender() {
+			// without a sender every mail fails, so email notifications are left off; checkEmailSenders reports it
+			return destinations, errors.Join(errs...)
+		}
 		emailParams := notify.EmailParams{
 			From:                s.Notify.Email.From,
+			AdminEmails:         adminEmails,
 			VerificationSubject: s.Notify.Email.VerificationSubject,
 			UnsubscribeURL:      s.RemarkURL + "/email/unsubscribe.html",
 			AvatarURLs:          s.avatarURLs(),
@@ -1438,19 +1474,6 @@ func (s *ServerCommand) makeNotifyDestinations(authenticator *auth.Service) ([]n
 				}
 				return tkn, nil
 			},
-		}
-		if contains("email", s.Notify.Admins) {
-			// the admin@ default of makeAdminStore is not used here: it is a guess, and notifications
-			// carry comment text, so they go only to addresses the operator has set
-			for _, email := range s.Admin.Shared.Email {
-				if strings.TrimSpace(email) != "" {
-					emailParams.AdminEmails = append(emailParams.AdminEmails, email)
-				}
-			}
-			if len(emailParams.AdminEmails) == 0 {
-				errs = append(errs, errors.New("admin email notifications are on, but --admin.shared.email (ADMIN_SHARED_EMAIL) "+
-					"has no address, so no admin is notified by email"))
-			}
 		}
 		smtpParams := ntf.SMTPParams{
 			Host:               s.SMTP.Host,
@@ -1474,6 +1497,22 @@ func (s *ServerCommand) makeNotifyDestinations(authenticator *auth.Service) ([]n
 	}
 
 	return destinations, errors.Join(errs...)
+}
+
+// offerEmailSubscription tells whether the widget offers readers an email subscription: user email
+// notifications are on, and their destination was set up, so the verification mail can be sent
+func (s *ServerCommand) offerEmailSubscription(destinations []notify.Destination) bool {
+	return contains("email", s.Notify.Users) && hasEmailDestination(destinations)
+}
+
+// hasEmailDestination tells whether email notifications were set up
+func hasEmailDestination(destinations []notify.Destination) bool {
+	for _, d := range destinations {
+		if _, ok := d.(*notify.Email); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // constructs Telegram notify service
