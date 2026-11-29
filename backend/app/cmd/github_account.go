@@ -10,6 +10,7 @@ import (
 	"github.com/go-pkgz/auth/v2/token"
 	log "github.com/go-pkgz/lgr"
 
+	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/engine"
 )
 
@@ -98,11 +99,12 @@ func bindGithubAccount(u *token.User, siteID string, st githubAccountStore) {
 // github_account user detail unsupported, as remote stores written before the detail do. Such a store would
 // fail the account check at every sign-in, so every GitHub user would lose their login-based ID. A store that
 // can't be reached now is left to the requests that need it, as for every other remote call
-func (s *ServerCommand) checkGithubAccountSupport(st githubAccountStore) error {
-	if s.Store.Type != "rpc" || s.Auth.Github.CID == "" || s.Auth.Github.CSEC == "" || len(s.Sites) == 0 {
+func (s *ServerCommand) checkGithubAccountSupport(remote engine.Interface) error {
+	if s.Auth.Github.CID == "" || s.Auth.Github.CSEC == "" || len(s.Sites) == 0 {
 		return nil
 	}
-	_, err := st.GetUserGithubAccount(s.Sites[0], "github_account_check")
+	_, err := remote.UserDetail(engine.UserDetailRequest{Locator: store.Locator{SiteID: s.Sites[0]},
+		UserID: "github_account_check", Detail: engine.UserGithubAccount})
 	switch {
 	case err == nil:
 		return nil
