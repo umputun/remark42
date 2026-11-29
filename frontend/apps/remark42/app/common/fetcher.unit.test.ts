@@ -6,13 +6,13 @@ import '../tests/browser-globals.ts';
 import {
   apiFetcher,
   dropSession,
-  EMBEDDED_MARKER_COOKIE,
   EMBEDDED_XSRF_COOKIE,
   JWT_HEADER,
   JWT_HEADER_MARGIN_MS,
   XSRF_COOKIE,
   XSRF_HEADER,
 } from './fetcher.ts';
+import { PARTITIONED_COOKIE_HEADER } from './fetcher-core.ts';
 
 /** a token whose payload holds the claims given, which is all the fetcher reads of it */
 function token(name: string, claims: Record<string, unknown>) {
@@ -181,55 +181,107 @@ describe('the token the fetcher holds', () => {
   });
 });
 
+/** the names of the cookies the fetcher cleared, one entry for each form it cleared them in */
+const cleared = () => cookieWrites.map((c) => c.split('=')[0]);
+
 /**
- * A frame on its embedded session, the one the backend hands it after an OAuth sign-in in a popup,
- * reads that session's XSRF cookie and nothing of the ordinary pair, which belongs to remark42's own
- * site and may be the site's other account
+ * A widget framed by another host over https, which is what the stub page is: the backend serves it
+ * from the embedded session, a cookie pair of the frame's own, unless the frame sends remark42's own
+ * session for the same account
  */
-describe('the embedded session', () => {
+describe('the embedded session of a framed widget', () => {
   beforeEach(() => {
     sent = [];
     cookieWrites = [];
     jar = {};
   });
 
+  it('sends the embedded xsrf token and no token from memory while its xsrf cookie is there', async () => {
+    // a token in memory from before the frame moved over, and the site's own pair beside it
+    answer(200, { [JWT_HEADER]: token('site', { jti: 'site-id' }) });
+    await apiFetcher.get('/anything');
+    jar = { [XSRF_COOKIE]: 'site-id', [EMBEDDED_XSRF_COOKIE]: 'embedded-id' };
+
+    answer();
+    await apiFetcher.get('/anything');
+    assert.equal(lastHeaders()[PARTITIONED_COOKIE_HEADER], '1');
+    assert.equal(JWT_HEADER in lastHeaders(), false);
+    assert.equal(lastHeaders()[XSRF_HEADER], 'embedded-id');
+
+    // the backend expired the embedded pair: the frame is on the site's session
+    jar = { [XSRF_COOKIE]: 'site-id' };
+    await apiFetcher.get('/anything');
+    assert.equal(lastHeaders()[XSRF_HEADER], 'site-id');
+    dropSession();
+  });
+
   (
     [
-      ['the marker', { [EMBEDDED_MARKER_COOKIE]: '1', [EMBEDDED_XSRF_COOKIE]: 'embedded-id' }, 'embedded-id'],
-      ['its xsrf cookie alone', { [EMBEDDED_XSRF_COOKIE]: 'embedded-id' }, 'embedded-id'],
-      ['the marker alone', { [EMBEDDED_MARKER_COOKIE]: '1' }, undefined],
+      [
+        'the embedded session',
+        { [EMBEDDED_XSRF_COOKIE]: 'embedded-id', [XSRF_COOKIE]: 'site-id' },
+        [EMBEDDED_XSRF_COOKIE],
+      ],
+      ['the ordinary session', { [XSRF_COOKIE]: 'site-id' }, ['JWT', XSRF_COOKIE]],
     ] as const
-  ).forEach(([told, cookies, sentXsrf]) => {
-    it(`sends the embedded xsrf token and no token from memory, told by ${told}`, async () => {
-      // a token in memory from before the frame moved over, and the site's own pair beside it
-      answer(200, { [JWT_HEADER]: token('site', { jti: 'site-id' }) });
-      await apiFetcher.get('/anything');
-      jar = { [XSRF_COOKIE]: 'site-id', ...cookies };
+  ).forEach(([session, cookies, expected]) => {
+    it(`clears only the cookies of ${session} on a 401`, async () => {
+      jar = { ...cookies };
+      globalThis.fetch = (async () => {
+        // the response that refuses the embedded session expires its pair before script sees it, so
+        // which session was refused has to be read before the request
+        delete jar[EMBEDDED_XSRF_COOKIE];
+        return { status: 401, headers: new Headers(), json: async () => ({}), text: async () => '{}' };
+      }) as unknown as typeof fetch;
 
-      answer();
-      await apiFetcher.get('/anything');
-      assert.equal(lastHeaders()[JWT_HEADER], undefined);
-      assert.equal(lastHeaders()[XSRF_HEADER], sentXsrf);
-      dropSession();
+      await assert.rejects(apiFetcher.get('/anything'), { code: 401 });
+      // the other session is still live, and in a browser that files the frame's cookies with the
+      // host's its xsrf cookie is in reach
+      assert.deepEqual(cleared(), expected);
     });
   });
 
-  it('clears only its own xsrf cookie, and keeps the marker', () => {
-    jar = { [EMBEDDED_MARKER_COOKIE]: '1', [EMBEDDED_XSRF_COOKIE]: 'embedded-id', [XSRF_COOKIE]: 'site-id' };
-    // in both forms, partitioned and not, as a sign-out over https does
-    dropSession(true);
-    assert.deepEqual(
-      cookieWrites.map((c) => c.split('=')[0]),
-      [EMBEDDED_XSRF_COOKIE, EMBEDDED_XSRF_COOKIE]
-    );
+  (
+    [
+      ['on the embedded session', { [EMBEDDED_XSRF_COOKIE]: 'embedded-id', [XSRF_COOKIE]: 'site-id' }],
+      ['on the ordinary one', { [XSRF_COOKIE]: 'site-id' }],
+    ] as const
+  ).forEach(([on, cookies]) => {
+    it(`clears the cookies of both sessions for a sign-out ${on}`, () => {
+      jar = { ...cookies };
+      // each in both forms, partitioned and not, as a sign-out over https does
+      dropSession(true);
+      assert.deepEqual(cleared(), [EMBEDDED_XSRF_COOKIE, EMBEDDED_XSRF_COOKIE, 'JWT', 'JWT', XSRF_COOKIE, XSRF_COOKIE]);
+    });
+  });
+});
+
+/**
+ * A page that is not framed by another host is never served from the embedded session, though a
+ * browser may send it that cookie. The stub page stops being framed once it is on plain http
+ */
+describe('a page that is not framed', () => {
+  beforeEach(() => {
+    sent = [];
+    cookieWrites = [];
+    jar = { [XSRF_COOKIE]: 'site-id', [EMBEDDED_XSRF_COOKIE]: 'embedded-id' };
+    window.location.protocol = 'http:';
   });
 
-  it('clears the ordinary pair as before without one', () => {
-    jar = { [XSRF_COOKIE]: 'site-id' };
+  afterEach(() => {
+    window.location.protocol = 'https:';
+  });
+
+  it('reads the ordinary xsrf cookie, embedded cookie or not', async () => {
+    answer();
+    await apiFetcher.get('/anything');
+    assert.equal(PARTITIONED_COOKIE_HEADER in lastHeaders(), false);
+    assert.equal(lastHeaders()[XSRF_HEADER], 'site-id');
+  });
+
+  it('leaves the embedded xsrf cookie alone on a sign-out', () => {
+    // it never reads that cookie, and clearing it would take it from every frame on another site
     dropSession(true);
-    assert.deepEqual(
-      cookieWrites.map((c) => c.split('=')[0]),
-      ['JWT', 'JWT', XSRF_COOKIE, XSRF_COOKIE]
-    );
+    assert.deepEqual(cleared(), ['JWT', XSRF_COOKIE]);
   });
 });
