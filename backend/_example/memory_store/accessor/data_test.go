@@ -24,8 +24,8 @@ func TestMemData_Engine(t *testing.T) {
 	enginetest.Run(t, func(*testing.T) engine.Interface { return NewMemData() })
 }
 
-// The tests below cover what is particular to this engine: its error texts, and an unknown site or user,
-// for which it returns nothing where bolt returns an error, as it serves any site id it is given.
+// The tests below cover what is particular to this engine: its error texts, and an unknown site, which it
+// serves like any other site id it is given, where bolt returns an error.
 
 func TestMemData_ErrorTexts(t *testing.T) {
 	b := prepMem(t)
@@ -90,24 +90,6 @@ func TestMemData_UnknownSite(t *testing.T) {
 	err = b.Delete(engine.DeleteRequest{Locator: bad, CommentID: "id-1", DeleteMode: store.SoftDelete})
 	assert.EqualError(t, err, `not found`)
 
-}
-
-func TestMemData_UnknownUser(t *testing.T) {
-	b := prepMem(t)
-	site := store.Locator{SiteID: "radio-t"}
-
-	res, err := b.Find(engine.FindRequest{Locator: site, Sort: "-time", UserID: "userZ", Limit: 1, Skip: 1})
-	assert.NoError(t, err)
-	assert.Empty(t, res)
-
-	c, err := b.Count(engine.FindRequest{Locator: site, UserID: "userZ"})
-	assert.NoError(t, err)
-	assert.Equal(t, 0, c)
-
-	require.NoError(t, b.Delete(engine.DeleteRequest{Locator: site, UserID: "user1", DeleteMode: store.HardDelete}))
-	res, err = b.Find(engine.FindRequest{Locator: site, UserID: "user1", Limit: 5})
-	assert.NoError(t, err)
-	assert.Empty(t, res)
 }
 
 // TestMemData_FlagListBlockedExpires checks that a block ends once its TTL has passed. It stays per engine

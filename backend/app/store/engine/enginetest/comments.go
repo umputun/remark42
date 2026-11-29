@@ -337,6 +337,28 @@ func (s suite) countUser(t *testing.T) {
 	assert.Equal(t, 2, c, "soft-deleted comment is not counted")
 }
 
+// userWithoutComments checks that a user with no comments on the site is not an error: the user's comments are
+// an empty list and the user's count is zero, for a user the site never saw, for one who commented on another
+// site only and for one whose comments were deleted for good
+func (s suite) userWithoutComments(t *testing.T) {
+	e := s.prep(t)
+	check := func(locator store.Locator, userID, msg string) {
+		t.Helper()
+		res, err := e.Find(engine.FindRequest{Locator: locator, Sort: "-time", UserID: userID, Limit: 5})
+		require.NoError(t, err, msg)
+		assert.Empty(t, res, msg)
+		c, err := e.Count(engine.FindRequest{Locator: locator, UserID: userID})
+		require.NoError(t, err, msg)
+		assert.Zero(t, c, msg)
+	}
+
+	check(site, "user-unknown", "a user the site never saw")
+	check(store.Locator{SiteID: OtherSiteID}, "user1", "a user with comments on another site only")
+
+	require.NoError(t, e.Delete(engine.DeleteRequest{Locator: site, UserID: "user1", DeleteMode: store.HardDelete}))
+	check(site, "user1", "a user whose comments were deleted for good")
+}
+
 // exclamationURL checks a comment on a page whose url contains "!!" or ends with "!", both valid in a url:
 // the site's last comments and the user's comments list it, and the user's count counts it
 func (s suite) exclamationURL(t *testing.T) {

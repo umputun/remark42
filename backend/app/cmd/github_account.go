@@ -81,11 +81,11 @@ func bindGithubAccount(u *token.User, siteID string, st githubAccountStore) {
 		return // the login belongs to another account now
 	}
 	count, err := st.UserCount(siteID, loginID)
-	if err != nil && !strings.Contains(err.Error(), engine.ErrNoUserComments.Error()) { // the rpc store loses typed errors
+	if err != nil {
 		log.Printf("[WARN] can't count the comments of %s on %s, signed in as %s: %v", loginID, siteID, accountID, err)
 		return
 	}
-	if (err != nil || count == 0) && !st.IsBlocked(siteID, loginID) {
+	if count == 0 && !st.IsBlocked(siteID, loginID) {
 		return
 	}
 	if _, err = st.SetUserGithubAccount(siteID, loginID, accountID); err != nil {

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -178,6 +179,50 @@ func TestRemote_Count(t *testing.T) {
 	res, err := c.Count(FindRequest{Locator: store.Locator{URL: "http://example.com/url"}})
 	assert.NoError(t, err)
 	assert.Equal(t, 11, res)
+}
+
+// a remote store written after the bolt engine of v1.18.0 answers a lookup of a user's comments with a
+// "no comments for user" error when the user has none. The client reads it as the empty list and zero the
+// engines return now, for a user's lookup only, and passes every other error on
+func TestRemote_UserWithoutComments(t *testing.T) {
+	user := FindRequest{Locator: store.Locator{SiteID: "site"}, UserID: "u1"}
+	post := FindRequest{Locator: store.Locator{SiteID: "site", URL: "http://example.com/url"}, UserID: "u1"}
+	last := FindRequest{Locator: store.Locator{SiteID: "site"}}
+	const noComments, noCommentsCount = "no comments for user u1 in store", "no comments for user u1 in store for site site"
+
+	tbl := []struct {
+		name    string
+		req     FindRequest
+		remote  string // the error the remote store answers find and count with
+		wantErr string // empty when the answer is read as an empty result
+	}{
+		{name: "user without comments", req: user, remote: noComments},
+		{name: "user without comments, the text of count", req: user, remote: noCommentsCount},
+		{name: "user lookup failed", req: user, remote: `site "site" not found`, wantErr: `site "site" not found`},
+		{name: "post lookup with the same text", req: post, remote: noComments, wantErr: noComments},
+		{name: "site lookup with the same text", req: last, remote: noComments, wantErr: noComments},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(jrpc.Response{Error: tt.remote, ID: 1})
+			}))
+			defer ts.Close()
+			c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+
+			comments, err := c.Find(tt.req)
+			count, countErr := c.Count(tt.req)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				require.EqualError(t, countErr, tt.wantErr)
+				return
+			}
+			require.NoError(t, err, "no comments is not an error of find")
+			assert.Equal(t, []store.Comment{}, comments, "an empty list, not nil")
+			require.NoError(t, countErr, "no comments is not an error of count")
+			assert.Zero(t, count)
+		})
+	}
 }
 
 func TestRemote_Delete(t *testing.T) {

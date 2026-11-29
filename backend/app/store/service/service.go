@@ -1096,15 +1096,12 @@ func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, auth
 }
 
 // eachUserComment calls fn for every comment of the user on the site, reading them page by page and keeping
-// no page once it is passed on. It stops on a page with nothing new, as an engine may ignore Skip. A user with
-// no comments is not an error
+// no page once it is passed on. It stops on a page with nothing new, as an engine may ignore Skip. For a
+// user with no comments fn is never called
 func (s *DataStore) eachUserComment(siteID, userID string, fn func(c store.Comment)) error {
 	seen := map[string]bool{}
 	for skip := 0; ; {
 		comments, err := s.Engine.Find(engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID, Skip: skip})
-		if errors.Is(err, engine.ErrNoUserComments) {
-			return nil
-		}
 		if err != nil {
 			return err
 		}
