@@ -33,7 +33,7 @@ export interface CommentsPage {
   countLeft: number;
   /** the last loaded top-level comment, where the next page starts */
   lastComment: string;
-  /** comments the server returned so far, replies included, before hidden users are filtered */
+  /** comments the server returned so far, replies and the comments of hidden users included */
   loaded: number;
   /** of those, the ones not deleted, which the server's count of the thread counts too */
   undeleted: number;

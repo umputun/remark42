@@ -5,7 +5,7 @@
 import type { Comment, Node, Sorting, Tree } from '../../common/types';
 import type { StoreAction, StoreState } from '../index';
 import { setPostInfo } from '../post-info/set-post-info.ts';
-import { countComments, dropLoadedThreads, filterTree } from './comment-tree.ts';
+import { countComments, dropLoadedThreads, markHidden } from './comment-tree.ts';
 import type { CommentsPage } from './types.ts';
 import {
   COMMENTS_APPEND_PAGE,
@@ -38,10 +38,9 @@ function setPage(page: CommentsPage) {
   return { type: COMMENTS_PAGE_SET, page } as const;
 }
 
-/** leaves out the threads, replies included, of the users the reader hid */
+/** marks the comments of the users the reader hid and drops none, so the replies to them stay in the thread */
 function hideInTree(tree: Node[], state: StoreState): Node[] {
-  const hidden = Object.keys(state.hiddenUsers);
-  return hidden.length === 0 ? tree : filterTree(tree, (node) => hidden.indexOf(node.comment.user.id) === -1);
+  return markHidden(tree, new Set(Object.keys(state.hiddenUsers)));
 }
 
 /** the actions that load the thread, over the request and the page size given */
@@ -133,12 +132,11 @@ export function createThreadLoading({ getPostComments, pageSize }: ThreadLoading
       // taken as the request starts: a change of sort or another reload started later has a loaded part of its own
       const request = threadRequests;
       const data = await pending;
-      // a thread hidden by the time of the check is not on screen, and no answer brings it back
       const isMissing = () => {
-        const { page, topComments, allComments } = getState().comments;
+        const { page, topComments } = getState().comments;
         if (page.countLeft === 0) return false;
         const shown = new Set(topComments);
-        return Array.from(onScreen).some((id) => !shown.has(id) && !allComments[id]?.hidden);
+        return Array.from(onScreen).some((id) => !shown.has(id));
       };
       for (let pages = 0; pages < MISSING_THREAD_PAGES && request === threadRequests && isMissing(); pages++) {
         // a page the reader asked for meanwhile may bring the missing threads back by itself
@@ -176,7 +174,6 @@ export function createThreadLoading({ getPostComments, pageSize }: ThreadLoading
    * - when the comment a page starts after is gone, deleted since, the server starts from the top and
    *   the page brings only loaded threads; the loaded part is then requested again with a page more,
    *   which carries on where it ended
-   * - a page of hidden users' threads only shows nothing, so the next one follows
    * - at the end of the thread, a thread that moved ahead of the loaded ones while they were paged
    *   through, as a reply or a vote moves one under the sorts by activity, score or controversy, was
    *   in none of the pages. The server's count then exceeds the undeleted comments received, and the
@@ -216,22 +213,21 @@ export function createThreadLoading({ getPostComments, pageSize }: ThreadLoading
           return;
         }
 
-        const shown = hideInTree(added, getState());
+        const marked = hideInTree(added, getState());
         const next = {
           countLeft,
           lastComment: data.info.last_comment || page.lastComment,
           loaded: page.loaded + countComments(added),
           undeleted: page.undeleted + countComments(added, isUndeleted),
         };
-        dispatch({ type: COMMENTS_APPEND_PAGE, comments: shown });
+        dispatch({ type: COMMENTS_APPEND_PAGE, comments: marked });
         dispatch(setPage(next));
         dispatch(setPostInfo(data.info));
 
         if (countLeft === 0 && data.info.count > next.undeleted) {
           await dispatch(requestComments(false, () => 0));
-          return;
         }
-        if (shown.length > 0 || countLeft === 0) return;
+        return;
       }
     };
 

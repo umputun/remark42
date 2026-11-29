@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Muokkausaikaa jäljellä",
   "comment.expired-time": "Muokkausaika on päättynyt.",
   "comment.go-to-parent": "Siirry kommenttiin, johon vastattiin",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Piilota käyttäjä",
   "comment.hide-user-comment": "Haluatko piilottaa käyttäjän {userName} kaikki kommentit?",
   "comment.paid-patreon": "Maksava Patreon-tilaaja",

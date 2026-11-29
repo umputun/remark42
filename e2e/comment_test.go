@@ -772,9 +772,10 @@ func TestComment_EditCountdownCountsDown(t *testing.T) {
 }
 
 // TestComment_ActionsDependOnWhoseCommentItIs covers which moderation actions an ordinary reader is
-// offered, which the rest of the suite only ever exercises as an admin: TestThread_HideUserRemovesTheirCommentsOnly
-// clicks Hide from a reader signed in with signInDev, and the stack gives that user ADMIN_SHARED_ID,
-// so making either action admin-only would pass every other case here.
+// offered, which the rest of the suite only ever exercises as an admin:
+// TestThread_HideUserLeavesALineAndTheReplies clicks Hide from a reader signed in with signInDev, and
+// the stack gives that user ADMIN_SHARED_ID, so making either action admin-only would pass every
+// other case here.
 //
 // One reader, two comments, so each half is the other's positive control: a rule that dropped both
 // actions everywhere would satisfy an absence assertion on its own.

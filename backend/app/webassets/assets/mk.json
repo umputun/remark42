@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Преостанато време за уредување",
   "comment.expired-time": "Истече времето за уредување.",
   "comment.go-to-parent": "Оди кај родителскиот коментар",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Скриј корисник",
   "comment.hide-user-comment": "Дали сакате да ги скриете сите коментари на {userName}?",
   "comment.paid-patreon": "Платен претплатник на Patreon",

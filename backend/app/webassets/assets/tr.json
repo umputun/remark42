@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Düzenleme için kalan süre",
   "comment.expired-time": "Düzenleme zamanı aşıldı.",
   "comment.go-to-parent": "Üst yoruma git",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Kullanıcıyı gizle",
   "comment.hide-user-comment": "{userName} kullanıcısının tüm yorumları gizlensin mi?",
   "comment.paid-patreon": "Ücretli Patreon abonesi",

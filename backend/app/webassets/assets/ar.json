@@ -47,6 +47,7 @@
   "comment.edit-countdown": "الوقت المتبقي للتعديل",
   "comment.expired-time": "انتهى وقت التعديل",
   "comment.go-to-parent": "اذهب للتعليق الأصلي",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "أخفِ المستخدم",
   "comment.hide-user-comment": "هل تود إخفاء جميع تعليقات {userName}؟",
   "comment.paid-patreon": "مشترك مدفوع على Patreon",

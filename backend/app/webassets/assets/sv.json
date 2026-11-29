@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Tid kvar att redigera",
   "comment.expired-time": "Redigeringstiden har gått ut.",
   "comment.go-to-parent": "Gå till överordnad kommentar",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Dölj användare",
   "comment.hide-user-comment": "Vill du dölja alla kommentarer från {userName}?",
   "comment.paid-patreon": "Betalande Patreon-prenumerant",

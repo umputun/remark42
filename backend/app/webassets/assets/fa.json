@@ -47,6 +47,7 @@
   "comment.edit-countdown": "زمان باقی‌مانده برای ویرایش",
   "comment.expired-time": "زمان ویرایش منقضی شده است.",
   "comment.go-to-parent": "رفتن به نظر والد",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "پنهان کردن کاربر",
   "comment.hide-user-comment": "آیا می‌خواهید همه نظرات {userName} را پنهان کنید؟",
   "comment.paid-patreon": "مشترک پرداختی پاترئون",

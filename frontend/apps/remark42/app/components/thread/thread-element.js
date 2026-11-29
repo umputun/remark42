@@ -56,8 +56,7 @@ export function getReplies(state, id, level) {
     const replyId = /** @type {string} */ (pending.pop());
     const reply = allComments[replyId];
 
-    // a reply by a hidden author is not drawn, and neither is anything under it
-    if (!reply || reply.hidden) continue;
+    if (!reply) continue;
     replies.push(replyId);
 
     const deeper = childComments[replyId];
@@ -77,17 +76,6 @@ export function getReplies(state, id, level) {
  * @property {() => ReadonlySet<string>} revealed  ids of comments drawn in full whether or not
  *   they are in view
  */
-
-/**
- * Whether the thread of a comment draws anything: a comment by a hidden author draws nothing,
- * and its thread neither.
- *
- * @param {StoreState} state
- * @param {string} id
- */
-export function isThreadShown(state, id) {
-  return !state.comments.allComments[id].hidden;
-}
 
 /**
  * @param {HTMLElement} root  an empty element on the page; its attributes and children are this
@@ -165,12 +153,11 @@ export function mountThread(root, props, deps) {
     root.setAttribute('role', 'listitem');
     comment.update(own());
 
-    // a collapsed thread draws no replies, and neither does the thread of a hidden comment. A
-    // reply the store holds twice, as an answer racing a reload can leave it, is drawn once
-    const shown = collapsed || data.hidden ? noReplies : getReplies(state, id, level);
-    const drawn = Array.from(
-      new Set(shown.filter((replyId) => state.comments.allComments[replyId] && isThreadShown(state, replyId)))
-    );
+    // a collapsed thread draws no replies. The comment of an author the reader hid is one line,
+    // and the replies to it are drawn under that line as under any comment. A reply the store
+    // holds twice, as an answer racing a reload can leave it, is drawn once
+    const shown = collapsed ? noReplies : getReplies(state, id, level);
+    const drawn = Array.from(new Set(shown.filter((replyId) => state.comments.allComments[replyId])));
 
     /** @type {Node[]} */
     const children = [article];

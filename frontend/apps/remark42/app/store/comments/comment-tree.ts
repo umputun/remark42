@@ -31,51 +31,43 @@ export function walkTree(tree: Node[], fn: (node: Node) => void): void {
   }
 }
 
-/** a list of replies being filtered: what it held, how far it was read and what is kept so far */
-interface Filtering {
-  nodes: Node[];
-  next: number;
-  kept: Node[];
-  changed: boolean;
-}
-
 /**
- * Filters tree node
- *
- * Like `walkTree` it keeps its place in a list of its own instead of calling itself: the lists
- * being filtered, the tree's own first and the one being read last.
+ * Marks every comment of the given authors as hidden, at any depth, and leaves the replies to it
+ * in their place. A tree with no comment of theirs is returned as it is; otherwise the tree is
+ * copied, and the comments marked are copies too.
  */
-export function filterTree(tree: Node[], fn: (node: Node) => boolean): Node[] {
-  const lists: Filtering[] = [{ nodes: tree, next: 0, kept: [], changed: false }];
+export function markHidden(tree: Node[], authors: ReadonlySet<Comment['user']['id']>): Node[] {
+  if (authors.size === 0) return tree;
 
-  for (;;) {
-    const list = lists[lists.length - 1];
+  let found = false;
 
-    if (list.next < list.nodes.length) {
-      const node = list.nodes[list.next++];
+  walkTree(tree, ({ comment }) => {
+    found ||= authors.has(comment.user.id);
+  });
+  if (!found) return tree;
 
-      if (!fn(node)) {
-        list.changed = true;
-      } else if (!node.replies) {
-        list.kept.push(node);
-      } else {
-        lists.push({ nodes: node.replies, next: 0, kept: [], changed: false });
+  const marked: Node[] = [];
+  // the lists of replies still to copy, each with the list its copies go to
+  const pending: [nodes: Node[], copies: Node[]][] = [[tree, marked]];
+
+  while (pending.length > 0) {
+    const [nodes, copies] = pending.pop() as [Node[], Node[]];
+
+    for (const node of nodes) {
+      const copy: Node = {
+        ...node,
+        comment: authors.has(node.comment.user.id) ? { ...node.comment, hidden: true } : node.comment,
+      };
+
+      if (node.replies) {
+        copy.replies = [];
+        pending.push([node.replies, copy.replies]);
       }
-      continue;
+      copies.push(copy);
     }
-
-    // the list is read to its end. It stays the same array when nothing in it was dropped or rebuilt
-    const filtered = list.changed ? list.kept : list.nodes;
-
-    lists.pop();
-    if (lists.length === 0) return filtered;
-
-    // these were the replies to the node its parent list read last, which is rebuilt around them
-    const parent = lists[lists.length - 1];
-
-    parent.kept.push({ ...parent.nodes[parent.next - 1], replies: filtered });
-    parent.changed = true;
   }
+
+  return marked;
 }
 
 export function findPinnedComments(thread: Node): Comment[] {

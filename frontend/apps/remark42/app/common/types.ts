@@ -71,11 +71,11 @@ export interface Comment {
   /** post title */
   title?: string;
   /**
-   * @ClientOnly defines whether comments was hidden (deleted)
+   * @ClientOnly whether the reader hid the comment's author
    *
-   * Situation may occur for example if user decided to hide someone,
-   * in this case we don't use `delete` field because comment with `delete`
-   * still renders, and comment with `hidden` flag completely removed from DOM
+   * Set on this reader's copy only, as the comments load and when the reader hides someone. Such
+   * a comment is drawn as one line in its place, with nothing of the comment in it, and the
+   * replies to it are drawn under that line
    */
   hidden?: boolean;
 }

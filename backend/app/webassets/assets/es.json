@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Tiempo restante para editar",
   "comment.expired-time": "El tiempo de edición ha expirado.",
   "comment.go-to-parent": "Ir al comentario padre",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Ocultar usuario",
   "comment.hide-user-comment": "¿Quieres ocultar todos los comentarios de {userName}?",
   "comment.paid-patreon": "Suscriptor de pago en Patreon",

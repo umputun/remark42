@@ -47,6 +47,7 @@
   "comment.edit-countdown": "可編輯的剩餘時間",
   "comment.expired-time": "已超過可編輯時間。",
   "comment.go-to-parent": "前往上一層留言",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "隱藏使用者",
   "comment.hide-user-comment": "確定要隱藏 {userName} 的所有留言嗎？",
   "comment.paid-patreon": "Patreon 付費訂閱者",

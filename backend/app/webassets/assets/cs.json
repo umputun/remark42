@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Zbývající čas na úpravu",
   "comment.expired-time": "Čas pro editaci komentáře vypršel",
   "comment.go-to-parent": "Přejít na nadřazený komentář",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Skrýt uživatele",
   "comment.hide-user-comment": "Opravdu chcete skrýt všechny komentáře uživatele {userName}?",
   "comment.paid-patreon": "Placený odběratel na Patreonu",

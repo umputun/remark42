@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Tími eftir til að breyta",
   "comment.expired-time": "Tíminn til að breyta er útrunninn.",
   "comment.go-to-parent": "Fara á upphaflegu athugasemdina",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Fela notanda",
   "comment.hide-user-comment": "Viltu fela allar athugasemdir frá {userName}?",
   "comment.paid-patreon": "Greiðandi áskrifandi á Patreon",
