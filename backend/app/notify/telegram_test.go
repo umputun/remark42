@@ -48,7 +48,8 @@ func TestTelegram_Send(t *testing.T) {
 
 some text
 
-"<i>some parent text with a link and special text:&amp; &lt; &gt; &amp;</i>"
+"<i>some parent text with a link and special text:
+&amp; &lt; &gt; &amp;</i>"
 
 ↦  <a href="http://example.org/">[test title]</a>`,
 		res)

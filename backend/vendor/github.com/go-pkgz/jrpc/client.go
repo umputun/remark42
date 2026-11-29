@@ -16,13 +16,13 @@ type Client struct {
 	AuthUser   string      // basic auth user name, should match Server.AuthUser, optional
 	AuthPasswd string      // basic auth password, should match Server.AuthPasswd, optional
 
-	id uint64 // used with atomic to populate unique id to Request.ID
+	id atomic.Uint64 // used with atomic to populate unique id to Request.ID
 }
 
 // Call remote server with given method and arguments.
-// Empty args will be ignored, single arg will be marshaled as-us and multiple args marshaled as []interface{}.
-// Returns Response and error. Note: Response has it's own Error field, but that onw controlled by server.
-// Returned error represent client-level errors, like failed http call, failed marshaling and so on.
+// Empty args will be ignored, single arg will be marshaled as-is and multiple args marshaled as []interface{}.
+// Returns Response and error. A non-empty Response.Error from the server is returned as the error, with a nil Response.
+// Other errors are client-level ones, like failed http call, non-200 status, failed marshaling and so on.
 func (r *Client) Call(method string, args ...any) (*Response, error) {
 
 	var b []byte
@@ -30,17 +30,17 @@ func (r *Client) Call(method string, args ...any) (*Response, error) {
 
 	switch {
 	case len(args) == 0:
-		b, err = json.Marshal(Request{Method: method, ID: atomic.AddUint64(&r.id, 1)})
+		b, err = json.Marshal(Request{Method: method, ID: r.id.Add(1)})
 		if err != nil {
 			return nil, fmt.Errorf("marshaling failed for %s: %w", method, err)
 		}
 	case len(args) == 1:
-		b, err = json.Marshal(Request{Method: method, Params: args[0], ID: atomic.AddUint64(&r.id, 1)})
+		b, err = json.Marshal(Request{Method: method, Params: args[0], ID: r.id.Add(1)})
 		if err != nil {
 			return nil, fmt.Errorf("marshaling failed for %s: %w", method, err)
 		}
 	default:
-		b, err = json.Marshal(Request{Method: method, Params: args, ID: atomic.AddUint64(&r.id, 1)})
+		b, err = json.Marshal(Request{Method: method, Params: args, ID: r.id.Add(1)})
 		if err != nil {
 			return nil, fmt.Errorf("marshaling failed for %s: %w", method, err)
 		}
