@@ -129,7 +129,7 @@ function createInstance(config: typeof window.remark_config, auto = false): Hand
     if (config.theme) {
       current.handle.changeTheme(config.theme);
     }
-    publish(current.handle);
+    publish();
 
     return current.handle;
   }
@@ -355,17 +355,22 @@ function createInstance(config: typeof window.remark_config, auto = false): Hand
     }
   }
 
-  publish(handle);
+  publish();
 
   return handle;
 }
 
-// the page-wide methods act on the widget the last call created or returned
-function publish(handle: Handle) {
+// the page-wide methods act on every widget on the page, and each handle on its own widget. The
+// page-wide destroy takes both methods away once it has destroyed every widget, so every
+// createInstance installs them again
+function publish() {
   // TODO: These do not appear in Chrome DevTools
-  window.REMARK42.changeTheme = handle.changeTheme;
+  window.REMARK42.changeTheme = (theme) => {
+    instances.forEach((instance) => instance.handle.changeTheme(theme));
+  };
   window.REMARK42.destroy = () => {
-    handle.destroy();
+    // a copy, as each destroy takes its widget out of the map
+    Array.from(instances.values()).forEach((instance) => instance.handle.destroy());
     delete window.REMARK42.changeTheme;
     delete window.REMARK42.destroy;
   };

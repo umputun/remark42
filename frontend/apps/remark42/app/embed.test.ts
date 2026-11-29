@@ -716,6 +716,45 @@ describe('embed', () => {
       expect(node.querySelectorAll(MARKED)).toHaveLength(1);
     });
 
+    // a site's dark-mode switch calls the page-wide method once, whatever the number of widgets
+    it('changes the theme of every widget through the page-wide changeTheme', async () => {
+      await mount();
+      const widgets = ['first', 'second', 'third'].map((name) => widget(`https://example.com/${name}`));
+      const posted = widgets.map(({ iframe }) => jest.spyOn(iframe.contentWindow!, 'postMessage'));
+
+      window.REMARK42.changeTheme!('dark');
+
+      posted.forEach((spy) => expect(spy).toHaveBeenCalledWith({ theme: 'dark' }, '*'));
+      delete window.remark_config.theme;
+    });
+
+    it('destroys every widget through the page-wide destroy', async () => {
+      await mount();
+      const widgets = ['first', 'second', 'third'].map((name) => widget(`https://example.com/${name}`));
+
+      window.REMARK42.destroy!();
+
+      widgets.forEach(({ node }) => expect(node.querySelectorAll('iframe')).toHaveLength(0));
+      expect(window.REMARK42.destroy).toBeUndefined();
+      expect(window.REMARK42.changeTheme).toBeUndefined();
+    });
+
+    // the last one created, which the page-wide methods used to act on alone
+    it('keeps the page-wide methods working for the others when a handle destroys its widget', async () => {
+      await mount();
+      const [first, second, third] = ['first', 'second', 'third'].map((name) => widget(`https://example.com/${name}`));
+      const posted = [first, second].map(({ iframe }) => jest.spyOn(iframe.contentWindow!, 'postMessage'));
+
+      third.handle.destroy();
+
+      expect(third.node.querySelectorAll('iframe')).toHaveLength(0);
+      window.REMARK42.changeTheme!('dark');
+      posted.forEach((spy) => expect(spy).toHaveBeenCalledWith({ theme: 'dark' }, '*'));
+      window.REMARK42.destroy!();
+      [first, second].forEach(({ node }) => expect(node.querySelectorAll('iframe')).toHaveLength(0));
+      delete window.remark_config.theme;
+    });
+
     it('leaves the others working when one is destroyed', async () => {
       await mount();
       const first = widget('https://example.com/first');
