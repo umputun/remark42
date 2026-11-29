@@ -27,6 +27,7 @@ import (
 
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
+	"github.com/umputun/remark42/backend/app/rest/proxy"
 	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/engine"
 	"github.com/umputun/remark42/backend/app/store/image"
@@ -39,6 +40,7 @@ type private struct {
 	readOnlyAge                int
 	commentFormatter           *store.CommentFormatter
 	imageService               *image.Service
+	imageProxy                 *proxy.Image
 	notifyService              *notify.Service
 	authenticator              *auth.Service
 	telegramService            telegramService
@@ -104,8 +106,15 @@ func (s *private) previewCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	// stored and gives them their sizes. A preview commits nothing: the post commits what it shows, and staging
 	// cleanup removes the rest
 	s.imageService.SubmitExternal(user.ID, time.Now(), s.imageService.ExternalPictures(comment.Text), func() []string { return nil })
+	if s.imageProxy != nil {
+		// a preview is not posted, so its images get signatures that expire, long enough to write the comment
+		comment.Text = s.imageProxy.SignURLsUntil(comment.Text, time.Now().Add(previewImageTTL))
+	}
 	rest.HTMLResponse(w, http.StatusOK, comment.Text)
 }
+
+// previewImageTTL is how long the image urls of a comment preview stay signed
+const previewImageTTL = 30 * time.Minute
 
 // maxReplyDepth is how many replies can stand one under another below a top-level comment. The tree of
 // a post goes out as nested JSON, a level of nesting for every reply in such a chain, and the encoder

@@ -470,6 +470,7 @@ func (s *Rest) controllerGroups() (public, private, admin, rss) {
 		dataService:                s.DataService,
 		cache:                      s.Cache,
 		imageService:               s.ImageService,
+		imageProxy:                 s.ImageProxy,
 		commentFormatter:           s.CommentFormatter,
 		readOnlyAge:                s.ReadOnlyAge,
 		authenticator:              s.Authenticator,

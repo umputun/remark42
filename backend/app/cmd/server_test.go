@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -752,6 +753,54 @@ func TestServerApp_ShutdownCommitsPictures(t *testing.T) {
 	assert.NoError(t, err, "picture committed")
 	_, err = os.Stat(filepath.Join(staging, uploaded.ID))
 	assert.True(t, os.IsNotExist(err), "picture moved out of staging, %v", err)
+}
+
+// TestServerApp_ImageProxySignedURLs posts a comment with an image the proxy serves and requests the url it
+// came back with: the proxy accepts its signature, and refuses the url without it. The image's address is
+// private, so the proxy refuses to fetch it and answers 404 once the signature is accepted
+func TestServerApp_ImageProxySignedURLs(t *testing.T) {
+	app, ctx, cancel := prepServerApp(t, func(o ServerCommand) ServerCommand {
+		o.ImageProxy.HTTP2HTTPS = true
+		return o
+	})
+	errCh := make(chan error, 1)
+	go func() { errCh <- app.run(ctx) }()
+	defer func() {
+		cancel()
+		<-errCh
+		app.Wait()
+	}()
+	waitForHTTPServerStart(t, app.Port)
+	client := http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequest("POST", fmt.Sprintf("http://localhost:%d/api/v1/comment?site=remark", app.Port),
+		strings.NewReader(`{"text": "![](http://10.0.0.1/pic.png)", "locator":{"url": "https://radio-t.com/blah1", "site": "remark"}}`))
+	require.NoError(t, err)
+	req.SetBasicAuth("admin", "password")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	var comment struct{ Text string }
+	err = json.NewDecoder(resp.Body).Decode(&comment)
+	_ = resp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+
+	m := regexp.MustCompile(`src="([^"]+)"`).FindStringSubmatch(comment.Text)
+	require.Len(t, m, 2, comment.Text)
+	signed, err := url.Parse(html.UnescapeString(m[1]))
+	require.NoError(t, err)
+	require.Equal(t, "/api/v1/img", signed.Path, comment.Text)
+	require.NotEmpty(t, signed.Query().Get("sig"), comment.Text)
+
+	status := func(query string) int {
+		r, e := client.Get(fmt.Sprintf("http://localhost:%d/api/v1/img?%s", app.Port, query))
+		require.NoError(t, e)
+		_ = r.Body.Close()
+		return r.StatusCode
+	}
+	assert.Equal(t, http.StatusNotFound, status(signed.RawQuery), "the signed url passes the signature check")
+	assert.Equal(t, http.StatusForbidden, status("src="+signed.Query().Get("src")), "the url without the signature is refused")
 }
 
 func TestServerApp_ActivateBackupStopWaitsForExport(t *testing.T) {

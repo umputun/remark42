@@ -278,7 +278,7 @@ data: {"url":"https://radio-t.com/blah1","count":9,"first_time":"2019-06-18T12:5
 
 _returned ID should be appended to load image URL on the caller side_
 
-- `GET /api/v1/img?src=encoded-url` - load an external image through the server; `src` is the image URL in URL-safe base64 with padding
+- `GET /api/v1/img?src=encoded-url&sig=signature` - load an external image through the server; `src` is the image URL in URL-safe base64 with padding, and `sig` is the signature the server adds to the image URLs in the comments and previews it returns. A preview's URLs also carry `exp`, the time their signature expires. A request without a valid signature gets 403
 - `GET /api/v1/avatar/{id}` - load a user's avatar, also served as `/avatar/{id}`
 
 ## Email Subscription

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/go-pkgz/auth/v2/token"
 	"github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
@@ -93,9 +95,11 @@ func TestRest_CreateAndPreviewWithImage(t *testing.T) {
 		RoutePath:     "/api/v1/img",
 		RemarkURL:     srv.RemarkURL,
 		ImageService:  srv.ImageService,
+		Secret:        "test secret",
 		Transport:     http.DefaultTransport,
 	}
 	srv.DataService.ImageService = srv.ImageService
+	srv.DataService.ImageURLSigner = srv.ImageProxy
 	t.Cleanup(func() { srv.ImageService.Close(context.Background()) })
 	srv.CommentFormatter = store.NewCommentFormatter(srv.ImageProxy, store.CommentConverterFunc(srv.ImageService.SetSizes))
 	// need to recreate the server with new ImageProxy, otherwise old one will be used
@@ -144,6 +148,11 @@ func TestRest_CreateAndPreviewWithImage(t *testing.T) {
 		require.NoError(t, err, b)
 		assert.NotContains(t, c["text"], pngServer.URL)
 		assert.Contains(t, c["text"], srv.RemarkURL)
+		srcs := imgSrcs(t, c["text"].(string))
+		require.Len(t, srcs, 1)
+		b, code = get(t, ts.URL+strings.TrimPrefix(srcs[0], srv.RemarkURL))
+		require.Equal(t, http.StatusOK, code, "the image url the comment came back with is served: %s", b)
+		assert.Equal(t, gopher, base64.StdEncoding.EncodeToString([]byte(b)))
 		loc := c["locator"].(map[string]any)
 		assert.Equal(t, "remark42", loc["site"])
 		assert.Equal(t, "https://radio-t.com/blah1", loc["url"])
@@ -161,13 +170,32 @@ func TestRest_CreateAndPreviewWithImage(t *testing.T) {
 			"the image the edit added is stored")
 	})
 
-	t.Run("an image requested through the proxy is not stored", func(t *testing.T) {
+	t.Run("an image no comment shows is not fetched", func(t *testing.T) {
 		src := base64.URLEncoding.EncodeToString([]byte(pngServer.URL + "/requested.png"))
-		b, code := get(t, ts.URL+"/api/v1/img?src="+src)
+		for _, q := range []string{"src=" + src, "src=" + src + "&sig=AAAAAAAAAAAAAAAAAAAAAA", "src=" + src + "&sig="} {
+			b, code := get(t, ts.URL+"/api/v1/img?"+q)
+			assert.Equal(t, http.StatusForbidden, code, "%s: %s", q, b)
+		}
+		assert.False(t, wasRequested("/requested.png"), "the proxy did not fetch the image")
+		assert.False(t, stored("/requested.png"), "or store it")
+	})
+
+	t.Run("a comment read back has its images signed", func(t *testing.T) {
+		b, code := get(t, ts.URL+"/api/v1/id/"+commentID+"?site=remark42&url=https://radio-t.com/blah1")
 		require.Equal(t, http.StatusOK, code, b)
-		assert.Equal(t, gopher, base64.StdEncoding.EncodeToString([]byte(b)))
-		assert.True(t, wasRequested("/requested.png"), "the proxy fetched the image to show it")
-		assert.False(t, stored("/requested.png"), "and did not store it")
+		c := R.JSON{}
+		require.NoError(t, json.Unmarshal([]byte(b), &c), b)
+		srcs := imgSrcs(t, c["text"].(string))
+		require.Len(t, srcs, 2)
+		for _, src := range srcs {
+			assert.Contains(t, src, "&sig=")
+			b, code = get(t, ts.URL+strings.TrimPrefix(src, srv.RemarkURL))
+			assert.Equal(t, http.StatusOK, code, "%s: %s", src, b)
+		}
+		raw, err := srv.DataService.FindRaw(store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"})
+		require.NoError(t, err)
+		require.Len(t, raw, 1)
+		assert.NotContains(t, raw[0].Text, "sig=", "the stored text has no signature")
 	})
 
 	t.Run("preview, then post", func(t *testing.T) {
@@ -178,6 +206,19 @@ func TestRest_CreateAndPreviewWithImage(t *testing.T) {
 		assert.Contains(t, b, srv.RemarkURL)
 		require.Eventually(t, func() bool { return stored("/preview.png") }, waitTimeout, pollInterval,
 			"the previewed comment's image is stored")
+		srcs := imgSrcs(t, b)
+		require.Len(t, srcs, 1)
+		assert.Contains(t, srcs[0], "&exp=", "a preview's signature expires")
+		pb, code := get(t, ts.URL+strings.TrimPrefix(srcs[0], srv.RemarkURL))
+		require.Equal(t, http.StatusOK, code, "the preview's image url is served: %s", pb)
+		path := strings.TrimPrefix(srcs[0], srv.RemarkURL)
+		beforeExp, afterExp, found := strings.Cut(path, "&exp=")
+		require.True(t, found, path)
+		_, sig, found := strings.Cut(afterExp, "&sig=")
+		require.True(t, found, path)
+		withoutExp := beforeExp + "&sig=" + sig
+		pb, code = get(t, ts.URL+withoutExp)
+		assert.Equal(t, http.StatusForbidden, code, "the preview's signature without its expiry is refused: %s", pb)
 
 		b, code = call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", text, adminPasswd)
 		require.Equal(t, http.StatusCreated, code, b)
@@ -200,6 +241,56 @@ func TestRest_CreateAndPreviewWithImage(t *testing.T) {
 		assert.Equal(t, 3, strings.Count(stored, srv.RemarkURL+"/api/v1/img?src="), stored)
 		assert.Less(t, len(stored), 2048, "empty sources don't multiply the text")
 	})
+}
+
+// TestRest_StoredProxiedImagesKeepWorking reads a comment stored with an image through the proxy, as one posted while
+// an image proxy option was on is stored, on a server with neither option on: its image is still served
+func TestRest_StoredProxiedImagesKeepWorking(t *testing.T) {
+	pngServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, e := io.Copy(w, gopherPNG())
+		assert.NoError(t, e)
+	}))
+	defer pngServer.Close()
+	ts, srv := startupT(t, func(srv *Rest) {
+		srv.ImageProxy = &proxy.Image{RoutePath: "/api/v1/img", RemarkURL: srv.RemarkURL, ImageService: srv.ImageService,
+			Secret: "test secret", Transport: http.DefaultTransport}
+		srv.DataService.ImageURLSigner = srv.ImageProxy
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	proxied := srv.RemarkURL + "/api/v1/img?src=" + base64.URLEncoding.EncodeToString([]byte(pngServer.URL+"/old.png"))
+	_, err := srv.DataService.Engine.Create(store.Comment{ID: "old", Text: `<p><img src="` + proxied + `" alt="old"/></p>`,
+		Locator: locator, Timestamp: time.Now(), User: store.User{ID: "github_user", Name: "user"}})
+	require.NoError(t, err)
+
+	b, code := get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah1&format=plain")
+	require.Equal(t, http.StatusOK, code, b)
+	comments := struct{ Comments []store.Comment }{}
+	require.NoError(t, json.Unmarshal([]byte(b), &comments), b)
+	require.Len(t, comments.Comments, 1)
+	srcs := imgSrcs(t, comments.Comments[0].Text)
+	require.Len(t, srcs, 1)
+	assert.True(t, strings.HasPrefix(srcs[0], proxied+"&sig="), srcs[0])
+	b, code = get(t, ts.URL+strings.TrimPrefix(srcs[0], srv.RemarkURL))
+	require.Equal(t, http.StatusOK, code, b)
+	assert.Equal(t, gopher, base64.StdEncoding.EncodeToString([]byte(b)))
+
+	b, code = get(t, ts.URL+"/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1")
+	require.Equal(t, http.StatusOK, code, b)
+	assert.Contains(t, b, html.EscapeString(html.EscapeString(srcs[0])), "the feed carries the signed url")
+}
+
+// imgSrcs returns the src of every image of commentHTML
+func imgSrcs(t *testing.T, commentHTML string) (res []string) {
+	t.Helper()
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(commentHTML))
+	require.NoError(t, err)
+	doc.Find("img").Each(func(_ int, s *goquery.Selection) {
+		if src, ok := s.Attr("src"); ok {
+			res = append(res, src)
+		}
+	})
+	return res
 }
 
 // TestRest_PreviewCommitsNothing previews a comment with an external image when no edit window is left to wait
