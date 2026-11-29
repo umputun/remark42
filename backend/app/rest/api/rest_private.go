@@ -236,7 +236,13 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		Scopes(comment.Locator.URL, lastCommentsScope, comment.User.ID, comment.Locator.SiteID))
 
 	if s.notifyService != nil {
-		s.notifyService.Submit(notify.Request{Comment: finalComment})
+		// a comment held for premoderation is announced to admins only, without its text; the readers learn
+		// about it when it is approved
+		audience := notify.AudienceAll
+		if finalComment.PendingApproval {
+			audience = notify.AudienceAdmins
+		}
+		s.notifyService.Submit(notify.Request{Comment: finalComment, Audience: audience})
 	}
 
 	log.Printf("[DEBUG] created comment %+v", finalComment)

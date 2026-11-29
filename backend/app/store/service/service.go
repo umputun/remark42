@@ -804,33 +804,42 @@ func (s *DataStore) SetTitle(locator store.Locator, commentID string) (comment s
 
 // ApproveComments sets the approved status on comments. The boolean approvePrevious defines
 // whether or not previous message should be approved as well.
-// Returns the approved message.
-func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus bool, approvePrevious bool) (comment store.Comment, err error) {
+// Returns the approved message and the comments it released from premoderation, the approved one included
+// when it changed; nothing is returned when no comment changed, as for a repeated approval.
+func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus, approvePrevious bool) (
+	comment store.Comment, released []store.Comment, err error) {
 	comment, err = s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
 	if err != nil {
-		return comment, err
+		return comment, nil, err
 	}
 
 	if comment.Deleted {
-		return comment, nil
+		return comment, nil, nil
 	}
 
+	wasPending := comment.PendingApproval
 	comment.PendingApproval = !approveStatus
 	err = s.Engine.Update(comment)
 	if err != nil {
-		return comment, err
+		return comment, nil, err
+	}
+	if approveStatus && wasPending {
+		released = append(released, comment)
 	}
 
 	if !approvePrevious || !approveStatus {
-		return comment, nil
+		return comment, released, nil
 	}
 
-	// grab the user and all his messages
+	// grab the user and all his messages, pending ones included, as they are the ones to release. The engine
+	// is called directly rather than through Find: Find leaves AdminRequest unset, which hides the pending
+	// comments, and it alters what it returns, clearing the votes the update below would then write back
 	user := comment.User
-	locator.URL = ""
-	comments, err := s.Find(locator, "-time", user)
+	comments, err := s.Engine.Find(engine.FindRequest{
+		Locator: store.Locator{SiteID: locator.SiteID}, UserID: user.ID, Sort: "-time", AdminRequest: true,
+	})
 	if err != nil {
-		return comment, err
+		return comment, nil, err
 	}
 
 	// approve the unapproved ones including the one this method was called against
@@ -843,15 +852,17 @@ func (s *DataStore) ApproveComments(locator store.Locator, commentID string, app
 			c.PendingApproval = false
 			err = s.Engine.Update(c)
 			if err != nil {
-				return store.Comment{}, err // perf: we might want to ignore/collect errors?
+				return store.Comment{}, nil, err // perf: we might want to ignore/collect errors?
 			}
 			// send back the new modified comment
 			if c.ID == commentID {
 				comment = c
+			} else {
+				released = append(released, c)
 			}
 		}
 	}
-	return comment, nil
+	return comment, released, nil
 }
 
 // Counts returns postID+count list for given comments

@@ -4,6 +4,12 @@ title: Notifications
 
 There are two types of notifications, "Admin" and "User" notifications. Admin notifications will forward every new comment on the site to your desired location, like email or Telegram channel. User notifications will allow users to subscribe to replies to their comments. Enabling user notifications doesn't enable them by default; for example, users need to click a button in the interface to subscribe to email notifications even if they are logged in by email.
 
+### Comments held for premoderation
+
+With `PREMODERATION` set to anything but `none`, a comment may be held for approval. Its text is then not visible on the site, so a notification about it says "comment is pending approval" in place of the comment, and in place of a held comment it replies to, in Telegram, Slack and the webhook; a webhook template sees that note as both `Text` and `Orig`. Such a comment is announced to admin destinations only, and its author and the authors of the comments above it are not notified. The admin email marks the subject as pending and carries the text, as it is the one destination an admin reads in full.
+
+When an admin approves a held comment, its readers, i.e. the authors of the comments above it, are notified, and admin destinations are left alone as they were already told when the comment was created. Approving a comment that is already approved sends nothing. Under `PREMODERATION=first`, approving one comment releases the other held comments of the same author, and each released comment is announced to its readers.
+
 [Email](https://remark42.com/docs/configuration/email/) and [Telegram](https://remark42.com/docs/configuration/telegram/) notifications are described on separate pages.
 
 ## Slack admin notifications
@@ -55,8 +61,8 @@ Here are some additional common variables that you can use with your template:
 | Variable      | Type        | Description                                                                                           |
 |---------------|-------------|-------------------------------------------------------------------------------------------------------|
 | `ID`          | `string`    |                                                                                                       |
-| `Text`        | `string`    | Comment as rendered HTML                                                                              |
-| `Orig`        | `string`    | Comment text as the user typed it, not sanitized                                                      |
+| `Text`        | `string`    | Comment as rendered HTML, replaced with the pending-approval note for a comment held for premoderation |
+| `Orig`        | `string`    | Comment text as the user typed it, not sanitized; replaced with the pending-approval note for a comment held for premoderation |
 | `User.Name`   | `string`    | [Full struct defined here](https://github.com/umputun/remark42/blob/master/backend/app/store/user.go) |
 | `Locator.URL` | `string`    | Post URL                                                                                              |
 | `Score`       | `int`       |                                                                                                       |

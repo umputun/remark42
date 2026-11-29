@@ -18,6 +18,7 @@ type mockPremoderationStore struct {
 	userErr        error
 	approveErr     error
 	approved       store.Comment
+	released       []store.Comment
 	approvePrev    bool
 	approveStatus  bool
 	approveLocator store.Locator
@@ -35,15 +36,16 @@ func (m *mockPremoderationStore) User(siteID, userID string, limit, skip int, us
 	return m.userComments, nil
 }
 
-func (m *mockPremoderationStore) ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (store.Comment, error) {
+func (m *mockPremoderationStore) ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (
+	comment store.Comment, released []store.Comment, err error) {
 	m.approveLocator = locator
 	m.approveID = id
 	m.approveStatus = approveStatus
 	m.approvePrev = approvePrevious
 	if m.approveErr != nil {
-		return store.Comment{}, m.approveErr
+		return store.Comment{}, nil, m.approveErr
 	}
-	return m.approved, nil
+	return m.approved, m.released, nil
 }
 
 func TestNewPremoderationStrategy(t *testing.T) {
@@ -346,9 +348,10 @@ func TestPremoderatorApproveComment(t *testing.T) {
 	t.Run("first strategy passes approvePrevious=true", func(t *testing.T) {
 		m := &mockPremoderationStore{approved: approved}
 		p := Premoderator{strategy: PremoderationFirst, store: m}
-		got, err := p.ApproveComment(loc, "c1", true)
+		got, released, err := p.ApproveComment(loc, "c1", true)
 		require.NoError(t, err)
 		assert.Equal(t, approved, got)
+		assert.Empty(t, released)
 		assert.True(t, m.approvePrev)
 		assert.True(t, m.approveStatus)
 		assert.Equal(t, loc, m.approveLocator)
@@ -358,7 +361,7 @@ func TestPremoderatorApproveComment(t *testing.T) {
 	t.Run("links strategy passes approvePrevious=false", func(t *testing.T) {
 		m := &mockPremoderationStore{approved: approved}
 		p := Premoderator{strategy: PremoderationLinks, store: m}
-		_, err := p.ApproveComment(loc, "c1", true)
+		_, _, err := p.ApproveComment(loc, "c1", true)
 		require.NoError(t, err)
 		assert.False(t, m.approvePrev)
 	})
@@ -366,7 +369,7 @@ func TestPremoderatorApproveComment(t *testing.T) {
 	t.Run("all strategy passes approvePrevious=false", func(t *testing.T) {
 		m := &mockPremoderationStore{approved: approved}
 		p := Premoderator{strategy: PremoderationAll, store: m}
-		_, err := p.ApproveComment(loc, "c1", false)
+		_, _, err := p.ApproveComment(loc, "c1", false)
 		require.NoError(t, err)
 		assert.False(t, m.approvePrev)
 		assert.False(t, m.approveStatus)
@@ -375,7 +378,7 @@ func TestPremoderatorApproveComment(t *testing.T) {
 	t.Run("store error propagates", func(t *testing.T) {
 		m := &mockPremoderationStore{approveErr: errors.New("boom")}
 		p := Premoderator{strategy: PremoderationLinks, store: m}
-		_, err := p.ApproveComment(loc, "c1", true)
+		_, _, err := p.ApproveComment(loc, "c1", true)
 		require.Error(t, err)
 		assert.Equal(t, "boom", err.Error())
 	})

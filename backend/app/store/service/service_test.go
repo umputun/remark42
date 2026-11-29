@@ -4379,9 +4379,10 @@ func TestService_ApproveComments(t *testing.T) {
 		},
 	}
 	svc := DataStore{Engine: &engineMock}
-	c, err := svc.ApproveComments(store.Locator{URL: "myURl", SiteID: "myId"}, "id-1", true, true)
+	c, released, err := svc.ApproveComments(store.Locator{URL: "myURl", SiteID: "myId"}, "id-1", true, true)
 	assert.NoError(t, err)
 	assert.Equal(t, true, !c.PendingApproval)
+	assert.Empty(t, released, "the comment was approved already, so nobody is released")
 }
 
 // fixtureEditWindow is an edit window long enough for the comments prepStoreEngine stores, posted in 2017
@@ -4425,4 +4426,76 @@ func getReq(locator store.Locator, commentID string) engine.GetRequest {
 		Locator:   locator,
 		CommentID: commentID,
 	}
+}
+
+func TestService_ApproveCommentsReleased(t *testing.T) {
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	user := store.User{ID: "user1", Name: "user name"}
+	stored := map[string]store.Comment{
+		"id-1": {ID: "id-1", Locator: locator, User: user, PendingApproval: true},
+		"id-2": {ID: "id-2", Locator: locator, User: user, PendingApproval: true},
+		"id-3": {ID: "id-3", Locator: locator, User: user},
+	}
+	order := []string{"id-1", "id-2", "id-3"}
+
+	eng := &engine.InterfaceMock{
+		GetFunc: func(req engine.GetRequest) (store.Comment, error) { return stored[req.CommentID], nil },
+		FindFunc: func(engine.FindRequest) ([]store.Comment, error) {
+			res := make([]store.Comment, 0, len(order))
+			for _, id := range order {
+				res = append(res, stored[id])
+			}
+			return res, nil
+		},
+		UpdateFunc: func(c store.Comment) error {
+			stored[c.ID] = c
+			return nil
+		},
+		FlagFunc: func(engine.FlagRequest) (bool, error) { return false, nil },
+	}
+	svc := DataStore{Engine: eng}
+
+	// a repeated approval of an already approved comment releases nothing and so sends nothing
+	_, released, err := svc.ApproveComments(locator, "id-3", true, false)
+	require.NoError(t, err)
+	assert.Empty(t, released)
+
+	comment, released, err := svc.ApproveComments(locator, "id-1", true, false)
+	require.NoError(t, err)
+	assert.False(t, comment.PendingApproval)
+	require.Len(t, released, 1, "the comment that changed is released")
+	assert.Equal(t, "id-1", released[0].ID)
+
+	// "first" mode releases every other held comment of the user, so each one is announced
+	stored["id-1"] = store.Comment{ID: "id-1", Locator: locator, User: user}
+	_, released, err = svc.ApproveComments(locator, "id-1", true, true)
+	require.NoError(t, err)
+	require.Len(t, released, 1)
+	assert.Equal(t, "id-2", released[0].ID, "an approved comment is not released again")
+
+	// a rejection releases nothing
+	stored["id-2"] = store.Comment{ID: "id-2", Locator: locator, User: user, PendingApproval: true}
+	_, released, err = svc.ApproveComments(locator, "id-2", false, false)
+	require.NoError(t, err)
+	assert.Empty(t, released)
+}
+
+// a release in "first" mode lists the held comments of the author, which a plain listing leaves out
+func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	svc := DataStore{Engine: eng}
+
+	locator := store.Locator{URL: "https://radio-t.com/blah", SiteID: "radio-t"}
+	held := store.Comment{ID: "held", Text: "held comment", Timestamp: time.Now(), Locator: locator,
+		User: store.User{ID: "user2", Name: "other user"}, PendingApproval: true}
+	_, err := eng.Create(held)
+	require.NoError(t, err)
+
+	comment, released, err := svc.ApproveComments(locator, held.ID, true, true)
+	require.NoError(t, err)
+	assert.False(t, comment.PendingApproval)
+	require.Len(t, released, 1, "the held comment is found even though a plain listing leaves it out")
+	assert.Equal(t, held.ID, released[0].ID)
+	assert.False(t, released[0].PendingApproval)
 }

@@ -46,7 +46,7 @@ func newPremoderationStrategy(str string) (Premoderation, error) {
 type PremoderationStore interface {
 	IsVerified(siteID, userID string) bool
 	User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error)
-	ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (store.Comment, error)
+	ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (store.Comment, []store.Comment, error)
 }
 
 type Premoderator struct {
@@ -140,8 +140,10 @@ func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User)
 	})
 }
 
-// ApproveComment approves or rejects the comment with the given id.
-func (p Premoderator) ApproveComment(locator store.Locator, id string, approveStatus bool) (store.Comment, error) {
+// ApproveComment approves or rejects the comment with the given id. It returns the comment and, when the
+// call released comments from premoderation, those comments, so they can be announced to their readers.
+func (p Premoderator) ApproveComment(locator store.Locator, id string, approveStatus bool) (
+	comment store.Comment, released []store.Comment, err error) {
 	switch p.strategy {
 	// if we use the "ApproveFirst" strategy we need to approve all pending comments once one is approved
 	case PremoderationFirst:

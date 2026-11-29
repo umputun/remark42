@@ -682,3 +682,29 @@ func TestVerificationUserName(t *testing.T) {
 		})
 	}
 }
+
+// a comment released from premoderation goes to the users it belongs to, never to the admins again
+func TestEmail_SendAudience(t *testing.T) {
+	// the port is invalid, so every send fails before any dial, which names the destinations that were used
+	email, err := NewEmail(EmailParams{
+		From:                     "from@example.org",
+		VerificationTemplatePath: "testdata/verification.html.tmpl",
+		MsgTemplatePath:          "testdata/msg.html.tmpl",
+		AdminEmails:              []string{"admin@example.org"},
+	}, ntf.SMTPParams{Port: 99999})
+	require.NoError(t, err)
+	email.TokenGenFn = TokenGenFn
+
+	comment := store.Comment{ID: "999", User: store.User{ID: "1", Name: "user"}}
+
+	errUserOnly := email.Send(context.Background(),
+		Request{Comment: comment, Audience: AudienceUsers, Emails: []string{"user@example.org"}})
+	require.Error(t, errUserOnly)
+	assert.Contains(t, errUserOnly.Error(), "problem sending user email notification")
+	assert.NotContains(t, errUserOnly.Error(), "admin email notification")
+
+	errAdminsOnly := email.Send(context.Background(), Request{Comment: comment, Audience: AudienceAdmins})
+	require.Error(t, errAdminsOnly)
+	assert.Contains(t, errAdminsOnly.Error(), "problem sending admin email notification")
+	assert.NotContains(t, errAdminsOnly.Error(), "user email notification", "a user target is not used for an admin-only request")
+}

@@ -65,10 +65,17 @@ func NewWebhook(params WebhookParams) (*Webhook, error) {
 
 // Send sends Webhook notification
 func (w *Webhook) Send(ctx context.Context, req Request) error {
+	if !req.Audience.includesAdmins() {
+		// the webhook is an admin destination, and a comment released from premoderation goes to users
+		return nil
+	}
 	log.Printf("[DEBUG] send webhook notification, comment id %s", req.Comment.ID)
 	var payload bytes.Buffer
 	if req.Comment.PendingApproval {
-		req.Comment.Text = "comment is pending approval"
+		// a held comment is announced without its text, and its original text is dropped as well: a custom
+		// template can render Orig, which is what the author typed and has not been shown on the site
+		req.Comment.Text = pendingApprovalText
+		req.Comment.Orig = pendingApprovalText
 	}
 	err := w.template.Execute(&payload, req.Comment)
 	if err != nil {

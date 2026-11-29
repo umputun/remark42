@@ -118,3 +118,26 @@ func TestWebhook_String(t *testing.T) {
 	str := wh.String()
 	assert.Equal(t, "webhook notification with timeout 5m0s to https://example.org/webhook", str)
 }
+
+// a comment held for premoderation is announced without its text, and a custom template can't read the
+// original text either
+func TestWebhook_HeldComment(t *testing.T) {
+	var got string
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		got = string(b)
+	}))
+	defer ts.Close()
+
+	wh, err := NewWebhook(WebhookParams{URL: ts.URL, Template: `{"text": {{.Text | escapeJSONString}}, "orig": {{.Orig | escapeJSONString}}}`})
+	require.NoError(t, err)
+
+	c := store.Comment{ID: "999", Text: "<p>rendered</p>", Orig: "the text as typed", PendingApproval: true}
+	require.NoError(t, wh.Send(context.Background(), Request{Comment: c, Audience: AudienceAdmins}))
+	assert.JSONEq(t, `{"text": "comment is pending approval", "orig": "comment is pending approval"}`, got)
+
+	// a user-only request reaches no webhook
+	require.NoError(t, wh.Send(context.Background(), Request{Comment: store.Comment{ID: "1"}, Audience: AudienceUsers}))
+	assert.JSONEq(t, `{"text": "comment is pending approval", "orig": "comment is pending approval"}`, got, "nothing sent")
+}
