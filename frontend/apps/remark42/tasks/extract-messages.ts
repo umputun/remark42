@@ -168,8 +168,8 @@ function main(): void {
   if (dropped.length && !process.argv.includes('--allow-removal')) {
     console.error(
       `${dropped.length} of the ${Object.keys(english).length} messages in en.json are no longer in the source: ` +
-        `${dropped.join(', ')}.\nIf they were removed on purpose, run "pnpm translation:extract --allow-removal" ` +
-        `and then "pnpm translation:generate".`
+        `${dropped.join(', ')}.\nIf they were removed on purpose, run "node ./tasks/extract-messages.ts --allow-removal" ` +
+        `and then "node ./tasks/generateDictionary.js".`
     );
     process.exit(1);
   }

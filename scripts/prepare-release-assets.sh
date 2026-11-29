@@ -39,7 +39,7 @@ rm -rf "$PUBLIC_DIR" "$EMBED_DIR"
 mkdir -p "$EMBED_DIR"
 
 # the widget is compiled by the go program in frontend/build. No entry imports a package, and the
-# build fails if one ever does, so the assets need nothing from node_modules and no pnpm install
+# build fails if one ever does, so the assets need nothing from node_modules and no package install
 go -C "$ROOT/frontend/build" run . -app "$APP_DIR"
 
 cp -R "$PUBLIC_DIR"/. "$EMBED_DIR"/

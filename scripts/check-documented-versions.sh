@@ -28,9 +28,6 @@ need "the go version" "$go_want" "$GOMOD"
 node_want=$(sed -n 's/.*"node": *">=\([0-9]*\)".*/\1/p' "$PKG" | head -1)
 need "engines.node" "$node_want" "$PKG"
 
-pnpm_want=$(sed -n 's/.*"packageManager": *"pnpm@\([0-9]*\)\..*/\1/p' "$PKG" | head -1)
-need "the packageManager major" "$pnpm_want" "$PKG"
-
 nvmrc=$(tr -d '[:space:]' < "$NVMRC")
 need "the node version" "$nvmrc" "$NVMRC"
 
@@ -54,7 +51,6 @@ check() {
 
 check "Go" "Go [0-9]+\.[0-9]+" "Go $go_want"
 check "Node" "Node [0-9]+\+" "Node $node_want+"
-check "PNPM" "PNPM [0-9]+" "PNPM $pnpm_want"
 
 if [[ "$nvmrc" != "$node_want" ]]; then
   echo "error: frontend/.nvmrc says '$nvmrc' where engines.node says '>=$node_want'" >&2
@@ -64,4 +60,4 @@ fi
 if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
-echo "documented versions match the repository: Go $go_want, Node $node_want+, PNPM $pnpm_want"
+echo "documented versions match the repository: Go $go_want, Node $node_want+"
