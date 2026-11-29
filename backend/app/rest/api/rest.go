@@ -112,8 +112,8 @@ type commentsWithInfo struct {
 type treeWithInfo struct {
 	*service.Tree
 	Info store.PostInfo `json:"info"`
-	// the pinned comments of the whole post, set on the first page of a limited tree only, so that
-	// a pin on a later page is shown before the page holding it is loaded
+	// the pinned comments of the whole post, set only on the first page of a limited tree with more
+	// pages to come, so that a pin on a later page is shown before the page holding it is loaded
 	Pinned []store.Comment `json:"pinned,omitempty"`
 }
 

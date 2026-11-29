@@ -222,10 +222,13 @@ type AvatarGroup struct {
 	Bolt struct {
 		File string `long:"file" env:"FILE" default:"./var/avatars.db" description:"avatars bolt file location"`
 	} `group:"bolt" namespace:"bolt" env-namespace:"BOLT"`
-	URI           string `long:"uri" env:"URI" default:"./var/avatars" description:"avatars store URI"`
-	RszLmt        int    `long:"rsz-lmt" env:"RESIZE" default:"0" description:"max avatar width and height in pixels; larger avatars are scaled down on save, keeping the aspect ratio"`
-	IdenticonSize int    `long:"identicon-size" env:"IDENTICON_SIZE" default:"48" description:"width and height in pixels of the avatar generated for users without a picture"`
+	URI    string `long:"uri" env:"URI" default:"./var/avatars" description:"avatars store URI"`
+	RszLmt int    `long:"rsz-lmt" env:"RESIZE" default:"0" description:"max avatar width and height in pixels; larger avatars are scaled down on save, keeping the aspect ratio"`
 }
+
+// identiconSize is the width and height in pixels of the avatar generated for a user without a picture,
+// twice the 24px comment avatar, which keeps its blocks sharp at device pixel ratios 1 and 2
+const identiconSize = 48
 
 // CacheGroup defines options group for cache params
 type CacheGroup struct {
@@ -1622,7 +1625,7 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 		JWTQuery:            api.QueryTokenParam, // not the default "token", which carries the delete-me token
 		AvatarStore:         avas,
 		AvatarResizeLimit:   s.Avatar.RszLmt,
-		AvatarIdenticonSize: s.Avatar.IdenticonSize,
+		AvatarIdenticonSize: identiconSize,
 		AvatarRoutePath:     api.AvatarRoutePath,
 		Logger:              authLogger(),
 		RefreshCache:        authRefreshCache,
