@@ -1,5 +1,5 @@
 import type { Node, Comment, CommentMode, Sorting } from 'common/types';
-import { combineReducers } from '../create-store';
+import { combineReducers } from '../create-store.js';
 
 import type {
   COMMENTS_SET_ACTION,
@@ -13,7 +13,7 @@ import type {
   COMMENTS_SET_SORT_ACTION,
   COMMENTS_REQUEST_ACTIONS,
   COMMENT_PATCH_ACTION,
-} from './types';
+} from './types.ts';
 import {
   COMMENTS_SET,
   COMMENTS_APPEND_PAGE,
@@ -27,10 +27,10 @@ import {
   COMMENTS_REQUEST_SUCCESS,
   COMMENTS_REQUEST_FAILURE,
   COMMENT_PATCH,
-} from './types';
-import { getInitialSort } from './utils';
-import { getPinnedComments, walkTree } from './comment-tree';
-import { cmpRef } from 'utils/cmpRef';
+} from './types.ts';
+import { getInitialSort } from './utils.ts';
+import { getPinnedComments, walkTree } from './comment-tree.ts';
+import { cmpRef } from '../../utils/cmpRef.ts';
 
 export const topComments = (
   state: Comment['id'][] = [],

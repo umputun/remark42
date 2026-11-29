@@ -34,7 +34,7 @@ at boot and is not a runtime API.
 
 ## The types half, and the open decision
 
-`app/typings/global.d.ts` is internal: it imports `jest-fetch-mock` and `common/types`, so it cannot be
+`app/typings/global.d.ts` is internal: it imports `common/types`, so it cannot be
 shipped as-is. A public declaration would be a standalone file with `Theme`, `RemarkConfig` and the
 `window.REMARK42` surface and no internal imports. That part is easy.
 

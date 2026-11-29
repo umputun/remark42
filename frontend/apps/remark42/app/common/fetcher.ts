@@ -1,9 +1,9 @@
-import { asApiError, backendErrorCode, errorMessages, RequestError } from 'utils/errorUtils';
+import { asApiError, backendErrorCode, errorMessages, RequestError } from '../utils/errorUtils.ts';
 
-import { siteId } from './settings';
-import { getCookie, clearAuthCookie } from './cookies';
-import { StaticStore } from './static-store';
-import { BASE_URL, API_BASE, IS_THIRD_PARTY, MAX_CLOCK_SKEW_MS } from './constants';
+import { siteId } from './settings.ts';
+import { getCookie, clearAuthCookie } from './cookies.ts';
+import { StaticStore } from './static-store.ts';
+import { BASE_URL, API_BASE, IS_THIRD_PARTY, MAX_CLOCK_SKEW_MS } from './constants.ts';
 import {
   authHeaders,
   clockSkewMs,
@@ -17,7 +17,7 @@ import {
   requestURL,
   type Payload,
   type QueryParams,
-} from './fetcher-core';
+} from './fetcher-core.ts';
 
 export { JWT_HEADER, XSRF_HEADER };
 

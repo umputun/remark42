@@ -236,3 +236,21 @@ func TestHandoff_BlockedPopupSaysSo(t *testing.T) {
 	waitVisible(t, frame.GetByText("Your browser blocked the sign-in window"))
 	assert.Len(t, page.Context().Pages(), 1, "no window was opened")
 }
+
+// TestHandoff_BlockedPopupSaysSoBesideAForm is the same refusal where the panel has a sign-in form
+// below the OAuth buttons, as the default instance's anonymous and email forms are. There the
+// error goes in the form's footer, not under the buttons, so it is another place to leave it out
+func TestHandoff_BlockedPopupSaysSoBesideAForm(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.Context().AddInitScript(playwright.Script{Content: new(`window.open = () => null;`)}))
+	frame := openThread(t, page)
+
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-submit"))
+	require.NoError(t, frame.Locator(".oauth-button").First().Click())
+	waitVisible(t, frame.GetByText("Your browser blocked the sign-in window"))
+	assert.Len(t, page.Context().Pages(), 1, "no window was opened")
+}

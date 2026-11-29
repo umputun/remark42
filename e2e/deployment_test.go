@@ -57,6 +57,10 @@ func TestComment_AdminEditHasNoDeadline(t *testing.T) {
 		assert.Zero(t, count, msg)
 	}
 	assertNoCountdown(frame, "an admin's new comment is counting down an edit window that does not apply to it")
+	// and the admin controls are there before any reload: the user a sign-in endpoint answers with
+	// carries the admin flag where the widget does not read it, so storing that user showed an admin
+	// who signed in by email as a regular user until the page came back (#2205)
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Pin")`))
 
 	frame = reload(t, page)
 	assertNoCountdown(frame, "an admin's comment is counting down an edit window that does not apply to it")
@@ -74,6 +78,105 @@ func TestComment_AdminEditHasNoDeadline(t *testing.T) {
 	// widget showing the new text says nothing about which of the two answered
 	frame = reload(t, page)
 	waitVisible(t, comment(frame, edited))
+}
+
+// TestComment_AdminKeepsEditUnderAZeroEditWindow is the other half of EDIT_TIME=0: it takes editing
+// away from readers, and ADMIN_EDIT still lets an admin edit their own comments at any time, so the
+// admin's comment keeps its Edit. Not parallel: the admin signs in by email at the one address
+// ADMIN_SHARED_ID names, and TestComment_AdminEditHasNoDeadline would read the other's message
+func TestComment_AdminKeepsEditUnderAZeroEditWindow(t *testing.T) {
+	page := newPage(t)
+	rewritten := zeroEditWindow(t, page, adminEditURL, adminEditProbeURL)
+	frame := openURL(t, page, threadURLOn(t, adminEditURL))
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	signInEmail(t, page, frame, "admineditzero", adminEditAddress)
+
+	text := "admin zero edit window " + runID
+	postComment(t, frame, text)
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Edit")`))
+}
+
+// TestAuth_HeaderSignOutEndsTheSessionWhenTheServerRefuses signs out in header mode with the
+// logout refused, which is what an expired token gets. The widget holds the token itself, so a
+// sign-out that kept it on a refusal would go on sending it: the panel shows the reader signed out
+// while every request still authenticates them, and on a shared machine the next person to use the
+// page acts as them. The request the sign-out makes for the comments is the one checked
+func TestAuth_HeaderSignOutEndsTheSessionWhenTheServerRefuses(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openURL(t, page, threadURLOn(t, jwtHeaderURL))
+	signInAnon(t, page, frame, anonName("headerrefused"))
+
+	require.NoError(t, page.Route("**/auth/logout**", func(r playwright.Route) {
+		fulfillJSON(t, r, http.StatusForbidden, `{"error":"refused for the test"}`)
+	}))
+	var mu sync.Mutex
+	var refused bool
+	var afterRefusal, withToken []string
+	page.OnResponse(func(r playwright.Response) {
+		if strings.Contains(r.URL(), "/auth/logout") {
+			mu.Lock()
+			refused = true
+			mu.Unlock()
+		}
+	})
+	page.OnRequest(func(r playwright.Request) {
+		if !strings.Contains(r.URL(), "/api/v1/") {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !refused {
+			return
+		}
+		afterRefusal = append(afterRefusal, r.URL())
+		if v, err := r.HeaderValue("X-JWT"); err == nil && v != "" {
+			withToken = append(withToken, r.URL())
+		}
+	})
+
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitVisible(t, frame.Locator(".auth-button"))
+
+	// signing out loads the comments again for the reader who is now nobody, which is the request
+	// checked; without it this case would pass on nothing
+	eventually(t, waitTimeout, "the sign-out made no request to the API after the refusal", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(afterRefusal) > 0
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, withToken, "requests after a refused sign-out still carried the reader's token")
+}
+
+// TestAuth_HeaderSignOutInAnotherTabEndsTheSessionHere signs out in one tab while another tab of
+// the same site shows the reader. In header mode each frame holds the token itself, and the backend
+// reads that header before the cookie, so the tab that is told of the sign-out has to forget its own
+// copy: otherwise it asks who the reader is with the token and is answered with the reader, and
+// goes on showing them after they signed out. The token is taken by the second tab, which signs in,
+// and the sign-out is made in the first one
+func TestAuth_HeaderSignOutInAnotherTabEndsTheSessionHere(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURLOn(t, jwtHeaderURL)
+	first := newPage(t)
+	firstFrame := openURL(t, first, thread)
+	second := newTab(t, first)
+	secondFrame := openURL(t, second, thread)
+
+	signInAnon(t, second, secondFrame, anonName("headertabs"))
+	waitVisible(t, firstFrame.Locator(`[title="Sign out"]`))
+
+	pauseForAuthLimit()
+	require.NoError(t, firstFrame.Locator(`[title="Sign out"]`).Click())
+	waitVisible(t, firstFrame.Locator(".auth-button"))
+
+	waitVisible(t, secondFrame.Locator(".auth-button"))
+	waitHidden(t, secondFrame.Locator(`[title="Sign out"]`),
+		"the tab holding the token still shows the reader after they signed out in another")
 }
 
 // TestAuth_HeaderJWTSurvivesReload covers #1877. With AUTH_SEND_JWT_HEADER the token arrives in a

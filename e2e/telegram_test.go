@@ -127,10 +127,18 @@ func tgReaderID(t *testing.T) string {
 	return fmt.Sprintf("%d", 100_000_000+uint64(crc32.ChecksumIEEE([]byte(key)))%900_000_000)
 }
 
+// telegramBot is the bot the stub reports, STUB_BOT_USERNAME in compose-e2e-test.yml
+const telegramBot = "remark42_e2e_bot"
+
+// telegramStartToken checks that the link opens the stub's bot on t.me and returns the token it
+// carries. A link to another host or bot looks the same in the panel and leads nowhere
 func telegramStartToken(t *testing.T, href string) string {
 	t.Helper()
 	parsed, err := url.Parse(href)
 	require.NoError(t, err, "parse telegram link %q", href)
+	require.Equal(t, "https", parsed.Scheme, "the telegram link is not https: %s", href)
+	require.Equal(t, "t.me", parsed.Host, "the telegram link does not open telegram: %s", href)
+	require.Equal(t, "/"+telegramBot+"/", parsed.Path, "the telegram link names another bot: %s", href)
 	token := parsed.Query().Get("start")
 	require.NotEmpty(t, token, "no token in the telegram link: %s", href)
 	return token
@@ -173,7 +181,7 @@ func tgStartSignIn(t *testing.T, frame playwright.FrameLocator) string {
 
 	href, hrefErr := link.GetAttribute("href")
 	require.NoError(t, hrefErr)
-	require.Contains(t, href, "remark42_e2e_bot", "the panel names a bot the stub never reported: %s", href)
+	require.Contains(t, href, telegramBot, "the panel names a bot the stub never reported: %s", href)
 
 	return telegramStartToken(t, href)
 }

@@ -7,13 +7,13 @@ import {
   forgetToken,
   framedHeaders,
   probeSignedInUser,
-} from 'common/fetcher';
-import { siteId } from 'common/settings';
-import { BASE_URL } from 'common/constants.config';
-import { getSignedInUser, getUser } from 'common/api';
-import { errorMessages, RequestError } from 'utils/errorUtils';
+} from '../../common/fetcher.ts';
+import { siteId } from '../../common/settings.ts';
+import { BASE_URL } from '../../common/constants.config.ts';
+import { getSignedInUser, getUser } from '../../common/api.ts';
+import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
 
-import { handoffStartURL, handoffTxn, HANDOFF_ACK, POPUP_BLOCKED, takeHandoff } from './auth.handoff';
+import { handoffStartURL, handoffTxn, HANDOFF_ACK, POPUP_BLOCKED, takeHandoff } from './auth.handoff.ts';
 
 export { POPUP_BLOCKED };
 

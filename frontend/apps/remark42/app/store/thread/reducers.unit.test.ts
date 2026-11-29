@@ -6,8 +6,7 @@ import { THREAD_RESTORE_COLLAPSE, THREAD_SET_COLLAPSE } from './types.ts';
 
 /**
  * Which threads are collapsed is the one piece of reading position remark42 keeps, and this reducer
- * is where the stored list and the reader's clicks meet. The jest suite of the same name asserts
- * that the action creator dispatched, which reaches neither of the two cases below.
+ * is where the stored list and the reader's clicks meet.
  */
 describe('collapsedThreads', () => {
   it('starts with nothing collapsed', () => {

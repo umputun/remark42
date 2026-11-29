@@ -1,8 +1,8 @@
 import type { PostInfo } from 'common/types';
-import { cmpRef } from 'utils/cmpRef';
+import { cmpRef } from '../../utils/cmpRef.ts';
 
-import type { POST_INFO_SET_ACTION } from './types';
-import { POST_INFO_SET } from './types';
+import type { POST_INFO_SET_ACTION } from './types.ts';
+import { POST_INFO_SET } from './types.ts';
 
 const DefaultPostInfo: PostInfo = {
   url: '',

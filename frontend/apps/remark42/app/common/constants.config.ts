@@ -1,4 +1,4 @@
-import { resolveBaseUrl } from './base-url';
+import { resolveBaseUrl } from './base-url.ts';
 
 export const NODE_ID = 'remark42';
 export const API_BASE = '/api/v1';

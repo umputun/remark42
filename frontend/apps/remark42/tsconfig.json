@@ -9,7 +9,7 @@
     "allowJs": true,
     "checkJs": true,
     // the dependency-free tests and every module they reach import with an explicit .ts
-    // extension, which is the only form node --test resolves; the build, jest and this compiler all
+    // extension, which is the only form node --test resolves; the build and this compiler both
     // accept it. shipped modules are among them, so the option is not test-only
     "allowImportingTsExtensions": true,
     "strict": true,
@@ -20,12 +20,8 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     // the type packages the code is written against. npm hoists every @types package of the tree
-    // to the top, and without this list the compiler would load all of them, the jsdom and babel
-    // ones included
-    "types": ["jest", "node"],
-    "paths": {
-      "locales/*": ["../../../../backend/app/webassets/assets/*"]
-    }
+    // to the top, and without this list the compiler would load all of them
+    "types": ["node"]
   },
   "include": ["app/typings", "app/**/*.tsx", "app/**/*.ts", "app/**/*.js"]
 }

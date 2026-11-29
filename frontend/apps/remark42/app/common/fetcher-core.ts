@@ -4,8 +4,8 @@
  *
  * Kept apart from fetcher.ts so they can be tested without a fetch, a document or a bundler. That
  * module reaches settings, cookies and StaticStore, all of which read browser globals at import
- * time, and its jest suite spends most of its length faking those instead of exercising these
- * rules. The clock reading in particular turns on the date header being absent or unparsable,
+ * time, and a test of it spends most of its length standing in for those instead of exercising
+ * these rules. The clock reading in particular turns on the date header being absent or unparsable,
  * which no browser test can arrange, since the server always sends a good one.
  */
 

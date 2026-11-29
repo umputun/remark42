@@ -22,6 +22,7 @@ import {
 import { reloadComments, unsetCommentMode } from '../comments/actions';
 import { COMMENTS_PATCH } from '../comments/types';
 import { resetPersistedEmail } from 'components/auth/auth.utils';
+import { createReaderSync } from './reader-sync.ts';
 
 export function setUser(user: User | null = null): USER_SET_ACTION {
   return {
@@ -41,47 +42,19 @@ const reloadCommentsForReader = (): StoreAction => (dispatch) => {
   });
 };
 
-// tells the other widget frames of this site, on this page or in another tab, that the reader
-// signed in ('signin') or out ('signout') here. They share the session but show the reader they
-// loaded with
-let readerChannel: BroadcastChannel | null = null;
-// counts the notices, so only the answer to the newest one is shown
-let readerProbe = 0;
+const readerSync = createReaderSync({
+  channel: () => (typeof BroadcastChannel === 'function' ? BroadcastChannel : undefined),
+  getUser: () => api.getUser(),
+  dropSession: () => dropSession(),
+  setUser,
+  readerChanged: (dispatch) => {
+    dispatch(unsetCommentMode());
+    dispatch(reloadCommentsForReader());
+  },
+});
 
 /** Makes this frame show the reader that signed in or out in another one, and tell the others */
-export const followReaderAcrossFrames = (): StoreAction => (dispatch, getState) => {
-  if (typeof BroadcastChannel !== 'function') {
-    return;
-  }
-  try {
-    readerChannel = new BroadcastChannel('remark42-reader');
-  } catch {
-    // Firefox refuses it to a frame it denies storage, and the widget works on without it
-    return;
-  }
-  readerChannel.onmessage = (event: MessageEvent) => {
-    // a sign-out elsewhere ends the session here too, the copy of the token this frame holds included
-    if (event.data === 'signout') {
-      dropSession();
-    }
-    const probe = ++readerProbe;
-    api.getUser().then(
-      (user) => {
-        // an earlier notice's answer can come back after a later one's
-        if (probe !== readerProbe) {
-          return;
-        }
-        const before = getState().user?.id;
-        dispatch(setUser(user));
-        if (user?.id !== before) {
-          dispatch(unsetCommentMode());
-          dispatch(reloadCommentsForReader());
-        }
-      },
-      () => undefined
-    );
-  };
-};
+export const followReaderAcrossFrames = readerSync.follow;
 
 /**
  * Ends the session and then shows the reader as signed out. The same for the button above the
@@ -95,7 +68,7 @@ export function signout(): StoreAction<Promise<void>> {
     dispatch(setUser());
     dispatch(unsetCommentMode());
     dispatch(reloadCommentsForReader());
-    readerChannel?.postMessage('signout');
+    readerSync.announce('signout');
   };
 }
 
@@ -110,7 +83,7 @@ export const signin =
   async (dispatch) => {
     dispatch(setUser(user));
     dispatch(reloadCommentsForReader());
-    readerChannel?.postMessage('signin');
+    readerSync.announce('signin');
   };
 
 export const fetchBlockedUsers = (): StoreAction<Promise<BlockedUser[]>> => async (dispatch) => {

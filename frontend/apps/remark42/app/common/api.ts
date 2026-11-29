@@ -1,5 +1,5 @@
-import { siteId, url } from './settings';
-import { BASE_URL, API_BASE } from './constants';
+import { siteId, url } from './settings.ts';
+import { BASE_URL, API_BASE } from './constants.ts';
 import type {
   Config,
   Comment,
@@ -11,7 +11,7 @@ import type {
   Image,
   EmailSubVerificationStatus,
 } from './types';
-import { apiFetcher, adminFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher';
+import { apiFetcher, adminFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher.ts';
 
 /* API methods */
 

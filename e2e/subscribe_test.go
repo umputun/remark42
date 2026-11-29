@@ -3,12 +3,14 @@
 package e2e
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,6 +161,43 @@ func TestSubscribe_BackFromTheTokenStepKeepsThePanelOpen(t *testing.T) {
 	// the assertion the case exists for: the panel is still open, showing the email step again
 	waitVisible(t, frame.Locator(`div[role="listbox"]`))
 	waitVisible(t, email)
+}
+
+// TestSubscribe_ConfirmByPastingTheToken covers the confirmation the panel itself asks for: the
+// token from the mail pasted into its field. Mail clients and copy commands bring spaces and a line
+// break along, so the token is pasted padded with them, and the panel has to send it without them.
+// It runs serially with the other email cases, which subscribe the same dev user
+func TestSubscribe_ConfirmByPastingTheToken(t *testing.T) {
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	address := fmt.Sprintf("pasted-%s-%d@example.com", runID, os.Getpid())
+	frame, email := openEmailStep(t, page)
+	require.NoError(t, email.Fill(address))
+	submitEmail(t, page, frame)
+
+	tokenField := frame.Locator(`textarea[placeholder="Paste the token from the email, or click the link in it"]`)
+	waitVisible(t, tokenField)
+	token := verificationToken(t, mailpitMessage(t, address))
+
+	// a token of the right shape that the server never issued: it is sent, refused, and the panel
+	// has to say so, or the reader is left on a step that silently did nothing
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(`{"exp":4102444800}`)) + "." + strings.Repeat("A", 43)
+	refused, err := page.ExpectResponse("**/api/v1/email/confirm**", func() error {
+		return tokenField.Fill(forged)
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "a pasted token of the right shape was never sent")
+	assert.NotEqual(t, http.StatusOK, refused.Status(), "the server took a token it never issued")
+	waitVisible(t, frame.Locator(`div[role="listbox"] [role="alert"]`))
+
+	resp, err := page.ExpectResponse("**/api/v1/email/confirm**", func() error {
+		return tokenField.Fill("  " + token + " \n")
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "a pasted token padded with spaces was never sent")
+	assert.Equal(t, http.StatusOK, resp.Status(), "the server refused the pasted token")
+	waitVisible(t, frame.Locator(`text=You have subscribed to email updates`))
 }
 
 // TestSubscribe_ConfirmByLink confirms the subscription from the link in the message, opened in a

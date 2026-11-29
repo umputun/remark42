@@ -6,8 +6,7 @@ import { resolveBaseUrl } from './base-url.ts';
 /**
  * The host comes from the embedding page, so it is attacker-controlled wherever that page is, and
  * whatever survives this check becomes the origin every request and the iframe src are built from.
- * The jest suite reaches one branch of it by running in a jsdom pinned to an https url; here the
- * page protocol is just an argument, so every combination is one line.
+ * The page protocol is just an argument here, so every combination is one line.
  */
 /** The message each console.error call carried, which is the part these cases assert on. */
 function messages(spy: Mock<typeof console.error>): string[] {
