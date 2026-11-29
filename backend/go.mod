@@ -3,9 +3,9 @@ module github.com/umputun/remark42/backend
 go 1.27
 
 require (
-	github.com/Depado/bfchroma/v2 v2.0.0
+	github.com/Depado/bfchroma/v3 v3.0.0
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/alecthomas/chroma/v2 v2.27.0
+	github.com/alecthomas/chroma/v3 v3.0.0
 	github.com/didip/tollbooth/v8 v8.0.1
 	github.com/go-pkgz/auth/v2 v2.6.2
 	github.com/go-pkgz/jrpc v0.5.0

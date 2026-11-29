@@ -1,18 +1,18 @@
 # cloud.google.com/go/compute/metadata v0.10.0
 ## explicit; go 1.26.0
 cloud.google.com/go/compute/metadata
-# github.com/Depado/bfchroma/v2 v2.0.0
-## explicit; go 1.18
-github.com/Depado/bfchroma/v2
+# github.com/Depado/bfchroma/v3 v3.0.0
+## explicit; go 1.26
+github.com/Depado/bfchroma/v3
 # github.com/PuerkitoBio/goquery v1.14.0
 ## explicit; go 1.26.0
 github.com/PuerkitoBio/goquery
-# github.com/alecthomas/chroma/v2 v2.27.0
+# github.com/alecthomas/chroma/v3 v3.0.0
 ## explicit; go 1.25
-github.com/alecthomas/chroma/v2
-github.com/alecthomas/chroma/v2/formatters/html
-github.com/alecthomas/chroma/v2/lexers
-github.com/alecthomas/chroma/v2/styles
+github.com/alecthomas/chroma/v3
+github.com/alecthomas/chroma/v3/formatters/html
+github.com/alecthomas/chroma/v3/lexers
+github.com/alecthomas/chroma/v3/styles
 # github.com/andybalholm/cascadia v1.3.5
 ## explicit; go 1.25.0
 github.com/andybalholm/cascadia

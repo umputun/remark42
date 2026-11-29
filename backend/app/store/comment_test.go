@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alecthomas/chroma/v3"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -453,6 +454,18 @@ func TestComment_sanitizeText(t *testing.T) {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			assert.Equal(t, tt.out, c.SanitizeText(tt.inp))
 		})
+	}
+}
+
+func TestComment_SanitizeKeepsCodeClasses(t *testing.T) {
+	for tt, class := range chroma.StandardTypes {
+		if class == "" {
+			continue
+		}
+		c := Comment{Text: `<pre class="chroma"><code><span class="` + class + `">x</span></code></pre>`}
+		c.Sanitize()
+		assert.Equal(t, `<pre class="chroma"><code><span class="`+class+`">x</span></code></pre>`, c.Text,
+			"class %q of %s is kept", class, tt)
 	}
 }
 
