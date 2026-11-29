@@ -3,7 +3,14 @@ import { describe, it } from 'node:test';
 
 import type { Comment, Node } from '../../common/types.ts';
 
-import { countComments, dropLoadedThreads, filterTree, findPinnedComments, getPinnedComments } from './comment-tree.ts';
+import {
+  countComments,
+  dropLoadedThreads,
+  findPinnedComments,
+  getPinnedComments,
+  markHidden,
+  walkTree,
+} from './comment-tree.ts';
 
 function node(id: string, replies?: Node[], pin?: boolean): Node {
   return { comment: { id, pin } as Comment, replies };
@@ -11,6 +18,21 @@ function node(id: string, replies?: Node[], pin?: boolean): Node {
 
 function ids(nodes: Node[]): string[] {
   return nodes.map((n) => n.comment.id);
+}
+
+function by(author: string, id: string, replies?: Node[]): Node {
+  return { comment: { id, user: { id: author } } as Comment, replies };
+}
+
+/** ids of the comments marked hidden, in the order of the thread */
+function hiddenIds(tree: Node[]): string[] {
+  const hidden: string[] = [];
+
+  walkTree(tree, ({ comment }) => {
+    if (comment.hidden) hidden.push(comment.id);
+  });
+
+  return hidden;
 }
 
 /** a comment `c0` and `length` replies, each answering the one before it; the last one can be pinned */
@@ -28,101 +50,56 @@ function chain(length: number, pinLast = false): Node {
 const DEEP = 20000;
 
 /**
- * filterTree is what hides a blocked user's comments, and it hides their replies' parents' place
- * in the thread along with them, so it has to walk the whole tree instead of the roots.
- *
- * It returns the very same array when nothing was dropped, but only for a tree of roots without
- * replies: a node carrying replies is rebuilt whichever way the predicate goes, which sets the
- * filtered flag and produces a new array. Its one caller filters a tree that is new on every fetch
- * and nothing compares the result against a previous one, so the identity decides no re-render; it
- * is pinned because it is what the function does.
+ * markHidden is what the comments of the users a reader hid go through as they load. It marks them
+ * and drops nothing: every reply to a hidden comment stays where it was, and is marked itself only
+ * when a hidden user wrote it.
  */
-describe('filterTree', () => {
-  it('returns the very same array when nothing is filtered and no node has replies', () => {
-    const tree = [node('a'), node('b')];
+describe('markHidden', () => {
+  const troll = new Set(['troll']);
 
-    assert.equal(
-      filterTree(tree, () => true),
-      tree
-    );
+  it('marks the comments of the given authors at any depth and keeps every reply', () => {
+    const tree = [by('troll', 'a', [by('other', 'a1', [by('troll', 'a1x'), by('other', 'a1y')])]), by('other', 'b')];
+    const marked = markHidden(tree, troll);
+
+    assert.deepEqual(ids(marked), ['a', 'b']);
+    assert.deepEqual(ids(marked[0].replies ?? []), ['a1']);
+    assert.deepEqual(ids(marked[0].replies?.[0].replies ?? []), ['a1x', 'a1y']);
+    assert.deepEqual(hiddenIds(marked), ['a', 'a1x']);
   });
 
-  // a parent is rebuilt whether or not the predicate drops anything under it, so the identity above
-  // does not survive one. stated because the shape of the claim matters more than the claim
-  it('returns a new array when a node has replies, even with nothing filtered', () => {
-    const tree = [node('a', [node('a1')])];
+  it('copies what it marks and leaves the tree it was given as it was', () => {
+    const tree = [by('troll', 'a', [by('other', 'a1')])];
+    const marked = markHidden(tree, troll);
 
-    assert.notEqual(
-      filterTree(tree, () => true),
-      tree
-    );
+    assert.deepEqual(hiddenIds(tree), []);
+    assert.notEqual(marked[0].comment, tree[0].comment);
+    // a comment of anyone else is the same object, so the store sees no change in it
+    assert.equal(marked[0].replies?.[0].comment, tree[0].replies?.[0].comment);
   });
 
-  it('drops a root the predicate rejects', () => {
-    const tree = [node('a'), node('b'), node('c')];
+  it('returns the very same tree when it holds no comment of the given authors', () => {
+    const tree = [by('other', 'a', [by('other', 'a1')])];
 
-    assert.deepEqual(ids(filterTree(tree, (n) => n.comment.id !== 'b')), ['a', 'c']);
+    assert.equal(markHidden(tree, troll), tree);
+    assert.equal(markHidden(tree, new Set()), tree);
   });
 
-  it('drops a reply and keeps its parent', () => {
-    const tree = [node('a', [node('a1'), node('a2')])];
-    const filtered = filterTree(tree, (n) => n.comment.id !== 'a1');
+  it('leaves a node without replies without them', () => {
+    const marked = markHidden([by('troll', 'a')], troll);
 
-    assert.deepEqual(ids(filtered), ['a']);
-    assert.deepEqual(ids(filtered[0].replies ?? []), ['a2']);
+    assert.equal(marked[0].replies, undefined);
   });
 
-  it('recurses past the first level of replies', () => {
-    const tree = [node('a', [node('a1', [node('a1x'), node('a1y')])])];
-    const filtered = filterTree(tree, (n) => n.comment.id !== 'a1x');
-
-    assert.deepEqual(ids(filtered[0].replies?.[0].replies ?? []), ['a1y']);
-  });
-
-  it('rebuilds the parent instead of mutating it when a reply goes', () => {
-    const tree = [node('a', [node('a1')])];
-    const filtered = filterTree(tree, (n) => n.comment.id !== 'a1');
-
-    assert.notEqual(filtered[0], tree[0]);
-    assert.deepEqual(ids(tree[0].replies ?? []), ['a1']);
-  });
-
-  it('leaves a node without replies alone', () => {
-    const tree = [node('a')];
-
-    assert.equal(filterTree(tree, () => true)[0].replies, undefined);
-  });
-
-  it('drops a parent even when its replies survive the predicate', () => {
-    const tree = [node('a', [node('a1')])];
-
-    assert.deepEqual(ids(filterTree(tree, (n) => n.comment.id !== 'a')), []);
-  });
-
-  it('returns an empty tree unchanged', () => {
-    const tree: Node[] = [];
-
-    assert.equal(
-      filterTree(tree, () => false),
-      tree
-    );
-  });
-
-  it('filters a chain of replies longer than the stack is deep', () => {
-    const tree = [chain(DEEP)];
-    const filtered = filterTree(tree, (n) => n.comment.id !== `c${DEEP}`);
-
-    let last = filtered[0];
-    let length = 0;
-    while (last.replies?.length) {
-      last = last.replies[0];
-      length++;
+  it('marks a chain of replies longer than the stack is deep', () => {
+    let thread = by('troll', `c${DEEP}`);
+    for (let i = DEEP - 1; i >= 0; i--) {
+      thread = by(i % 2 ? 'troll' : 'other', `c${i}`, [thread]);
     }
 
-    // the last reply is gone, and the one it answered is left with an empty list of replies
-    assert.equal(length, DEEP - 1);
-    assert.equal(last.comment.id, `c${DEEP - 1}`);
-    assert.deepEqual(last.replies, []);
+    const marked = markHidden([thread], troll);
+
+    assert.equal(countComments(marked), DEEP + 1);
+    assert.equal(hiddenIds(marked).length, DEEP / 2 + 1);
   });
 });
 

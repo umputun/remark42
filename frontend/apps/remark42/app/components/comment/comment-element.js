@@ -180,6 +180,10 @@ export function mountComment(root, initial, initialDeps) {
   const deleted = document.createElement('span');
   deleted.className = styles.status;
 
+  const hiddenNote = document.createElement('div');
+  hiddenNote.className = styles.hiddenNote;
+  hiddenNote.setAttribute('data-nosnippet', 'true');
+
   const body = document.createElement('div');
   body.className = styles.body;
   const text = document.createElement('div');
@@ -576,6 +580,30 @@ export function mountComment(root, initial, initialDeps) {
       watchEditDeadline();
     }
 
+    // the comment of an author the reader hid is one line that keeps its place and its id, so
+    // the replies under it still have a parent to point at. Nothing of the comment itself is on
+    // the page: no name, no picture, no text and no actions
+    if (o.hidden) {
+      const hiddenClass = classes(
+        styles.root,
+        props.theme === 'dark' ? styles.themeDark : styles.themeLight,
+        props.collapsed && styles.collapsed
+      );
+      if (hiddenClass !== drawnClass) {
+        root.className = hiddenClass;
+        drawnClass = hiddenClass;
+      }
+      setId(id);
+      if (root.hasAttribute('style')) {
+        root.style.width = '';
+        root.style.height = '';
+      }
+      destroyParts();
+      hiddenNote.textContent = say('hiddenComment');
+      placeChildren(root, [hiddenNote]);
+      return;
+    }
+
     if (renderDummy && !props.editMode) {
       const [width, height] = mounted ? [root.scrollWidth, root.scrollHeight] : [100, 100];
       // the placeholder has no class, as the preact one had none
@@ -818,6 +846,7 @@ const messages = defineMessages({
   blockUser: { id: 'comment.block-user', defaultMessage: 'Do you want to block {userName} {duration}?' },
   unblockUser: { id: 'comment.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
   deletedComment: { id: 'comment.deleted-comment', defaultMessage: 'This comment was deleted' },
+  hiddenComment: { id: 'comment.hidden-comment', defaultMessage: 'Comment by a user you have hidden' },
   toggleVerification: { id: 'comment.toggle-verification', defaultMessage: 'Toggle verification' },
   verifiedUser: { id: 'comment.verified-user', defaultMessage: 'Verified user' },
   unverifiedUser: { id: 'comment.unverified-user', defaultMessage: 'Unverified user' },

@@ -47,6 +47,7 @@
   "comment.edit-countdown": "編集できる残り時間",
   "comment.expired-time": "編集時間の有効期限が切れています。",
   "comment.go-to-parent": "親コメントに移動",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "ユーザーを非表示",
   "comment.hide-user-comment": "{userName}のコメントをすべて非表示にしますか？",
   "comment.paid-patreon": "Patreon 有料契約者",

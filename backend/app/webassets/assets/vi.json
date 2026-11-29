@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Thời gian còn lại để chỉnh sửa",
   "comment.expired-time": "Thời gian chỉnh sửa đã hết.",
   "comment.go-to-parent": "Đi tới bình luận chính",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Ẩn người dùng",
   "comment.hide-user-comment": "Bạn có muốn ẩn tất cả bình luận của {userName}?",
   "comment.paid-patreon": "Người đăng ký trả phí trên Patreon",

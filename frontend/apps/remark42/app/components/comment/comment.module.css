@@ -150,6 +150,12 @@
   }
 }
 
+.hiddenNote {
+  font-size: 14px;
+  font-style: italic;
+  color: rgb(var(--secondary-text-color));
+}
+
 .editing {
   & .text {
     display: none;

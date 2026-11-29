@@ -32,7 +32,7 @@ import { mountConnectedComment } from '../comment/connect.ts';
 import { preloaderElement } from '../preloader-element.js';
 import { mountSettings } from '../settings/user-lists.js';
 import { mountSortPicker } from '../sort-picker-element.js';
-import { isThreadShown, mountThread } from '../thread/thread-element.js';
+import { mountThread } from '../thread/thread-element.js';
 import styles from './root.module.css';
 
 /** @typedef {import('../../store/index.ts').Store} Store */
@@ -426,15 +426,14 @@ export function mountRoot(node, deps) {
     }
     placeChildren(threadsBox, children);
 
-    const drawn = renderComments.filter((id) => isThreadShown(state, id));
-    const ids = new Set(drawn);
+    const ids = new Set(renderComments);
     for (const [id, { part }] of threads) {
       if (!ids.has(id)) {
         part.destroy();
         threads.delete(id);
       }
     }
-    for (const id of drawn) {
+    for (const id of renderComments) {
       const thread = threads.get(id);
       if (thread) {
         thread.part.update();
@@ -446,7 +445,7 @@ export function mountRoot(node, deps) {
     }
     placeChildren(
       threadList,
-      drawn.map((id) => /** @type {HTMLElement} */ (threads.get(id)?.item))
+      renderComments.map((id) => /** @type {HTMLElement} */ (threads.get(id)?.item))
     );
   }
 

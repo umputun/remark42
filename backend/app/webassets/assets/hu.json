@@ -47,6 +47,7 @@
   "comment.edit-countdown": "A szerkesztésre hátralévő idő",
   "comment.expired-time": "A szerkesztési idő lejárt.",
   "comment.go-to-parent": "Ugrás a szülő hozzászólásra",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Felhasználó elrejtése",
   "comment.hide-user-comment": "Biztosan elrejti {userName} összes hozzászólását?",
   "comment.paid-patreon": "Fizetős Patreon-előfizető",

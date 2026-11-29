@@ -47,6 +47,7 @@
   "comment.edit-countdown": "剩余编辑时间",
   "comment.expired-time": "已超过可编辑时间",
   "comment.go-to-parent": "转到父评论",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "隐藏用户",
   "comment.hide-user-comment": "您想要隐藏 {userName} 的所有评论吗？",
   "comment.paid-patreon": "Patreon 付费订阅者",

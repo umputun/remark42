@@ -47,6 +47,7 @@
   "comment.edit-countdown": "הזמן שנותר לעריכה",
   "comment.expired-time": "זמן העריכה פג.",
   "comment.go-to-parent": "מעבר לתגובה שמעל",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "הסתרת משתמש",
   "comment.hide-user-comment": "האם ברצונך להסתיר את כל התגובות של {userName}?",
   "comment.paid-patreon": "מנוי משלם בפטראון",

@@ -47,6 +47,7 @@
   "comment.edit-countdown": "Залишилося часу на редагування",
   "comment.expired-time": "Час редагування минув.",
   "comment.go-to-parent": "До батьківського коментаря",
+  "comment.hidden-comment": "Comment by a user you have hidden",
   "comment.hide": "Приховати користувача",
   "comment.hide-user-comment": "Приховати всі коментарі користувача {userName}?",
   "comment.paid-patreon": "Платний підписник Patreon",
