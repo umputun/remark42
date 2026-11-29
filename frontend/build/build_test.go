@@ -19,23 +19,25 @@ import (
 	"github.com/evanw/esbuild/pkg/api"
 )
 
-// fixture is the smallest app the builder accepts: the four entries, the custom properties, a css
-// module written the way the widget's are, and a stand-in for preact/debug
+// fixture is the smallest app the builder accepts: the four entries, the custom properties of the
+// widget and of last comments, a css module written the way the widget's are, and a package the
+// entries must not reach
 var fixture = map[string]string{
-	"tsconfig.json":                    `{"compilerOptions": {"baseUrl": "app", "target": "es6", "strict": true}}`,
-	"app/embed.ts":                     `console.log('embed marker');`,
-	"app/deleteme.ts":                  `console.log('deleteme marker');`,
-	"app/last-comments.js":             `import { title } from 'shared'; console.log('last-comments marker', title);`,
-	"app/styles/custom-properties.css": `:root { --fixture-color: #123456; }`,
-	"node_modules/preact/package.json": `{"name": "preact", "exports": {"./debug": "./debug.js"}}`,
-	"node_modules/preact/debug.js":     `console.log('preact debug marker');`,
+	"tsconfig.json":                             `{"compilerOptions": {"baseUrl": "app", "target": "es6", "strict": true}}`,
+	"app/embed.ts":                              `console.log('embed marker');`,
+	"app/deleteme.ts":                           `console.log('deleteme marker');`,
+	"app/last-comments.js":                      `import { title } from 'shared'; console.log('last-comments marker', title);`,
+	"app/styles/custom-properties.css":          `:root { --fixture-color: #123456; }`,
+	"app/styles/last-comments-properties.css":   `.remark42__last-comments { --fixture-color: #123456; }`,
+	"node_modules/fixture-package/package.json": `{"name": "fixture-package", "main": "index.js"}`,
+	"node_modules/fixture-package/index.js":     `console.log('package marker');`,
 	// imported through baseUrl, as the widget imports its own modules
 	"app/shared.ts": `import styles from './shared.module.css';
 import other from './other/shared.module.css';
 export const title: string = [styles.fixtureTitle, styles.fixtureComposed, styles.fixtureThemed, other.fixtureTitle].join(' ');`,
 	"app/other/shared.module.css": `.fixtureTitle { animation: fixtureSpin 1s; }
 @keyframes fixtureSpin { to { opacity: 0; } }`,
-	"app/remark.tsx": `import { title } from 'shared';
+	"app/remark.ts": `import { title } from 'shared';
 const instance = process.env.NODE_ENV === 'development' ? 'development-only marker' : '{% REMARK_URL %}';
 console.log('remark marker', title, instance);`,
 	"app/shared.module.css": `.fixtureTitle {
@@ -172,7 +174,7 @@ func TestBuildProduction(t *testing.T) {
 		for _, name := range []string{"embed", "deleteme", "last-comments", "remark"} {
 			js := read(t, filepath.Join(out, name+".mjs"))
 			mustContain(t, name+".mjs", js, name+" marker")
-			mustNotContain(t, name+".mjs", js, "process.env", "development-only marker", "preact debug marker", "sourceMappingURL")
+			mustNotContain(t, name+".mjs", js, "process.env", "development-only marker", "sourceMappingURL")
 		}
 	})
 
@@ -218,6 +220,14 @@ func TestBuildProduction(t *testing.T) {
 		}
 	})
 
+	t.Run("last comments keeps its custom properties off the host page's root", func(t *testing.T) {
+		css := read(t, filepath.Join(out, "last-comments.css"))
+		if !strings.HasPrefix(css, ".remark42__last-comments{--fixture-color:") {
+			t.Errorf("last-comments.css does not start with its custom properties:\n%s", css)
+		}
+		mustNotContain(t, "last-comments.css", css, ":root")
+	})
+
 }
 
 func TestBuildClassNames(t *testing.T) {
@@ -235,7 +245,7 @@ func TestBuildClassNames(t *testing.T) {
 
 			for _, class := range classSelectors(css) {
 				switch {
-				case class == "dark" || class == "p":
+				case class == "dark" || class == "p" || class == "remark42__last-comments":
 					// written as global in the source and left alone
 				case !shippedClass.MatchString(class):
 					t.Errorf("%s.css ships the class %q: a module class has to be letters, an underscore and letters", name, class)
@@ -385,19 +395,11 @@ func TestBuildDevelopment(t *testing.T) {
 	}
 
 	remark := string(files["remark.mjs"])
-	mustContain(t, "remark.mjs", remark, "preact debug marker", "sourceMappingURL=remark.mjs.map")
+	mustContain(t, "remark.mjs", remark, "sourceMappingURL=remark.mjs.map")
 	// NODE_ENV read as "development": the comparison is settled at build time, in favor of the
 	// branch that takes the address the page was loaded from
 	mustContain(t, "remark.mjs", remark, `true ? "development-only marker"`)
 	mustNotContain(t, "remark.mjs", remark, "process.env")
-	if strings.Index(remark, "preact debug marker") > strings.Index(remark, "remark marker") {
-		t.Error("preact/debug has to run before the widget does")
-	}
-
-	// only an entry with packages gets it
-	mustNotContain(t, "last-comments.mjs", string(files["last-comments.mjs"]), "preact debug marker")
-	mustNotContain(t, "embed.mjs", string(files["embed.mjs"]), "preact debug marker")
-	mustNotContain(t, "deleteme.mjs", string(files["deleteme.mjs"]), "preact debug marker")
 
 	// readable names, after the file and the class
 	mustContain(t, "remark.css", string(files["remark.css"]), "shared_fixtureTitle")
@@ -425,18 +427,17 @@ func TestBuildFailsOnBrokenSource(t *testing.T) {
 	}
 }
 
-func TestBuildRefusesAPackageInAnEntryWrittenWithoutThem(t *testing.T) {
-	// the same import in each entry, which only remark may make
-	const imported = "import 'preact/debug';\n"
+func TestBuildRefusesAPackageInAnEntry(t *testing.T) {
+	// the same import in each entry, which none may make
+	const imported = "import 'fixture-package';\n"
 
 	for _, tc := range []struct {
 		entry, file string
-		refused     bool
 	}{
-		{"last-comments", "app/last-comments.js", true},
-		{"embed", "app/embed.ts", true},
-		{"deleteme", "app/deleteme.ts", true},
-		{"remark", "app/remark.tsx", false},
+		{"last-comments", "app/last-comments.js"},
+		{"embed", "app/embed.ts"},
+		{"deleteme", "app/deleteme.ts"},
+		{"remark", "app/remark.ts"},
 	} {
 		for _, dev := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, development build %v", tc.entry, dev), func(t *testing.T) {
@@ -452,16 +453,10 @@ func TestBuildRefusesAPackageInAnEntryWrittenWithoutThem(t *testing.T) {
 				} else {
 					_, err = compile(app, false)
 				}
-				if !tc.refused {
-					if err != nil {
-						t.Fatalf("an entry with packages did not build: %v", err)
-					}
-					return
-				}
 				if err == nil {
-					t.Fatal("the build bundled a package into an entry written without them")
+					t.Fatal("the build bundled a package into an entry")
 				}
-				want := tc.entry + ".mjs bundles node_modules/preact/debug.js"
+				want := tc.entry + ".mjs bundles node_modules/fixture-package/index.js"
 				if !strings.Contains(err.Error(), want) || strings.Count(err.Error(), " bundles ") != 1 {
 					t.Errorf("the error has to name the one output and the file, %q, got: %v", want, err)
 				}

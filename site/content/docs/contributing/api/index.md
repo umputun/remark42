@@ -134,7 +134,7 @@ The call takes more optional parameters:
 - `limit`, when positive, returns the first `limit` comments; the `tree` format returns whole top-level threads, and always at least one. `info.count_left` is the number of comments after the page, deleted placeholders the result keeps included, and `info.last_comment` is the ID of the last returned comment, top-level in the `tree` format.
 - `offset_id` returns the comments after the one with this ID, so `info.last_comment` passed as `offset_id` gives the next page. An ID not in the result starts from the beginning, and the `tree` format matches top-level comments only.
 
-In the `tree` format, the first page of a request with `limit` (no `offset_id`) also carries `pinned`, the post's pinned comments that are not deleted, oldest first, wherever their pages are.
+In the `tree` format, the first page of a request with `limit` (no `offset_id`) also carries `pinned` when more pages follow (`info.count_left` above zero) and the post has pinned comments that are not deleted: those comments, oldest first, wherever their pages are. A first page that holds the whole thread leaves it out, as its pins are in the tree.
 
 Without `url`, the call returns up to 1000 latest comments of the site that are not deleted.
 

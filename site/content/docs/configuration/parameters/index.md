@@ -64,7 +64,6 @@ services:
 | avatar.bolt.file               | AVATAR_BOLT_FILE               | `./var/avatars.db`      | avatars `bolt` file location                             |
 | avatar.uri                     | AVATAR_URI                     | `./var/avatars`         | avatars store URI                                        |
 | avatar.rsz-lmt                 | AVATAR_RESIZE                  | `0` (disabled)          | max avatar width and height in pixels; larger avatars are scaled down on save, keeping the aspect ratio |
-| avatar.identicon-size          | AVATAR_IDENTICON_SIZE          | `48`                    | width and height in pixels of the avatar generated for users without a picture; 48 keeps the blocks of the 24px comment avatar sharp at device pixel ratios 1 and 2, and a smaller `avatar.rsz-lmt` scales it down. A value below 5 or above 4096 gives 300 |
 | image.type                     | IMAGE_TYPE                     | `fs`                    | type of image storage, `fs`, `bolt` or `rpc`             |
 | image.fs.path                  | IMAGE_FS_PATH                  | `./var/pictures`        | permanent location of images                             |
 | image.fs.staging               | IMAGE_FS_STAGING               | `./var/pictures.staging` | staging location of images                               |
@@ -118,7 +117,7 @@ services:
 | auth.dev                       | AUTH_DEV                       | `false`                 | local OAuth2 server, development mode only               |
 | auth.anon                      | AUTH_ANON                      | `false`                 | enable anonymous login                                   |
 | auth.email.enable              | AUTH_EMAIL_ENABLE              | `false`                 | enable auth via email                                    |
-| auth.email.from                | AUTH_EMAIL_FROM                |                         | email from (e.g. `john.doe@example.com` or `"John Doe"<john.doe@example.com>`) |
+| auth.email.from                | AUTH_EMAIL_FROM                |                         | email from, required to send email auth mail (e.g. `john.doe@example.com` or `"John Doe"<john.doe@example.com>`) |
 | auth.email.subj                | AUTH_EMAIL_SUBJ                | `remark42 confirmation` | email subject                                            |
 | auth.email.content-type        | AUTH_EMAIL_CONTENT_TYPE        | `text/html`             | email content type                                       |
 | notify.users                   | NOTIFY_USERS                   | none                    | type of user notifications (`telegram`, `email`), _multi_ |
@@ -131,7 +130,7 @@ services:
 | notify.webhook.template        | NOTIFY_WEBHOOK_TEMPLATE        | `{"text": {{.Text \| escapeJSONString}}}` | Webhook payload template (Go text/template) |
 | notify.webhook.headers         | NOTIFY_WEBHOOK_HEADERS         |                         | HTTP headers in format `Header1:Value1,Header2:Value2`; the flag takes one `Header:Value` per use, _multi_ |
 | notify.webhook.timeout         | NOTIFY_WEBHOOK_TIMEOUT         | `5s`                    | Webhook connection timeout                               |
-| notify.email.from_address      | NOTIFY_EMAIL_FROM              |                         | from email address (e.g. `john.doe@example.com` or `"John Doe"<john.doe@example.com>`) |
+| notify.email.from_address      | NOTIFY_EMAIL_FROM              |                         | from email address, required to send email notifications (e.g. `john.doe@example.com` or `"John Doe"<john.doe@example.com>`) |
 | notify.email.verification_subj | NOTIFY_EMAIL_VERIFICATION_SUBJ | `Email verification`    | verification message subject                             |
 | telegram.token                 | TELEGRAM_TOKEN                 |                         | Telegram token (used for auth and Telegram notifications) |
 | telegram.timeout               | TELEGRAM_TIMEOUT               | `5s`                    | Telegram connection timeout                              |
@@ -171,7 +170,7 @@ services:
 | image-proxy.cache-external     | IMAGE_PROXY_CACHE_EXTERNAL     | `false`                 | proxy external images, store the ones posted comments show |
 | emoji                          | EMOJI                          | `false`                 | enable emoji support                                     |
 | simple-view                    | SIMPLE_VIEW                    | `false`                 | simplified comment form, without the formatting toolbar and preview |
-| proxy-cors                     | PROXY_CORS                     | `false`                 | disable internal CORS and delegate it to proxy; the proxy has to cover `/web/` as well as `/api/`, since a host page loads the widget scripts and message catalogues from there |
+| proxy-cors                     | PROXY_CORS                     | `false`                 | disable internal CORS and delegate it to proxy; the proxy has to cover `/web/` as well as `/api/`, since a host page loads the widget scripts from there |
 | allowed-hosts                  | ALLOWED_HOSTS                  | enable all              | hosts allowed to embed comments, via CSP `frame-ancestors`, any host when empty, _multi_. Plain host entries, with the host of `REMARK_URL`, also limit the address a sign-in returns to; CSP keywords and entries with `*` do not count there. Page titles are fetched only from addresses on the listed domains and their subdomains and on the domain formed by the last two labels of the `REMARK_URL` host name and its subdomains; every redirect target is checked against the same domains |
 | address                        | REMARK_ADDRESS                 | all interfaces          | web server listening address                             |
 | port                           | REMARK_PORT                    | `8080`                  | web server port                                          |

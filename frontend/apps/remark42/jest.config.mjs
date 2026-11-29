@@ -13,12 +13,9 @@ const config = {
   // those files, and running them here would say nothing about whether they still work with no
   // bundler, which is the property they exist to hold
   testPathIgnorePatterns: ['/node_modules/', '\\.unit\\.test\\.ts$'],
-  // babel-jest would otherwise skip node_modules, where .babelrc.js does not reach: passing it as
-  // configFile applies the suites' own config to the ESM-only packages below as well
   transform: {
     '^.+\\.(t|j|mj)sx?$': ['babel-jest', { configFile: path.join(import.meta.dirname, '.babelrc.js') }],
   },
-  transformIgnorePatterns: ['node_modules/.pnpm/(?!(@testing-library|preact|@github))'],
   moduleDirectories: ['node_modules', 'app'],
   moduleNameMapper: {
     '\\.css': 'identity-obj-proxy',
@@ -34,10 +31,6 @@ const config = {
   ],
   collectCoverageFrom: [
     'app/**/*.{js,ts,tsx}',
-    // the last-comments entry is exercised only by the e2e suite, which measures no coverage of the
-    // widget, so jest would count it as source that nothing covers
-    '!app/last-comments.js',
-    '!app/components/list-comments/list-comments.js',
     // jest excludes a file it ran as a test from coverage, but these it never runs, so without
     // this they are counted as source that nothing covers and drag the whole figure down. their
     // own coverage is reported by the node run in the unit CI job

@@ -1,14 +1,11 @@
-import { h } from 'preact';
-import { fireEvent, render } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
 
-import { IntlProvider } from 'common/intl';
 import type { User } from 'common/types';
-import enMessages from 'locales/en.json';
-import { mockStore } from '__stubs__/store';
-import { Provider } from 'store/context';
 
-import type { Props } from './auth-panel';
-import { AuthPanel } from './auth-panel';
+import { render } from 'tests/utils';
+import { drawAuthPanel } from 'tests/auth';
+
+import type { AuthPanelProps as Props } from './panel.js';
 
 const base = {
   user: null,
@@ -22,13 +19,7 @@ const base = {
 } as unknown as Props;
 
 function draw(change: Partial<Props> = {}) {
-  return render(
-    <IntlProvider locale="en" messages={enMessages}>
-      <Provider store={mockStore({ user: null, theme: 'light' })}>
-        <AuthPanel {...base} {...change} />
-      </Provider>
-    </IntlProvider>
-  );
+  return render(drawAuthPanel({ ...base, ...change } as Props), { user: null, theme: 'light' });
 }
 
 const reader = { id: 'john', name: 'John', picture: 'https://example.com/john.png' } as User;

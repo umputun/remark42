@@ -222,10 +222,13 @@ type AvatarGroup struct {
 	Bolt struct {
 		File string `long:"file" env:"FILE" default:"./var/avatars.db" description:"avatars bolt file location"`
 	} `group:"bolt" namespace:"bolt" env-namespace:"BOLT"`
-	URI           string `long:"uri" env:"URI" default:"./var/avatars" description:"avatars store URI"`
-	RszLmt        int    `long:"rsz-lmt" env:"RESIZE" default:"0" description:"max avatar width and height in pixels; larger avatars are scaled down on save, keeping the aspect ratio"`
-	IdenticonSize int    `long:"identicon-size" env:"IDENTICON_SIZE" default:"48" description:"width and height in pixels of the avatar generated for users without a picture"`
+	URI    string `long:"uri" env:"URI" default:"./var/avatars" description:"avatars store URI"`
+	RszLmt int    `long:"rsz-lmt" env:"RESIZE" default:"0" description:"max avatar width and height in pixels; larger avatars are scaled down on save, keeping the aspect ratio"`
 }
+
+// identiconSize is the width and height in pixels of the avatar generated for a user without a picture,
+// twice the 24px comment avatar, which keeps its blocks sharp at device pixel ratios 1 and 2
+const identiconSize = 48
 
 // CacheGroup defines options group for cache params
 type CacheGroup struct {
@@ -614,6 +617,10 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	}
 	log.Printf("[INFO] root url=%s", s.RemarkURL)
 
+	if senderErr := s.checkEmailSenders(); senderErr != nil {
+		log.Printf("[WARN] %s", strings.ReplaceAll(senderErr.Error(), "\n", "; "))
+	}
+
 	// parse trusted proxies up front so a bad CIDR fails before any resource is allocated
 	trustedProxies, err := api.ParseTrustedProxies(s.TrustedProxies)
 	if err != nil {
@@ -712,8 +719,11 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 
 	exporter := &migrator.Native{DataStore: dataService}
 	disqusImporter := &migrator.Disqus{DataStore: dataService}
+	commentoImporter := &migrator.Commento{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting}
 	if avatarProxy := authenticator.AvatarProxy(); avatarProxy != nil {
-		disqusImporter.Avatars = avatarProxy // imported avatars are stored and served the same way as the ones from login
+		// imported avatars are stored and served the same way as the ones from login
+		disqusImporter.Avatars = avatarProxy
+		commentoImporter.Avatars = avatarProxy
 	}
 
 	migr := &api.Migrator{
@@ -721,7 +731,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		NativeImporter:    &migrator.Native{DataStore: dataService},
 		DisqusImporter:    disqusImporter,
 		WordPressImporter: &migrator.WordPress{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting},
-		CommentoImporter:  &migrator.Commento{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting},
+		CommentoImporter:  commentoImporter,
 		NativeExporter:    &migrator.Native{DataStore: dataService},
 		URLMapperMaker:    migrator.NewURLMapper,
 	}
@@ -1130,6 +1140,20 @@ func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 		return cache.NewScache[[]byte](&cache.Nop[[]byte]{}), nil
 	}
 	return nil, fmt.Errorf("unsupported cache type %s", s.Cache.Type)
+}
+
+// checkEmailSenders reports email login and email notifications set up without a from address:
+// go-pkgz/email rejects a mail without a sender, so every such send fails
+func (s *ServerCommand) checkEmailSenders() error {
+	var errs []error
+	if s.Auth.Email.Enable && strings.TrimSpace(s.Auth.Email.From) == "" {
+		errs = append(errs, errors.New("--auth.email.from (AUTH_EMAIL_FROM) is not set, email login can't send a mail without a sender"))
+	}
+	emailNotify := contains("email", s.Notify.Users) || contains("email", s.Notify.Admins)
+	if emailNotify && strings.TrimSpace(s.Notify.Email.From) == "" {
+		errs = append(errs, errors.New("--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, email notifications can't be sent without a sender"))
+	}
+	return errors.Join(errs...)
 }
 
 // addAuthProviders registers the configured sign-in providers and returns how many the authenticator
@@ -1619,7 +1643,7 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 		JWTQuery:            api.QueryTokenParam, // not the default "token", which carries the delete-me token
 		AvatarStore:         avas,
 		AvatarResizeLimit:   s.Avatar.RszLmt,
-		AvatarIdenticonSize: s.Avatar.IdenticonSize,
+		AvatarIdenticonSize: identiconSize,
 		AvatarRoutePath:     api.AvatarRoutePath,
 		Logger:              authLogger(),
 		RefreshCache:        authRefreshCache,

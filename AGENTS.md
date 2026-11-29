@@ -47,7 +47,7 @@ Backend tests must never depend on how fast the machine is. CI runs them under `
 
 - **Wait on a condition, never on a duration.** Use `require.Eventually` / `require.EventuallyWithT` to poll for the state the assertion needs, and `require.Never` when the point is that something did *not* happen. A bare `time.Sleep` before an assertion is a defect; sleeping until a deadline you computed, as `waitPastMillisecond` does, is not.
 - **Polling closures must not touch `*testing.T`.** testify runs them on a separate goroutine, where `t.FailNow` is undefined behaviour. Assert on the `*assert.CollectT` that `EventuallyWithT` hands the closure, so the real error also lands in the failure message.
-- **Mind the rate limiter when polling over HTTP.** Route groups are capped independently and most of the caps are hard-coded in `rest.go`, out of reach of a test: `/auth/` at 2 req/s and the admin, protected and image routes at 10 req/s. Two are settable: the open-route group via `openRouteLimiter` (100 in `startupT`), and the comment, vote, subscription and picture upload routes via the exported `UpdateLimiter` (10 when unset). Poll with the existing constants rather than a new number, `httpPoll` for anything issuing an HTTP request and `pollInterval` only for in-process or filesystem checks, or the poll manufactures the 429s it then has to interpret.
+- **Mind the rate limiter when polling over HTTP.** Route groups are capped independently and most of the caps are hard-coded in `rest.go`, out of reach of a test: `/auth/` at 2 req/s and the admin, protected and image routes at 10 req/s, with the routes every widget calls as it loads raised through `widgetLoadLimiter`: `GET /auth/status` and, for a signed-in reader, `/user` at 20, and `GET /config` and `/find` at the open-route limit or 20, whichever is higher (100 under `startupT`). Two are settable: the open-route group via `openRouteLimiter` (100 in `startupT`), and the comment, vote, subscription and picture upload routes via the exported `UpdateLimiter` (10 when unset). Poll with the existing constants rather than a new number, `httpPoll` for anything issuing an HTTP request and `pollInterval` only for in-process or filesystem checks, or the poll manufactures the 429s it then has to interpret.
 - **When a test needs time to have passed, pin the clock input rather than waiting for it:** `os.Chtimes` for file ages, an explicit `store.Comment.Timestamp` for anything that formats a timestamp.
 - **Prefer a `testing/synctest` bubble** where the code under test has no real I/O. Inside one the clock is fake, so `time.Sleep` is instant and deterministic. `app/notify`, `app/store/service`, `app/store/image`, `app/store/engine`, `app/providers`, `app/migrator`, `app/rest/api`, `app/cmd` and `_example/memory_store/accessor` already use it, and most surviving `time.Sleep` calls live in them.
 - **Helpers fail loudly.** A wait that gives up must call `t.Fatal`/`require` naming what it was waiting for, never return silently and leave the next assertion to fail with something unrelated. Because these packages run `goleak.VerifyTestMain`, a failing helper also exits the test goroutine, so anything that started a server in a goroutine must `defer cancel()` or `defer srv.Shutdown()` right after launching it; otherwise a failed readiness wait is reported as a goroutine leak rather than the failure that caused it.
@@ -76,7 +76,7 @@ git push origin backend/vX.Y.Z
 
 GoReleaser must ignore `backend/*` tags in `.goreleaser.yml` so release notes and current-tag detection use only product tags. Docker image publishing stays separate and is handled by the existing Docker workflow.
 
-For local artifact runs, install GoReleaser, Go 1.27, Node 24+ and PNPM 10, then use `make release`. The target runs a snapshot/no-publish GoReleaser build, leaves local artifacts and metadata in `dist/`, and cleans generated frontend embed files after GoReleaser exits. Do not run raw `goreleaser release` for local artifacts unless you also run `./scripts/cleanup-release-assets.sh` afterward.
+For local artifact runs, install GoReleaser and Go 1.27, then use `make release`; the release assets are compiled by the Go program in `frontend/build` and need no `pnpm install`. The target runs a snapshot/no-publish GoReleaser build, leaves local artifacts and metadata in `dist/`, and cleans generated frontend embed files after GoReleaser exits. Do not run raw `goreleaser release` for local artifacts unless you also run `./scripts/cleanup-release-assets.sh` afterward.
 
 ## Milestones and Issue Labels
 
@@ -96,9 +96,9 @@ For local artifact runs, install GoReleaser, Go 1.27, Node 24+ and PNPM 10, then
 ## Code Style
 - **API**: No futureproofing: every endpoint and API field must be in use. Do not add one for a future client.
 - **Backend**: Formatting with golangci-lint, strict error handling
-- **Frontend**: TypeScript with ESLint, Stylelint and Prettier. The `last-comments` entry is plain JavaScript typed in JSDoc comments and imports no package; see `frontend/AGENTS.md`
+- **Frontend**: TypeScript and plain JavaScript typed in JSDoc comments, with ESLint, Stylelint and Prettier. The widget uses no framework: its parts are plain modules, most of which draw into an element they are given and return `update` and `destroy`, and no entry imports a package; see `frontend/AGENTS.md`
 - **Imports**: Group stdlib, external packages, then internal packages
-- **CSS**: Components use CSS Modules (`component.module.css`). Class naming for new code: BEM block = `.root`, elements = camelCase, modifiers = camelCase; some existing files do not follow it. Use `clsx` for conditional class composition. Three stylesheets are global, not modules: `app/styles/global.css`, `app/styles/custom-properties.css` and `app/components/comment/raw-content.css` (rendered comment text and syntax highlighting). Root wrapper keeps bare `.dark`/`.light` theme class; several module CSS files depend on `:global(.dark)` ancestor. `comment_highlighting` uses `:global()` for imperative `classList` usage in root.tsx
+- **CSS**: Components use CSS Modules (`component.module.css`). Class naming for new code: BEM block = `.root`, elements = camelCase, modifiers = camelCase; some existing files do not follow it. Use `classes()` from `app/common/dom.js` for conditional class composition. Four stylesheets are global, not modules: `app/styles/global.css`, `app/styles/custom-properties.css`, `app/styles/last-comments-properties.css` (the last comments widget's palette, on its node instead of the host page's `:root`) and `app/components/comment/raw-content.css` (rendered comment text and syntax highlighting). Root wrapper keeps bare `.dark`/`.light` theme class; several module CSS files depend on `:global(.dark)` ancestor. `comment_highlighting` uses `:global()` for imperative `classList` usage in `root-element.js`
 - **Docs**: Site docs describe what master does, in the present tense, without release markers.
 
 ## Key Backend Packages
@@ -110,7 +110,7 @@ For local artifact runs, install GoReleaser, Go 1.27, Node 24+ and PNPM 10, then
 
 ## Repository Structure
 - Backend: Go server using BoltDB for storage
-- Frontend: Preact-based UI with its own store (`app/store/create-store.js`) and iframe embedding
+- Frontend: a plain JavaScript UI with its own store (`app/store/create-store.js`) and iframe embedding
 - `/web` is served from two sources, in lookup order: the frontend build output
   (`frontend/apps/remark42/public`, embedded at `backend/app/cmd/web` or read from `--web-root`),
   then `backend/app/webassets/assets`, embedded in the binary. Every HTML page is a plain file in

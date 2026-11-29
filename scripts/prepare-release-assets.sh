@@ -7,7 +7,7 @@ PUBLIC_DIR="$APP_DIR/public"
 EMBED_DIR="$ROOT/backend/app/cmd/web"
 PREPARED_MARKER="$EMBED_DIR/.release-assets-prepared"
 
-for cmd in git pnpm go; do
+for cmd in git go; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "error: $cmd is required to build release assets" >&2
     exit 1
@@ -38,13 +38,8 @@ trap 'exit 143' TERM
 rm -rf "$PUBLIC_DIR" "$EMBED_DIR"
 mkdir -p "$EMBED_DIR"
 
-(
-  cd "$APP_DIR"
-  # the widget is bundled with the runtime packages pnpm installs; the build itself is a go program
-  if [[ "${SKIP_PNPM_INSTALL:-}" != "true" ]]; then
-    CI=true pnpm install --frozen-lockfile
-  fi
-)
+# the widget is compiled by the go program in frontend/build. No entry imports a package, and the
+# build fails if one ever does, so the assets need nothing from node_modules and no pnpm install
 go -C "$ROOT/frontend/build" run . -app "$APP_DIR"
 
 cp -R "$PUBLIC_DIR"/. "$EMBED_DIR"/

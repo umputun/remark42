@@ -12,7 +12,7 @@ async function start() {
   await import('./remark');
   listeners = [...addEventListener.mock.calls];
   addEventListener.mockRestore();
-  // the instance remark.tsx dispatches to: both imports follow the same reset
+  // the instance remark.ts dispatches to: both imports follow the same reset
   const { store } = await import('store');
 
   return store;

@@ -1,0 +1,22 @@
+/* The last comments widget renders into the site's own page, where custom-properties.css on :root
+   would replace the page's variables of the same names. Its palette is declared on the widget's
+   node instead: the variables its stylesheets read, with the values custom-properties.css gives
+   them. custom-properties.unit.test.ts keeps the two files in step. */
+.remark42__last-comments {
+  --link-color: 0, 170, 170;
+  --link-hover-color: 0, 197, 197;
+  --primary-text-color: 38, 38, 38;
+  --secondary-text-color: 100, 116, 139;
+  --lighter-text-color: 150, 150, 150;
+  --secondary-background-color: 238, 238, 238;
+  --highlight-color: 241, 245, 249;
+  --verified-color: 14, 126, 157;
+}
+
+.dark .remark42__last-comments,
+.remark42__last-comments.dark {
+  --primary-text-color: 241, 245, 249;
+  --secondary-background-color: 51, 51, 51;
+  --highlight-color: 64, 64, 64;
+  --secondary-text-color: 209, 213, 219;
+}

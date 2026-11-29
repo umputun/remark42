@@ -1,13 +1,7 @@
-import { h } from 'preact';
-import { render } from '@testing-library/preact';
+import { render } from 'tests/utils';
+import { drawAuthPanel } from 'tests/auth';
 
-import { IntlProvider } from 'common/intl';
-import enMessages from 'locales/en.json';
-import { mockStore } from '__stubs__/store';
-import { Provider } from 'store/context';
-
-import type { Props } from './auth-panel';
-import { AuthPanel } from './auth-panel';
+import type { AuthPanelProps as Props } from './panel.js';
 
 // storage and the third-party state are worked out once, when the widget loads; here they are
 // read through getters, so each case can set its own. Modules read them while this file is still
@@ -37,13 +31,7 @@ const base = {
 
 function draw(storage: boolean, thirdParty: boolean) {
   mockFlags = { storage, thirdParty };
-  return render(
-    <IntlProvider locale="en" messages={enMessages}>
-      <Provider store={mockStore({ user: null, theme: 'light' })}>
-        <AuthPanel {...base} />
-      </Provider>
-    </IntlProvider>
-  ).container.innerHTML;
+  return render(drawAuthPanel({ ...base } as Props), { user: null, theme: 'light' }).container.innerHTML;
 }
 
 describe('the auth panel warns about storage as the preact component did', () => {

@@ -23,8 +23,18 @@ const defaultConcurrent = 8
 // {"version": 1, comments:[{...}\n,{}], meta: {meta}}
 // each comments starts from the new line
 type Native struct {
-	DataStore  Store
+	DataStore  nativeStore
 	Concurrent int
+}
+
+// nativeStore is the part of the data store a backup reads and a restore writes: the comments as stored,
+// and the users and posts metadata
+type nativeStore interface {
+	Store
+	FindRaw(locator store.Locator) ([]store.Comment, error)
+	List(siteID string, limit, skip int) ([]store.PostInfo, error)
+	Metas(siteID string) (umetas []service.UserMetaData, pmetas []service.PostMetaData, err error)
+	SetMetas(siteID string, umetas []service.UserMetaData, pmetas []service.PostMetaData) error
 }
 
 type meta struct {

@@ -7,16 +7,7 @@ import type { Comment } from 'common/types';
 
 import { mountVotes } from './votes.js';
 
-// loading preact from anything this file imports fails the run, so the case below proves the
-// vote buttons work with no preact at all
-jest.mock('preact', () => {
-  throw new Error('preact was loaded');
-});
-jest.mock('preact/hooks', () => {
-  throw new Error('preact/hooks was loaded');
-});
-
-it('votes on the store alone, with no preact loaded', async () => {
+it('votes on the store alone', async () => {
   const store = createStore(combineReducers({ allComments }));
   store.dispatch(patchComment({ id: 'c1', score: 3, vote: 0 } as Comment));
   const select = () => {

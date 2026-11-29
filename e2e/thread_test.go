@@ -270,3 +270,48 @@ func TestThread_LoadsInPages(t *testing.T) {
 	waitVisible(t, comment(linkedFrame, text(0)))
 	waitHidden(t, showMore(linkedFrame), "the link loaded the rest of the thread and still offered more")
 }
+
+// TestThread_LinkToACommentScrollsToItAndHighlightsIt opens a page on a link to a comment of its
+// thread, as a reader following one does. The widget has the page scroll to the comment and marks
+// that comment, and only that one, for a few seconds.
+func TestThread_LinkToACommentScrollsToItAndHighlightsIt(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	embedConfig(t, page, map[string]any{})
+	frame := widget(t, page)
+	signInAnon(t, page, frame, anonName("link"))
+	text := func(i int) string { return fmt.Sprintf("linked %d %s", i, runID) }
+	for i := range 4 {
+		postComment(t, frame, text(i))
+	}
+	id, err := comment(frame, text(0)).GetAttribute("id")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(id, "remark42__comment-"), "unexpected comment id %q", id)
+
+	linked := newPage(t)
+	stubSignedOut(t, linked)
+	// a short window, so the comment is out of sight until the page scrolls to it
+	require.NoError(t, linked.SetViewportSize(800, 300))
+	embedConfigOn(t, linked, "/web/privacy.html#"+id, map[string]any{})
+	linkedFrame := widget(t, linked)
+
+	target := linkedFrame.Locator("#" + id)
+	eventually(t, waitTimeout, "the linked comment was not highlighted", func() bool {
+		class, cerr := target.GetAttribute("class")
+		return cerr == nil && strings.Contains(class, "comment_highlighting")
+	})
+	n, err := linkedFrame.Locator("article.comment_highlighting").Count()
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "more than the linked comment was highlighted")
+	// the box is measured in the page's own window, so the comment has to be scrolled into it, not
+	// merely the widget's top
+	eventually(t, waitTimeout, "the page did not scroll to the linked comment", func() bool {
+		box, berr := target.BoundingBox()
+		return berr == nil && box != nil && box.Y >= 0 && box.Y < 300
+	})
+	eventually(t, waitTimeout, "the highlight stayed on the linked comment", func() bool {
+		class, cerr := target.GetAttribute("class")
+		return cerr == nil && !strings.Contains(class, "comment_highlighting")
+	})
+}

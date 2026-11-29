@@ -39,7 +39,7 @@ describe('embed', () => {
     expect(root.querySelectorAll(`:scope > ${MARKED}`)).toHaveLength(1);
   });
 
-  it('dispatches REMARK42::ready on a page without the root node', async () => {
+  it('dispatches REMARK42::ready, and throws nothing, on a page without an element to mount into', async () => {
     // a single-page site loads the script on a route without comments and waits for the event to
     // call createInstance once a route with the node is shown
     document.body.innerHTML = '';
@@ -49,11 +49,44 @@ describe('embed', () => {
     const ready = jest.fn(() => typeof window.REMARK42?.createInstance);
     window.addEventListener('REMARK42::ready', ready);
 
-    await expect(import('./embed')).rejects.toThrow("Remark42: Can't find root node.");
+    await expect(import('./embed')).resolves.toBeDefined();
 
     window.removeEventListener('REMARK42::ready', ready);
     expect(ready).toHaveBeenCalledTimes(1);
     expect(ready).toHaveReturnedWith('function');
+    expect(document.querySelectorAll('iframe')).toHaveLength(0);
+
+    // and the page mounts the widget itself once it has an element for it
+    const node = document.createElement('div');
+    document.body.appendChild(node);
+    window.REMARK42.createInstance({ ...window.remark_config, node });
+    expect(node.querySelectorAll(`:scope > ${MARKED}`)).toHaveLength(1);
+    window.REMARK42.destroy!();
+  });
+
+  it('still reports a missing element to a createInstance call', async () => {
+    await mount();
+    document.body.innerHTML = '';
+
+    expect(() => window.REMARK42.createInstance({ ...window.remark_config })).toThrow(
+      "Remark42: Can't find root node."
+    );
+  });
+
+  // a page as the tagged releases set it up: the element with the default id, the global config
+  // and the page-wide methods
+  it('mounts into the element with the default id as it loads, for the page-wide methods', async () => {
+    const root = await mount();
+    const iframe = root.querySelector<HTMLIFrameElement>(MARKED)!;
+    const posted = jest.spyOn(iframe.contentWindow!, 'postMessage');
+
+    window.REMARK42.changeTheme!('dark');
+    expect(posted).toHaveBeenCalledWith({ theme: 'dark' }, '*');
+
+    window.REMARK42.destroy!();
+    expect(root.querySelectorAll('iframe')).toHaveLength(0);
+    expect(window.REMARK42.destroy).toBeUndefined();
+    delete window.remark_config.theme;
   });
 
   it('reuses its own iframe on a second createInstance', async () => {
@@ -482,6 +515,342 @@ describe('embed', () => {
 
         expect(schemeListeners.size).toBe(1);
       });
+    });
+  });
+
+  describe('several widgets', () => {
+    // a widget for the thread at `url`, in an element of its own
+    function widget(url: string) {
+      const node = document.createElement('div');
+      document.body.appendChild(node);
+      const handle = window.REMARK42.createInstance({ ...window.remark_config, node, url })!;
+
+      return { node, handle, iframe: node.querySelector<HTMLIFrameElement>(`:scope > ${MARKED}`)! };
+    }
+
+    function resize(iframe: HTMLIFrameElement, height: number) {
+      window.dispatchEvent(new MessageEvent('message', { data: { height }, source: iframe.contentWindow }));
+    }
+
+    afterEach(() => {
+      window.REMARK42.destroy?.();
+    });
+
+    it('adds a widget for another element and keeps the first one working', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const second = widget('https://example.com/second');
+
+      expect(document.querySelectorAll(MARKED)).toHaveLength(2);
+      resize(first.iframe, 300);
+      resize(second.iframe, 500);
+      expect(first.iframe.style.height).toBe('300px');
+      expect(second.iframe.style.height).toBe('500px');
+    });
+
+    // a single-page site that mounts into the same element on each route without destroy()
+    it('replaces the widget of an element given again for another url with one for that url', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const resized = jest.fn();
+      Object.defineProperty(first.iframe.style, 'height', { set: resized, get: () => '', configurable: true });
+
+      window.REMARK42.createInstance({ ...window.remark_config, node: first.node, url: 'https://example.com/next' });
+
+      const iframes = first.node.querySelectorAll<HTMLIFrameElement>('iframe');
+      expect(iframes).toHaveLength(1);
+      expect(iframes[0]).not.toBe(first.iframe);
+      expect(new URL(iframes[0].src).searchParams.get('url')).toBe('https://example.com/next');
+      // the first widget's listeners went with it
+      resize(first.iframe, 500);
+      expect(resized).not.toHaveBeenCalled();
+      resize(iframes[0], 400);
+      expect(iframes[0].style.height).toBe('400px');
+    });
+
+    it('replaces the widget of an element given again for another site', async () => {
+      await mount();
+      const first = widget('https://example.com/post');
+
+      window.REMARK42.createInstance({
+        ...window.remark_config,
+        site_id: 'other',
+        node: first.node,
+        url: 'https://example.com/post',
+      });
+
+      const iframes = first.node.querySelectorAll<HTMLIFrameElement>('iframe');
+      expect(iframes).toHaveLength(1);
+      expect(new URL(iframes[0].src).searchParams.get('site_id')).toBe('other');
+    });
+
+    it('returns the handle it gave before for the same widget asked for again', async () => {
+      await mount();
+      const first = widget('https://example.com/post');
+
+      const again = window.REMARK42.createInstance({
+        ...window.remark_config,
+        node: first.node,
+        url: 'https://example.com/post',
+      });
+
+      expect(again).toBe(first.handle);
+      expect(first.node.querySelectorAll('iframe')).toHaveLength(1);
+      expect(first.node.querySelector(MARKED)).toBe(first.iframe);
+    });
+
+    it('applies the theme a call for the same widget carries, without a new iframe', async () => {
+      await mount();
+      const first = widget('https://example.com/post');
+      const posted = jest.spyOn(first.iframe.contentWindow!, 'postMessage');
+
+      window.REMARK42.createInstance({
+        ...window.remark_config,
+        node: first.node,
+        url: 'https://example.com/post',
+        theme: 'dark',
+      });
+
+      expect(first.node.querySelector(MARKED)).toBe(first.iframe);
+      expect(posted).toHaveBeenCalledWith({ theme: 'dark' }, '*');
+      delete window.remark_config.theme;
+    });
+
+    it('leaves the current widget alone when a handle it replaced is used', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const second = window.REMARK42.createInstance({
+        ...window.remark_config,
+        node: first.node,
+        url: 'https://example.com/next',
+      })!;
+      const current = first.node.querySelector<HTMLIFrameElement>(MARKED)!;
+      const posted = jest.spyOn(current.contentWindow!, 'postMessage');
+
+      first.handle.changeTheme('dark');
+      first.handle.destroy();
+
+      expect(current.isConnected).toBe(true);
+      expect(posted).not.toHaveBeenCalled();
+      expect(window.remark_config.theme).toBeUndefined();
+      // the element still knows its widget: the same call returns its handle
+      expect(
+        window.REMARK42.createInstance({ ...window.remark_config, node: first.node, url: 'https://example.com/next' })
+      ).toBe(second);
+      resize(current, 400);
+      expect(current.style.height).toBe('400px');
+
+      second.destroy();
+      expect(current.isConnected).toBe(false);
+      delete window.remark_config.theme;
+    });
+
+    it('leaves a later widget in the same element alone when a destroyed handle is used again', async () => {
+      await mount();
+      const first = widget('https://example.com/post');
+      first.handle.destroy();
+      const later = window.REMARK42.createInstance({
+        ...window.remark_config,
+        node: first.node,
+        url: 'https://example.com/post',
+      })!;
+      const current = first.node.querySelector<HTMLIFrameElement>(MARKED)!;
+
+      first.handle.destroy();
+
+      expect(current.isConnected).toBe(true);
+      expect(
+        window.REMARK42.createInstance({ ...window.remark_config, node: first.node, url: 'https://example.com/post' })
+      ).toBe(later);
+      later.destroy();
+      expect(current.isConnected).toBe(false);
+    });
+
+    // a page that removes some posts and mounts the rest again with the same configuration
+    it('detaches the widgets whose element left the page when another one is asked for again', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const gone = widget('https://example.com/gone');
+      gone.node.remove();
+      const removed = jest.spyOn(window, 'removeEventListener');
+
+      window.REMARK42.createInstance({ ...window.remark_config, node: first.node, url: 'https://example.com/first' });
+
+      expect(removed).toHaveBeenCalledWith('message', expect.any(Function));
+      removed.mockRestore();
+      gone.handle.changeTheme('dark');
+      expect(window.remark_config.theme).toBeUndefined();
+    });
+
+    // an application that takes the element off the page for a while and mounts it again there
+    it('keeps the widget of an element asked for again while it is off the page', async () => {
+      await mount();
+      const first = widget('https://example.com/post');
+      first.node.remove();
+
+      const again = window.REMARK42.createInstance({
+        ...window.remark_config,
+        node: first.node,
+        url: 'https://example.com/post',
+      })!;
+      document.body.appendChild(first.node);
+
+      expect(again).toBe(first.handle);
+      resize(first.iframe, 400);
+      expect(first.iframe.style.height).toBe('400px');
+      again.destroy();
+      expect(first.iframe.isConnected).toBe(false);
+    });
+
+    // markup a page copied with the element, iframe included, that no widget of this script owns
+    it('takes away an iframe of its own kind that no widget owns, so the element shows one widget', async () => {
+      await mount();
+      const node = document.createElement('div');
+      node.innerHTML = `<iframe ${MARKER}></iframe>`;
+      document.body.appendChild(node);
+      const stray = node.querySelector('iframe')!;
+
+      window.REMARK42.createInstance({ ...window.remark_config, node, url: 'https://example.com/post' });
+
+      expect(stray.isConnected).toBe(false);
+      expect(node.querySelectorAll(MARKED)).toHaveLength(1);
+    });
+
+    it('leaves the others working when one is destroyed', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const second = widget('https://example.com/second');
+
+      first.handle.destroy();
+
+      expect(first.node.querySelectorAll('iframe')).toHaveLength(0);
+      resize(second.iframe, 500);
+      expect(second.iframe.style.height).toBe('500px');
+    });
+
+    // the script mounts into the element with the default id as it loads, and a site that then
+    // mounts into its own element has no instance of that first mount to destroy
+    it('replaces the widget the script mounted by itself, whatever its url', async () => {
+      const root = await mount();
+
+      widget('https://example.com/elsewhere');
+
+      expect(root.querySelectorAll(MARKED)).toHaveLength(0);
+      expect(document.querySelectorAll(MARKED)).toHaveLength(1);
+    });
+
+    // the same url can be a different thread on another site, or the same one shown twice
+    it('keeps a widget for the same url in another element, for another site too', async () => {
+      await mount();
+      const first = widget('https://example.com/news');
+      const node = document.createElement('div');
+      document.body.appendChild(node);
+      window.REMARK42.createInstance({
+        ...window.remark_config,
+        site_id: 'other',
+        node,
+        url: 'https://example.com/news',
+      });
+
+      expect(document.querySelectorAll(MARKED)).toHaveLength(2);
+      expect(first.node.querySelector(MARKED)).toBe(first.iframe);
+      resize(first.iframe, 300);
+      expect(first.iframe.style.height).toBe('300px');
+      window.REMARK42.destroy!();
+      first.handle.destroy();
+    });
+
+    // a single-page site that mounts into a new element on each route without destroy()
+    it('detaches a widget whose element has left the page', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      first.node.remove();
+      const removed = jest.spyOn(window, 'removeEventListener');
+
+      widget('https://example.com/second');
+
+      expect(removed).toHaveBeenCalledWith('message', expect.any(Function));
+      removed.mockRestore();
+    });
+
+    it('keeps the profile another widget opened when one is destroyed, and closes it with its own', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const second = widget('https://example.com/second');
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { profile: { token: 'token' } }, source: second.iframe.contentWindow })
+      );
+      const profile = document.querySelector<HTMLIFrameElement>('iframe[src*="page=profile"]')!;
+
+      first.handle.destroy();
+      expect(profile.isConnected).toBe(true);
+
+      second.handle.destroy();
+      expect(profile.isConnected).toBe(false);
+    });
+
+    it('leaves the messages of the profile to the widget that opened it', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const second = widget('https://example.com/second');
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { profile: { token: 'token' } }, source: second.iframe.contentWindow })
+      );
+      const profile = document.querySelector<HTMLIFrameElement>('iframe[src*="page=profile"]')!;
+      const toFirst = jest.spyOn(first.iframe.contentWindow!, 'postMessage');
+      const toSecond = jest.spyOn(second.iframe.contentWindow!, 'postMessage');
+
+      // the sign-out in the profile, which the widget it belongs to carries out
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { profile: null, signout: true }, source: profile.contentWindow })
+      );
+
+      expect(toSecond).toHaveBeenCalledWith({ signout: true }, '*');
+      expect(toFirst).not.toHaveBeenCalled();
+    });
+
+    it('hands the profile over to the widget that replaces the one that opened it', async () => {
+      await mount();
+      const first = widget('https://example.com/post');
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { profile: { token: 'token' } }, source: first.iframe.contentWindow })
+      );
+      const profile = document.querySelector<HTMLIFrameElement>('iframe[src*="page=profile"]')!;
+
+      const second = window.REMARK42.createInstance({
+        ...window.remark_config,
+        node: first.node,
+        url: 'https://example.com/next',
+      })!;
+      second.destroy();
+
+      expect(profile.isConnected).toBe(false);
+    });
+
+    it('leaves the widget of another element alone when an element is given again for its url', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const second = widget('https://example.com/second');
+
+      window.REMARK42.createInstance({ ...window.remark_config, node: first.node, url: 'https://example.com/second' });
+
+      expect(second.node.querySelectorAll(`:scope > ${MARKED}`)).toHaveLength(1);
+      expect(document.querySelectorAll(MARKED)).toHaveLength(2);
+    });
+
+    it('leaves the first widget working after the profile opened from the second one closes', async () => {
+      await mount();
+      const first = widget('https://example.com/first');
+      const second = widget('https://example.com/second');
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { profile: { token: 'token' } }, source: second.iframe.contentWindow })
+      );
+      const profile = document.querySelector<HTMLIFrameElement>('iframe[src*="page=profile"]')!;
+
+      window.dispatchEvent(new MessageEvent('message', { data: { profile: null }, source: profile.contentWindow }));
+
+      resize(first.iframe, 300);
+      expect(first.iframe.style.height).toBe('300px');
     });
   });
 });

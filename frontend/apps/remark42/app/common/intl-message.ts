@@ -1,13 +1,10 @@
 /**
- * Message formatting for the widget's i18n binding, with no preact in it.
+ * Message formatting for the widget's i18n.
  *
- * Kept apart from intl.tsx so it can be tested as what it is: a parser over strings. The binding
- * around it needs a renderer and a component tree; this needs neither, and the cases worth having
- * are the ones no shipped catalogue can produce -- an unclosed tag, a tag carrying attributes, a
- * brace that is not a placeholder -- which is exactly the matrix a browser test cannot reach.
- *
- * `ComponentChildren` is imported as a type alone. It erases at build time, so this module pulls in
- * nothing at runtime and a test runner needs no packages installed to load it.
+ * It is tested as what it is, a parser over strings, and the cases worth having are the ones no
+ * shipped catalogue can produce -- an unclosed tag, a tag carrying attributes, a brace that is not
+ * a placeholder -- which is exactly the matrix a browser test cannot reach. It imports nothing, so
+ * a test runner needs no packages installed to load it.
  *
  * What this deliberately does not implement, none of which any catalogue uses: ICU
  * plural, select and selectordinal; typed arguments such as `{n, number}` or `{d, date}`; and ICU
@@ -20,7 +17,9 @@
  * or nested tag, a brace that is not a well-formed placeholder, and a placeholder naming a value
  * the caller did not supply.
  */
-import type { ComponentChildren } from 'preact';
+
+/** what the widget's rich-text handlers give for the text between their tags: a node holding it */
+export type RichPart = string | Node;
 
 export type MessageDescriptor = {
   id: string;
@@ -29,15 +28,15 @@ export type MessageDescriptor = {
 };
 
 /** A rich-text handler, wrapping the text between a matching pair of tags. */
-type ChunkFormatter = (chunk: string) => ComponentChildren;
+type ChunkFormatter<T = unknown> = (chunk: string) => T;
 
 type PrimitiveValues = Record<string, string | number>;
-export type MessageValues = Record<string, string | number | ChunkFormatter>;
+export type MessageValues<T = unknown> = Record<string, string | number | ChunkFormatter<T>>;
 
 export type IntlShape = {
   locale: string;
   formatMessage(descriptor: MessageDescriptor, values?: PrimitiveValues): string;
-  formatMessage(descriptor: MessageDescriptor, values: MessageValues): ComponentChildren;
+  formatMessage<T>(descriptor: MessageDescriptor, values: MessageValues<T>): string | Array<string | T>;
   formatDate(value: Date | number, options?: Intl.DateTimeFormatOptions): string;
   formatTime(value: Date | number, options?: Intl.DateTimeFormatOptions): string;
 };
@@ -127,8 +126,8 @@ function isBroken(message: string, values: MessageValues, tags: string[]): boole
 }
 
 /** Splits a message into text and the results of its rich-text handlers. */
-function formatRich(message: string, values: MessageValues, tags: string[]): ComponentChildren[] {
-  const parts: ComponentChildren[] = [];
+function formatRich(message: string, values: MessageValues, tags: string[]): unknown[] {
+  const parts: unknown[] = [];
   let cursor = 0;
 
   for (const match of message.matchAll(pairMatcher(tags, 'g'))) {
@@ -149,7 +148,7 @@ function formatRich(message: string, values: MessageValues, tags: string[]): Com
   return parts;
 }
 
-function format(message: string, fallback: string | undefined, values?: MessageValues): ComponentChildren {
+function format(message: string, fallback: string | undefined, values?: MessageValues): string | unknown[] {
   if (!values) {
     return message;
   }

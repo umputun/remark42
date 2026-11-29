@@ -6,9 +6,7 @@ aliases:
 
 ## Prerequisites
 
-Frontend for Remark42 is built with [Preact](https://preactjs.com). Its state is kept in a small store of its own, `app/store/create-store.js`.
-
-> 💡 We highly recommend checking out Preact [documentation](https://preactjs.com/guide/v10/getting-started). React libraries are not usable here: the store, its bindings and the i18n helpers are small local modules under `app/`.
+Frontend for Remark42 is written in TypeScript and plain JavaScript with no framework. Most parts of the widget are modules that draw into an element they are given and return `update`, which brings them up to date with new props, and `destroy`, which takes their timers and listeners away; the root draws itself again from the store. Its state is kept in a small store of its own, `app/store/create-store.js`, and the i18n helpers are small local modules under `app/` too. No entry imports a package from `node_modules`.
 
 In order to inject Remark42 widgets into websites we use `iframe` and `postMessage` for communication between a site and the widget. Simple widgets like [counter widget](https://remark42.com/docs/configuration/frontend/#counter-widget) can be injected as a script because it doesn't have its own interface.
 
@@ -68,7 +66,7 @@ cd frontend/apps/remark42
 pnpm dev
 ```
 
-To access the frontend served this way, go to <http://127.0.0.1:9000/web/>. The development build includes `preact/debug`, so the [Preact DevTools](https://preactjs.github.io/preact-devtools/) browser extension can inspect the widget. The store is the widget's own, so Redux DevTools do not connect to it; it is available as `window.ReduxStore` inside the widget's iframe.
+To access the frontend served this way, go to <http://127.0.0.1:9000/web/>. The store is the widget's own, so Redux DevTools do not connect to it; it is available as `window.ReduxStore` inside the widget's iframe.
 
 ### Manual testing after changes
 
@@ -95,8 +93,8 @@ Run `pnpm build` inside `./frontend/apps/remark42`, and result files will be sav
 ## CSS Styles
 
 - Component styles use CSS Modules in `component.module.css` files.
-- Use `root` for the component block and camelCase for element and modifier classes; combine classes with `clsx`.
-- Keep the stylesheet next to its component, for example `app/components/select/select.module.css` and `app/components/select/select.tsx`.
+- Use `root` for the component block and camelCase for element and modifier classes; combine classes with `classes()` from `app/common/dom.js`.
+- Keep the stylesheet next to its component, for example `app/components/select/select.module.css` and `app/components/select/select-element.js`.
 
 ## Imports
 
@@ -113,10 +111,10 @@ Tests come in two layers, and which one a test belongs in is decided by what it 
 ### Component and integration tests, under Jest
 
 - Project uses [Jest](https://jestjs.io) as test framework
-- [Testing Library](https://testing-library.com) is used for UI tests
-- Jest runs the `*.test.ts(x)` and `*.spec.ts(x)` files, for example `comment.test.tsx` and `comment.spec.ts`, and skips `*.unit.test.ts`
+- The [DOM Testing Library](https://testing-library.com/docs/dom-testing-library/intro) is used for UI tests
+- Jest runs the `*.test.ts(x)` and `*.spec.ts(x)` files, for example `comment.test.ts` and `comment-form.spec.ts`, and skips `*.unit.test.ts`
 - Nothing runs the tests on commit or push; CI runs them on pull requests and on pushes to master that change code under `frontend/`
-- Example tests can be found in `./app/components/auth/auth.spec.tsx`
+- Example tests can be found in `./app/components/auth/auth.spec.ts`; `app/tests/` draws each part as the widget draws it
 
 ### Dependency-free tests, `*.unit.test.ts`
 
@@ -137,7 +135,7 @@ Two rules follow from having no bundler, and both apply to **value** imports onl
 - import with the extension in full, `./types.ts`, since node resolves nothing else
 - import by relative path, never by the `common/…` alias, which only the build, Jest and `tsc` know about
 
-Prefer this layer whenever the thing under test does not genuinely need a DOM. Where a module mixes the two -- a hook that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/common/intl-message.ts` and `app/hooks/session-storage.ts` are the pure halves of `intl.tsx` and `useSessionState.ts`, kept apart for exactly this reason.
+Prefer this layer whenever the thing under test does not genuinely need a DOM. Where a module mixes the two -- a part that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/common/intl-message.ts` and `app/hooks/session-storage.ts` are kept apart for exactly this reason.
 
 ## Notes
 

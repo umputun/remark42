@@ -1,4 +1,3 @@
-import { useDispatch, useSelector, type TypedUseSelectorHook } from './context';
 import { createStore, combineReducers } from './create-store';
 import { rootProvider } from './reducers';
 import type { ACTIONS } from './actions';
@@ -21,8 +20,15 @@ export interface StoreDispatch {
   <A extends ACTIONS>(action: A): A;
 }
 
-export const useAppDispatch: () => StoreDispatch = useDispatch;
-export const useAppSelector: TypedUseSelectorHook<StoreState> = useSelector;
+/** an action as the reducers take it */
+export type Action = { type: string };
+
+/** what the widget's parts read of the store: the one create-store.js makes has exactly this */
+export type Store = {
+  getState(): StoreState;
+  dispatch: StoreDispatch;
+  subscribe(listener: () => void): () => void;
+};
 
 if (process.env.NODE_ENV === 'development') {
   window.ReduxStore = store;

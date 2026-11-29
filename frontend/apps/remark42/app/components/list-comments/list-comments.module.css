@@ -3,3 +3,8 @@
     margin-bottom: 0;
   }
 }
+
+/* a word longer than the line breaks instead of overflowing the host page's column */
+.text {
+  overflow-wrap: break-word;
+}

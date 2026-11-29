@@ -47,6 +47,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/migrator"
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
@@ -139,6 +140,18 @@ func TestServerApp_CustomOAuthProvider(t *testing.T) {
 	providers := app.restSrv.Authenticator.Providers()
 	require.Equal(t, 10+1, len(providers), "extra auth provider")
 	assert.Equal(t, "oidc", providers[len(providers)-2].Name(), "custom auth provider")
+}
+
+func TestServerApp_ImportersStoreAvatars(t *testing.T) {
+	app := startServerApp(t, nil)
+	proxy := app.authenticator.AvatarProxy()
+	require.NotNil(t, proxy)
+	disqus, ok := app.restSrv.Migrator.DisqusImporter.(*migrator.Disqus)
+	require.True(t, ok)
+	assert.Same(t, proxy, disqus.Avatars, "disqus avatars are stored by the avatar proxy")
+	commento, ok := app.restSrv.Migrator.CommentoImporter.(*migrator.Commento)
+	require.True(t, ok)
+	assert.Same(t, proxy, commento.Avatars, "commento photos are stored by the avatar proxy")
 }
 
 func TestServerApp_AnonMode(t *testing.T) {
@@ -619,6 +632,37 @@ func TestServerApp_InvalidCustomOAuthProviderName(t *testing.T) {
 		_, err := opts.newServerApp(context.Background())
 		assert.EqualError(t, err, `failed to make authenticator: custom oauth provider name "bad name" is invalid, expected pattern "^[a-z0-9][a-z0-9_-]*$"`)
 	})
+}
+
+// go-pkgz/email refuses a mail without a sender, and an unset from address gave no warning at startup
+func TestServerCommand_checkEmailSenders(t *testing.T) {
+	const authErr = "--auth.email.from (AUTH_EMAIL_FROM) is not set, email login can't send a mail without a sender"
+	const notifyErr = "--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, email notifications can't be sent without a sender"
+	tbl := []struct {
+		name string
+		args []string
+		errs []string
+	}{
+		{"no email", nil, nil},
+		{"email login with sender", []string{"--auth.email.enable", "--auth.email.from=from@example.org"}, nil},
+		{"email login", []string{"--auth.email.enable"}, []string{authErr}},
+		{"user email notifications", []string{"--notify.users=email"}, []string{notifyErr}},
+		{"admin email notifications", []string{"--notify.admins=email"}, []string{notifyErr}},
+		{"notifications with sender", []string{"--notify.users=email", "--notify.email.from_address=from@example.org"}, nil},
+		{"both", []string{"--auth.email.enable", "--notify.users=email"}, []string{authErr, notifyErr}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := ServerCommand{}
+			parseCmd(t, &opts, "https://demo.remark42.com", tt.args...)
+			err := opts.checkEmailSenders()
+			if tt.errs == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, strings.Join(tt.errs, "\n"))
+		})
+	}
 }
 
 func TestServerApp_Shutdown(t *testing.T) {
@@ -1980,7 +2024,6 @@ func TestServerCommand_identiconSize(t *testing.T) {
 		want int
 	}{
 		{name: "default", want: 48},
-		{name: "set", args: []string{"--avatar.identicon-size=96"}, want: 96},
 		{name: "resize limit below it", args: []string{"--avatar.rsz-lmt=24"}, want: 24},
 	}
 	for _, tt := range tbl {

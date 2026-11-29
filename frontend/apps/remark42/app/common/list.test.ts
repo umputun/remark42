@@ -27,15 +27,16 @@ function list() {
   return { parent, rows, created, set, texts };
 }
 
-// the nodes removed from or put into the parent, counted by watching its child list
-function moves(parent: Element, change: () => void) {
+function detached(parent: Element, change: () => void): Node[] {
   const observer = new MutationObserver(() => {});
   observer.observe(parent, { childList: true });
   change();
   const records = observer.takeRecords();
   observer.disconnect();
-  return records.reduce((n, r) => n + r.removedNodes.length, 0);
+  return records.flatMap((r) => Array.from(r.removedNodes));
 }
+
+const moves = (parent: Element, change: () => void) => detached(parent, change).length;
 
 describe('keyedList', () => {
   it('builds a node per item, in order', () => {
@@ -89,6 +90,52 @@ describe('keyedList', () => {
     set('cbda');
 
     expect(document.activeElement).toBe(rows.node('b'));
+    parent.remove();
+  });
+
+  it.each([
+    ['swapping two rows', 'ba', 'ab', 'a'],
+    ['moving the focused row from the front to the end', 'abcd', 'bcda', 'a'],
+    ['reversing round the focused row', 'abcd', 'dcba', 'b'],
+  ])('%s keeps the focused row in place and focused', (_, from, to, focused) => {
+    const { parent, rows, set, texts } = list();
+    document.body.append(parent);
+    set(from);
+    const row = rows.node(focused) as HTMLElement;
+    row.focus();
+
+    const taken = detached(parent, () => set(to));
+
+    expect(texts()).toBe(to.split('').join(' '));
+    expect(taken).not.toContain(row);
+    expect(document.activeElement).toBe(row);
+    parent.remove();
+  });
+
+  // a node may be put on the page as it is made, so it can be drawn there before the list places it
+  it('moves none of the rows that stay when new rows put on the page at once land before them', () => {
+    const parent = document.createElement('ul');
+    document.body.append(parent);
+    const rows = keyedList<Item>(
+      parent,
+      (item) => item.id,
+      (item) => {
+        const li = parent.appendChild(document.createElement('li'));
+        li.tabIndex = 0;
+        li.textContent = item.id;
+        return li;
+      }
+    );
+    const set = (ids: string) => rows.update(ids.split('').map((id) => ({ id, label: id })));
+    set('a');
+    const kept = rows.node('a') as HTMLElement;
+    kept.focus();
+
+    set('xya');
+
+    expect(Array.from(parent.children, (li) => li.textContent).join('')).toBe('xya');
+    expect(rows.node('a')).toBe(kept);
+    expect(document.activeElement).toBe(kept);
     parent.remove();
   });
 

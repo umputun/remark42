@@ -288,11 +288,11 @@ var errMailtoAddress = errors.New("recipient is not one plain email address")
 
 // mailtoRecipient returns the address to put into the mailto destination of a mail to a user, or
 // an error for one that would change that mail. The notify library takes a mail's recipients,
-// sender and subject as one mailto URL and reads the recipients from it as they stand, so the
-// address goes in unescaped. There a comma adds a recipient, and a "?" or a "#" ends the
-// recipients, with what follows read as the query: a sender and a subject of the address's own,
-// ahead of ours. A quoted local part is refused too, the mail library sends to it with the quotes
-// taken off, and what they held can be a list.
+// sender and subject as one mailto URL and reads the recipients from it as they stand, apart from
+// percent-decoding each, so only "%" is escaped. There a comma adds a recipient, and a "?" or a
+// "#" ends the recipients, with what follows read as the query: a sender and a subject of the
+// address's own, ahead of ours. A quoted local part is refused too, the mail library sends to it
+// with the quotes taken off, and what they held can be a list.
 //
 // The address of a subscriber is whatever was stored as typed, so it is checked here, where the
 // destination is made. One written with a display name or with spaces around it is mailed at the
@@ -307,7 +307,7 @@ func mailtoRecipient(address string) (string, error) {
 	if err != nil || bare.Address != addr.Address || strings.ContainsAny(addr.Address, "?#") {
 		return "", errMailtoAddress
 	}
-	return addr.Address, nil
+	return strings.ReplaceAll(addr.Address, "%", "%25"), nil
 }
 
 // buildVerificationMessage generates verification email message based on given input

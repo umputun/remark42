@@ -2,7 +2,7 @@
 
 ## What this project does and where untrusted input enters
 
-Remark42 is a self-hosted comment engine. A Go server (`backend/`) stores comments in BoltDB and serves a REST API; a Preact widget (`frontend/apps/remark42/`) is embedded into third-party sites through an iframe and renders comments in the Remark42 origin. The pages that host the widget and the comment counter script `counter.mjs` are plain files in `backend/app/webassets/assets/`, embedded in the binary outside the widget build. One server can host several sites (`--site`), each with its own comments. With the default shared admin store (`--admin.type=shared`), the admin list and admin email are the same for every site (`store/admin/admin.go`); only the RPC admin store (`--admin.type=rpc`) can give each site its own admins.
+Remark42 is a self-hosted comment engine. A Go server (`backend/`) stores comments in BoltDB and serves a REST API; a widget written without a framework, in TypeScript and JSDoc-typed JavaScript (`frontend/apps/remark42/`) is embedded into third-party sites through an iframe and renders comments in the Remark42 origin. The pages that host the widget and the comment counter script `counter.mjs` are plain files in `backend/app/webassets/assets/`, embedded in the binary outside the widget build. One server can host several sites (`--site`), each with its own comments. With the default shared admin store (`--admin.type=shared`), the admin list and admin email are the same for every site (`store/admin/admin.go`); only the RPC admin store (`--admin.type=rpc`) can give each site its own admins.
 
 Untrusted input comes from:
 
@@ -10,7 +10,7 @@ Untrusted input comes from:
 - authenticated commenters: comment create, edit and preview, votes, image upload, email and Telegram subscriptions, account deletion. Login is cheap: OAuth providers, email confirmation, Telegram, and an optional anonymous login, so treat "authenticated" as "any internet user"
 - OAuth providers and user-supplied avatar URLs
 - remote servers the backend fetches from: the image proxy (`rest/proxy`) and the page title extractor (`store/service/title.go`)
-- the host page that embeds the widget, through `postMessage` (`app/utils/post-message.ts`, `app/embed.ts`, `app/remark.tsx`)
+- the host page that embeds the widget, through `postMessage` (`app/utils/post-message.ts`, `app/embed.ts`, `app/remark.ts`)
 - the deletion link an administrator opens, `/web/deleteme.html?site_id=…&token=…`: the widget reads the token from the page address (`app/common/settings.ts`) and sends it to `GET /api/v1/admin/deleteme` with the administrator's session (`app/deleteme.ts`), and the token is whatever the sender of the link put there
 
 With the RPC admin store, site admins are trusted for their own site but not for other sites on the same server. With the default shared admin store, every admin is an admin of every site by design, so an admin acting on another site is not an isolation break. The operator who sets the command-line flags is fully trusted.

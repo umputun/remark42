@@ -156,10 +156,10 @@ var (
 	}
 )
 
-// Everything under /auth/ is a token bucket refilling twice a second, keyed by instance, client IP
-// and request path, with a burst equal to the rate. Each browser context has its own forwarded IP,
-// so one refill interval is enough between repeat requests by one reader to one path, and two
-// paths never compete.
+// Everything under /auth/ but the session probe at /auth/status, which takes 20 a second, is a token
+// bucket refilling twice a second, keyed by instance, client IP and request path, with a burst
+// equal to the rate. Each browser context has its own forwarded IP, so one refill interval is
+// enough between repeat requests by one reader to one path, and two paths never compete.
 //
 // The sleep is unconditional at every call site. A fresh context starts with a full bucket and
 // needs none of it, so most of these are paid for nothing; the ones that earn it are the repeated
@@ -666,7 +666,7 @@ func fulfillJSON(t *testing.T, route playwright.Route, status int, body string) 
 
 // reload re-navigates and returns the widget once the thread itself has loaded.
 //
-// waiting for the comment form is not enough here: root.tsx renders it as soon as the user
+// waiting for the comment form is not enough here: the root draws it as soon as the user
 // fetch resolves, while the thread keeps its own preloader until /find answers. an assertion
 // that a comment is absent would otherwise pass against a thread that has not rendered yet
 func reload(t *testing.T, page playwright.Page) playwright.FrameLocator {
@@ -679,7 +679,7 @@ func reload(t *testing.T, page playwright.Page) playwright.FrameLocator {
 	require.NoError(t, err)
 
 	frame := widget(t, page)
-	// the response has arrived; give preact the frame it needs to swap out every preloader: the one
+	// the response has arrived; give the widget the moment it needs to swap out every preloader: the one
 	// iframe.html starts with, the one shown while the user loads and the one in place of the threads
 	eventually(t, waitTimeout, "the widget still shows a preloader", func() bool {
 		n, cerr := frame.Locator(".preloader").Count()
