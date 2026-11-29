@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 // first, so the modules after it find a browser to read as they load
 import '../../tests/browser-globals.ts';
 import {
+  logout,
   oauthSignin,
   HANDOFF_RETRY_DELAY_MS,
   HANDOFF_RETRIES,
@@ -13,6 +14,8 @@ import {
   POPUP_BLOCKED,
 } from './auth.api.ts';
 import { HANDOFF_ACK, HANDOFF_MESSAGE, prepareHandoff } from './auth.handoff.ts';
+import { EMBEDDED_XSRF_COOKIE, XSRF_COOKIE } from '../../common/fetcher.ts';
+import { PARTITIONED_COOKIE_HEADER } from '../../common/fetcher-core.ts';
 
 /**
  * The handoff: the popup opened on the start page tells this frame its transaction, and from then
@@ -63,6 +66,8 @@ Object.assign(window, {
 });
 Object.assign(window.location, { href: `${origin}/web/iframe.html` });
 
+/** the cookies script can read in the frame; writes are recorded and not applied */
+let jar: Record<string, string> = {};
 let cookieWrites: string[] = [];
 const documentEvents = new EventTarget();
 Object.assign(globalThis, {
@@ -72,7 +77,9 @@ Object.assign(globalThis, {
     addEventListener: documentEvents.addEventListener.bind(documentEvents),
     removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
     get cookie() {
-      return '';
+      return Object.entries(jar)
+        .map(([name, value]) => `${name}=${value}`)
+        .join('; ');
     },
     set cookie(value: string) {
       cookieWrites.push(value);
@@ -81,16 +88,16 @@ Object.assign(globalThis, {
 });
 
 type Answer = { status?: number; body?: unknown };
-/** every request made, with its body */
-let requests: Array<{ path: string; body?: string }> = [];
+/** every request made, with its headers and body */
+let requests: Array<{ path: string; headers: Record<string, string>; body?: string }> = [];
 /**
  * answers each endpoint from the map, by the path the request goes to; anything else is 404. `first`
  * can answer a request itself, and leaves it to the map by returning undefined
  */
 function serve(routes: Record<string, () => Answer>, first?: (path: string) => Promise<Response> | undefined) {
-  globalThis.fetch = (async (input: string, init?: { body?: string }) => {
+  globalThis.fetch = (async (input: string, init?: { headers?: Record<string, string>; body?: string }) => {
     const path = new URL(String(input)).pathname;
-    requests.push({ path, body: init?.body });
+    requests.push({ path, headers: init?.headers ?? {}, body: init?.body });
     const own = first?.(path);
     if (own) {
       return own;
@@ -169,6 +176,7 @@ describe('oauthSignin with the handoff', () => {
     openCalls = [];
     requests = [];
     cookieWrites = [];
+    jar = {};
     // the verifier is made ahead of the click, by WebCrypto; the pair is ready once its digest is
     prepareHandoff();
     await digesting;
@@ -236,7 +244,11 @@ describe('oauthSignin with the handoff', () => {
     assert.equal(popupCloses, 1);
     // a 401 on the way must not clear the cookies the sign-in has just set
     assert.deepEqual(cookieWrites, []);
-    const redeem = JSON.parse(requests.find((r) => r.path.endsWith('/handoff/redeem'))?.body ?? '{}');
+    const sent = requests.find((r) => r.path.endsWith('/handoff/redeem'));
+    // the handoff calls say the frame is framed, as every other request of the widget does: the
+    // backend goes by that header alone, and would serve a redeem without it as a page of its own
+    assert.equal(sent?.headers[PARTITIONED_COOKIE_HEADER], '1');
+    const redeem = JSON.parse(sent?.body ?? '{}');
     assert.equal(redeem.txn, txn);
     assert.equal(redeem.verifier, sentVerifier('/handoff/status'));
     assert.match(redeem.verifier, /^[A-Za-z0-9_-]{43}$/);
@@ -632,6 +644,44 @@ describe('oauthSignin with the handoff', () => {
 
       assert.equal(((await ended(pending)).error as { code?: unknown }).code, POPUP_BLOCKED);
       assert.deepEqual(requests, []);
+    });
+  });
+});
+
+/**
+ * A framed widget signs out of the session it is on. On its own pair it leaves the site's cookies
+ * alone: where the browser files the frame's cookies with the host's, its script can reach the
+ * site's XSRF cookie, and clearing it would leave the site's other reader with a JWT and no XSRF
+ */
+describe('logout in a framed widget', () => {
+  beforeEach(() => {
+    requests = [];
+    cookieWrites = [];
+  });
+
+  (
+    [
+      ['its own session', { [EMBEDDED_XSRF_COOKIE]: 'embedded-id', [XSRF_COOKIE]: 'site-id' }, [EMBEDDED_XSRF_COOKIE]],
+      ['the site session', { [XSRF_COOKIE]: 'site-id' }, [EMBEDDED_XSRF_COOKIE, 'JWT', XSRF_COOKIE]],
+    ] as const
+  ).forEach(([session, cookies, expected]) => {
+    it(`clears the cookies of ${session} when the frame signs out`, async () => {
+      jar = { ...cookies };
+      serve({ '/auth/logout': () => ({ body: {} }) }, () => {
+        // the response expires the frame's own pair, so the session has to be read before the request
+        delete jar[EMBEDDED_XSRF_COOKIE];
+        return undefined;
+      });
+
+      await logout();
+      assert.equal(calls('/auth/logout'), 1);
+      // each in both forms, partitioned and not: the browser keeps the two apart, and the frame
+      // cannot tell which one holds the cookie
+      const partitioned = (write: string) => /;\s*partitioned\b/i.test(write);
+      assert.deepEqual(
+        cookieWrites.map((c) => `${c.split('=')[0]}${partitioned(c) ? ' partitioned' : ''}`).sort(),
+        expected.flatMap((name) => [name, `${name} partitioned`]).sort()
+      );
     });
   });
 });

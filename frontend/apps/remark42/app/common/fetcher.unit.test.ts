@@ -251,7 +251,11 @@ describe('the embedded session of a framed widget', () => {
       jar = { ...cookies };
       // each in both forms, partitioned and not, as a sign-out over https does
       dropSession(true);
-      assert.deepEqual(cleared(), [EMBEDDED_XSRF_COOKIE, EMBEDDED_XSRF_COOKIE, 'JWT', 'JWT', XSRF_COOKIE, XSRF_COOKIE]);
+      const partitioned = (write: string) => /;\s*partitioned\b/i.test(write);
+      assert.deepEqual(
+        cookieWrites.map((c) => `${c.split('=')[0]}${partitioned(c) ? ' partitioned' : ''}`).sort(),
+        [EMBEDDED_XSRF_COOKIE, 'JWT', XSRF_COOKIE].flatMap((name) => [name, `${name} partitioned`]).sort()
+      );
     });
   });
 });

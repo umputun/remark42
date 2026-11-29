@@ -308,7 +308,7 @@ func TestEmbed_SignInInAnotherTabLoadsTheThreadAgain(t *testing.T) {
 	thread := threadURL(t)
 	first := newPage(t)
 	firstFrame := openURL(t, first, thread)
-	second := newTab(t, first)
+	second := newPageInContextOf(t, first)
 
 	var loads atomic.Int32
 	second.OnRequest(func(r playwright.Request) {

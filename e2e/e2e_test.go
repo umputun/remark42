@@ -405,23 +405,14 @@ func newPageInContext(t *testing.T, b playwright.Browser, opts playwright.Browse
 
 	page, err := ctx.NewPage()
 	require.NoError(t, err)
-	watchNewPage(t, page)
+	monitorPage(t, page)
 	return page
 }
 
-// newTab opens another page in the context of the given one, as a second tab of the same browser
-// that shares its cookies, storage and broadcast channels
-func newTab(t *testing.T, page playwright.Page) playwright.Page {
-	t.Helper()
-	tab, err := page.Context().NewPage()
-	require.NoError(t, err)
-	watchNewPage(t, tab)
-	return tab
-}
-
-// watchNewPage reports what the page logs and what the rate limiter refuses it. Called before the
-// first navigation, so nothing the page reports on its way up is missed
-func watchNewPage(t *testing.T, page playwright.Page) {
+// monitorPage attaches what the suite watches on every page: the page's own reports and a rate
+// limiter's answer. Called before the first navigation, so nothing the page reports on its way up
+// is missed
+func monitorPage(t *testing.T, page playwright.Page) {
 	t.Helper()
 	watchPage(t, page)
 	debug := os.Getenv("E2E_DEBUG") != ""
