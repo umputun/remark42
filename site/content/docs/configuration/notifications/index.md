@@ -25,7 +25,7 @@ The Slack token which you obtained before should be used as `NOTIFY_SLACK_TOKEN`
 
 You also need to set `NOTIFY_ADMINS=slack` for the Slack notification to be active.
 
-By default, the notifications are sent to the `general` channel on Slack. If you need another channel, you can specify it with `NOTIFY_SLACK_CHAN`, either as a channel name or as an ID. A value starting with `C` or `U` is taken as a channel or user ID and used as is; any other value is a channel name, which Remark42 looks up through the Slack API, and the lookup is what needs the `channels:read` scope.
+By default, the notifications are sent to the `general` channel on Slack. If you need another channel, you can specify it with `NOTIFY_SLACK_CHAN`, either as a channel name or as an ID. A value made of `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits only is taken as the ID of a channel, private channel, direct message or user and used as is; any other value is a channel name, which Remark42 looks up through the Slack API, and the lookup is what needs the `channels:read` scope.
 
 ```
     - NOTIFY_ADMINS=slack
@@ -48,7 +48,7 @@ You need to set `NOTIFY_ADMINS=webhook` to enable WebHook notifications on all n
 
 Additionally, you might want to set `NOTIFY_WEBHOOK_TEMPLATE` (which is Go Template, `{"text": {{.Text | escapeJSONString}}}` by default) and `NOTIFY_WEBHOOK_HEADERS`, which is HTTP header(s) in format `Header1:Value1,Header2:Value2,...`. `.Text` is the comment's rendered HTML with its links and images, so a receiver that displays it as HTML should filter it.
 
-Remark42 sends the rendered template as the body of a `POST` request to `NOTIFY_WEBHOOK_URL`. The request has no `Content-Type` header unless `NOTIFY_WEBHOOK_HEADERS` sets one, for example `Content-Type:application/json`. `NOTIFY_WEBHOOK_TIMEOUT` (`5s` by default) limits the whole request. Redirects are followed, and a 301, 302 or 303 turns the `POST` into a `GET` without the body. A final status outside 2xx counts as a failure: Remark42 logs it and does not retry.
+Remark42 sends the rendered template as the body of a `POST` request to `NOTIFY_WEBHOOK_URL`. The request has no `Content-Type` header unless `NOTIFY_WEBHOOK_HEADERS` sets one, for example `Content-Type:application/json`. `NOTIFY_WEBHOOK_TIMEOUT` (`5s` by default) limits the whole request. A 307 or 308 redirect is followed, up to 10 times, with the same body and headers, when it points to the same host name, letter case included; the port may change, and so may the scheme from `http` to `https`, but not back. Any other redirect, a 301, 302 or 303 or one to another host, counts as a failure. A final status outside 2xx counts as a failure: Remark42 logs it and does not retry.
 
 Here are some additional common variables that you can use with your template:
 

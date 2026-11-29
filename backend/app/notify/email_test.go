@@ -482,7 +482,8 @@ func TestEmail_BuildMessageKeepsCommentInsideItsBlock(t *testing.T) {
 	assert.Equal(t, strings.Count(plain, "</div>"), strings.Count(body, "</div>"), "no block closed by the comment")
 }
 
-// notify percent-decodes the mailbox, so a literal "%" in a subscriber's address went to another one
+// notify percent-decodes the mailbox, so a literal "%" in a subscriber's address went to another one, and
+// a mailto URL whose recipient starts with "/" is read as a path, so such an address got no mail
 func TestMailtoRecipient(t *testing.T) {
 	accepted := []struct{ address, recipient string }{
 		{"reader@example.org", "reader@example.org"},
@@ -490,6 +491,9 @@ func TestMailtoRecipient(t *testing.T) {
 		{"читатель@example.org", "читатель@example.org"},
 		{"reader&co=x%20@example.org", "reader&co=x%20@example.org"}, // none of these ends the recipient
 		{"reader%2Etag@example.org", "reader%2Etag@example.org"},
+		{"reader@[IPv6:2001:db8::1]", "reader@[IPv6:2001:db8::1]"},
+		{"/reader@example.org", "/reader@example.org"},
+		{"Some Reader </reader/x@example.org>", "/reader/x@example.org"},
 		// stored as typed before addresses were checked, and mailed at the bare address
 		{" reader@example.org ", "reader@example.org"},
 		{"Some Reader <reader@example.org>", "reader@example.org"},
