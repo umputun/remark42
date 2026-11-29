@@ -15,7 +15,7 @@ import (
 
 // catalogName is how a message catalog is named: the locale code, two letters with an optional
 // region, and .json
-var catalogName = regexp.MustCompile(`^[a-z]{2}(-[a-z]{2})?\.json$`)
+var catalogName = regexp.MustCompile(`^[a-z]{2}(-[A-Za-z]{2})?\.json$`)
 
 func TestFS_Contents(t *testing.T) {
 	entries, err := fs.ReadDir(FS, ".")

@@ -16,8 +16,7 @@ aliases:
   - `'last-comments'` – last comments widget, see [Last Comments](#last-comments-widget) section below
   - `'counter'` – counter widget, see [Counter](#counter-widget) section below
 - **`node`**`: HTMLElement` (optional, the element with the id `remark42` by default) – the DOM element to mount the comments widget into. Mostly useful for [single-page applications](/docs/configuration/frontend/spa/), where the element is available as a component reference. Pass it in the configuration object given to `REMARK42.createInstance`
-- **`max_shown_comments`**`: number` (optional) – initial number of top-level comments shown, on desktop and mobile alike; a "Show more" button below them shows 10 more of the loaded ones at a time, and once every loaded one is shown it loads the next page. A value that is not a positive whole number, `0` included, counts as not set. When it is not set, mobile shows 10 at first and desktop shows every loaded comment, so on desktop `comments_page_size` decides how many appear first
-- **`comments_page_size`**`: number` (optional, `100` by default) – how many comments the widget loads at a time. A top-level comment always comes with all its replies, so a page can hold more; "Show more" at the bottom loads the next page, and a link to a comment on a page not loaded yet loads the rest of the thread. `0` loads the whole thread at once
+- **`max_shown_comments`**`: number` (optional) – initial number of top-level comments shown, on desktop and mobile alike; a "Show more" button below them shows 10 more of the loaded ones at a time, and once every loaded one is shown it loads the next page. A value that is not a positive whole number, `0` included, counts as not set. When it is not set, mobile shows 10 at first and desktop shows every loaded comment. The widget loads a thread in pages of about 100 comments, each top-level comment with all its replies, and a link to a comment not loaded yet loads the rest of the thread
 - **`max_last_comments`**`: number` (optional, `15` by default) – maximum number of comments in the last comments widget
 - **`default_sort`**`: string` (optional, `'-active'` by default) – comment order for a reader who has not picked one in the sort picker: `'-score'` (best), `'+score'` (worst), `'-time'` (newest), `'+time'` (oldest), `'-active'` (recently updated), `'+active'` (least recently updated), `'-controversy'` (most controversial) or `'+controversy'` (least controversial). A reader's own choice in the sort picker is remembered and wins over this setting
 - **`theme`**`: 'light' | 'dark' | 'auto'` (optional, `'light'` by default) – changes UI theme, `'auto'` follows the visitor's system preference, see [Themes](#themes)
@@ -122,11 +121,11 @@ The widget reads this once, when it loads. Changing it after the widget is alrea
 effect until the page is reloaded.
 
 **Note:** `custom_properties` technically accepts any CSS custom property the widget's stylesheets
-define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)), not only `--font-family`. Only `--font-family` is supported,
-though — `--font-size`, for example, isn't wired to anything: most components hardcode their own
-font-size instead of reading a variable, so setting it has no visible effect. Even a property that
-does work today isn't guaranteed to keep working, or keep meaning the same thing, in a future
-version. Treat anything beyond `--font-family` as unsupported and best-effort, not a documented API.
+define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)).
+The supported ones are `--font-family` and the color variables listed in
+[Changing the widget's colors](#changing-the-widgets-colors). Anything else is best-effort: `--font-size`,
+for example, isn't wired to anything, because most components set their own font size, and a property
+outside those two groups can change or stop working in a future version.
 
 #### Changing the widget's colors
 
@@ -179,7 +178,7 @@ have no effect.
 
 ### Locales
 
-Right now Remark42 is translated to English (en), Russian (ru), German (de), Finnish (fi), Spanish (es), Chinese (zh), Turkish (tr), Bulgarian (bg), Ukrainian (ua), Polish (pl), Vietnamese (vi), Belarusian (be), French (fr), Japanese (ja), Korean (ko), Brazilian Portuguese (bp), Italian (it), Arabic (ar), Traditional Chinese (zh-tw), Thai (th), Czech (cs), Persian (fa), Macedonian (mk), Romanian (ro), Swedish (sv), Hebrew (he), Dutch (nl), Icelandic (is) and Hungarian (hu). You can pick one with `locale` in the [configuration object](#configuration).
+Right now Remark42 is translated to English (en), Russian (ru), German (de), Finnish (fi), Spanish (es), Chinese (zh), Turkish (tr), Bulgarian (bg), Ukrainian (uk), Polish (pl), Vietnamese (vi), Belarusian (be), French (fr), Japanese (ja), Korean (ko), Brazilian Portuguese (pt-BR), Italian (it), Arabic (ar), Traditional Chinese (zh-tw), Thai (th), Czech (cs), Persian (fa), Macedonian (mk), Romanian (ro), Swedish (sv), Hebrew (he), Dutch (nl), Icelandic (is) and Hungarian (hu). You can pick one with `locale` in the [configuration object](#configuration). The codes `ua` and `bp`, which earlier versions used for Ukrainian and Brazilian Portuguese, still work.
 
 Do you want to translate Remark42 to other locales? Please see [this documentation](https://remark42.com/docs/contributing/translations/) for details.
 
