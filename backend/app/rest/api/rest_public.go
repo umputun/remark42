@@ -222,9 +222,6 @@ func (s *public) findUserCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 	s.cachedJSON(w, r, key, func() (any, error) {
 		comments, e := s.dataService.User(siteID, userID, limit, skip, rest.GetUserOrEmpty(r))
 		if e != nil {
-			if strings.Contains(e.Error(), "no comments for user") { // store returns this error when no comments found
-				return userComments{Comments: []store.Comment{}}, nil
-			}
 			return nil, e
 		}
 		comments = filterComments(comments, func(c store.Comment) bool { return !c.Deleted })

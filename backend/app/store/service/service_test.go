@@ -3306,7 +3306,7 @@ func TestService_DeletePicturesEngineError(t *testing.T) {
 				},
 				FindFunc: func(req engine.FindRequest) ([]store.Comment, error) {
 					if req.UserID != "" { // the author has no other comments on the site
-						return nil, engine.ErrNoUserComments
+						return []store.Comment{}, nil
 					}
 					return nil, tt.findErr
 				},
@@ -3342,8 +3342,6 @@ func TestService_EditCommentPicturesEngineError(t *testing.T) {
 		{name: "delete fails", req: EditRequest{Delete: true}, deleteErr: errors.New("delete failed"), wantErr: true},
 		{name: "page lookup fails", req: EditRequest{Text: "no picture"}, findErr: errors.New("find failed")},
 		{name: "author's comments lookup fails", req: EditRequest{Text: "no picture"}, userFindErr: errors.New("find failed")},
-		{name: "author has no other comments", req: EditRequest{Delete: true}, userFindErr: engine.ErrNoUserComments,
-			deleted: []string{"user1/own.png"}},
 		{name: "stored text shows the picture again", req: EditRequest{Text: "no picture"},
 			found: []store.Comment{{ID: "c1", Text: `<img src="/images/user1/own.png"/>`}}},
 	}
@@ -3771,8 +3769,9 @@ func TestService_UserCount(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 1, c)
 
-	_, err = b.UserCount("radio-t", "userBad")
-	assert.EqualError(t, err, "no comments for user userBad in store for radio-t site")
+	c, err = b.UserCount("radio-t", "userBad")
+	assert.NoError(t, err)
+	assert.Zero(t, c, "a user with no comments")
 }
 
 func TestService_DeleteAll(t *testing.T) {

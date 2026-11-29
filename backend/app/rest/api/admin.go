@@ -75,7 +75,7 @@ func (a *admin) deleteUserCtrl(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil && len(comments) > 0:
 		picture = comments[0].User.Picture
-	case err != nil && !errors.Is(err, engine.ErrNoUserComments):
+	case err != nil:
 		log.Printf("[WARN] can't get comments of user %s on site %s to find the avatar, %v", userID, siteID, err)
 	}
 	if err = a.removeAvatar(picture, userID, siteID); err != nil {

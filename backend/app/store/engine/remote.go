@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/go-pkgz/jrpc"
 
@@ -38,7 +39,10 @@ func (r *RPC) Update(comment store.Comment) error {
 
 // Find comments for locator
 func (r *RPC) Find(req FindRequest) (comments []store.Comment, err error) {
-	return callList[store.Comment](r, "store.find", req)
+	if comments, err = callList[store.Comment](r, "store.find", req); isNoUserComments(req, err) {
+		return []store.Comment{}, nil
+	}
+	return comments, err
 }
 
 // Info returns post(s) meta info
@@ -76,7 +80,10 @@ func (r *RPC) UserDetail(req UserDetailRequest) (result []UserDetailEntry, err e
 
 // Count gets comments count by user or site
 func (r *RPC) Count(req FindRequest) (count int, err error) {
-	return call[int](r, "store.count", req)
+	if count, err = call[int](r, "store.count", req); isNoUserComments(req, err) {
+		return 0, nil
+	}
+	return count, err
 }
 
 // Delete post(s), user, comment, user details, or everything
@@ -90,6 +97,15 @@ func (r *RPC) Close() error {
 	_, err := r.Call("store.close")
 	r.Client.Client.CloseIdleConnections()
 	return err
+}
+
+// isNoUserComments reports whether err is how a remote store says that the user has no comments: stores
+// written after the bolt engine of v1.18.0 and earlier answer a lookup of a user's comments with a
+// "no comments for user" error. Find and Count read it as the empty list and zero the Interface asks for.
+// The same text in the error of any other lookup stays an error.
+func isNoUserComments(req FindRequest, err error) bool {
+	userLookup := req.Locator.URL == "" && req.UserID != ""
+	return userLookup && err != nil && strings.Contains(err.Error(), "no comments for user")
 }
 
 // errNoResult is the error of a call that has to return a value and got null or no result from the remote
