@@ -214,8 +214,8 @@ func (e *Email) Send(ctx context.Context, req Request) error {
 }
 
 func (e *Email) buildAndSendMessage(ctx context.Context, req Request, email string, forAdmin bool) error {
-	// an admin's address comes from the server's options and is not checked
-	recipient := mailtoAdmins(email)
+	// an admin's address comes from the server's options and goes in as it is written there
+	recipient := email
 	if !forAdmin {
 		var err error
 		if recipient, err = mailtoRecipient(email); err != nil {
@@ -307,35 +307,7 @@ func mailtoRecipient(address string) (string, error) {
 	if err != nil || bare.Address != addr.Address || strings.ContainsAny(addr.Address, "?#") {
 		return "", errMailtoAddress
 	}
-	return mailtoPercent(addr.Address), nil
-}
-
-// mailtoPercent escapes "%" in an address for the mailto destination, where the notify library
-// percent-decodes each recipient: unescaped, a literal "%2E" would be mailed as "."
-func mailtoPercent(address string) string {
-	return strings.ReplaceAll(address, "%", "%25")
-}
-
-// mailtoAdmins escapes "%" in the mailbox of each address of an admin's list. The notify library
-// decodes only the mailbox, so a display name keeps its "%" as written
-func mailtoAdmins(list string) string {
-	addrs, err := mail.ParseAddressList(list)
-	if err != nil {
-		return list // the notify library refuses it the same way
-	}
-	// the name is quoted by hand: mail.Address.String would encode a non-ASCII one as =?utf-8?...?=,
-	// whose "?" ends the recipients. Without a name it only restores a quoted local part's quotes
-	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
-	parts := make([]string, 0, len(addrs))
-	for _, addr := range addrs {
-		mailbox := (&mail.Address{Address: mailtoPercent(addr.Address)}).String()
-		if addr.Name == "" {
-			parts = append(parts, mailbox)
-			continue
-		}
-		parts = append(parts, `"`+quote.Replace(addr.Name)+`" `+mailbox)
-	}
-	return strings.Join(parts, ", ")
+	return strings.ReplaceAll(addr.Address, "%", "%25"), nil
 }
 
 // buildVerificationMessage generates verification email message based on given input

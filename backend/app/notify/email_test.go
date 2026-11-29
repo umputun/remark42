@@ -536,43 +536,6 @@ func TestMailtoRecipient(t *testing.T) {
 	}
 }
 
-// notify decodes the mailbox of each recipient, so an admin address with a literal % went to another one
-func TestMailtoAdmins(t *testing.T) {
-	tbl := []struct {
-		list string
-		want []mail.Address
-	}{
-		{"admin@example.org", []mail.Address{{Address: "admin@example.org"}}},
-		{`"100% Support" <admin%2Etag@example.org>, second@example.org`,
-			[]mail.Address{{Name: "100% Support", Address: "admin%2Etag@example.org"}, {Address: "second@example.org"}}},
-		{`"José" <admin@example.org>`, []mail.Address{{Name: "José", Address: "admin@example.org"}}},
-		{`"José \"Jo\" Ruiz" <jo%2Etag@example.org>`, []mail.Address{{Name: `José "Jo" Ruiz`, Address: "jo%2Etag@example.org"}}},
-		{`"first last"@example.org, "a,b"@example.org`, []mail.Address{{Address: "first last@example.org"}, {Address: "a,b@example.org"}}},
-		{"not an address", nil},
-	}
-	for _, tt := range tbl {
-		t.Run(tt.list, func(t *testing.T) {
-			u, err := url.Parse(fmt.Sprintf("mailto:%s?from=%s", mailtoAdmins(tt.list), url.QueryEscape("from@example.org")))
-			require.NoError(t, err)
-			to, err := mail.ParseAddressList(u.Opaque)
-			if tt.want == nil {
-				require.Error(t, err)
-				assert.Equal(t, tt.list, mailtoAdmins(tt.list))
-				return
-			}
-			require.NoError(t, err)
-			require.Len(t, to, len(tt.want))
-			got := make([]mail.Address, 0, len(to))
-			for _, addr := range to {
-				mailbox, err := url.PathUnescape(addr.Address)
-				require.NoError(t, err)
-				got = append(got, mail.Address{Name: addr.Name, Address: mailbox})
-			}
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
 func TestEmail_RefusesAddressThatChangesTheMail(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		email, err := NewEmail(EmailParams{
