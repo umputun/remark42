@@ -327,6 +327,82 @@ func TestHTTPS_FramedRenewalFromTheSharedCookie(t *testing.T) {
 	waitVisible(t, comment(frame, text))
 }
 
+// TestHTTPS_FrameSignOutLeavesTheSitesOtherReader signs reader A in on remark42's own page and B in
+// a frame on another site, in a Chromium that still takes third-party cookies, on the instance with
+// AUTH_SAME_SITE at its default. The site's cookies are not sent to the frame there, so B gets the
+// frame's own pair. Signing B out in the frame has to leave A signed in: the widget's script can
+// write remark42's cookies from that frame, and clearing A's XSRF cookie there would leave A's JWT
+// without it, so remark42's own page would read as signed out.
+func TestHTTPS_FrameSignOutLeavesTheSitesOtherReader(t *testing.T) {
+	t.Parallel()
+
+	page := newPageOn(t, partitioningWithThirdPartyCookies(t))
+	ownFrame := openURL(t, page, fmt.Sprintf("%s/web/?e2e=other-own-%s", httpsCookieURL, runID))
+	readerA := anonName("sitereader")
+	signInAnon(t, page, ownFrame, readerA)
+
+	siteA := newPageInContextOf(t, page)
+	_, err := siteA.Goto(fmt.Sprintf("%s/post-https-cookie.html?e2e=other-frame-%s", httpsHostSiteURL, runID))
+	require.NoError(t, err)
+	frame := widget(t, siteA)
+	assertThirdPartyCookiesWithPartitions(t, siteA, httpsCookieURL)
+	signInAnon(t, siteA, frame, anonName("framereader"))
+	require.True(t, hasEmbeddedJWT(t, siteA, httpsCookieURL), "the frame was not given its own pair, so this case "+
+		"tests nothing: the site's session is visible to it")
+
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitVisible(t, frame.Locator(".auth-button"))
+
+	ownFrame = reload(t, page)
+	assertSignedIn(t, page, ownFrame)
+	name, err := ownFrame.Locator(`[title="Open your profile"]`).InnerText()
+	require.NoError(t, err)
+	assert.Contains(t, name, readerA, "remark42's own page lost reader A to a sign-out in a frame on another site")
+}
+
+// TestHTTPS_FailedFrameSignOutStaysOut signs a reader out in a frame on its own pair while the
+// sign-out never reaches the server. The widget clears the pair's XSRF cookie itself, and the
+// server serves the pair only with both of its cookies, so the frame stays signed out after a
+// reload and the leftover JWT is expired
+func TestHTTPS_FailedFrameSignOutStaysOut(t *testing.T) {
+	t.Parallel()
+
+	page := newPageOn(t, partitioningWithThirdPartyCookies(t))
+	_, err := page.Goto(fmt.Sprintf("%s/post-https-cookie.html?e2e=failed-signout-%s", httpsHostSiteURL, runID))
+	require.NoError(t, err)
+	frame := widget(t, page)
+	assertThirdPartyCookiesWithPartitions(t, page, httpsCookieURL)
+	signInAnon(t, page, frame, anonName("failedsignout"))
+	require.True(t, hasEmbeddedJWT(t, page, httpsCookieURL), "the frame was not given its own pair")
+
+	// both attempts of the widget's sign-out fail on the network
+	var aborted, abortFailed atomic.Int32
+	require.NoError(t, page.Route("**/auth/logout**", func(r playwright.Route) {
+		aborted.Add(1)
+		if r.Abort() != nil {
+			abortFailed.Add(1)
+		}
+	}))
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitVisible(t, frame.Locator(".auth-button"))
+	require.NoError(t, page.Unroute("**/auth/logout**"))
+	// the panel shows the reader signed out only once both attempts are over; a sign-out that got
+	// through would make the rest of this case about nothing
+	require.EqualValues(t, 2, aborted.Load(), "the sign-out was not sent twice and stopped on the way each time")
+	require.Zero(t, abortFailed.Load(), "a sign-out request could not be stopped, so it may have reached the server")
+
+	frame = reload(t, page)
+	waitVisible(t, frame.Locator(".auth-button"))
+	n, err := frame.Locator(`[title="Sign out"]`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "the frame is signed in again after a sign-out that never reached the server")
+	eventually(t, waitTimeout, "the leftover embedded JWT was not expired", func() bool {
+		return !hasEmbeddedJWT(t, page, httpsCookieURL)
+	})
+}
+
 // newPageInContextOf opens another page in the context of page, so the two share one cookie jar
 // the way two tabs of a reader's browser do
 func newPageInContextOf(t *testing.T, page playwright.Page) playwright.Page {
@@ -335,5 +411,6 @@ func newPageInContextOf(t *testing.T, page playwright.Page) playwright.Page {
 	p, err := page.Context().NewPage()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = p.Close() })
+	monitorPage(t, p)
 	return p
 }

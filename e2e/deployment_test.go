@@ -164,7 +164,7 @@ func TestAuth_HeaderSignOutInAnotherTabEndsTheSessionHere(t *testing.T) {
 	thread := threadURLOn(t, jwtHeaderURL)
 	first := newPage(t)
 	firstFrame := openURL(t, first, thread)
-	second := newTab(t, first)
+	second := newPageInContextOf(t, first)
 	secondFrame := openURL(t, second, thread)
 
 	signInAnon(t, second, secondFrame, anonName("headertabs"))
