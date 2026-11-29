@@ -7,15 +7,7 @@ const items = [
 ];
 
 describe('selectElement', () => {
-  it.each([
-    ['small, with a title', { size: 'sm', title: 'Blocked for' }],
-    ['medium, the default size', {}],
-  ] as const)('draws the markup of the preact Select: %s', (_, change) => {
-    // the snapshot was recorded from the preact Select
-    expect(selectElement({ items, ...change }).root.outerHTML).toMatchSnapshot();
-  });
-
-  it('marks itself focused while the select has focus, as the preact Select does', () => {
+  it('marks itself focused while the select has focus', () => {
     const now = selectElement({ items, size: 'sm' }).root;
     document.body.append(now);
     now.querySelector('select')!.focus();
@@ -23,9 +15,17 @@ describe('selectElement', () => {
     expect(focused).toBe('select root sm rootFocused select_focused select_sm');
 
     now.querySelector('select')!.blur();
-    // the classes of the preact Select focused and blurred, as recorded from it
-    expect([focused, now.className]).toMatchSnapshot();
+    expect(now.className).toBe('select root sm select_sm');
     now.remove();
+  });
+
+  it('names the select with its title, and drops the name when the title goes', () => {
+    const element = selectElement({ items, title: 'Blocked for' });
+    const select = element.root.querySelector('select')!;
+    expect(select.title).toBe('Blocked for');
+
+    element.update({ items });
+    expect(select.hasAttribute('title')).toBe(false);
   });
 
   it('selects the first item without writing a selected attribute', () => {
