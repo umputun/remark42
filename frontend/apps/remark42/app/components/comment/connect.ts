@@ -1,9 +1,8 @@
-import type { IntlShape } from 'common/intl';
-import type { Comment } from 'common/types';
-import { getPreview, putCommentVote, uploadImage } from 'common/api';
-import { StaticStore } from 'common/static-store';
-import type { Store, StoreState } from 'store';
-import { shallowEqual } from 'store/shallow-equal';
+import { getPreview, putCommentVote, uploadImage } from '../../common/api.ts';
+import type { IntlShape } from '../../common/intl.ts';
+import { StaticStore } from '../../common/static-store.ts';
+import type { Comment } from '../../common/types.ts';
+import { CommentMode } from '../../common/types.ts';
 import {
   addComment,
   patchComment,
@@ -11,11 +10,12 @@ import {
   setCommentMode,
   setPinState,
   updateComment,
-} from 'store/comments/actions';
-import { getCommentMode } from 'store/comments/getters';
-import { getThreadIsCollapsed } from 'store/thread/getters';
-import { blockUser, hideUser, setVerifiedStatus, unblockUser } from 'store/user/actions';
-import { formBase } from 'components/comment-form/form-deps';
+} from '../../state/comments.ts';
+import { shallowEqual } from '../../state/shallow-equal.ts';
+import { state } from '../../state/state.ts';
+import { isThreadCollapsed } from '../../state/thread.ts';
+import { blockUser, hideUser, setVerifiedStatus, unblockUser } from '../../state/user.ts';
+import { formBase } from '../comment-form/form-deps.ts';
 
 import { mountComment } from './comment-element.js';
 
@@ -25,75 +25,68 @@ type CommentDeps = Parameters<typeof mountComment>[2];
 /** what the thread, the pinned block and a profile say about a comment */
 export type OwnProps = Pick<CommentProps, 'data' | 'repliesCount' | 'view' | 'disabled' | 'inView' | 'level' | 'mix'>;
 
-export type ConnectedCommentDeps = {
-  store: Store;
-  intl: IntlShape;
-  /** whether the comment draws its reply and edit forms */
-  forms: boolean;
-};
-
-/** what a comment takes from the store */
-function provided(state: StoreState, data: Comment) {
+/** what a comment takes from the state */
+function provided(data: Comment) {
+  const active = state.comments.activeComment;
   return {
-    editMode: getCommentMode(data.id)(state),
+    editMode: active !== null && active.id === data.id ? active.state : CommentMode.None,
     user: state.user,
     isUserBanned: data.user.block || state.bannedUsers.find((u) => u.id === data.user.id) !== undefined,
     post_info: state.info,
     theme: state.theme,
-    collapsed: getThreadIsCollapsed(data)(state),
+    collapsed: isThreadCollapsed(state, data),
   };
 }
 
-/** the store's actions a comment takes, each dispatched as it is called */
-function actions(store: Store): CommentDeps['actions'] {
-  const { dispatch } = store;
+const actions: CommentDeps['actions'] = {
+  addComment,
+  updateComment,
+  removeComment,
+  setReplyEditState: setCommentMode,
+  setPinState,
+  blockUser,
+  unblockUser,
+  hideUser,
+  setVerifiedStatus,
+};
+
+/** what the votes of a comment need: the request, and the score it leaves put into the state */
+export function votesDeps(intl: IntlShape): CommentDeps['votes'] {
   return {
-    addComment: (text, title, pid) => dispatch(addComment(text, title, pid)),
-    updateComment: (id, text) => dispatch(updateComment(id, text)),
-    removeComment: (id) => dispatch(removeComment(id)),
-    setReplyEditState: (state) => dispatch(setCommentMode(state)),
-    setPinState: (id, value) => dispatch(setPinState(id, value)),
-    blockUser: (id, name, ttl) => dispatch(blockUser(id, name, ttl)),
-    unblockUser: (id) => dispatch(unblockUser(id)),
-    hideUser: (user) => dispatch(hideUser(user)),
-    setVerifiedStatus: (id, value) => dispatch(setVerifiedStatus(id, value)),
+    intl,
+    putVote: (id, vote) => putCommentVote({ id, vote }),
+    patch: patchComment,
+    positiveScore: () => Boolean(StaticStore.config.positive_score),
   };
 }
 
 /**
  * Mounts the plain comment into an empty article, with what it says of the comment's reader, mode
- * and fold taken from the store. `update` gives it the latest store and what its owner says of it,
+ * and fold taken from the state. `update` gives it the latest state and what its owner says of it,
  * and leaves it as it is when neither changed anything it draws.
  */
-export function mountConnectedComment(article: HTMLElement, initial: OwnProps, deps: ConnectedCommentDeps) {
-  const { store, intl } = deps;
-  const bound = actions(store);
+export function mountConnectedComment(article: HTMLElement, initial: OwnProps, intl: IntlShape) {
   let own = initial;
-  let taken = provided(store.getState(), own.data);
+  let taken = provided(own.data);
+  const votes = votesDeps(intl);
 
+  // the form's part is read from the state as the comment draws: the reader and the theme change
   const commentDeps = (): CommentDeps => ({
     intl,
     partsIntl: intl,
-    votes: {
-      intl,
-      putVote: (id, vote) => putCommentVote({ id, vote }),
-      patch: (patch) => store.dispatch(patchComment(patch) as never),
-      positiveScore: () => Boolean(StaticStore.config.positive_score),
-    },
-    actions: bound,
-    // each call goes through the module at the moment it is made
-    getPreview: (text) => getPreview(text),
-    uploadImage: (image) => uploadImage(image),
-    // read from the store as the comment draws, so no comment holds a subscription of its own
-    form: deps.forms ? formBase(store.getState(), store.dispatch, intl) : undefined,
+    votes,
+    actions,
+    getPreview,
+    uploadImage,
+    form: formBase(intl),
   });
 
   const comment = mountComment(article, { ...own, ...taken }, commentDeps());
 
   return {
-    /** @param next  what the owner says of the comment now; the store is read again */
+    /** @param next  what the owner says of the comment now; the state is read again */
     update(next: OwnProps = own) {
-      const nextTaken = provided(store.getState(), next.data);
+      const nextTaken = provided(next.data);
       if (shallowEqual(next, own) && shallowEqual(nextTaken, taken)) {
         return;
       }

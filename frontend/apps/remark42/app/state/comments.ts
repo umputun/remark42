@@ -1,0 +1,97 @@
+// What the widget does with comments: each function talks to the server where it has to and then
+// changes the state, which draws the widget again.
+
+import * as api from '../common/api.ts';
+import { LS_SORT_KEY } from '../common/constants.ts';
+import { setItem } from '../common/local-storage.ts';
+import type { Comment, Sorting } from '../common/types.ts';
+import { CommentMode } from '../common/types.ts';
+import { insertComment, patchComment as patch, replaceComment } from './comments-data.ts';
+import { createThreadLoading } from './loading.ts';
+import { change, state } from './state.ts';
+import type { CommentsState } from './state.ts';
+
+/**
+ * how many comments the widget asks for at a time. The server answers with whole top-level threads,
+ * so a page can hold more, and a top-level comment with a long reply chain comes whole. At 100 a
+ * typical thread loads in one request, and the first response of a long flat one is around 85 KB
+ */
+export const COMMENTS_PAGE_SIZE = 100;
+
+/**
+ * - fetchComments: the first page; a preloader takes the place of the list until it arrives. With
+ *   `keepLoaded`, the part of the thread that is loaded already
+ * - reloadComments: the loaded part again, kept on screen until the new tree replaces it
+ * - loadMoreComments: the threads after the loaded ones: a page of them, or with `rest` all that are left
+ */
+export const { fetchComments, reloadComments, loadMoreComments } = createThreadLoading({
+  getPostComments: (sort, params) => api.getPostComments(sort, params),
+  pageSize: COMMENTS_PAGE_SIZE,
+  state,
+  change,
+});
+
+const edited = () => ({ summary: '', time: new Date().toISOString() });
+
+export async function addComment(text: string, title: string, pid?: Comment['id']): Promise<void> {
+  const comment = await api.addComment({ text, title, pid });
+  change((s) => insertComment(s.comments, comment));
+}
+
+export async function updateComment(id: Comment['id'], text: string): Promise<void> {
+  const comment = await api.updateComment({ id, text });
+  change((s) => replaceComment(s.comments, comment));
+}
+
+export async function setPinState(id: Comment['id'], value: boolean): Promise<void> {
+  await (value ? api.pinComment(id) : api.unpinComment(id));
+  change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], pin: value, edit: edited() }));
+}
+
+export async function removeComment(id: Comment['id']): Promise<void> {
+  if (!state.user) return;
+  await (state.user.admin ? api.removeComment(id) : api.removeMyComment(id));
+  change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], delete: true, edit: edited() }));
+}
+
+/** some fields of one comment, as a vote changes its score */
+export function patchComment(fields: Pick<Comment, 'id'> & Partial<Comment>): void {
+  change((s) => patch(s.comments, fields));
+}
+
+/** opens a reply or edit form under a comment, or with nothing given closes the one that is open */
+export function setCommentMode(mode: CommentsState['activeComment'] = null): void {
+  change((s) => {
+    s.comments.activeComment = mode !== null && mode.state === CommentMode.None ? null : mode;
+  });
+}
+
+/** shows the thread in another order; the order before stays when the comments fail to load */
+export async function updateSorting(sort: Sorting): Promise<void> {
+  const before = state.comments.sort;
+  change((s) => {
+    s.comments.sort = sort;
+  });
+  try {
+    await fetchComments();
+    setItem(LS_SORT_KEY, sort);
+  } catch {
+    change((s) => {
+      s.comments.sort = before;
+    });
+  }
+}
+
+/** opens or closes the post for new comments */
+export async function setCommentsReadOnlyState(readOnly: boolean): Promise<void> {
+  await (readOnly ? api.disableComments() : api.enableComments());
+  change((s) => {
+    s.comments.activeComment = null;
+    // the info as it is by now, which a load that answered meanwhile has replaced, and the same
+    // object when the post is in that state already: every comment draws from it
+    // the server leaves the flag out of an open post
+    if (Boolean(s.info.read_only) !== readOnly) {
+      s.info = { ...s.info, read_only: readOnly };
+    }
+  });
+}

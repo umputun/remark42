@@ -6,7 +6,7 @@ aliases:
 
 ## Prerequisites
 
-Frontend for Remark42 is written in TypeScript and plain JavaScript with no framework. Most parts of the widget are modules that draw into an element they are given and return `update`, which brings them up to date with new props, and `destroy`, which takes their timers and listeners away; the root draws itself again from the store. Its state is kept in a small store of its own, `app/store/create-store.js`, and the i18n helpers are small local modules under `app/` too. No entry imports a package from `node_modules`.
+Frontend for Remark42 is written in TypeScript and plain JavaScript with no framework. Most parts of the widget are modules that draw into an element they are given and return `update`, which brings them up to date with new props, and `destroy`, which takes their timers and listeners away; the root draws itself again from the state. The state is one plain object, `app/state/state.ts`, changed by plain functions that draw the widget again, and the i18n helpers are small local modules under `app/` too. No entry imports a package from `node_modules`.
 
 In order to inject Remark42 widgets into websites we use `iframe` and `postMessage` for communication between a site and the widget. Simple widgets like [counter widget](https://remark42.com/docs/configuration/frontend/#counter-widget) can be injected as a script because it doesn't have its own interface.
 
@@ -67,7 +67,7 @@ cd frontend/apps/remark42
 go -C ../../build run . -serve
 ```
 
-To access the frontend served this way, go to <http://127.0.0.1:9000/web/>. The store is the widget's own, so Redux DevTools do not connect to it; it is available as `window.ReduxStore` inside the widget's iframe.
+To access the frontend served this way, go to <http://127.0.0.1:9000/web/>. The widget keeps its state in one plain object, `state` in `app/state/state.ts`, and every change of it goes through `change()` in the same file, so a breakpoint there stops on each one.
 
 ### Manual testing after changes
 
@@ -128,7 +128,7 @@ Two rules follow from having no bundler, and both apply to **value** imports onl
 - import with the extension in full, `./types.ts`, since node resolves nothing else
 - import by relative path, never by the `common/…` alias, which only the build and `tsc` know about
 
-Where a module mixes the two -- a part that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/common/intl-message.ts` and `app/hooks/session-storage.ts` are kept apart for exactly this reason, and `app/store/comments/loading.ts` takes the request it makes as an argument. A module that only reads the page's address, config or localStorage as it loads can be tested as it is, after importing `app/tests/browser-globals.ts`.
+Where a module mixes the two -- a part that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/common/intl-message.ts` and `app/hooks/session-storage.ts` are kept apart for exactly this reason, and `app/state/loading.ts` takes the request it makes as an argument. A module that only reads the page's address, config or localStorage as it loads can be tested as it is, after importing `app/tests/browser-globals.ts`.
 
 ## Notes
 

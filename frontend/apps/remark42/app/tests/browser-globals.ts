@@ -3,6 +3,12 @@
 // first, since modules are evaluated in the order they are imported, so plain node can load them.
 
 const stored = new Map<string, string>();
+let full = false;
+
+/** makes every write to localStorage throw from now on, as a full storage does; `false` lets them through again */
+export function refuseStorage(refuse = true): void {
+  full = refuse;
+}
 
 Object.assign(globalThis, {
   window: {
@@ -16,7 +22,10 @@ Object.assign(globalThis, {
   },
   localStorage: {
     getItem: (key: string) => stored.get(key) ?? null,
-    setItem: (key: string, value: string) => stored.set(key, String(value)),
+    setItem: (key: string, value: string) => {
+      if (full) throw new Error('QuotaExceededError');
+      stored.set(key, String(value));
+    },
     removeItem: (key: string) => stored.delete(key),
   },
 });

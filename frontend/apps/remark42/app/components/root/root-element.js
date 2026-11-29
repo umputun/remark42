@@ -1,5 +1,5 @@
 // The comments widget in plain JavaScript: the auth panel, the form for a new comment, the pinned
-// comments, the sort picker and the threads, kept in step with the store as the preact Root was.
+// comments, the sort picker and the threads, drawn from the state whenever it changes.
 
 import '../../styles/global.css';
 import { classes, placeChildren } from '../../common/dom.js';
@@ -8,6 +8,7 @@ import { defineMessages } from '../../common/intl-message.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
 import { maxShownComments, noFooter, url } from '../../common/settings.ts';
 import { getComment, getPreview, uploadImage } from '../../common/api.ts';
+import { setRedraw, state } from '../../state/state.ts';
 import {
   blockUser,
   fetchBlockedUsers,
@@ -16,9 +17,14 @@ import {
   signout,
   unblockUser,
   unhideUser,
-} from '../../store/user/actions.ts';
-import { addComment, fetchComments, loadMoreComments, updateSorting } from '../../store/comments/actions.ts';
-import { setCommentsReadOnlyState } from '../../store/post-info/actions.ts';
+} from '../../state/user.ts';
+import {
+  addComment,
+  fetchComments,
+  loadMoreComments,
+  setCommentsReadOnlyState,
+  updateSorting,
+} from '../../state/comments.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
@@ -34,9 +40,6 @@ import { mountSettings } from '../settings/user-lists.js';
 import { mountSortPicker } from '../sort-picker-element.js';
 import { mountThread } from '../thread/thread-element.js';
 import styles from './root.module.css';
-
-/** @typedef {import('../../store/index.ts').Store} Store */
-/** @typedef {import('../../store/index.ts').StoreState} StoreState */
 
 const messages = defineMessages({
   pinnedComments: {
@@ -57,9 +60,8 @@ const messages = defineMessages({
  * The top of the thread a reply to a collapsed comment is in, from the id in a link.
  *
  * @param {string} hash
- * @param {StoreState} state
  */
-function getCollapsedParent(hash, state) {
+function getCollapsedParent(hash) {
   /** @type {Record<string, string>} */
   const parents = {};
   for (const [key, children] of Object.entries(state.comments.childComments)) {
@@ -73,13 +75,12 @@ function getCollapsedParent(hash, state) {
 }
 
 /**
- * The ids of the threads, each once. A thread the store holds twice, as an answer racing a reload
+ * The ids of the threads, each once. A thread the state holds twice, as an answer racing a reload
  * can leave it, is one thread: it takes one place in the page and in the count of threads shown.
  *
- * @param {StoreState} state
  * @returns {string[]}
  */
-function threadIds(state) {
+function threadIds() {
   return Array.from(new Set(state.comments.topComments));
 }
 
@@ -157,19 +158,17 @@ const blank = (tag) => () => document.createElement(tag);
 
 /**
  * @typedef {object} RootDeps
- * @property {Store} store
  * @property {import('../../common/intl-message.ts').IntlShape} intl
  */
 
 /**
- * Draws the widget into an empty element and keeps it in step with the store until destroyed.
+ * Draws the widget into an empty element, and again whenever the state changes, until destroyed.
  *
  * @param {HTMLElement} node  the element the widget is drawn in; it holds the widget alone
  * @param {RootDeps} deps
  */
 export function mountRoot(node, deps) {
-  const { store, intl } = deps;
-  const { dispatch } = store;
+  const { intl } = deps;
 
   let isUserLoading = true;
   // without max_shown_comments a phone starts with the first MAX_SHOWN_ROOT_COMMENTS and a desktop
@@ -195,7 +194,7 @@ export function mountRoot(node, deps) {
     timers.add(id);
   };
 
-  const signInFor = () => signInDeps(intl, store.getState().theme, dispatch);
+  const signInFor = () => signInDeps(intl, state.theme);
 
   const widget = document.createElement('div');
   node.append(widget);
@@ -205,49 +204,40 @@ export function mountRoot(node, deps) {
     () => ({ destroy() {} })
   );
 
-  const authPanelProps = () => {
-    const state = store.getState();
-    return {
-      user: state.user,
-      hiddenUsers: state.hiddenUsers,
-      isCommentsDisabled: Boolean(state.info.read_only),
-      postInfo: state.info,
-      signout: () => dispatch(signout()),
-      onBlockedUsersShow,
-      onBlockedUsersHide,
-      onCommentsChangeReadOnlyMode: (/** @type {boolean} */ readOnly) => dispatch(setCommentsReadOnlyState(readOnly)),
-    };
-  };
+  const authPanelProps = () => ({
+    user: state.user,
+    hiddenUsers: state.hiddenUsers,
+    isCommentsDisabled: Boolean(state.info.read_only),
+    postInfo: state.info,
+    signout,
+    onBlockedUsersShow,
+    onBlockedUsersHide,
+    onCommentsChangeReadOnlyMode: setCommentsReadOnlyState,
+  });
   const authPanel = slot(blank('div'), (root) => mountAuthPanel(root, authPanelProps(), signInFor()));
 
   const main = document.createElement('div');
 
-  const settingsProps = () => {
-    const state = store.getState();
-    return {
-      theme: state.theme,
-      intl,
-      user: state.user,
-      hiddenUsers: state.hiddenUsers,
-      blockedUsers: state.bannedUsers,
-      blockUser: (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ ttl) =>
-        dispatch(blockUser(id, name, ttl)),
-      unblockUser: (/** @type {string} */ id) => dispatch(unblockUser(id)),
-      hideUser: (/** @type {import('../../common/types.ts').User} */ user) => dispatch(hideUser(user)),
-      unhideUser: (/** @type {string} */ id) => dispatch(unhideUser(id)),
-      onUnblockSomeone: () => {
-        wasSomeoneUnblocked = true;
-      },
-    };
-  };
+  const settingsProps = () => ({
+    theme: state.theme,
+    intl,
+    user: state.user,
+    hiddenUsers: state.hiddenUsers,
+    blockedUsers: state.bannedUsers,
+    blockUser,
+    unblockUser,
+    hideUser,
+    unhideUser,
+    onUnblockSomeone: () => {
+      wasSomeoneUnblocked = true;
+    },
+  });
   const settings = slot(blank('div'), (root) => mountSettings(root, settingsProps()));
 
   /** @type {string | null} */
   let textareaId = null;
   const formArgs = () => {
-    const state = store.getState();
     const { user, theme } = state;
-    const imageUploadHandler = isUserAnonymous(user) ? undefined : uploadImage;
     textareaId ??= nextTextareaId();
     /** @type {Parameters<typeof mountCommentForm>[1]} */
     const props = {
@@ -261,14 +251,14 @@ export function mountRoot(node, deps) {
     /** @type {Parameters<typeof mountCommentForm>[2]} */
     const formDeps = {
       intl,
-      onSubmit: (text, title) => dispatch(addComment(text, title)),
-      getPreview: (text) => getPreview(text),
-      uploadImage: imageUploadHandler && ((image) => imageUploadHandler(image)),
-      loadEmoji: () => loadEmoji(),
+      onSubmit: (text, title) => addComment(text, title),
+      getPreview,
+      uploadImage: isUserAnonymous(user) ? undefined : uploadImage,
+      loadEmoji,
       theme,
       signIn: signInFor(),
       rss: { props: { userId: user?.id ?? null, theme }, intl },
-      email: subscribeByEmailArgs(user, theme, intl, dispatch),
+      email: subscribeByEmailArgs(user, theme, intl),
       telegram: subscribeByTelegramArgs(user, theme, intl),
     };
     return /** @type {const} */ ([props, formDeps]);
@@ -291,10 +281,7 @@ export function mountRoot(node, deps) {
   const sortPickerBox = document.createElement('div');
   sortPickerBox.className = styles.sortPicker;
   sortPickerBox.setAttribute('data-nosnippet', 'true');
-  const sortProps = () => ({
-    sort: store.getState().comments.sort,
-    onChange: (/** @type {import('../../common/types.ts').Sorting} */ next) => dispatch(updateSorting(next)),
-  });
+  const sortProps = () => ({ sort: state.comments.sort, onChange: updateSorting });
   const sortPicker = slot(blank('span'), (root) => {
     const picker = mountSortPicker(root, sortProps(), intl);
     // the picker holds nothing to let go of
@@ -335,7 +322,7 @@ export function mountRoot(node, deps) {
   });
   footerText.append(...(typeof powered === 'string' ? [powered] : powered));
 
-  const threadDeps = { store, intl, revealed: () => revealedComments };
+  const threadDeps = { intl, revealed: () => revealedComments };
 
   function destroyThreads() {
     for (const { part } of threads.values()) {
@@ -351,12 +338,8 @@ export function mountRoot(node, deps) {
     pinned.clear();
   }
 
-  /**
-   * The pinned comments to show.
-   *
-   * @param {StoreState} state
-   */
-  function pinnedShown(state) {
+  /** The pinned comments to show. */
+  function pinnedShown() {
     return state.comments.pinnedComments
       .map((id) => state.comments.allComments[id])
       .filter((comment) => !comment.hidden);
@@ -384,7 +367,7 @@ export function mountRoot(node, deps) {
         drawn.part.update(own);
       } else {
         const article = pinnedRegion.appendChild(document.createElement('article'));
-        pinned.set(comment.id, { article, part: mountConnectedComment(article, own, { store, intl, forms: true }) });
+        pinned.set(comment.id, { article, part: mountConnectedComment(article, own, intl) });
       }
     }
     placeChildren(
@@ -396,11 +379,9 @@ export function mountRoot(node, deps) {
   /**
    * Puts the threads, or the preloader in their place, and the button for more into their box,
    * which is on the page, and draws the threads into it.
-   *
-   * @param {StoreState} state
    */
-  function renderThreads(state) {
-    const topComments = threadIds(state);
+  function renderThreads() {
+    const topComments = threadIds();
     const countLeft = state.comments.page.countLeft;
     const hasHiddenComments = commentsShown < topComments.length;
     const renderComments = hasHiddenComments ? topComments.slice(0, commentsShown) : topComments;
@@ -453,7 +434,6 @@ export function mountRoot(node, deps) {
     if (destroyed) {
       return;
     }
-    const state = store.getState();
 
     widget.setAttribute('dir', getDirection(intl.locale));
     widget.className = classes(styles.root, state.theme === 'dark' ? styles.themeDark : styles.themeLight, state.theme);
@@ -489,7 +469,7 @@ export function mountRoot(node, deps) {
         if (formRoot) {
           inMain.push(formRoot);
         }
-        pinnedComments = pinnedShown(state);
+        pinnedComments = pinnedShown();
         if (pinnedComments.length > 0) {
           inMain.push(pinnedRegion);
         }
@@ -510,7 +490,7 @@ export function mountRoot(node, deps) {
     sortPicker.settle((part) => part.update(sortProps(), intl));
     if (mainShown) {
       renderPinned(pinnedComments);
-      renderThreads(state);
+      renderThreads();
     }
   }
 
@@ -528,9 +508,9 @@ export function mountRoot(node, deps) {
   }
 
   async function onBlockedUsersShow() {
-    const { user } = store.getState();
+    const { user } = state;
     if (user && user.admin) {
-      await dispatch(fetchBlockedUsers());
+      await fetchBlockedUsers();
     }
     isSettingsVisible = true;
     render();
@@ -539,7 +519,7 @@ export function mountRoot(node, deps) {
   async function onBlockedUsersHide() {
     // the comments of someone unblocked are shown again
     if (wasSomeoneUnblocked) {
-      dispatch(fetchComments({ keepLoaded: true }));
+      fetchComments({ keepLoaded: true });
     }
     wasSomeoneUnblocked = false;
     isSettingsVisible = false;
@@ -548,7 +528,7 @@ export function mountRoot(node, deps) {
 
   /** reveals the loaded threads that are hidden, and once there are none, loads the next page */
   function showMore() {
-    const loaded = threadIds(store.getState()).length;
+    const loaded = threadIds().length;
     const shown = commentsShown;
 
     if (shown < loaded) {
@@ -559,7 +539,7 @@ export function mountRoot(node, deps) {
 
     isLoadingMore = true;
     render();
-    /** @type {Promise<unknown>} */ (dispatch(loadMoreComments()))
+    loadMoreComments()
       .then(
         () => {
           commentsShown = Math.max(shown, loaded) + MAX_SHOWN_ROOT_COMMENTS;
@@ -623,9 +603,8 @@ export function mountRoot(node, deps) {
       toMessage(hash);
       return;
     }
-    const state = store.getState();
-    const id = getCollapsedParent(hash, state);
-    const topComments = threadIds(state);
+    const id = getCollapsedParent(hash);
+    const topComments = threadIds();
     if (!restLoaded && topComments.indexOf(id) === -1 && state.comments.page.countLeft > 0) {
       // the comment is on a page not loaded yet: the rest of the thread comes first, and then the
       // link is followed again from the location, which holds the same hash. Only for a comment of
@@ -637,7 +616,7 @@ export function mountRoot(node, deps) {
           if (destroyed) {
             return undefined;
           }
-          return /** @type {Promise<unknown>} */ (dispatch(loadMoreComments({ rest: true }))).then(
+          return loadMoreComments({ rest: true }).then(
             () => checkUrlHash(undefined, true),
             (err) => console.error('Remark42: failed to load the linked comment', err)
           );
@@ -661,28 +640,28 @@ export function mountRoot(node, deps) {
       return;
     }
     const data = parseMessage(event);
-    // the theme is applied, store included, by the listener in remark.ts, which is in place before
+    // the theme is applied, state included, by the listener in remark.ts, which is in place before
     // the widget is drawn. The profile asking for a sign-out: nothing has been ended yet, so the
     // request is made here
     if (data.signout === true) {
-      dispatch(signout());
+      signout();
     }
   }
 
-  // subscribed before the first drawing, so a dispatch made while the widget is drawn is drawn too
-  const unsubscribe = store.subscribe(render);
+  // set before the first drawing, so a change made while the widget is drawn is drawn too
+  setRedraw(render);
   render();
 
   // if the user fetch hangs, the preloader's height is reported anyway, so the parent page is not
   // left with an unbounded frame
   const heightFallbackTimeout = window.setTimeout(startHeightReporting, 5000);
 
-  const userLoading = /** @type {Promise<unknown>} */ (dispatch(fetchUser())).finally(() => {
+  const userLoading = fetchUser().finally(() => {
     isUserLoading = false;
     render();
     startHeightReporting();
   });
-  Promise.all([userLoading, dispatch(fetchComments())]).finally(() => {
+  Promise.all([userLoading, fetchComments()]).finally(() => {
     if (destroyed) {
       return;
     }
@@ -691,12 +670,12 @@ export function mountRoot(node, deps) {
   });
 
   window.addEventListener('message', onMessage);
-  const stopAnsweringReaderAsks = answerReaderAsks(() => store.getState().user);
+  const stopAnsweringReaderAsks = answerReaderAsks(() => state.user);
 
   return {
     destroy() {
       destroyed = true;
-      unsubscribe();
+      setRedraw(() => undefined);
       window.clearTimeout(heightFallbackTimeout);
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();

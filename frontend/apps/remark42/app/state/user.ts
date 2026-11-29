@@ -1,0 +1,155 @@
+// What the widget does with the reader and with the users they block or hide: each function talks
+// to the server where it has to and then changes the state, which draws the widget again.
+
+import * as api from '../common/api.ts';
+import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
+import { dropSession } from '../common/fetcher.ts';
+import { setItem } from '../common/local-storage.ts';
+import type { BlockTTL, BlockedUser, Theme, User } from '../common/types.ts';
+import { logout } from '../components/auth/auth.api.ts';
+import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
+import { getHiddenUsers } from '../utils/get-hidden-users.ts';
+import { ttlToTime } from '../utils/ttl-to-time.ts';
+import { reloadComments } from './comments.ts';
+import { patchComments } from './comments-data.ts';
+import { createReaderSync } from './reader-sync.ts';
+import { change, state } from './state.ts';
+import type { State } from './state.ts';
+import { addBlocked, addHidden, removeBlocked, removeHidden, setSubscribed } from './user-data.ts';
+
+/**
+ * Shows another reader. The comments are loaded again, since votes and the actions offered on a
+ * comment depend on who reads them. Nothing waits for that: the reader has changed either way, and
+ * a failed request leaves the comments loaded before it on screen
+ */
+function showReader(user: User | null, closeForm: boolean) {
+  change((s) => {
+    s.user = user;
+    if (closeForm) s.comments.activeComment = null;
+  });
+  reloadComments().catch((e: unknown) => {
+    console.error('Remark42: failed to reload comments', e);
+  });
+}
+
+const readerSync = createReaderSync({
+  channel: () => (typeof BroadcastChannel === 'function' ? BroadcastChannel : undefined),
+  getUser: () => api.getUser(),
+  dropSession: () => dropSession(),
+  shown: () => state.user,
+  show(user, changed) {
+    if (changed) {
+      showReader(user, true);
+    } else {
+      change((s) => {
+        s.user = user;
+      });
+    }
+  },
+});
+
+/** Makes this frame show the reader that signed in or out in another one, and tell the others */
+export const followReaderAcrossFrames = readerSync.follow;
+
+export async function fetchUser(): Promise<User | null> {
+  const user = await api.getUser();
+  change((s) => {
+    s.user = user;
+  });
+  return user;
+}
+
+export async function signin(user: User): Promise<void> {
+  showReader(user, false);
+  readerSync.announce('signin');
+}
+
+/**
+ * Ends the session and then shows the reader as signed out. The same for the button above the
+ * comments and for a sign-out asked for in the profile: the profile is a document of its own, which
+ * is removed as it closes, and it leaves the request to this one
+ */
+export async function signout(): Promise<void> {
+  await logout();
+  resetPersistedEmail();
+  showReader(null, true);
+  readerSync.announce('signout');
+}
+
+export function setUserSubscribed(subscribed: boolean): void {
+  change((s) => setSubscribed(s, subscribed));
+}
+
+export function setTheme(theme: Theme): void {
+  change((s) => {
+    s.theme = theme;
+  });
+}
+
+/** the same change to every loaded comment of one author */
+function patchAuthor(s: State, id: User['id'], fields: Partial<User>) {
+  const theirs = Object.values(s.comments.allComments).filter((comment) => comment.user.id === id);
+  if (theirs.length === 0) return;
+  patchComments(
+    s.comments,
+    theirs.map((comment) => comment.id),
+    { user: { ...theirs[0].user, ...fields } }
+  );
+}
+
+export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
+  const blocked = (await api.getBlocked()) || [];
+  change((s) => {
+    s.bannedUsers = blocked;
+  });
+  return blocked;
+}
+
+export async function blockUser(id: User['id'], name: string, ttl: BlockTTL): Promise<void> {
+  await api.blockUser(id, ttl);
+  change((s) => addBlocked(s, { id, name, time: ttlToTime(ttl) }));
+}
+
+export async function unblockUser(id: User['id']): Promise<void> {
+  await api.unblockUser(id);
+  change((s) => {
+    removeBlocked(s, id);
+    patchAuthor(s, id, { block: false });
+  });
+}
+
+export async function setVerifiedStatus(id: User['id'], verified: boolean): Promise<void> {
+  await (verified ? api.setVerifiedStatus(id) : api.removeVerifiedStatus(id));
+  change((s) => patchAuthor(s, id, { verified }));
+}
+
+/** takes the users the reader hid before, from the browser's storage */
+export function fetchHiddenUsers(): void {
+  const hidden = getHiddenUsers();
+  change((s) => {
+    s.hiddenUsers = hidden;
+  });
+}
+
+export function hideUser(user: User): void {
+  setItem(LS_HIDDEN_USERS_KEY, JSON.stringify({ ...getHiddenUsers(), [user.id]: user }));
+  change((s) => {
+    addHidden(s, user);
+    const theirs = Object.values(s.comments.allComments).filter((comment) => comment.user.id === user.id);
+    patchComments(
+      s.comments,
+      theirs.map((comment) => comment.id),
+      { hidden: true }
+    );
+  });
+}
+
+/** their comments come back when the thread is loaded again, as closing the settings does */
+export function unhideUser(id: User['id']): void {
+  const hidden = getHiddenUsers();
+  if (Object.prototype.hasOwnProperty.call(hidden, id)) {
+    delete hidden[id];
+  }
+  setItem(LS_HIDDEN_USERS_KEY, JSON.stringify(hidden));
+  change((s) => removeHidden(s, id));
+}

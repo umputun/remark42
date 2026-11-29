@@ -1,4 +1,4 @@
-import type { Comment, Node } from 'common/types';
+import type { Comment, Node } from '../common/types.ts';
 
 /**
  * Tree operations over a thread, with nothing browser-shaped in them.

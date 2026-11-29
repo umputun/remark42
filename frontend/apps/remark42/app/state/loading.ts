@@ -1,0 +1,220 @@
+// Loading the thread: the first page, a reload of the loaded part, and the pages after it, with the
+// races between them. The request for comments, the page size, the state and what changes it are
+// passed in, so this runs with no API, settings or browser behind it, and the paging rules can be
+// tested under plain node.
+
+import type { Comment, Node, Sorting, Tree } from '../common/types.ts';
+import { cmpRef } from '../utils/cmpRef.ts';
+import { countComments, dropLoadedThreads, markHidden } from './comment-tree.ts';
+import { appendPage, setThread } from './comments-data.ts';
+import type { Change, ReadState } from './state.ts';
+
+/** what loading the thread needs from outside */
+export interface ThreadLoadingDeps {
+  /** asks the server for the comments of the thread, in a sort, from its start or after a comment */
+  getPostComments: (sort: Sorting, params: { limit?: number; offsetId?: string }) => Promise<Tree>;
+  /** comments asked for at a time; the server answers with whole top-level threads */
+  pageSize: number;
+  /** the state the comments are read from */
+  state: ReadState;
+  /** changes that state, and draws the widget from it */
+  change: Change;
+}
+
+/** marks the comments of the users the reader hid and drops none, so the replies to them stay in the thread */
+function hideInTree(tree: Node[], state: ReadState): Node[] {
+  return markHidden(tree, new Set(Object.keys(state.hiddenUsers)));
+}
+
+/** the functions that load the thread, over the request, the page size and the state given */
+export function createThreadLoading({ getPostComments, pageSize, state, change }: ThreadLoadingDeps) {
+  const comments = state.comments;
+
+  /** counts requests of the thread from its start, so that a page asked for before one of them is dropped */
+  let threadRequests = 0;
+
+  /** how many comments to ask for from the start of the thread, measured as the request goes out; 0 asks for all */
+  type Limit = () => number;
+
+  const firstPage: Limit = () => pageSize;
+
+  /**
+   * the loaded part of the thread: all of it when it was loaded to its end, otherwise as many comments
+   * as are loaded and a page at least
+   */
+  const loadedPart: Limit = () => {
+    const { page } = comments;
+    if (page.loaded > 0 && page.countLeft === 0) return 0;
+    return Math.max(pageSize, page.loaded);
+  };
+
+  const isUndeleted = (comment: Comment) => !comment.delete;
+
+  /** requests the thread from its start and puts it into the state, with or without the loading state */
+  const requestComments = async (withPreloader: boolean, limit: Limit = firstPage): Promise<Tree> => {
+    threadRequests++;
+    if (withPreloader) {
+      change((s) => {
+        s.comments.isFetching = true;
+      });
+    }
+    let data: Tree;
+    let requestedFor: number;
+    // a response is taken only when the state still holds the comments it was requested for. A
+    // comment posted, edited or voted on while the request was in flight is newer than the
+    // response, which would take the post off the list and put the vote back, so the comments are
+    // requested again. Each request asks for the sort the state holds by then, which a change of
+    // sort has set before it loads the comments, and for the loaded part as it is by then, which a
+    // page that came meanwhile has grown
+    do {
+      requestedFor = comments.revision;
+      data = await getPostComments(comments.sort, { limit: limit() });
+    } while (comments.revision !== requestedFor);
+    const countLeft = data.info.count_left || 0;
+    const hidden = Object.keys(state.hiddenUsers);
+    // the server's list stands in for the pins found in the tree only while part of the thread is
+    // still to come, so a thread that came whole shows its pins in its own order, as it always did
+    const pinned = countLeft > 0 ? data.pinned?.filter((comment) => hidden.indexOf(comment.user.id) === -1) : undefined;
+    const page = {
+      countLeft,
+      lastComment: data.info.last_comment || '',
+      loaded: countComments(data.comments),
+      undeleted: countComments(data.comments, isUndeleted),
+    };
+    data.comments = hideInTree(data.comments, state);
+
+    change((s) => {
+      if (withPreloader) s.comments.isFetching = false;
+      setThread(s.comments, data.comments, pinned);
+      s.comments.page = page;
+      s.info = cmpRef(s.info, data.info);
+    });
+
+    return data;
+  };
+
+  /**
+   * the pages a reload loads by itself while a thread that was on screen is missing from it. A thread
+   * deleted since never comes back, and the server tells no deleted thread from one further down, so
+   * past these pages the rest is left to Show more
+   */
+  const MISSING_THREAD_PAGES = 2;
+
+  /**
+   * requests the loaded part of the thread again, and then the pages that bring back the threads it
+   * no longer holds. Comments added to the loaded threads since take room in it, and a page stops
+   * before a thread that does not fit; under the sorts by activity, score or controversy a loaded
+   * thread can also move behind the unloaded ones. So up to MISSING_THREAD_PAGES pages follow while a
+   * thread that was on screen is missing and the thread has more
+   */
+  const requestLoadedPart = async (withPreloader: boolean): Promise<Tree> => {
+    // gathered on every attempt, since a page that came while a request was on its way is on screen too,
+    // and kept from the attempts before, since another reload answering meanwhile can shorten the list
+    const onScreen = new Set<Comment['id']>();
+    const limit: Limit = () => {
+      comments.topComments.forEach((id) => onScreen.add(id));
+      return loadedPart();
+    };
+    const pending = requestComments(withPreloader, limit);
+    // taken as the request starts: a change of sort or another reload started later has a loaded part of its own
+    const request = threadRequests;
+    const data = await pending;
+    const isMissing = () => {
+      const { page, topComments } = comments;
+      if (page.countLeft === 0) return false;
+      const shown = new Set(topComments);
+      return Array.from(onScreen).some((id) => !shown.has(id));
+    };
+    for (let pages = 0; pages < MISSING_THREAD_PAGES && request === threadRequests && isMissing(); pages++) {
+      // a page the reader asked for meanwhile may bring the missing threads back by itself
+      await moreComments;
+      if (request !== threadRequests || !isMissing()) break;
+      await loadMoreComments();
+    }
+    return data;
+  };
+
+  /**
+   * fetches the first page of comments from server; a preloader takes the place of the list until
+   * they arrive. With `keepLoaded`, the part of the thread that is loaded already
+   */
+  const fetchComments = ({ keepLoaded = false } = {}): Promise<Tree> =>
+    keepLoaded ? requestLoadedPart(true) : requestComments(true);
+
+  /**
+   * fetches the loaded part of the thread again and keeps it on screen until the new tree replaces it.
+   * With a preloader in its place the widget shrinks for the length of the request, and a reader
+   * far down a long thread is left at another place on the host page when the list comes back
+   */
+  const reloadComments = (): Promise<Tree> => requestLoadedPart(false);
+
+  /** the last call of loadMoreComments, which the next one waits for, so that two never ask for the same page */
+  let moreComments: Promise<void> = Promise.resolve();
+
+  /**
+   * loads the threads after the loaded ones: a page of them, or with `rest` all that are left, which a
+   * link to a comment not loaded yet needs. Calls run one after another, each from where the one
+   * before it ended, and a request of the thread from its start, made meanwhile by a change of sort or
+   * a reload, makes a call drop what it got.
+   *
+   * Every call either adds threads or leaves nothing to load:
+   * - when the comment a page starts after is gone, deleted since, the server starts from the top and
+   *   the page brings only loaded threads; the loaded part is then requested again with a page more,
+   *   which carries on where it ended
+   * - at the end of the thread, a thread that moved ahead of the loaded ones while they were paged
+   *   through, as a reply or a vote moves one under the sorts by activity, score or controversy, was
+   *   in none of the pages. The server's count then exceeds the undeleted comments received, and the
+   *   thread is requested again whole. Comments deleted from the loaded part meanwhile lower that
+   *   count but not the comments received, so a skipped thread no bigger than the deletions goes
+   *   unnoticed until a reload
+   *
+   * A reload whose answer lands while a call waits for its page moves the end of the loaded part,
+   * and the call then asks again from where the reload ended.
+   */
+  const loadMoreComments = ({ rest = false } = {}): Promise<void> => {
+    const call = moreComments.then(() => requestMoreComments(rest));
+    moreComments = call.catch(() => undefined);
+    return call;
+  };
+
+  const requestMoreComments = async (rest: boolean): Promise<void> => {
+    for (;;) {
+      const { page, sort } = comments;
+      if (page.countLeft === 0) return;
+      const request = threadRequests;
+      const data = await getPostComments(sort, {
+        limit: rest ? 0 : pageSize,
+        offsetId: page.lastComment,
+      });
+      if (request !== threadRequests) return;
+      if (comments.page !== page) continue;
+
+      const added = dropLoadedThreads(data.comments, comments.topComments);
+      const countLeft = data.info.count_left || 0;
+      if (added.length === 0 && countLeft > 0) {
+        await requestComments(false, () => page.loaded + pageSize);
+        return;
+      }
+
+      const marked = hideInTree(added, state);
+      const next = {
+        countLeft,
+        lastComment: data.info.last_comment || page.lastComment,
+        loaded: page.loaded + countComments(added),
+        undeleted: page.undeleted + countComments(added, isUndeleted),
+      };
+      change((s) => {
+        appendPage(s.comments, marked);
+        s.comments.page = next;
+        s.info = cmpRef(s.info, data.info);
+      });
+
+      if (countLeft === 0 && data.info.count > next.undeleted) {
+        await requestComments(false, () => 0);
+      }
+      return;
+    }
+  };
+
+  return { fetchComments, reloadComments, loadMoreComments };
+}

@@ -1,4 +1,4 @@
-import type { Comment } from 'common/types';
+import type { Comment } from '../common/types.ts';
 
 /**
  * The shape of the collapsed-threads record, and the reading and writing over it.
