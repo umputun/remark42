@@ -323,6 +323,32 @@ describe('mountComment', () => {
     expect(button(root, 'Delete')).toBeUndefined();
   });
 
+  it('offers no Edit or Delete with a zero edit window, except to an admin with admin_edit', () => {
+    jest.useFakeTimers({ now: NOW });
+    const { edit_duration: editDuration, admin_edit: adminEdit } = StaticStore.config;
+    const timeDiff = StaticStore.serverClientTimeDiffMs;
+    StaticStore.config.edit_duration = 0;
+    // the Date header drops the milliseconds, so a comment posted a moment ago can read as a little ahead
+    StaticStore.serverClientTimeDiffMs = 900;
+    try {
+      const p = own();
+      p.data.time = new Date(NOW - 100).toISOString();
+      const { root } = mount(p);
+      expect(button(root, 'Edit')).toBeUndefined();
+      expect(button(root, 'Delete')).toBeUndefined();
+
+      StaticStore.config.admin_edit = true;
+      const a = own({ user: { ...props().user!, admin: true } });
+      a.data.time = new Date(NOW - 100).toISOString();
+      const { root: adminRoot } = mount(a);
+      expect(button(adminRoot, 'Edit')).toBeVisible();
+    } finally {
+      StaticStore.config.edit_duration = editDuration;
+      StaticStore.config.admin_edit = adminEdit;
+      StaticStore.serverClientTimeDiffMs = timeDiff;
+    }
+  });
+
   it('waits out an edit window longer than one timeout can wait', () => {
     jest.useFakeTimers({ now: NOW });
     StaticStore.config.edit_duration = 30 * 24 * 60 * 60;

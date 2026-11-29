@@ -26,7 +26,7 @@ import (
 // DataStore wraps store.Interface with additional methods
 type DataStore struct {
 	Engine              engine.Interface
-	EditDuration        time.Duration
+	EditDuration        time.Duration // how long the author can edit or delete a comment, 0 allows neither
 	AdminStore          admin.Store
 	MinCommentSize      int
 	MaxCommentSize      int
@@ -39,7 +39,7 @@ type DataStore struct {
 	TitleExtractor         *TitleExtractor
 	RestrictedWordsMatcher *RestrictedWordsMatcher
 	ImageService           *image.Service
-	AdminEdits             bool // allow admin unlimited edits
+	AdminEdits             bool // let admins edit their own comments with no edit window
 
 	// granular locks
 	scopedLocks struct {
@@ -631,8 +631,11 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 			return nil
 		}
 
-		// edit allowed in editDuration window only
-		if s.EditDuration > 0 && time.Now().After(comment.Timestamp.Add(s.EditDuration)) {
+		// edit allowed in editDuration window only, and a zero window allows none
+		if s.EditDuration <= 0 {
+			return fmt.Errorf("too late to edit %s, editing is disabled", commentID)
+		}
+		if time.Now().After(comment.Timestamp.Add(s.EditDuration)) {
 			return fmt.Errorf("too late to edit %s", commentID)
 		}
 

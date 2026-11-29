@@ -215,6 +215,10 @@ export function mountComment(root, initial, initialDeps) {
       return Infinity;
     }
     const editDuration = StaticStore.config.edit_duration;
+    // the server allows no edit with a zero window, however the clock correction moves the deadline
+    if (!(editDuration > 0)) {
+      return undefined;
+    }
     const timeDiff = StaticStore.serverClientTimeDiffMs || 0;
     const deadline = new Date(p.data.time).getTime() + timeDiff + editDuration * 1000;
     return deadline > Date.now() ? deadline : undefined;

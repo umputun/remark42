@@ -833,7 +833,7 @@ func TestService_PostLockKeepsConcurrentChanges(t *testing.T) {
 			eng, teardown := prepStoreEngine(t)
 			defer teardown()
 			held := &heldGetEngine{Interface: eng, reading: make(chan struct{}), release: make(chan struct{})}
-			b := DataStore{Engine: held, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
+			b := DataStore{Engine: held, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 			defer b.Close()
 
 			var secondDone atomic.Bool
@@ -1301,7 +1301,7 @@ func TestService_RestrictedWords(t *testing.T) {
 func TestService_EditCommentRestrictedWords(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"),
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"),
 		RestrictedWordsMatcher: NewRestrictedWordsMatcher(StaticRestrictedWordsLister{Words: []string{"restricted"}})}
 	defer b.Close()
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -1350,7 +1350,7 @@ func TestDataStore_AdminStoreErrors(t *testing.T) {
 	}
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: &as, MaxVotes: -1}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: &as, MaxVotes: -1}
 	comment := store.Comment{
 		ID:        "c-1",
 		ParentID:  "id-1",
@@ -1826,7 +1826,7 @@ func TestService_Pin(t *testing.T) {
 func TestService_EditComment(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	res, err := b.Last("radio-t", 0, time.Time{}, store.User{})
@@ -1855,7 +1855,7 @@ func TestService_EditComment(t *testing.T) {
 func TestService_EditCommentKeepsStoredPostURL(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	// comments imported or stored by older versions can sit under a url that sanitizing changes
@@ -1878,7 +1878,7 @@ func TestService_EditCommentKeepsStoredPostURL(t *testing.T) {
 func TestService_EditCommentSanitizesSummary(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -1954,7 +1954,7 @@ func TestService_ReadSanitizesStoredSummary(t *testing.T) {
 func TestService_DeleteComment(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	res, err := b.Last("radio-t", 0, time.Time{}, store.User{})
@@ -1989,10 +1989,42 @@ func TestService_EditCommentDurationFailed(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestService_EditCommentReplyFailed(t *testing.T) {
+// with a zero edit window the author can neither edit nor delete a comment posted a moment ago, and an admin
+// edits one only with AdminEdits
+func TestService_EditCommentZeroEditWindow(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	defer b.Close()
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	_, err := eng.Create(store.Comment{ID: "fresh", Text: "text", Locator: locator, User: store.User{ID: "user1"},
+		Timestamp: time.Now()})
+	require.NoError(t, err)
+
+	_, err = b.EditComment(locator, "fresh", EditRequest{Orig: "new", Text: "new"})
+	require.EqualError(t, err, "too late to edit fresh, editing is disabled")
+	_, err = b.EditComment(locator, "fresh", EditRequest{Delete: true})
+	require.EqualError(t, err, "too late to edit fresh, editing is disabled", "the author's delete is refused as well")
+	_, err = b.EditComment(locator, "fresh", EditRequest{Orig: "new", Text: "new", Admin: true})
+	require.EqualError(t, err, "too late to edit fresh, editing is disabled", "an admin needs AdminEdits")
+
+	b.AdminEdits = true
+	c, err := b.EditComment(locator, "fresh", EditRequest{Orig: "by admin", Text: "by admin", Admin: true})
+	require.NoError(t, err, "an admin edits with AdminEdits")
+	assert.Equal(t, "by admin", c.Text)
+	_, err = b.EditComment(locator, "fresh", EditRequest{Orig: "new", Text: "new"})
+	require.EqualError(t, err, "too late to edit fresh, editing is disabled", "AdminEdits does not open editing to others")
+
+	c, err = b.Engine.Get(getReq(locator, "fresh"))
+	require.NoError(t, err)
+	assert.Equal(t, "by admin", c.Text, "only the admin's edit is stored")
+	assert.False(t, c.Deleted)
+}
+
+func TestService_EditCommentReplyFailed(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	res, err := b.Last("radio-t", 0, time.Time{}, store.User{})
@@ -2041,7 +2073,7 @@ func TestService_EditCommentAdmin(t *testing.T) {
 func TestService_EditCommentDeleted(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), AdminEdits: true}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"), AdminEdits: true}
 	defer b.Close()
 
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -2139,7 +2171,8 @@ func TestService_ChangeDoesNotUndoDelete(t *testing.T) {
 				// the delete lands right after the change has read the comment, before it writes it back
 				hooked := &deleteAfterGet{Interface: eng,
 					req: engine.DeleteRequest{Locator: locator, CommentID: "id-1", DeleteMode: mode}}
-				b := DataStore{Engine: hooked, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
+				b := DataStore{Engine: hooked, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"),
+					MaxVotes: -1}
 				defer b.Close()
 
 				assert.Error(t, tt.change(&b), "the change is refused")
@@ -2415,7 +2448,7 @@ func TestService_HasReplies(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng,
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow,
 		AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 	defer b.Close()
 
@@ -2465,7 +2498,7 @@ func TestService_HasRepliesAfterManyLaterComments(t *testing.T) {
 	// the reply check must see a reply however many comments the site got after it on other posts
 	eng, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: path.Join(t.TempDir(), "test.db"), SiteID: "radio-t"})
 	require.NoError(t, err)
-	b := DataStore{Engine: eng,
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow,
 		AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 	defer func() { assert.NoError(t, b.Close()) }()
 
@@ -2508,7 +2541,7 @@ func TestService_HasRepliesAfterUserDelete(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			eng, teardown := prepStoreEngine(t)
 			defer teardown()
-			b := DataStore{Engine: eng,
+			b := DataStore{Engine: eng, EditDuration: fixtureEditWindow,
 				AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 			defer b.Close()
 
@@ -4251,6 +4284,9 @@ func TestService_DoubleClose_Static(t *testing.T) {
 	// second call should not result in panic or errors
 	assert.NoError(t, b.Close())
 }
+
+// fixtureEditWindow is an edit window long enough for the comments prepStoreEngine stores, posted in 2017
+const fixtureEditWindow = 100 * 365 * 24 * time.Hour
 
 // makes new boltdb, put two records
 func prepStoreEngine(t *testing.T) (e engine.Interface, teardown func()) {
