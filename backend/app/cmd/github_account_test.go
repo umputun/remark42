@@ -1,9 +1,14 @@
 package cmd
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -293,4 +298,79 @@ func TestServerApp_GithubAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, blockedLoginID, claims.User.ID, "the blocked login-based id")
 	assert.True(t, claims.User.BoolAttr("blocked"), "with its block")
+}
+
+func TestServerCommand_checkGithubAccountSupport(t *testing.T) {
+	unsupported := errors.New(`unsupported detail "github_account"`)
+	tbl := []struct {
+		name      string
+		storeType string
+		github    bool
+		readErr   error
+		wantErr   bool
+		wantReads bool
+	}{
+		{name: "remote store without the detail", storeType: "rpc", github: true, readErr: unsupported, wantErr: true, wantReads: true},
+		{name: "remote store with the detail", storeType: "rpc", github: true, wantReads: true},
+		{name: "remote store out of reach", storeType: "rpc", github: true, readErr: errors.New("remote call failed"), wantReads: true},
+		{name: "github sign-in off", storeType: "rpc", readErr: unsupported},
+		{name: "bolt store", storeType: "bolt", github: true, readErr: unsupported},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := ServerCommand{}
+			cmd.Store.Type, cmd.Sites = tt.storeType, []string{"remark"}
+			if tt.github {
+				cmd.Auth.Github.CID, cmd.Auth.Github.CSEC = "cid", "csec"
+			}
+			reads := 0
+			st := &githubAccountsMock{accounts: map[string]string{}, readErr: tt.readErr}
+			err := cmd.checkGithubAccountSupport(&countingReads{githubAccountsMock: st, reads: &reads})
+			if tt.wantErr {
+				require.ErrorContains(t, err, "update the remote store before Remark42")
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantReads, reads > 0, "the store is read only for github sign-in on a remote store")
+		})
+	}
+}
+
+// countingReads counts the reads of the github account
+type countingReads struct {
+	*githubAccountsMock
+	reads *int
+}
+
+func (c *countingReads) GetUserGithubAccount(siteID, userID string) (string, error) {
+	*c.reads++
+	return c.githubAccountsMock.GetUserGithubAccount(siteID, userID)
+}
+
+// TestServerApp_RefusesRemoteStoreWithoutGithubAccount starts the server against a remote store that answers
+// as one written before the github_account detail does
+func TestServerApp_RefusesRemoteStoreWithoutGithubAccount(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req := struct {
+			Method string `json:"method"`
+		}{}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Method == "store.user_detail" {
+			_, _ = w.Write([]byte(`{"error":"unsupported detail \"github_account\""}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"result":null}`))
+	}))
+	defer ts.Close()
+	defer http.DefaultClient.CloseIdleConnections()
+
+	tmp := t.TempDir()
+	opts := ServerCommand{}
+	parseCmd(t, &opts, "https://demo.remark42.com", "--admin-passwd=password", "--cache.type=none",
+		"--store.type=rpc", "--store.rpc.api="+ts.URL, "--port="+strconv.Itoa(chooseUnusedPort(t)), "--avatar.fs.path="+tmp)
+	opts.BackupLocation, opts.Image.FS.Path = tmp, tmp
+
+	opts.Auth.Github.CSEC, opts.Auth.Github.CID = "csec", "cid"
+	_, err := opts.newServerApp(context.Background())
+	require.ErrorContains(t, err, `does not support the "github_account" user detail`)
 }

@@ -680,6 +680,10 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		}
 	}()
 
+	if checkErr := s.checkGithubAccountSupport(dataService); checkErr != nil {
+		return nil, checkErr
+	}
+
 	loadingCache, err := s.makeCache()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make cache: %w", err)

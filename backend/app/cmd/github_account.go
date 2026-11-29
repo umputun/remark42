@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"crypto/sha1" //nolint:gosec // the login-based id is the provider's own sha1 hash, kept as it is
+	"fmt"
 	"strings"
 	"sync"
 
@@ -81,4 +82,25 @@ func bindGithubAccount(u *token.User, siteID string, st githubAccountStore) {
 		return
 	}
 	u.ID = loginID
+}
+
+// checkGithubAccountSupport refuses to start when GitHub sign-in is on and the remote store reports the
+// github_account user detail unsupported, as remote stores written before the detail do. Such a store would
+// fail the account check at every sign-in, so every GitHub user would lose their login-based ID. A store that
+// can't be reached now is left to the requests that need it, as for every other remote call
+func (s *ServerCommand) checkGithubAccountSupport(st githubAccountStore) error {
+	if s.Store.Type != "rpc" || s.Auth.Github.CID == "" || s.Auth.Github.CSEC == "" || len(s.Sites) == 0 {
+		return nil
+	}
+	_, err := st.GetUserGithubAccount(s.Sites[0], "github_account_check")
+	switch {
+	case err == nil:
+		return nil
+	case strings.Contains(err.Error(), "unsupported detail"): // both the go and other remote stores word it so
+		return fmt.Errorf("the remote store does not support the %q user detail, which GitHub sign-in needs; "+
+			"update the remote store before Remark42: %w", engine.UserGithubAccount, err)
+	default:
+		log.Printf("[WARN] can't check the remote store for the %q user detail: %v", engine.UserGithubAccount, err)
+		return nil
+	}
 }
