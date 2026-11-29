@@ -28,6 +28,7 @@ aliases:
 - **`simple_view`**`: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
 - **`no_footer`**`: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
 - **`custom_properties`**`: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font) and [Changing the widget's colors](#changing-the-widgets-colors)
+- **`custom_properties_dark`**`: object` (optional) – CSS custom properties for the dark theme only, see [Changing the widget's colors](#changing-the-widgets-colors)
 
 Configuration example:
 
@@ -150,11 +151,30 @@ var remark_config = {
 ```
 
 A variable left out keeps its default, which differs between the light and the dark theme. A value
-passed here applies in both themes, so check that it reads on white and on the dark theme's dark
-grey.
+passed in `custom_properties` applies in both themes. To give the dark theme values of its own, pass
+them in `custom_properties_dark` as well; while the widget is dark they win over the same names in
+`custom_properties`:
 
-`custom_properties` reaches the comments widget only. The last comments widget renders into your
-page and keeps the defaults, and the counter takes its styling from your page.
+```js
+var remark_config = {
+	host: "REMARK_URL",
+	site_id: "YOUR_SITE_ID",
+	custom_properties: {
+		"--primary-color": "0, 100, 200",
+	},
+	custom_properties_dark: {
+		"--primary-color": "90, 160, 255",
+	},
+}
+```
+
+`custom_properties_dark` takes any variable `custom_properties` does, `--font-family` included, and
+follows the theme as it switches, through `changeTheme` or `'auto'`. Check a value passed only in `custom_properties`
+on white and on the dark theme's dark grey.
+
+`custom_properties` and `custom_properties_dark` reach the comments widget only. The last comments
+widget renders into your page and keeps the defaults, and the counter takes its styling from your
+page.
 
 The numbered variables, `--color0` to `--color48`, were replaced by named ones and have no effect.
 

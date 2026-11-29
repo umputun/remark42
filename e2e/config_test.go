@@ -105,6 +105,23 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 			link:     "rgb(0, 170, 170)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)",
 			// a color the dark theme sets on the root element and the light one does not
 			text: "rgb(241, 245, 249)"},
+		{name: "an integrator's dark primary color in light",
+			config: map[string]any{"theme": "light",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			link: "rgb(0, 117, 117)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)"},
+		{name: "an integrator's dark primary color in dark",
+			config: map[string]any{"theme": "dark",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			link: "rgb(0, 170, 170)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)"},
+		{name: "an integrator's dark primary color after a switch to dark",
+			config: map[string]any{"theme": "light",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			switchTo: "dark",
+			link:     "rgb(0, 170, 170)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)",
+			text: "rgb(241, 245, 249)"},
 	}
 
 	for _, tt := range tbl {

@@ -97,6 +97,19 @@ describe('createIframe', () => {
     expect(JSON.parse(iframe.name)).toEqual({ __colors__: { '--font-family': 'Georgia' } });
   });
 
+  it('passes the dark theme values apart, only when set', () => {
+    const iframe = createIframe({
+      site_id: 'remark',
+      custom_properties: { '--primary-color': '1, 2, 3' },
+      custom_properties_dark: { '--primary-color': '4, 5, 6' },
+    });
+    expect(JSON.parse(iframe.name)).toEqual({
+      __colors__: { '--primary-color': '1, 2, 3' },
+      __dark_colors__: { '--primary-color': '4, 5, 6' },
+    });
+    expect(new URL(iframe.src).searchParams.has('custom_properties_dark')).toBe(false);
+  });
+
   it('still accepts the deprecated __colors__ name', () => {
     const iframe = createIframe({ site_id: 'remark', __colors__: { '--font-family': 'Georgia' } });
     expect(JSON.parse(iframe.name)).toEqual({ __colors__: { '--font-family': 'Georgia' } });
