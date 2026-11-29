@@ -4,6 +4,7 @@
 // its focus, caret and undo history while the form redraws.
 
 import { classes, placeChildren } from '../../common/dom.js';
+import { sizeImages } from '../../common/sized-images.js';
 import { isEmailSubscription, isRssSubscription, isTelegramSubscription, pageTitle } from '../../common/settings.ts';
 import { StaticStore } from '../../common/static-store.ts';
 import { errorMessages, extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
@@ -632,6 +633,7 @@ export function mountCommentForm(root, initial, initialDeps) {
     // the preview
     if (state.preview && state.preview !== previewHtml) {
       previewNode.innerHTML = state.preview;
+      sizeImages(previewNode);
     }
     previewHtml = state.preview || null;
 

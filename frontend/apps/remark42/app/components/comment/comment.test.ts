@@ -452,6 +452,31 @@ describe('the comment', () => {
     });
   });
 
+  describe('sized images', () => {
+    const sizes = (container: Element) =>
+      Array.from(container.querySelectorAll<HTMLImageElement>('.raw-content img')).map((img) => [
+        img.style.getPropertyValue('--width'),
+        img.style.getPropertyValue('--height'),
+      ]);
+
+    // the stylesheet scales a sized image by these, and the text is put in anew when it changes
+    it('get the size the stylesheet scales them by, and again when the text changes', () => {
+      const props = getProps();
+      props.data.text = '<p><img src="a.png" width="200" height="900" class="sized"><img src="b.png" width="10"></p>';
+      const { container, part } = render(drawComment(props));
+      expect(sizes(container)).toEqual([
+        ['200', '900'],
+        ['', ''],
+      ]);
+
+      part.update({
+        ...props,
+        data: { ...props.data, text: '<p><img src="c.png" width="600" height="200" class="sized"></p>' },
+      });
+      expect(sizes(container)).toEqual([['600', '200']]);
+    });
+  });
+
   describe('block confirmation', () => {
     // the duration is a select label reused inside the sentence: only its first letter may be
     // lowered, or a language that capitalises nouns, such as German, loses those capitals
