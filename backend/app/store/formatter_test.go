@@ -14,6 +14,8 @@ import (
 	bf "github.com/russross/blackfriday/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/umputun/remark42/backend/app/webassets"
 )
 
 type mockConverter struct{}
@@ -207,6 +209,42 @@ func TestFormatter_FormatComment(t *testing.T) {
 	exp := comment
 	exp.Text = "<p>blah</p>\n\n<p>xyz</p>\n!converted"
 	assert.Equal(t, exp, f.Format(comment, false))
+}
+
+// TestFormatter_CollapsedSection covers <details> and <summary>, the HTML the Markdown help page tells
+// commenters to write. The first case is that page's own example, read from the page, so the two
+// cannot drift apart: what the page shows has to come out of the Markdown renderer and the sanitizer
+// with both tags in place and the text between them rendered.
+func TestFormatter_CollapsedSection(t *testing.T) {
+	page, err := webassets.FS.Open("markdown-help.html")
+	require.NoError(t, err)
+	defer page.Close()
+	doc, err := goquery.NewDocumentFromReader(page)
+	require.NoError(t, err)
+	example := doc.Find("pre#details-example").Text()
+	require.NotEmpty(t, example, "the help page has no collapsed section example")
+
+	tbl := []struct {
+		name, in, out string
+	}{
+		{name: "the example on the help page", in: example,
+			out: "<p></p><details><summary>Spoiler</summary><p></p>\n\n<p>The folded text, with <strong>Markdown</strong> in it.</p>" +
+				"\n\n<p></p></details><p></p>\n"},
+		{name: "on one line", in: "<details><summary>Spoiler</summary>folded</details>",
+			out: "<p></p><details><summary>Spoiler</summary>folded</details><p></p>\n"},
+		{name: "open from the start", in: "<details open><summary>Spoiler</summary>folded</details>",
+			out: "<p></p><details open=\"\"><summary>Spoiler</summary>folded</details><p></p>\n"},
+		{name: "an unknown tag keeps its text only", in: "<spoiler>folded</spoiler>", out: "<p>folded</p>\n"},
+	}
+
+	f := NewCommentFormatter()
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Comment{Text: f.FormatText(tt.in, false)}
+			c.Sanitize()
+			assert.Equal(t, tt.out, c.Text)
+		})
+	}
 }
 
 func TestFormatter_ShortenAutoLinks(t *testing.T) {
