@@ -1,27 +1,18 @@
-import { h } from 'preact';
-import { act, fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
 
-import { useIntl } from 'common/intl';
 import { StaticStore } from 'common/static-store';
 import { CommentMode } from 'common/types';
 import * as copy from 'common/copy';
-import { render } from 'tests/utils';
-import { CommentForm } from 'components/comment-form';
+import { act, render } from 'tests/utils';
+import { drawComment, type CommentProps } from 'tests/comment';
+import { resetTextareaIds } from 'components/comment-form/form-deps';
 import * as emojiData from 'components/comment-form/emoji-data';
-
-import type { CommentProps } from './comment';
-import { Comment } from './comment';
 
 // the moment the tests run at, so the edit window and its countdown come out the same every time
 const NOW = Date.parse('2026-11-21T15:05:00.000Z');
 
-function Drawn(props: CommentProps) {
-  return <Comment {...props} intl={useIntl()} />;
-}
-
 function props(): CommentProps {
   return {
-    isCommentsDisabled: false,
     theme: 'light',
     post_info: { url: 'http://localhost/post/1', count: 2, read_only: false },
     view: 'main',
@@ -56,7 +47,6 @@ function props(): CommentProps {
       block: false,
       verified: false,
     },
-    intl: undefined as never,
   };
 }
 
@@ -81,7 +71,7 @@ beforeEach(() => {
   jest.spyOn(emojiData, 'loadEmoji').mockImplementation(() => Promise.resolve({}));
 });
 afterEach(() => {
-  CommentForm.textareaCounter = 0;
+  resetTextareaIds();
   localStorage.clear();
   jest.restoreAllMocks();
 });
@@ -371,7 +361,7 @@ describe('the comment draws the markup of the preact component it replaces', () 
   ])('%s', (_, change) => {
     const p = props();
     change(p);
-    expect(markup(render(<Drawn {...p} />).container)).toMatchSnapshot();
+    expect(markup(render(drawComment(p)).container)).toMatchSnapshot();
   });
 
   describe('with a form', () => {
@@ -445,77 +435,77 @@ describe('the comment draws the markup of the preact component it replaces', () 
     ])('%s', (_, change) => {
       const p = props();
       change(p);
-      expect(markup(render(<Drawn {...p} CommentForm={CommentForm} />).container)).toMatchSnapshot();
+      expect(markup(render(drawComment({ ...p, forms: true })).container)).toMatchSnapshot();
     });
 
     it('replying without a form to draw', () => {
       const p = props();
       p.editMode = CommentMode.Reply;
-      expect(markup(render(<Drawn {...p} />).container)).toMatchSnapshot();
+      expect(markup(render(drawComment(p)).container)).toMatchSnapshot();
     });
   });
 
   describe('as it changes', () => {
     it('out of view, then out of view again, then in view', () => {
       const p = props();
-      const { container, rerender } = render(<Drawn {...p} inView={false} />);
+      const { container, part } = render(drawComment({ ...p, inView: false }));
       expect(markup(container)).toMatchSnapshot('out of view');
 
-      rerender(<Drawn {...p} inView={false} data={{ ...p.data, score: 3 }} />);
+      part.update({ ...p, inView: false, data: { ...p.data, score: 3 } });
       expect(markup(container)).toMatchSnapshot('out of view, drawn again');
 
-      rerender(<Drawn {...p} inView={true} />);
+      part.update({ ...p, inView: true });
       expect(markup(container)).toMatchSnapshot('in view');
 
-      rerender(<Drawn {...p} inView={false} />);
+      part.update({ ...p, inView: false });
       expect(markup(container)).toMatchSnapshot('out of view after it was in view');
     });
 
     it('from reading to replying to editing and back', () => {
       const p = own(props());
-      const { container, rerender } = render(<Drawn {...p} CommentForm={CommentForm} />);
+      const { container, part } = render(drawComment({ ...p, forms: true }));
 
-      rerender(<Drawn {...p} CommentForm={CommentForm} editMode={CommentMode.Reply} />);
+      part.update({ ...p, forms: true, editMode: CommentMode.Reply });
       expect(markup(container)).toMatchSnapshot('replying');
 
-      rerender(<Drawn {...p} CommentForm={CommentForm} editMode={CommentMode.Edit} />);
+      part.update({ ...p, forms: true, editMode: CommentMode.Edit });
       expect(markup(container)).toMatchSnapshot('editing');
 
-      rerender(<Drawn {...p} CommentForm={CommentForm} editMode={CommentMode.None} />);
+      part.update({ ...p, forms: true, editMode: CommentMode.None });
       expect(markup(container)).toMatchSnapshot('reading again');
     });
 
     it('collapsing and expanding, and a theme change', () => {
       const p = props();
-      const { container, rerender } = render(<Drawn {...p} />);
+      const { container, part } = render(drawComment(p));
 
-      rerender(<Drawn {...p} collapsed={true} />);
+      part.update({ ...p, collapsed: true });
       expect(markup(container)).toMatchSnapshot('collapsed');
 
-      rerender(<Drawn {...p} collapsed={false} theme="dark" />);
+      part.update({ ...p, collapsed: false, theme: 'dark' });
       expect(markup(container)).toMatchSnapshot('expanded, dark');
     });
 
     it('an admin toggling the author’s verification and blocking them', () => {
       const p = props();
       p.user!.admin = true;
-      const { container, rerender } = render(<Drawn {...p} />);
+      const { container, part } = render(drawComment(p));
 
-      rerender(<Drawn {...p} data={{ ...p.data, user: { ...p.data.user, verified: true } }} />);
+      part.update({ ...p, data: { ...p.data, user: { ...p.data.user, verified: true } } });
       expect(markup(container)).toMatchSnapshot('verified');
 
-      rerender(<Drawn {...p} isUserBanned={true} />);
+      part.update({ ...p, isUserBanned: true });
       expect(markup(container)).toMatchSnapshot('blocked');
 
-      rerender(<Drawn {...p} data={{ ...p.data, delete: true, text: '' }} />);
+      part.update({ ...p, data: { ...p.data, delete: true, text: '' } });
       expect(markup(container)).toMatchSnapshot('deleted');
     });
 
     it('a new text', () => {
       const p = props();
-      const { container, rerender } = render(<Drawn {...p} />);
+      const { container, part } = render(drawComment(p));
 
-      rerender(<Drawn {...p} data={{ ...p.data, text: '<p>edited <em>text</em></p>' }} />);
+      part.update({ ...p, data: { ...p.data, text: '<p>edited <em>text</em></p>' } });
       expect(markup(container)).toMatchSnapshot();
     });
 
@@ -524,7 +514,7 @@ describe('the comment draws the markup of the preact component it replaces', () 
       try {
         const p = own(props());
         p.data.time = new Date(NOW - 298 * 1000).toISOString();
-        const { container } = render(<Drawn {...p} />);
+        const { container } = render(drawComment(p));
         expect(markup(container)).toMatchSnapshot('two seconds left');
 
         act(() => {
@@ -540,7 +530,7 @@ describe('the comment draws the markup of the preact component it replaces', () 
       jest.spyOn(copy, 'copy').mockImplementation(() => Promise.resolve());
       const p = props();
       p.user!.admin = true;
-      const { container, getByText } = render(<Drawn {...p} />);
+      const { container, getByText } = render(drawComment(p));
 
       await act(async () => {
         fireEvent.click(getByText('Copy'));

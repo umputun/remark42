@@ -1,5 +1,5 @@
 /* the light theme of the widget's own document: text and button colors dark enough to read on
-   white. remark.tsx sets the class on the root element; a value a site passes in custom_properties
+   white. remark.ts sets the class on the root element; a value a site passes in custom_properties
    is an inline style on that element and still wins */
 :root.light {
   --primary-color: 0, 117, 117;

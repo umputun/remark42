@@ -1,14 +1,19 @@
-import { h } from 'preact';
-import { fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
 
 import { createIntl } from 'common/intl';
 import type { BlockedUser, User } from 'common/types';
 import en from 'locales/en.json';
-import { render } from 'tests/utils';
+import { render, type Drawing } from 'tests/utils';
 
-import { Settings } from './settings';
+import { mountSettings, type SettingsProps } from './user-lists.js';
 
-type Props = Parameters<typeof Settings>[0];
+/** the settings in a div, as the page places them, in the theme of the store */
+function drawSettings(change: Omit<SettingsProps, 'theme'>) {
+  return (root: HTMLElement, { store }: Drawing) =>
+    mountSettings(root.appendChild(document.createElement('div')), { ...change, theme: store.getState().theme! });
+}
+
+type Props = Omit<SettingsProps, 'theme'>;
 
 const NOW = new Date('2026-11-28T12:00:00Z').getTime();
 const intl = createIntl('en', en);
@@ -75,11 +80,11 @@ describe('the settings draw the markup of the preact component they replace', ()
     ['the light theme', { hiddenUsers: hidden }, { theme: 'light' }],
     ['signed out', { user: null, hiddenUsers: hidden, blockedUsers: blocked }, {}],
   ])('%s', (_, change, store) => {
-    expect(html(render(<Settings {...props(change)} />, store).container)).toMatchSnapshot();
+    expect(html(render(drawSettings(props(change)), store).container)).toMatchSnapshot();
   });
 
   it('after showing a hidden user, and hiding them again', () => {
-    const { container } = render(<Settings {...props({ hiddenUsers: hidden })} />);
+    const { container } = render(drawSettings(props({ hiddenUsers: hidden })));
 
     fireEvent.click(action(container, 'show', 0));
     expect(html(container)).toMatchSnapshot('shown');
@@ -89,7 +94,7 @@ describe('the settings draw the markup of the preact component they replace', ()
 
   it('after unblocking a user, and blocking them again', () => {
     const admin = props({ user: user('me', 'Me', true), blockedUsers: blocked });
-    const { container } = render(<Settings {...admin} />);
+    const { container } = render(drawSettings(admin));
 
     fireEvent.click(action(container, 'unblock', 1));
     expect(html(container)).toMatchSnapshot('unblocked');
@@ -99,7 +104,7 @@ describe('the settings draw the markup of the preact component they replace', ()
 
   it('when the admin does not confirm an unblock', () => {
     jest.spyOn(window, 'confirm').mockReturnValue(false);
-    const { container } = render(<Settings {...props({ user: user('me', 'Me', true), blockedUsers: blocked })} />);
+    const { container } = render(drawSettings(props({ user: user('me', 'Me', true), blockedUsers: blocked })));
 
     fireEvent.click(action(container, 'unblock', 0));
     expect(html(container)).toMatchSnapshot();

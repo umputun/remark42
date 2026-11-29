@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
 
 import { createIntl } from 'common/intl';
 import en from 'locales/en.json';
@@ -10,9 +10,8 @@ import * as copy from 'common/copy';
 import * as countdownModule from 'components/countdown.js';
 import * as postMessage from 'utils/post-message';
 import { draw } from 'tests/plain';
-import { signInDeps } from 'components/auth/auth';
-import { subscribeByEmailArgs } from 'components/comment-form/__subscribe-by-email/comment-form__subscribe-by-email';
-import { subscribeByTelegramArgs } from 'components/comment-form/__subscribe-by-telegram/comment-form__subscribe-by-telegram';
+import { signInDeps } from 'components/auth/sign-in-deps';
+import { subscribeByEmailArgs, subscribeByTelegramArgs } from 'components/comment-form/form-deps';
 
 import type { CommentDeps, CommentProps } from './comment-element.js';
 import { mountComment } from './comment-element.js';

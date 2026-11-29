@@ -1,5 +1,5 @@
 import { combineReducers, createStore } from 'store/create-store';
-import { waitFor } from '@testing-library/preact';
+import { waitFor } from '@testing-library/dom';
 
 import { mockStore } from '__stubs__/store';
 import { LS_SORT_KEY } from 'common/constants';

@@ -1,14 +1,13 @@
-import { h } from 'preact';
-import { act, fireEvent } from '@testing-library/preact';
+import { fireEvent } from '@testing-library/dom';
+import { act, render } from 'tests/utils';
 
 import * as api from 'common/api';
 import { user, anonymousUser } from '__stubs__/user';
-import { render } from 'tests/utils';
 import { RequestError } from 'utils/errorUtils';
 import { persistEmail } from 'components/auth/auth.utils';
 import { sleep } from 'utils/sleep';
 
-import { SubscribeByEmail } from '.';
+import { drawEmail } from 'tests/subscriptions';
 
 const signedIn = { user, theme: 'light' } as const;
 const subscribedUser = { ...signedIn, user: { ...user, email_subscription: true } };
@@ -40,7 +39,7 @@ function typeAddress(container: Element, value = 'some@email.com') {
 
 // the form exists only inside the open dropdown
 async function opened(state: object = signedIn) {
-  const view = render(<SubscribeByEmail />, state);
+  const view = render(drawEmail, state);
   fireEvent.click(view.getByTitle('Subscribe by email'));
   await settle();
   return view;
@@ -60,11 +59,11 @@ describe('the email subscription draws the markup of the preact component it rep
     ['closed, anonymous', { ...signedIn, user: anonymousUser }],
     ['closed, dark', { ...signedIn, theme: 'dark' }],
   ] as const)('%s', (_, state) => {
-    expect(render(<SubscribeByEmail />, state).container.innerHTML).toMatchSnapshot();
+    expect(render(drawEmail, state).container.innerHTML).toMatchSnapshot();
   });
 
   it('open on the email step, then closed by a click outside', async () => {
-    const { container, getByTitle } = render(<SubscribeByEmail />, signedIn);
+    const { container, getByTitle } = render(drawEmail, signedIn);
 
     fireEvent.click(getByTitle('Subscribe by email'));
     await settle();
@@ -76,7 +75,7 @@ describe('the email subscription draws the markup of the preact component it rep
   });
 
   it('open, dark', async () => {
-    const { container, getByTitle } = render(<SubscribeByEmail />, { ...signedIn, theme: 'dark' });
+    const { container, getByTitle } = render(drawEmail, { ...signedIn, theme: 'dark' });
 
     fireEvent.click(getByTitle('Subscribe by email'));
     await settle();

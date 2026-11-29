@@ -100,7 +100,7 @@
 
           // the bundle has not registered its own listener yet: it runs only once this document
           // is parsed, after `inited` below, which is when the parent posts the current theme. Keep
-          // the latest one where remark.tsx reads it on start, and match color-scheme to the iframe
+          // the latest one where remark.ts reads it on start, and match color-scheme to the iframe
           // element meanwhile
           if (data.theme === 'light' || data.theme === 'dark') {
             remark_config.theme = data.theme;

@@ -1,4 +1,4 @@
-import { act } from '@testing-library/preact';
+import { act } from 'tests/utils';
 
 import { createIntl } from 'common/intl';
 import en from 'locales/en.json';

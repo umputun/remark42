@@ -4,8 +4,6 @@
     "target": "es6",
     "module": "esnext",
     "lib": ["es2021", "dom"],
-    "jsx": "react-jsx",
-    "jsxImportSource": "preact",
     "noEmit": true,
     // the entries written without packages are plain JavaScript, typed in JSDoc comments
     "allowJs": true,
@@ -22,8 +20,6 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "paths": {
-      "preact": ["../node_modules/preact"],
-      "preact/*": ["../node_modules/preact/*"],
       "locales/*": ["../../../../backend/app/webassets/assets/*"]
     }
   },

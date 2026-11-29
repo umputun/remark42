@@ -660,7 +660,7 @@ func fulfillJSON(t *testing.T, route playwright.Route, status int, body string) 
 
 // reload re-navigates and returns the widget once the thread itself has loaded.
 //
-// waiting for the comment form is not enough here: root.tsx renders it as soon as the user
+// waiting for the comment form is not enough here: the root draws it as soon as the user
 // fetch resolves, while the thread keeps its own preloader until /find answers. an assertion
 // that a comment is absent would otherwise pass against a thread that has not rendered yet
 func reload(t *testing.T, page playwright.Page) playwright.FrameLocator {
@@ -673,7 +673,7 @@ func reload(t *testing.T, page playwright.Page) playwright.FrameLocator {
 	require.NoError(t, err)
 
 	frame := widget(t, page)
-	// the response has arrived; give preact the frame it needs to swap out every preloader: the one
+	// the response has arrived; give the widget the moment it needs to swap out every preloader: the one
 	// iframe.html starts with, the one shown while the user loads and the one in place of the threads
 	eventually(t, waitTimeout, "the widget still shows a preloader", func() bool {
 		n, cerr := frame.Locator(".preloader").Count()

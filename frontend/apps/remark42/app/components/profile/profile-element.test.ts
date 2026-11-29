@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, waitFor } from '@testing-library/preact';
+import { fireEvent, waitFor } from '@testing-library/dom';
 
 import { createIntl } from 'common/intl';
 import en from 'locales/en.json';
