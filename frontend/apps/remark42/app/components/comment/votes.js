@@ -8,6 +8,7 @@ import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { arrowIcon } from '../icons/arrow-icon.js';
 import tooltipStyles from '../tooltip/tooltip.module.css';
 import styles from './comment-votes.module.css';
+import { isDownvoteOff } from './vote-rules.ts';
 
 // how long the new score shows as pending after the server confirmed it, and how long an error
 // stays up when the pointer does not leave it first
@@ -111,13 +112,17 @@ export function mountVotes(root, initial, initialDeps) {
     const { intl } = deps;
     const { vote: own, votes, controversy, disabled } = props;
     const value = loading?.votes ?? votes;
-    const positiveScore = deps.positiveScore() && value > -1;
 
     root.className = classes(styles.root, disabled && styles.rootDisabled);
 
     down.className = classes(styles.voteButton, styles.downVoteButton, own === -1 && styles.downVoteButtonActive);
     down.title = intl.formatMessage(messages.downvote);
-    down.disabled = loading !== null || own === -1 || positiveScore;
+    down.disabled = isDownvoteOff({
+      busy: loading !== null,
+      own,
+      score: value,
+      positiveScore: deps.positiveScore(),
+    });
     up.className = classes(styles.voteButton, styles.upVoteButton, own === 1 && styles.upVoteButtonActive);
     up.title = intl.formatMessage(messages.upvote);
     up.disabled = loading !== null || own === 1;

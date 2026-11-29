@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -16,9 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// score reads the vote counter of the comment carrying the text
+// score reads the vote counter of the comment carrying the text. The counter is titled Score until
+// a comment has votes both ways, and with its controversy from then on
 func score(frame playwright.FrameLocator, text string) playwright.Locator {
-	return comment(frame, text).Locator(`[title="Score"]`).First()
+	return comment(frame, text).Locator(`[title="Score"], [title^="Controversy:"]`).First()
 }
 
 // voteScenario posts a comment as one user and returns a second, signed-in user's page and
@@ -387,6 +389,10 @@ func TestVote_ArrowsAreDrawn(t *testing.T) {
 	}
 }
 
+// tallWindow is a window tall enough for a short thread to be in view whole: a comment out of the
+// window is an empty article, with no text or buttons to read
+const tallWindow = 2400
+
 // anonVoteLoopback is the instance that takes anonymous votes, at the address every engine reaches:
 // only Chromium resolves the instances' names
 func anonVoteLoopback() string {
@@ -460,9 +466,6 @@ func TestVote_ScoreThresholdsDimAndCollapseAComment(t *testing.T) {
 		}
 		return -1
 	}
-	// a comment out of the window is an empty article, with no text to read the dimming from, so
-	// the window is made tall enough for the whole thread
-	const tallWindow = 2400
 	toggleSel := func(id string) string {
 		return fmt.Sprintf(`[role="listitem"]:has(> article#%s) > [role="button"]`, id)
 	}
@@ -526,5 +529,90 @@ func TestVote_ScoreThresholdsDimAndCollapseAComment(t *testing.T) {
 				return opacity(frame, lowID) == 1
 			})
 		})
+	})
+}
+
+// TestVote_PositiveScoreKeepsTheDownvoteAboveZero covers POSITIVE_SCORE, under which no vote takes a
+// score below zero. The server refuses a downvote on a comment at zero or under it, so the widget
+// offers none there; above zero the downvote stays, which is also how a reader takes an upvote
+// back, and pressing it lowers the score. The widget used to take the downvote away at every score
+// from zero up, which left it nowhere.
+//
+// The page first loads with the instance's own config, where a comment at zero offers both votes,
+// and then with the setting on; no instance runs with it. It runs in every engine, each with a
+// comment of its own at +1, since the press takes that one down to zero
+func TestVote_PositiveScoreKeepsTheDownvoteAboveZero(t *testing.T) {
+	t.Parallel()
+
+	instance := anonVoteLoopback()
+	thread := threadURLOn(t, instance)
+	zero := "left at zero under positive only " + runID
+
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("positiveauthor"))
+	postComment(t, authorFrame, zero)
+
+	// both buttons in one read, so a change between two reads cannot pass for a state
+	buttons := func(frame playwright.FrameLocator, text string) string {
+		got, err := comment(frame, text).Evaluate(`el => {
+			const up = el.querySelector('button[title="Vote up"]');
+			const down = el.querySelector('button[title="Vote down"]');
+			if (!up || !down) return 'missing';
+			return (down.disabled ? 'no down' : 'down') + ', ' + (up.disabled ? 'no up' : 'up');
+		}`, nil, playwright.LocatorEvaluateOptions{Timeout: new(float64(pollTimeout.Milliseconds()))})
+		if err != nil {
+			return "unread"
+		}
+		state, _ := got.(string)
+		return state
+	}
+	// a vote the server has answered, so the reload after it reads the stored score
+	vote := func(t *testing.T, page playwright.Page, frame playwright.FrameLocator, text, button string) {
+		t.Helper()
+		resp, err := page.ExpectResponse(regexp.MustCompile(`/api/v1/vote/`), func() error {
+			return comment(frame, text).Locator(`button[title="` + button + `"]`).Click()
+		}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+		require.NoError(t, err, "%s made no request", button)
+		require.Equal(t, http.StatusOK, resp.Status(), "the server refused %s", button)
+	}
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		engine := page.Context().Browser().BrowserType().Name()
+		liked := "upvoted once for " + engine + " " + runID
+		postComment(t, authorFrame, liked)
+		liker := newPage(t)
+		likerFrame := openURL(t, liker, thread)
+		signInAnon(t, liker, likerFrame, anonName("positiveliker"+engine))
+		waitVisible(t, comment(likerFrame, liked))
+		vote(t, liker, likerFrame, liked, "Vote up")
+
+		// the thread gains a comment for every engine, and the one at zero ends under them
+		require.NoError(t, page.SetViewportSize(1280, tallWindow))
+		frame := openURL(t, page, thread)
+		signInAnon(t, page, frame, anonName("positivevoter"+engine))
+		waitVisible(t, comment(frame, zero))
+		waitText(t, score(frame, zero), "0", "the comment is not at zero, where the setting tells")
+		eventually(t, waitTimeout, "the instance's own config offered no downvote at zero, so the setting would not tell", func() bool {
+			return buttons(frame, zero) == "down, up"
+		})
+
+		rewritten := configWith(t, page, instance, instance, map[string]any{"positive_score": true})
+		frame = reload(t, page)
+		require.True(t, rewritten.Load(), "the widget loaded again without asking for the config this case changes")
+		waitVisible(t, comment(frame, zero))
+		waitVisible(t, comment(frame, liked))
+		eventually(t, waitTimeout, "a comment at zero kept its downvote under a positive-only score", func() bool {
+			return buttons(frame, zero) == "no down, up"
+		})
+		waitText(t, score(frame, liked), "1", "the upvoted comment is not at one")
+		eventually(t, waitTimeout, "a comment above zero lost its downvote under a positive-only score", func() bool {
+			return buttons(frame, liked) == "down, up"
+		})
+
+		vote(t, page, frame, liked, "Vote down")
+		waitText(t, score(frame, liked), "0", "the downvote above zero did not lower the score")
+		frame = reload(t, page)
+		waitText(t, score(frame, liked), "0", "the downvote above zero was not stored")
 	})
 }
