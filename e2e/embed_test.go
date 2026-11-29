@@ -328,6 +328,86 @@ func TestEmbed_SignInInAnotherTabLoadsTheThreadAgain(t *testing.T) {
 	})
 }
 
+// TestEmbed_PageWideMethodsActOnEveryWidget covers window.REMARK42.changeTheme and destroy on a
+// page with three widgets. They used to act on the widget the last call created alone, so a site's
+// dark-mode switch turned one of three dark, and the page-wide destroy then took both methods away
+// from the other two. A handle still acts on its own widget, and the page-wide methods keep working
+// for the others after a handle destroys the last one created
+func TestEmbed_PageWideMethodsActOnEveryWidget(t *testing.T) {
+	t.Parallel()
+
+	ids := []string{"remark42", "second", "third"}
+	urls := make([]string, len(ids))
+	for i, id := range ids {
+		urls[i] = threadURL(t) + "-" + id
+	}
+	page := newPage(t)
+	stubSignedOut(t, page)
+	embedConfig(t, page, map[string]any{"url": urls[0], "theme": "light"})
+	widget(t, page)
+	_, err := page.Evaluate(`([ids, urls]) => {
+		window.__handles = ids.map((id, i) => {
+			let node = document.getElementById(id);
+			if (!node) {
+				node = document.createElement('div');
+				node.id = id;
+				document.body.appendChild(node);
+			}
+			return window.REMARK42.createInstance({ ...window.remark_config, node, url: urls[i] });
+		});
+	}`, []any{ids, urls})
+	require.NoError(t, err)
+
+	scheme := func(id string) string {
+		v, serr := page.FrameLocator("#"+id+" iframe").Locator(":root").Evaluate(
+			`(el) => getComputedStyle(el).colorScheme`, nil,
+			playwright.LocatorEvaluateOptions{Timeout: new(float64(pollTimeout.Milliseconds()))})
+		if serr != nil {
+			return ""
+		}
+		s, _ := v.(string)
+		return s
+	}
+	frames := func(id string) int {
+		n, cerr := page.Locator("#" + id + " iframe").Count()
+		require.NoError(t, cerr)
+		return n
+	}
+	for _, id := range ids {
+		waitVisible(t, page.FrameLocator("#"+id+" iframe").Locator(commentFormSel).First())
+	}
+
+	_, err = page.Evaluate(`() => window.REMARK42.changeTheme('dark')`)
+	require.NoError(t, err)
+	for _, id := range ids {
+		eventually(t, waitTimeout, "the page-wide changeTheme did not reach the widget in #"+id, func() bool {
+			return scheme(id) == "dark"
+		})
+	}
+
+	// the last one created, which the page-wide methods used to act on alone
+	_, err = page.Evaluate(`() => window.__handles[2].destroy()`)
+	require.NoError(t, err)
+	assert.Equal(t, 0, frames("third"), "the handle left its widget in the page")
+
+	_, err = page.Evaluate(`() => window.REMARK42.changeTheme('light')`)
+	require.NoError(t, err)
+	for _, id := range ids[:2] {
+		eventually(t, waitTimeout, "after a handle's destroy, changeTheme did not reach the widget in #"+id, func() bool {
+			return scheme(id) == "light"
+		})
+	}
+
+	_, err = page.Evaluate(`() => window.REMARK42.destroy()`)
+	require.NoError(t, err)
+	for _, id := range ids[:2] {
+		assert.Equal(t, 0, frames(id), "the page-wide destroy left the widget in #%s", id)
+	}
+	gone, err := page.Evaluate(`() => typeof window.REMARK42.destroy + ' ' + typeof window.REMARK42.changeTheme`)
+	require.NoError(t, err)
+	assert.Equal(t, "undefined undefined", gone, "the page-wide destroy left its methods behind")
+}
+
 // TestEmbed_RemountShowsTheNewThreadAndAStaleHandleLeavesIt covers a single-page site that mounts
 // into the same element on each route. A call for another thread in that element has to show that
 // thread, where the iframe used to stay on the first one, and the handle the first call returned
