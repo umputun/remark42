@@ -15,11 +15,11 @@ aliases:
   - `'embed'` – basic comments widget
   - `'last-comments'` – last comments widget, see [Last Comments](#last-comments-widget) section below
   - `'counter'` – counter widget, see [Counter](#counter-widget) section below
-- **`max_shown_comments`**`: number` (optional, `10` by default) – initial number of top-level comments shown on mobile
-- **`comments_page_size`**`: number` (optional, `100` by default) – how many comments the widget loads at a time. A top-level comment always comes with all its replies, so a page can hold more; "Show more" at the bottom loads the next page, and a link to a comment on a page not loaded yet loads the rest of the thread. `0` loads the whole thread at once
+- **`node`**`: HTMLElement` (optional, the element with the id `remark42` by default) – the DOM element to mount the comments widget into. Mostly useful for [single-page applications](/docs/configuration/frontend/spa/), where the element is available as a component reference. Pass it in the configuration object given to `REMARK42.createInstance`
+- **`max_shown_comments`**`: number` (optional) – initial number of top-level comments shown, on desktop and mobile alike; a "Show more" button below them shows 10 more of the loaded ones at a time, and once every loaded one is shown it loads the next page. A value that is not a positive whole number, `0` included, counts as not set. When it is not set, mobile shows 10 at first and desktop shows every loaded comment. The widget loads a thread in pages of about 100 comments, each top-level comment with all its replies, and a link to a comment not loaded yet loads the rest of the thread
 - **`max_last_comments`**`: number` (optional, `15` by default) – maximum number of comments in the last comments widget
 - **`default_sort`**`: string` (optional, `'-active'` by default) – comment order for a reader who has not picked one in the sort picker: `'-score'` (best), `'+score'` (worst), `'-time'` (newest), `'+time'` (oldest), `'-active'` (recently updated), `'+active'` (least recently updated), `'-controversy'` (most controversial) or `'+controversy'` (least controversial). A reader's own choice in the sort picker is remembered and wins over this setting
-- **`theme`**`: 'light' | 'dark'` (optional, `'light'` by default) – changes UI theme
+- **`theme`**`: 'light' | 'dark' | 'auto'` (optional, `'light'` by default) – changes UI theme, `'auto'` follows the visitor's system preference, see [Themes](#themes)
 - **`page_title`**`: string` (optional, `document.title` by default) – title for current comments page
 - **`locale`**`: enum` (optional, `'en'` by default) – interface localization, [check possible localizations](#locales)
 - **`show_email_subscription`**`: boolean` (optional, `true` by default) – shows the email subscription control when email notifications for users are enabled on the backend; `false` hides it from readers and does not affect admin notifications
@@ -27,7 +27,7 @@ aliases:
 - **`show_rss_subscription`**`: boolean` (optional, `true` by default) – enables RSS subscription feature in interface
 - **`simple_view`**`: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
 - **`no_footer`**`: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
-- **`custom_properties`**`: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font)
+- **`custom_properties`**`: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font) and [Changing the widget's colors](#changing-the-widgets-colors)
 
 Configuration example:
 
@@ -35,15 +35,23 @@ Configuration example:
 <script>
 	var remark_config = {
 		host: 'https://remark42.example.com',
+		url: '/blog/my-first-blog-post/',
 		site_id: 'my_site',
 		components: ['embed', 'last-comments'],
 		max_shown_comments: 100,
-		theme: 'dark',
+		max_last_comments: 100,
+		theme: 'light',
 		page_title: 'My custom title for a page',
 		locale: 'es',
 		show_email_subscription: false,
+		show_telegram_subscription: false,
+		show_rss_subscription: false,
 		simple_view: true,
-		no_footer: false
+		no_footer: false,
+		custom_properties: {
+			'--font-family': 'Georgia, serif',
+			'--primary-color': '0, 100, 200'
+		}
 	}
 </script>
 ```
@@ -82,7 +90,7 @@ You can place any placeholder content inside the `remark42` div — it will be a
 
 If you want to set this up on a Single Page App, see the [appropriate doc page](https://remark42.com/docs/configuration/frontend/spa/).
 
-#### Themes
+### Themes
 
 Remark42 has two themes: light and dark. You can pick one using a configuration object, but there is also a possibility to switch between themes in runtime. For this purpose, Remark42 adds an object named `REMARK42` to `window`, which contains a function `changeTheme`. Just call this function and pass a name of the theme that you want to turn on:
 
@@ -90,9 +98,11 @@ Remark42 has two themes: light and dark. You can pick one using a configuration 
 window.REMARK42.changeTheme("light")
 ```
 
+Set `theme` to `'auto'` to follow the visitor's system preference instead: the widget opens in dark when their system asks for a dark color scheme (the `prefers-color-scheme` media query) and in light otherwise, and switches as soon as that preference changes, without a reload. This suits a site whose own styles follow the same media query. `changeTheme("auto")` turns this on at runtime, and `changeTheme("light")` or `changeTheme("dark")` turns it off again.
+
 `changeTheme` can be called as soon as `window.REMARK42` exists, even before the comments have finished loading: the widget opens in the last theme it was given. Set `theme` in the configuration object to the theme your page is in when it loads, so the widget does not have to switch after it appears.
 
-#### Matching your site's font
+### Matching your site's font
 
 To match the widget's font to your site's, set `remark_config.custom_properties['--font-family']`
 to the font your site uses. You don't need to modify or rebuild Remark42 itself to do this:
@@ -111,20 +121,68 @@ The widget reads this once, when it loads. Changing it after the widget is alrea
 effect until the page is reloaded.
 
 **Note:** `custom_properties` technically accepts any CSS custom property the widget's stylesheets
-define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)), not only `--font-family`. Only `--font-family` is supported,
-though — `--font-size`, for example, isn't wired to anything: most components hardcode their own
-font-size instead of reading a variable, so setting it has no visible effect. Even a property that
-does work today isn't guaranteed to keep working, or keep meaning the same thing, in a future
-version. Treat anything beyond `--font-family` as unsupported and best-effort, not a documented API.
+define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)).
+The supported ones are `--font-family` and the color variables listed in
+[Changing the widget's colors](#changing-the-widgets-colors). Anything else is best-effort: `--font-size`,
+for example, isn't wired to anything, because most components set their own font size, and a property
+outside those two groups can change or stop working in a future version.
+
+#### Changing the widget's colors
+
+`custom_properties` also takes the color variables the widget's stylesheets read. Each value is a
+comma-separated `r, g, b` triplet without `rgb()` around it; `--shadow-color` takes a fourth
+component, the opacity:
+
+```js
+var remark_config = {
+	host: "REMARK_URL",
+	site_id: "YOUR_SITE_ID",
+	custom_properties: {
+		"--primary-color": "0, 100, 200",
+		"--primary-brighter-color": "0, 120, 230",
+		"--shadow-color": "0, 0, 0, 0.2",
+	},
+}
+```
+
+The variables are `--primary-color`, `--primary-brighter-color`, `--link-color`,
+`--link-hover-color`, `--primary-text-color`, `--secondary-text-color`, `--inverse-text-color`,
+`--lighter-text-color`, `--deactivated-color`, `--primary-background-color`,
+`--secondary-background-color`, `--highlight-color`, `--selection-color`, `--shadow-color`,
+`--line-color`, `--line-brighter-color`, `--upvote-color`, `--downvote-color`, `--verified-color`,
+`--ghost-color`, `--error-color`, `--error-background` and `--white-color`. Their default values are
+in
+[`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css).
+A variable left out keeps its default. In the light theme six of them start from darker values, set
+on `:root.light` in
+[`global.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/global.css)
+so text reads on white: `--primary-color`, `--primary-brighter-color`, `--link-color`,
+`--link-hover-color`, `--lighter-text-color` and `--deactivated-color`. A value passed here replaces
+those too, so check its contrast on white.
+
+`custom_properties` reaches the comments widget only. The last comments widget renders into your
+page and keeps the defaults, and the counter takes its styling from your page.
+
+The dark theme sets eleven of them again: `--primary-color`, `--primary-brighter-color`,
+`--primary-text-color`, `--secondary-text-color`, `--primary-background-color`,
+`--secondary-background-color`, `--highlight-color`, `--line-color`, `--line-brighter-color`,
+`--error-color` and `--error-background`. A value passed for one of these applies in the light theme
+only; the other variables apply in both themes. Links read `--link-color` and `--link-hover-color`,
+which the dark theme does not set again, so a link color applies in both themes. Button fills read
+`--primary-color`.
+
+The note above covers the colors too: which element reads which variable can change between
+versions. The numbered variables, `--color0` to `--color48`, were replaced by the named ones and
+have no effect.
 
 
-#### Locales
+### Locales
 
-Right now Remark42 is translated to English (en), Russian (ru), German (de), Finnish (fi), Spanish (es), Chinese (zh), Turkish (tr), Bulgarian (bg), Ukrainian (ua), Polish (pl), Vietnamese (vi), Belarusian (be), French (fr), Japanese (ja), Korean (ko), Brazilian Portuguese (bp), Italian (it), Arabic (ar), Traditional Chinese (zh-tw), Thai (th), Czech (cs), Persian (fa), Macedonian (mk), Romanian (ro), Swedish (sv), Hebrew (he), Dutch (nl), Icelandic (is) and Hungarian (hu). You can pick one with `locale` in the [configuration object](#configuration).
+Right now Remark42 is translated to English (en), Russian (ru), German (de), Finnish (fi), Spanish (es), Chinese (zh), Turkish (tr), Bulgarian (bg), Ukrainian (uk), Polish (pl), Vietnamese (vi), Belarusian (be), French (fr), Japanese (ja), Korean (ko), Brazilian Portuguese (pt-BR), Italian (it), Arabic (ar), Traditional Chinese (zh-tw), Thai (th), Czech (cs), Persian (fa), Macedonian (mk), Romanian (ro), Swedish (sv), Hebrew (he), Dutch (nl), Icelandic (is) and Hungarian (hu). You can pick one with `locale` in the [configuration object](#configuration). The codes `ua` and `bp`, which earlier versions used for Ukrainian and Brazilian Portuguese, still work. The code is matched without regard to case, so `pt-br` or `ZH-TW` work as well.
 
 Do you want to translate Remark42 to other locales? Please see [this documentation](https://remark42.com/docs/contributing/translations/) for details.
 
-#### What the widget keeps in the reader's browser
+### What the widget keeps in the reader's browser
 
 The widget uses the browser's `localStorage` to save the sort order, collapsed threads, hidden users, the email address used for a successful email sign-in, and the text of comments that were typed and not sent.
 

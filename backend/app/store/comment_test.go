@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alecthomas/chroma/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -483,6 +484,18 @@ func TestComment_Hrefs(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
+	}
+}
+
+func TestComment_SanitizeKeepsCodeClasses(t *testing.T) {
+	for tt, class := range chroma.StandardTypes {
+		if class == "" {
+			continue
+		}
+		c := Comment{Text: `<pre class="chroma"><code><span class="` + class + `">x</span></code></pre>`}
+		c.Sanitize()
+		assert.Equal(t, `<pre class="chroma"><code><span class="`+class+`">x</span></code></pre>`, c.Text,
+			"class %q of %s is kept", class, tt)
 	}
 }
 

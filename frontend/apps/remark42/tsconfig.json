@@ -4,8 +4,6 @@
     "target": "es6",
     "module": "esnext",
     "lib": ["es2021", "dom"],
-    "jsx": "react-jsx",
-    "jsxImportSource": "preact",
     "noEmit": true,
     // the entries written without packages are plain JavaScript, typed in JSDoc comments
     "allowJs": true,
@@ -21,9 +19,11 @@
     "baseUrl": "app",
     "esModuleInterop": true,
     "skipLibCheck": true,
+    // the type packages the code is written against. npm hoists every @types package of the tree
+    // to the top, and without this list the compiler would load all of them, the jsdom and babel
+    // ones included
+    "types": ["jest", "node"],
     "paths": {
-      "preact": ["../node_modules/preact"],
-      "preact/*": ["../node_modules/preact/*"],
       "locales/*": ["../../../../backend/app/webassets/assets/*"]
     }
   },

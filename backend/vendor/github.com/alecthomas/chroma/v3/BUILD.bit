@@ -1,0 +1,126 @@
+let version = exec("git describe --tags --dirty --always") | trim
+# TinyGo's installation root; used to source `wasm_exec.js`.
+let tinygoroot = exec("tinygo env TINYGOROOT") | trim
+
+
+# Generate tokentype_enumer.go from types.go via `//go:generate`.
+tokentype = go.generate {
+  package = "."
+  inputs = ["types.go"]
+  outputs = ["tokentype_enumer.go"]
+}
+
+# Regenerate lexers/lexers_gen.go from the embedded XML lexer definitions.
+lexer-metadata = go.generate {
+  package = "./lexers"
+  inputs = ["lexers/embedded/*.xml", "internal/metadatagen/**/*.go"]
+  outputs = ["lexers/lexers_gen.go"]
+}
+
+# Fail if the committed lexers/lexers_gen.go differs from a fresh generation.
+explicit check-generated = exec.test {
+  command = <<-EOF
+    git diff --exit-code lexers/lexers_gen.go || {
+      echo "lexers/lexers_gen.go is stale; run 'bit lexer-metadata' and commit the result." >&2
+      exit 1
+    }
+  EOF
+  inputs = ["lexers/lexers_gen.go"]
+  depends_on = [lexer-metadata]
+}
+
+let module = go.modules()
+
+# Tidy every Go module in the repository.
+explicit tidy[module] = exec {
+  dir = module
+  command = "go mod tidy"
+  inputs = ["go.mod", "go.sum", "**/*.go"]
+}
+
+# Regenerate the supported-languages table in README.md.
+protected readme = exec {
+  command = "go -C cmd/chroma run . --list | _tools/format_supported_langs.py --update README.md"
+  inputs = ["_tools/format_supported_langs.py", "lexers/**/*.go", "lexers/**/*.xml"]
+  outputs = "README.md"
+}
+
+# Format frontend JS sources in place. Runs as a sub-step of `index-min-js`,
+# so bundling always sees formatted sources.
+format-js = exec {
+  command = "biome format --write cmd/chromad/static/index.js cmd/chromad/static/chroma.js"
+  inputs = ["biome.js", "cmd/chromad/static/index.js", "cmd/chromad/static/chroma.js"]
+}
+
+# Copy TinyGo's wasm_exec.js into the chromad static assets.
+wasm-exec = exec {
+  command = "install -m644 '#{tinygoroot}/targets/wasm_exec.js' cmd/chromad/static/wasm_exec.js"
+  resolve = "sha256 '#{tinygoroot}/targets/wasm_exec.js'"
+  outputs = "cmd/chromad/static/wasm_exec.js"
+}
+
+# Build the chroma WASM module via tinygo (installed via hermit) for the
+# smaller output binary.
+chroma-wasm = exec {
+  command = "tinygo build -no-debug -target wasm -o cmd/chromad/static/chroma.wasm cmd/libchromawasm/main.go"
+  inputs = ["cmd/libchromawasm/**/*.go", "*.go", "lexers/**/*.go", "lexers/**/*.xml", "formatters/**/*.go", "styles/**/*.go"]
+  outputs = "cmd/chromad/static/chroma.wasm"
+}
+
+# Bundle and minify the frontend JS. Depends on `format-js` so the bundle
+# always reflects formatted sources.
+index-min-js = exec {
+  command = "esbuild --platform=browser --format=esm --bundle cmd/chromad/static/index.js --minify --external:./wasm_exec.js --outfile=cmd/chromad/static/index.min.js"
+  inputs = ["cmd/chromad/static/index.js", "cmd/chromad/static/chroma.js"]
+  outputs = "cmd/chromad/static/index.min.js"
+  depends_on = [format-js]
+}
+
+# Bundle and minify the frontend CSS.
+index-min-css = exec {
+  command = "esbuild --bundle cmd/chromad/static/index.css --minify --outfile=cmd/chromad/static/index.min.css"
+  inputs = ["cmd/chromad/static/index.css", "cmd/chromad/static/bulma.css"]
+  outputs = "cmd/chromad/static/index.min.css"
+}
+
+# Build the chromad server binary. cmd/chromad is a separate Go module, so
+# `dir` puts the build in there and `package = "."` resolves against that
+# module. `output` is relative to `dir`, so it climbs back to the project
+# root's build/. Defaults to linux/amd64 to match the deploy target;
+# override with GOOS/GOARCH env vars for local builds.
+chromad = go.exe {
+  dir = "cmd/chromad"
+  package = "."
+  output = "../../build/chromad"
+  flags = ["-ldflags", "-X 'main.version=#{version}'"]
+  goos = env("GOOS", "linux")
+  goarch = env("GOARCH", "amd64")
+  cgo = false
+  depends_on = [wasm-exec, chroma-wasm, index-min-js, index-min-css, test]
+}
+
+format-go = go.fmt {
+	package = "./..."
+}
+
+# Run Go tests.
+test = go.test {
+	package = "./..."
+}
+
+# Lint Go sources with golangci-lint.
+lint = go.lint {
+	package = "./..."
+	depends_on = [format-go]
+}
+
+# Deploy chromad to swapoff.org. Must be explicitly selected.
+explicit upload = exec {
+  command = <<-EOF
+    scp #{chromad.path} root@swapoff.org:
+    ssh root@swapoff.org 'install -m755 ./chromad /srv/http/swapoff.org/bin && service chromad restart'
+  EOF
+  depends_on = [chromad]
+}
+
+group default = [test, lint, chromad, readme, tokentype, lexer-metadata]

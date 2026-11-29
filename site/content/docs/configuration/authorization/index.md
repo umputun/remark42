@@ -40,6 +40,8 @@ After completing the previous steps, you can configure the Apple auth provider. 
 3. Under **"Authorization callback URL"** enter the correct URL constructed as domain + `/auth/github/callback`, i.e., `https://remark42.mysite.com/auth/github/callback`
 4. Take note of the **Client ID** (as `AUTH_GITHUB_CID`) and **Client Secret** (`AUTH_GITHUB_CSEC`)
 
+Remark42 makes a GitHub user's ID from the numeric GitHub account ID, which GitHub never gives to another account, so that ID stays the same when the user renames their login. Comments can also be under an ID made from the GitHub login, which GitHub gives to someone else once its holder renames or deletes the account. Such an ID goes to the first account that signs in with that login while the ID has comments or a block on the site, and Remark42 records on that site which account it belongs to. That account keeps the ID for as long as it keeps the login; another account that signs in later under the same login gets an ID of its own, without the earlier holder's comments, subscriptions, block or admin rights. A login-based ID with no account recorded, no comments and no block on the site is not given to anyone, so an admin listed in `ADMIN_SHARED_ID` under such an ID signs in under the account-based ID, which the profile panel shows. The record stays when a user's data is deleted and goes into backups; an import from another comment system, which replaces the site's data, clears it. A remote store (`STORE_TYPE=rpc`) has to support the `github_account` user detail: with GitHub sign-in on, Remark42 refuses to start when the remote store reports the detail unsupported, so update the remote store before Remark42. When the store fails, the user signs in under the account-based ID and the server log has a warning. When GitHub sends no account number, the ID is made from the login.
+
 ### Google
 
 1. Create a new project: https://console.cloud.google.com/projectcreate
@@ -141,7 +143,8 @@ You can configure any OAuth2-compatible provider by setting these variables:
 - `AUTH_CUSTOM_ID_FIELD` - user info field used as unique id (default `sub`); set it when the provider identifies users by another field, such as `id`
 - `AUTH_CUSTOM_NAME_FIELD` - optional user info field used as display name (default `name`)
 - `AUTH_CUSTOM_PICTURE_FIELD` - optional user info field used as avatar URL (default `picture`)
-- `AUTH_CUSTOM_EMAIL_FIELD` - optional user info field holding the email (default `email`); used only to make the user's unique id when the response has no value in the `AUTH_CUSTOM_ID_FIELD` field, and not stored
+- `AUTH_CUSTOM_EMAIL_FIELD` - optional user info field holding the email (default `email`); used to make the user's unique id when the response has no value in the `AUTH_CUSTOM_ID_FIELD` field, and with `AUTH_CUSTOM_GRAVATAR` to find the user's Gravatar picture, and not stored
+- `AUTH_CUSTOM_GRAVATAR` - optional, set to `true` to use the [Gravatar](https://gravatar.com) picture of the user's email when the provider returns no picture (default `false`)
 
 Callback URL format:
 
@@ -156,6 +159,7 @@ Notes:
 - The field variables name top-level keys of the user info response only; a field nested inside an object cannot be used.
 - Remark42 sends a PKCE (S256) challenge with every authorization request; providers without PKCE support ignore it.
 - The user's picture is downloaded from the URL in the picture field without the access token, and only from a public address. A picture on a private, loopback or link-local address, or one that needs the token, is not loaded, and the user gets a generated avatar.
+- With `AUTH_CUSTOM_GRAVATAR` enabled, a user whose user info has an email and no picture gets the Gravatar picture of that email: Remark42 requests it at each such sign-in, which sends the email's MD5 hash to gravatar.com, so existing users get their Gravatar picture on their next sign-in. A picture from the provider always wins. A user whose email has no Gravatar picture, or whose user info has no email, gets the generated avatar as before.
 
 ### Your Site's Own Accounts
 

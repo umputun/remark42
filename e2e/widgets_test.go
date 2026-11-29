@@ -44,35 +44,70 @@ func TestWidgets_LastCommentsRendersIntoTheHostPage(t *testing.T) {
 	require.NoError(t, err, "the page never asked for its stylesheet")
 	assert.Equal(t, 200, css.Status(), "the last-comments stylesheet did not load")
 
+	// the stylesheet lands in the host page, so it declares its palette on the widget's node and
+	// nothing on the page's root, and every variable it reads is one it declares there
+	sheet, err := css.Text()
+	require.NoError(t, err)
+	assert.NotContains(t, sheet, ":root", "last-comments.css sets variables on the host page's root")
+	palette := regexp.MustCompile(`^\.remark42__last-comments\{([^}]*)\}`).FindStringSubmatch(sheet)
+	require.Len(t, palette, 2, "last-comments.css does not start with the widget's palette")
+	for _, m := range regexp.MustCompile(`var\((--[\w-]+)`).FindAllStringSubmatch(sheet, -1) {
+		assert.Contains(t, palette[1], m[1]+":", "last-comments.css reads %s, which its palette does not declare", m[1])
+	}
+
 	list := page.Locator(".remark42__last-comments")
 	waitVisible(t, list)
 	waitVisible(t, list.Locator("text="+text))
 
-	// the same feed on a page of another origin, in Russian. The catalog is fetched from that page,
-	// so it is a cross-origin request: the loader has to ask for it, and the browser has to let the
-	// page read what comes back, which a response without the right CORS headers does not
-	raw, err := os.ReadFile(filepath.Join(catalogDir, "ru.json"))
-	require.NoError(t, err)
-	var ruCatalog map[string]string
-	require.NoError(t, json.Unmarshal(raw, &ruCatalog))
-	want := ruCatalog["comment.time"]
-	require.NotEmpty(t, want, "ru.json carries no comment.time message to compare against")
+	// the stylesheet carries the list's own rules and none of the widget's global ones: the rich
+	// comment rules are global, so on a host page they would restyle the page's own .raw-content
+	assert.NotContains(t, sheet, ".raw-content", "last-comments.css carries the rich-comment rules into the host page")
 
-	ru := newPage(t)
-	catalog, err := ru.ExpectResponse("**/web/ru.json", func() error {
-		_, gerr := ru.Goto(hostSiteURL + "/last-comments.html?locale=ru")
-		return gerr
-	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
-	require.NoError(t, err, "last-comments never asked for the Russian catalog")
-	assert.Equal(t, 200, catalog.Status(), "the Russian catalog did not load")
-	waitVisible(t, ru.Locator(".remark42__last-comments").Locator("text="+text))
-
-	got, err := ru.Evaluate(`async () => {
-		const response = await fetch(remark_config.host + '/web/ru.json');
-		return (await response.json())['comment.time'];
+	// with the stylesheet applied, an image of the host page's own under a .raw-content keeps its
+	// height, and the snippet still breaks a word longer than its column
+	// fn returns null until the stylesheet is in, so each reading is taken once it applies
+	const sheetIn = `document.querySelector('link[href$="/web/last-comments.css"]')?.sheet`
+	applied := func(fn string) any {
+		var res any
+		eventually(t, waitTimeout, "the last-comments stylesheet never applied", func() bool {
+			v, verr := page.Evaluate(fn)
+			res = v
+			return verr == nil && v != nil
+		})
+		return res
+	}
+	_, err = page.Evaluate(`() => {
+		const host = document.createElement('div');
+		host.className = 'raw-content';
+		// a picture the server has, 400 pixels high, since the page's policy admits no data: image
+		host.innerHTML = '<img id="host-image" src="400x400.jpeg">';
+		document.body.append(host);
 	}`)
-	require.NoError(t, err, "the host page cannot read the catalog, so last-comments there stays in english")
-	assert.Equal(t, want, got)
+	require.NoError(t, err)
+	height := applied(`() => { const img = document.getElementById('host-image'); return ` + sheetIn + ` && img.complete && img.naturalHeight ? img.getBoundingClientRect().height : null }`)
+	assert.EqualValues(t, 400, height, "an image of the host page under .raw-content lost its height to the widget's stylesheet")
+	wrap := applied(`() => ` + sheetIn + ` ? getComputedStyle(document.querySelector('.remark42__last-comments .raw-content')).overflowWrap : null`)
+	assert.Equal(t, "break-word", wrap, "the snippet does not break a word longer than its column")
+
+	// the same feed on a page of another origin, in Russian. The list shows no message of its own,
+	// so it asks the server for the feed and for no message catalog
+	catalogPath := regexp.MustCompile(`/web/[a-z]{2}(-[A-Za-z]{2})?\.json$`)
+	var mu sync.Mutex
+	var catalogs []string
+	ru := newPage(t)
+	ru.OnRequest(func(r playwright.Request) {
+		if catalogPath.MatchString(r.URL()) {
+			mu.Lock()
+			catalogs = append(catalogs, r.URL())
+			mu.Unlock()
+		}
+	})
+	_, err = ru.Goto(hostSiteURL + "/last-comments.html?locale=ru")
+	require.NoError(t, err)
+	waitVisible(t, ru.Locator(".remark42__last-comments").Locator("text="+text))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, catalogs, "last-comments asked for a message catalog it never reads")
 }
 
 // TestWidgets_LastCommentsShowsACommentAsItsText covers what the list makes of a comment: the start
@@ -144,6 +179,52 @@ func TestWidgets_LastCommentsShowsACommentAsItsText(t *testing.T) {
 	dir, err = enList.Locator("> div").GetAttribute("dir")
 	require.NoError(t, err)
 	assert.Equal(t, "ltr", dir)
+}
+
+// TestWidgets_LastCommentsLeavesTheHostPageItsVariables covers a host page that declares variables
+// under the names the widget reads, as blog themes do with --link-color. The widget's stylesheet
+// lands in that page, so the page keeps its own values and the widget keeps its own colors.
+func TestWidgets_LastCommentsLeavesTheHostPageItsVariables(t *testing.T) {
+	// serial for the reason the cases above are: the feed is site-wide
+	marker := "palette " + runID
+	poster := newPage(t)
+	frame := openThread(t, poster)
+	signInAnon(t, poster, frame, "lastpalette")
+	postComment(t, frame, marker)
+
+	for _, tt := range []struct{ theme, host, name string }{
+		{theme: "light", host: "rgb(1, 2, 3)", name: "rgb(100, 116, 139)"},
+		{theme: "dark", host: "rgb(4, 5, 6)", name: "rgb(209, 213, 219)"},
+	} {
+		t.Run(tt.theme, func(t *testing.T) {
+			page := newPage(t)
+			_, err := page.ExpectResponse("**/last-comments.css", func() error {
+				_, gerr := page.Goto(hostSiteURL + "/last-comments-palette.html?theme=" + tt.theme)
+				return gerr
+			}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err, "the page never asked for the last-comments stylesheet")
+
+			item := page.Locator(".remark42__last-comments").Locator("article", playwright.LocatorLocatorOptions{HasText: marker})
+			waitVisible(t, item)
+			// a response is not yet an applied stylesheet, so read the color once the sheet is in
+			color := func(loc playwright.Locator) string {
+				var res string
+				eventually(t, waitTimeout, "the last-comments stylesheet never applied", func() bool {
+					v, verr := loc.Evaluate(`(el) => document.querySelector('link[href$="/web/last-comments.css"]')?.sheet ? getComputedStyle(el).color : ''`, nil,
+						playwright.LocatorEvaluateOptions{Timeout: new(float64(pollTimeout.Milliseconds()))})
+					res, _ = v.(string)
+					return verr == nil && res != ""
+				})
+				return res
+			}
+
+			assert.Equal(t, tt.host, color(page.Locator(".host-link")), "the site's own link lost the site's color")
+			assert.Equal(t, "rgb(0, 170, 170)", color(item.Locator("a").First()), "the comment's link lost the widget's color")
+			// the commenter's name, which a titled entry shows as plain text, is gray enough to read
+			// on the page's own background: the widget's light-theme darkening never reaches it
+			assert.Equal(t, tt.name, color(item.Locator("[data-nosnippet]")), "the commenter's name is not in the secondary text color")
+		})
+	}
 }
 
 // TestWidgets_DeleteMePageServesAndRuns covers the GDPR delete page, which nothing else opens. It
@@ -298,7 +379,12 @@ func TestWidgets_ProfileOpensInItsOwnIframe(t *testing.T) {
 	waitVisible(t, profile.First())
 	src, err := profile.First().GetAttribute("src")
 	require.NoError(t, err)
-	assert.Contains(t, src, "current=1", "the profile should open on the signed-in user")
+	// the page learns nothing of the reader from it: the profile frame asks the widget frame who
+	// that is, and dev_user inside the frame below is the answer
+	assert.Contains(t, src, "token=", "the profile frame has no token to ask the widget frame with")
+	for _, param := range []string{"id=", "name=", "current="} {
+		assert.NotContains(t, src, "&"+param, "the page was told the reader's %s", param)
+	}
 
 	// the frame reveals itself after five seconds whether or not its bundle ran, so a 404 or a
 	// dead script would satisfy a visibility check on its own. look inside it
@@ -330,7 +416,7 @@ func TestWidgets_ProfileOpensInItsOwnIframe(t *testing.T) {
 func TestWidgets_EveryLocaleLoadsAndRenders(t *testing.T) {
 	t.Parallel()
 
-	catalogPath := regexp.MustCompile(`^/web/[a-z]{2}(-[a-z]{2})?\.json$`)
+	catalogPath := regexp.MustCompile(`^/web/[a-z]{2}(-[A-Za-z]{2})?\.json$`)
 
 	for _, locale := range supportedLocales(t) {
 		t.Run(locale, func(t *testing.T) {

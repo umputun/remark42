@@ -833,7 +833,7 @@ func TestService_PostLockKeepsConcurrentChanges(t *testing.T) {
 			eng, teardown := prepStoreEngine(t)
 			defer teardown()
 			held := &heldGetEngine{Interface: eng, reading: make(chan struct{}), release: make(chan struct{})}
-			b := DataStore{Engine: held, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
+			b := DataStore{Engine: held, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 			defer b.Close()
 
 			var secondDone atomic.Bool
@@ -1301,7 +1301,7 @@ func TestService_RestrictedWords(t *testing.T) {
 func TestService_EditCommentRestrictedWords(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"),
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"),
 		RestrictedWordsMatcher: NewRestrictedWordsMatcher(StaticRestrictedWordsLister{Words: []string{"restricted"}})}
 	defer b.Close()
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -1350,7 +1350,7 @@ func TestDataStore_AdminStoreErrors(t *testing.T) {
 	}
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: &as, MaxVotes: -1}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: &as, MaxVotes: -1}
 	comment := store.Comment{
 		ID:        "c-1",
 		ParentID:  "id-1",
@@ -1449,6 +1449,57 @@ func TestService_VoteSameIP(t *testing.T) {
 		UserID: "user3", UserIP: "123", Val: true})
 	assert.EqualError(t, err, "the same ip already voted for id-2")
 	assert.Equal(t, -1, c.Score, "still have -1 score")
+}
+
+// an IPv6 visitor holds a whole /64 network, so its addresses count as one for the same-ip check
+func TestService_VoteSameIPv6Network(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
+	b.RestrictSameIPVotes.Enabled = true
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	vote := func(user, ip string) (store.Comment, error) {
+		return b.Vote(VoteReq{Locator: locator, CommentID: "id-2", UserID: user, UserIP: ip, Val: true})
+	}
+
+	_, err := vote("user2", "2001:db8:1:2::1")
+	require.NoError(t, err)
+	for i, ip := range []string{"2001:db8:1:2::2", "2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:DB8:1:2:0:0:0:5"} {
+		_, err = vote(fmt.Sprintf("user%d", i+3), ip)
+		assert.EqualError(t, err, "the same ip already voted for id-2", ip)
+	}
+	c, err := vote("user6", "2001:db8:1:3::1")
+	require.NoError(t, err, "the next /64 is another network")
+	assert.Equal(t, 2, c.Score)
+
+	// a zone is not part of the network
+	_, err = vote("user7", "fe80::2")
+	require.NoError(t, err)
+	_, err = vote("user8", "fe80::1%eth0")
+	assert.EqualError(t, err, "the same ip already voted for id-2")
+
+	// an IPv4 address mapped into IPv6 is that IPv4 address, and IPv4 addresses count one by one
+	_, err = vote("user9", "192.0.2.1")
+	require.NoError(t, err)
+	_, err = vote("user10", "::ffff:192.0.2.1")
+	assert.EqualError(t, err, "the same ip already voted for id-2")
+	c, err = vote("user11", "192.0.2.2")
+	require.NoError(t, err)
+	assert.Equal(t, 5, c.Score, "user2, user6, user7, user9 and user11")
+}
+
+func TestService_voterNetwork(t *testing.T) {
+	for _, tc := range []struct{ ip, want string }{
+		{"192.0.2.1", "192.0.2.1"},
+		{"::ffff:192.0.2.1", "192.0.2.1"},
+		{"2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"},
+		{"2001:db8:1:2::", "2001:db8:1:2::/64"},
+		{"fe80::1%eth0", "fe80::/64"},
+		{"123", "123"},
+		{"", ""},
+	} {
+		assert.Equal(t, tc.want, voterNetwork(tc.ip), tc.ip)
+	}
 }
 
 // several users on one address must not add up: each used to vote against the standing vote and then change
@@ -1775,7 +1826,7 @@ func TestService_Pin(t *testing.T) {
 func TestService_EditComment(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	res, err := b.Last("radio-t", 0, time.Time{}, store.User{})
@@ -1801,10 +1852,33 @@ func TestService_EditComment(t *testing.T) {
 	assert.NoError(t, err, "allow second edit")
 }
 
+func TestService_EditCommentKeepsStoredPostURL(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	defer b.Close()
+
+	// comments imported or stored by older versions can sit under a url that sanitizing changes
+	stored := store.Locator{URL: "https://radio-t.com/a|b", SiteID: "radio-t"}
+	id, err := eng.Create(store.Comment{ID: "c1", Locator: stored, Text: "old text", Timestamp: time.Now(),
+		User: store.User{ID: "u1", Name: "u1"}})
+	require.NoError(t, err)
+
+	comment, err := b.EditComment(stored, id, EditRequest{Orig: "new text", Text: "new text"})
+	require.NoError(t, err)
+	assert.Equal(t, stored, comment.Locator)
+
+	c, err := eng.Get(getReq(stored, id))
+	require.NoError(t, err)
+	assert.Equal(t, "new text", c.Text, "the comment is edited in place")
+	_, err = eng.Get(getReq(store.Locator{URL: "https://radio-t.com/a%7Cb", SiteID: "radio-t"}, id))
+	assert.Error(t, err, "no copy under the sanitized url")
+}
+
 func TestService_EditCommentSanitizesSummary(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -1880,7 +1954,7 @@ func TestService_ReadSanitizesStoredSummary(t *testing.T) {
 func TestService_DeleteComment(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	res, err := b.Last("radio-t", 0, time.Time{}, store.User{})
@@ -1915,10 +1989,42 @@ func TestService_EditCommentDurationFailed(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestService_EditCommentReplyFailed(t *testing.T) {
+// with a zero edit window the author can neither edit nor delete a comment posted a moment ago, and an admin
+// edits one only with AdminEdits
+func TestService_EditCommentZeroEditWindow(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	defer b.Close()
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	_, err := eng.Create(store.Comment{ID: "fresh", Text: "text", Locator: locator, User: store.User{ID: "user1"},
+		Timestamp: time.Now()})
+	require.NoError(t, err)
+
+	_, err = b.EditComment(locator, "fresh", EditRequest{Orig: "new", Text: "new"})
+	require.EqualError(t, err, "too late to edit fresh, editing is disabled")
+	_, err = b.EditComment(locator, "fresh", EditRequest{Delete: true})
+	require.EqualError(t, err, "too late to edit fresh, editing is disabled", "the author's delete is refused as well")
+	_, err = b.EditComment(locator, "fresh", EditRequest{Orig: "new", Text: "new", Admin: true})
+	require.EqualError(t, err, "too late to edit fresh, editing is disabled", "an admin needs AdminEdits")
+
+	b.AdminEdits = true
+	c, err := b.EditComment(locator, "fresh", EditRequest{Orig: "by admin", Text: "by admin", Admin: true})
+	require.NoError(t, err, "an admin edits with AdminEdits")
+	assert.Equal(t, "by admin", c.Text)
+	_, err = b.EditComment(locator, "fresh", EditRequest{Orig: "new", Text: "new"})
+	require.EqualError(t, err, "too late to edit fresh, editing is disabled", "AdminEdits does not open editing to others")
+
+	c, err = b.Engine.Get(getReq(locator, "fresh"))
+	require.NoError(t, err)
+	assert.Equal(t, "by admin", c.Text, "only the admin's edit is stored")
+	assert.False(t, c.Deleted)
+}
+
+func TestService_EditCommentReplyFailed(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
 	res, err := b.Last("radio-t", 0, time.Time{}, store.User{})
@@ -1967,7 +2073,7 @@ func TestService_EditCommentAdmin(t *testing.T) {
 func TestService_EditCommentDeleted(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), AdminEdits: true}
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"), AdminEdits: true}
 	defer b.Close()
 
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -2065,7 +2171,8 @@ func TestService_ChangeDoesNotUndoDelete(t *testing.T) {
 				// the delete lands right after the change has read the comment, before it writes it back
 				hooked := &deleteAfterGet{Interface: eng,
 					req: engine.DeleteRequest{Locator: locator, CommentID: "id-1", DeleteMode: mode}}
-				b := DataStore{Engine: hooked, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
+				b := DataStore{Engine: hooked, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"),
+					MaxVotes: -1}
 				defer b.Close()
 
 				assert.Error(t, tt.change(&b), "the change is refused")
@@ -2207,7 +2314,7 @@ func TestService_SetMetas(t *testing.T) {
 	err := b.SetMetas("radio-t", umetas, pmetas)
 	assert.NoError(t, err, "empty metas")
 
-	um1 := UserMetaData{ID: "user1", Verified: true, Details: engine.UserDetailEntry{Email: "test@example.org"}}
+	um1 := UserMetaData{ID: "user1", Verified: true, Details: engine.UserDetailEntry{Email: "test@example.org", GithubAccount: "github_account"}}
 	um2 := UserMetaData{ID: "user2"}
 	um2.Blocked.Status = true
 	um2.Blocked.Until = time.Now().AddDate(0, 1, 1)
@@ -2222,6 +2329,9 @@ func TestService_SetMetas(t *testing.T) {
 	val, err := b.Engine.UserDetail(engine.UserDetailRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1", Detail: engine.UserEmail})
 	assert.NoError(t, err)
 	assert.Equal(t, []engine.UserDetailEntry{{UserID: "user1", Email: "test@example.org"}}, val)
+	account, err := b.GetUserGithubAccount("radio-t", "user1")
+	assert.NoError(t, err)
+	assert.Equal(t, "github_account", account, "the github account is restored too")
 }
 
 func TestService_SetMetasExpiredBlock(t *testing.T) {
@@ -2257,6 +2367,9 @@ func TestService_UserDetailsOperations(t *testing.T) {
 	result, err = b.SetUserTelegram("radio-t", "u1", "test@example.com")
 	assert.NoError(t, err, "No error inserting entry expected")
 	assert.Equal(t, "test@example.com", result)
+	result, err = b.SetUserGithubAccount("radio-t", "u1", "github_account")
+	assert.NoError(t, err, "No error inserting entry expected")
+	assert.Equal(t, "github_account", result)
 
 	// read valid entry back
 	result, err = b.GetUserEmail("radio-t", "u1")
@@ -2266,11 +2379,33 @@ func TestService_UserDetailsOperations(t *testing.T) {
 	assert.NoError(t, err, "No error reading entry expected")
 	assert.Equal(t, "test@example.com", result)
 
+	result, err = b.GetUserGithubAccount("radio-t", "u1")
+	assert.NoError(t, err, "No error reading entry expected")
+	assert.Equal(t, "github_account", result)
+
 	// delete existing entry
 	err = b.DeleteUserDetail("radio-t", "u1", engine.UserEmail)
 	assert.NoError(t, err, "No error deleting entry expected")
 	err = b.DeleteUserDetail("radio-t", "u1", engine.UserTelegram)
 	assert.NoError(t, err, "No error deleting entry expected")
+	result, err = b.GetUserGithubAccount("radio-t", "u1")
+	assert.NoError(t, err, "No error reading entry expected")
+	assert.Equal(t, "github_account", result, "kept when the other details are deleted")
+	_, err = b.SetUserEmail("radio-t", "u1", "test@example.com")
+	assert.NoError(t, err)
+	err = b.DeleteUserDetail("radio-t", "u1", engine.AllUserDetails)
+	assert.NoError(t, err, "No error deleting entry expected")
+	result, err = b.GetUserEmail("radio-t", "u1")
+	assert.NoError(t, err)
+	assert.Empty(t, result, "deleting all details removes the email")
+	result, err = b.GetUserGithubAccount("radio-t", "u1")
+	assert.NoError(t, err)
+	assert.Equal(t, "github_account", result, "and keeps the github account")
+	err = b.DeleteUserDetail("radio-t", "u1", engine.UserGithubAccount)
+	assert.NoError(t, err, "No error deleting entry expected")
+	result, err = b.GetUserGithubAccount("radio-t", "u1")
+	assert.NoError(t, err, "No error reading entry expected")
+	assert.Empty(t, result)
 
 	// read deleted entry
 	result, err = b.GetUserEmail("radio-t", "u1")
@@ -2313,7 +2448,7 @@ func TestService_HasReplies(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
-	b := DataStore{Engine: eng,
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow,
 		AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 	defer b.Close()
 
@@ -2363,7 +2498,7 @@ func TestService_HasRepliesAfterManyLaterComments(t *testing.T) {
 	// the reply check must see a reply however many comments the site got after it on other posts
 	eng, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: path.Join(t.TempDir(), "test.db"), SiteID: "radio-t"})
 	require.NoError(t, err)
-	b := DataStore{Engine: eng,
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow,
 		AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 	defer func() { assert.NoError(t, b.Close()) }()
 
@@ -2406,7 +2541,7 @@ func TestService_HasRepliesAfterUserDelete(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			eng, teardown := prepStoreEngine(t)
 			defer teardown()
-			b := DataStore{Engine: eng,
+			b := DataStore{Engine: eng, EditDuration: fixtureEditWindow,
 				AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 			defer b.Close()
 
@@ -2738,6 +2873,57 @@ func TestService_ReadMarksStoredLinksUGC(t *testing.T) {
 	c, err := b.Get(locator, "stored", store.User{})
 	require.NoError(t, err)
 	assert.Equal(t, want, c.Text, "get")
+}
+
+// signerFunc is an ImageURLSigner made of a func
+type signerFunc func(string) string
+
+func (f signerFunc) SignURLs(commentHTML string) string { return f(commentHTML) }
+
+// every read of comments passes their text through ImageURLSigner, and the text stays as stored
+func TestService_ReadSignsImageURLs(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	const stored = `<img src="https://remark42.example.com/api/v1/img?src=aHR0cDovL3gueS9wLnBuZw=="/>`
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com"),
+		ImageURLSigner: signerFunc(func(text string) string { return strings.ReplaceAll(text, `=="`, `==&amp;sig=s"`) })}
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	_, err := b.Engine.Create(store.Comment{ID: "stored", Text: stored, Timestamp: time.Date(2017, 12, 20, 15, 18, 24, 0, time.UTC),
+		Locator: locator, User: store.User{ID: "user1", Name: "user name"}})
+	require.NoError(t, err)
+	want := `<img src="https://remark42.example.com/api/v1/img?src=aHR0cDovL3gueS9wLnBuZw==&amp;sig=s"/>`
+
+	res, err := b.Find(locator, "time", store.User{})
+	require.NoError(t, err)
+	require.Len(t, res, 3)
+	assert.Equal(t, want, res[2].Text, "find")
+
+	res, err = b.FindSince(locator, "time", store.User{}, time.Date(2017, 12, 20, 15, 18, 23, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, want, res[0].Text, "find since")
+
+	c, err := b.Get(locator, "stored", store.User{})
+	require.NoError(t, err)
+	assert.Equal(t, want, c.Text, "get")
+
+	res, err = b.Last("radio-t", 1, time.Time{}, store.User{})
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, want, res[0].Text, "last")
+
+	res, err = b.User("radio-t", "user1", 1, 0, store.User{})
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, want, res[0].Text, "user")
+
+	res, err = b.FindRaw(locator)
+	require.NoError(t, err)
+	require.Len(t, res, 3)
+	assert.Equal(t, stored, res[2].Text, "the raw text, which exports read, is not signed")
+	raw, err := b.Engine.Get(getReq(locator, "stored"))
+	require.NoError(t, err)
+	assert.Equal(t, stored, raw.Text, "and the stored text is unchanged")
 }
 
 func TestService_FindSince(t *testing.T) {
@@ -3221,6 +3407,64 @@ func TestService_EditCommentPicturesStaged(t *testing.T) {
 	require.NoError(t, err, "the picture the comment still shows is committed")
 	_, err = fs.Load("user1/gone.png")
 	assert.Error(t, err, "the picture edited out is not committed")
+}
+
+// the external images a comment shows through the image proxy are fetched for a stored comment only, and those an
+// edit adds to an imported comment, which has no delayed commit, are committed once fetched
+func TestService_CommentExternalPictures(t *testing.T) {
+	const proxyAPI = "https://remark42.example/api/v1/img"
+	pic, err := os.ReadFile("../image/testdata/circles.png")
+	require.NoError(t, err)
+	proxied := func(imgURL string) string {
+		return `<img src="` + proxyAPI + "?src=" + base64.URLEncoding.EncodeToString([]byte(imgURL)) + `"/>`
+	}
+	prep := func(t *testing.T) (*DataStore, *image.FileSystem, func() []string) {
+		fs := &image.FileSystem{Location: t.TempDir(), Staging: t.TempDir()}
+		var mu sync.Mutex
+		var fetched []string
+		imgSvc := image.NewService(fs, image.ServiceParams{EditDuration: time.Hour, ImageAPI: "/images/", ProxyAPI: proxyAPI,
+			MaxSize: 1 << 20, FetchExternal: func(_ context.Context, imgURL string) ([]byte, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				fetched = append(fetched, imgURL)
+				return pic, nil
+			}})
+		t.Cleanup(func() { imgSvc.Close(context.Background()) })
+		eng, teardown := prepStoreEngine(t)
+		t.Cleanup(teardown)
+		b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
+		return b, fs, func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), fetched...)
+		}
+	}
+
+	t.Run("a comment the store refuses has nothing fetched", func(t *testing.T) {
+		b, _, fetched := prep(t)
+		locator := store.Locator{URL: "https://radio-t.com/ro", SiteID: "radio-t"}
+		require.NoError(t, b.SetReadOnly(locator, true))
+		_, err := b.Create(store.Comment{Text: proxied("https://images.example/ro.png"), Locator: locator,
+			User: store.User{ID: "user1", Name: "user1"}})
+		require.Error(t, err)
+		require.Never(t, func() bool { return len(fetched()) > 0 }, 300*time.Millisecond, 10*time.Millisecond)
+	})
+
+	t.Run("an image an edit adds to an imported comment is committed", func(t *testing.T) {
+		b, fs, fetched := prep(t)
+		locator := store.Locator{URL: "https://radio-t.com/imported", SiteID: "radio-t"}
+		id, err := b.Create(store.Comment{Text: "imported", Locator: locator, Imported: true, Timestamp: time.Now(),
+			User: store.User{ID: "user1", Name: "user1"}})
+		require.NoError(t, err)
+		_, err = b.EditComment(locator, id, EditRequest{Text: proxied("https://images.example/added.png")})
+		require.NoError(t, err)
+		imgID, err := image.CachedImgID("https://images.example/added.png")
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(filepath.Join(fs.Location, imgID))
+			return err == nil
+		}, 30*time.Second, 10*time.Millisecond, "the image is committed, fetched %v", fetched())
+	})
 }
 
 // DeleteUser removes all comments from user
@@ -4139,6 +4383,9 @@ func TestService_ApproveComments(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, true, !c.PendingApproval)
 }
+
+// fixtureEditWindow is an edit window long enough for the comments prepStoreEngine stores, posted in 2017
+const fixtureEditWindow = 100 * 365 * 24 * time.Hour
 
 // makes new boltdb, put two records
 func prepStoreEngine(t *testing.T) (e engine.Interface, teardown func()) {

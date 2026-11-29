@@ -1,5 +1,5 @@
 import 'jest-fetch-mock';
-import type { Sorting, Theme } from 'common/types';
+import type { Sorting, ThemeSetting } from 'common/types';
 
 type RemarkConfig = {
   // URL of Remark42 server including the scheme, same as REMARK_URL in backend config, e.g. "https://demo.remark42.com".
@@ -15,17 +15,22 @@ type RemarkConfig = {
   // doesn't contain query params and hash. For example, default URL for 'https://example.com/example-post?id=1#hash'
   // would be 'https://example.com/example-post'. Everything from '#' on is dropped, also from a url set here.
   url?: string;
-  // Optional, '10' by default. Initial number of top-level comments shown on mobile; each "show more" adds 10 more.
+  // Optional, the DOM element to mount the widget into, e.g. a ref of a single-page application component.
+  // The element with the id 'remark42' is used when it is not set. It is read by the embed script only
+  // and never passed on to the widget.
+  node?: HTMLElement;
+  // Optional. Initial number of top-level comments shown on any device; "show more" adds 10 more of the
+  // loaded ones, and once all are shown it loads the next page. Anything but a positive whole number,
+  // 0 included, counts as unset.
+  // When unset, mobile shows 10 at first and desktop shows every loaded comment.
   max_shown_comments?: number;
-  // Optional, '100' by default. How many comments the widget loads at a time; a top-level comment always comes
-  // with all its replies, and "Show more" loads the next ones. '0' loads the whole thread at once.
-  comments_page_size?: number;
   // Optional, '15' by default. Maximum number of comments in the last comments widget.
   max_last_comments?: number;
   // Optional, '-active' by default. Comment order for a reader who has not picked one in the sort picker.
   default_sort?: Sorting;
-  // Optional, 'dark' or 'light', 'light' by default. Changes UI theme.
-  theme?: Theme;
+  // Optional, 'light', 'dark' or 'auto', 'light' by default. Changes UI theme; 'auto' follows the
+  // visitor's system preference (prefers-color-scheme) and switches along with it.
+  theme?: ThemeSetting;
   // Optional, 'document.title' by default. Title for current comments page.
   page_title?: string;
   // Not for the host page to set. The host page's title as the embed script last posted it,
@@ -64,11 +69,11 @@ declare global {
     ReduxStore: typeof store;
     remark_config: RemarkConfig;
     REMARK42: {
-      changeTheme?: (theme: Theme) => void;
+      changeTheme?: (theme: ThemeSetting) => void;
       destroy?: () => void;
       createInstance: (remark_config: RemarkConfig) =>
         | {
-            changeTheme(theme: Theme): void;
+            changeTheme(theme: ThemeSetting): void;
             destroy(): void;
           }
         | undefined;

@@ -11,7 +11,14 @@ export type User = {
 };
 
 /** data which is used on user-info page */
-export type Profile = Pick<User, 'id' | 'name' | 'picture'> & { current?: '1' };
+export type Profile = Pick<User, 'id' | 'name' | 'picture'>;
+
+/**
+ * What the widget posts to the page to open a profile. The page reads it, so it says nothing of the
+ * reader: it names the author whose name was clicked, or nobody when readers open their own, and
+ * carries the token the profile frame quotes when it asks the widget who the reader is
+ */
+export type ProfileRequest = Partial<Profile> & { token: string };
 
 export interface BlockedUser {
   id: string;
@@ -136,6 +143,8 @@ export interface Config {
 export type Sorting = '-time' | '+time' | '-active' | '+active' | '-score' | '+score' | '-controversy' | '+controversy';
 export type BlockTTL = 'permanently' | '43200m' | '10080m' | '1440m';
 export type Theme = 'light' | 'dark';
+/** a theme as the host page sets it: 'auto' follows the visitor's system preference */
+export type ThemeSetting = Theme | 'auto';
 
 /**
  * Comment component's edit mode:

@@ -11,7 +11,7 @@ locales.forEach((locale) => {
   keysFromDict.forEach((key) => {
     if (!keys.includes(key)) {
       errors.push(
-        `"${key}" key not found in "${locale}" locale dict. Please run "pnpm translation:generate" and commit changes.`
+        `"${key}" key not found in "${locale}" locale dict. Please run "node ./tasks/generateDictionary.js" in frontend/apps/remark42 and commit changes.`
       );
     }
     return null;

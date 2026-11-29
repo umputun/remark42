@@ -71,6 +71,7 @@ type msgTmplData struct {
 // links (<a>) and images (<img>) are dropped so a comment can't smuggle phishing links
 // or remote tracking pixels into an email sent from the legitimate remark42 address,
 // while basic inline and block text formatting is preserved.
+// Telegram notifications pass comment HTML through it too, see telegramCommentHTML.
 var emailCommentPolicy = func() *bluemonday.Policy {
 	p := bluemonday.NewPolicy()
 	p.AllowElements(
@@ -285,16 +286,21 @@ func (e *Email) SendVerification(ctx context.Context, req VerificationRequest) e
 		})
 }
 
+// mailtoEscaper escapes the characters of an address the mailto destination would not carry as written
+var mailtoEscaper = strings.NewReplacer("%", "%25", "/", "%2F")
+
 // errMailtoAddress is the refusal of a recipient the mailto destination can't carry
 var errMailtoAddress = errors.New("recipient is not one plain email address")
 
 // mailtoRecipient returns the address to put into the mailto destination of a mail to a user, or
 // an error for one that would change that mail. The notify library takes a mail's recipients,
-// sender and subject as one mailto URL and reads the recipients from it as they stand, so the
-// address goes in unescaped. There a comma adds a recipient, and a "?" or a "#" ends the
-// recipients, with what follows read as the query: a sender and a subject of the address's own,
-// ahead of ours. A quoted local part is refused too, the mail library sends to it with the quotes
-// taken off, and what they held can be a list.
+// sender and subject as one mailto URL and reads the recipients from it as they stand, apart from
+// percent-decoding each, so a "%" is escaped. A "/" is escaped too: a mailto URL whose recipient
+// starts with one is read as a path, with no recipient. Nothing else is, which keeps a domain literal
+// such as "[IPv6:2001:db8::1]" readable to the library's address parser. There a comma adds a recipient, and a "?" or a
+// "#" ends the recipients, with what follows read as the query: a sender and a subject of the
+// address's own, ahead of ours. A quoted local part is refused too, the mail library sends to it
+// with the quotes taken off, and what they held can be a list.
 //
 // The address of a subscriber is whatever was stored as typed, so it is checked here, where the
 // destination is made. One written with a display name or with spaces around it is mailed at the
@@ -309,7 +315,7 @@ func mailtoRecipient(address string) (string, error) {
 	if err != nil || bare.Address != addr.Address || strings.ContainsAny(addr.Address, "?#") {
 		return "", errMailtoAddress
 	}
-	return addr.Address, nil
+	return mailtoEscaper.Replace(addr.Address), nil
 }
 
 // buildVerificationMessage generates verification email message based on given input

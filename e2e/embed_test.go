@@ -116,6 +116,38 @@ func TestEmbed_ThemeChangesReachTheWidgetAfterLoad(t *testing.T) {
 	assert.Equal(t, "dark", onElement, "the parent left the old scheme on the iframe element")
 }
 
+// TestEmbed_AutoThemeFollowsTheSystemPreference covers theme 'auto', which takes the visitor's
+// system preference and follows it while the page is open. The embed script reads the preference
+// on the host page, since inside the iframe prefers-color-scheme reports the color-scheme of the
+// iframe element, which is the theme the widget was given. So the case flips the preference the
+// page sees and expects the iframe element and the document inside it to follow
+func TestEmbed_AutoThemeFollowsTheSystemPreference(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ColorScheme: playwright.ColorSchemeDark}))
+	stubSignedOut(t, page)
+	embedConfig(t, page, map[string]any{"theme": "auto"})
+	widget(t, page)
+
+	require.Equal(t, "dark", widgetColorScheme(t, page), "the widget did not start in the scheme the system prefers")
+
+	require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ColorScheme: playwright.ColorSchemeLight}))
+
+	eventually(t, waitTimeout, "the widget document never followed the system preference", func() bool {
+		return widgetColorScheme(t, page) == "light"
+	})
+
+	onElement, err := page.Evaluate(`() => document.querySelector('#remark42 iframe').style.colorScheme`)
+	require.NoError(t, err)
+	assert.Equal(t, "light", onElement, "the parent left the old scheme on the iframe element")
+
+	// the setting stays 'auto' on the host page, so the next change is followed too
+	setting, err := page.Evaluate(`() => window.remark_config.theme`)
+	require.NoError(t, err)
+	assert.Equal(t, "auto", setting, "the host page's config lost the 'auto' setting")
+}
+
 // TestEmbed_ThemeChangedWhileLoadingReachesTheWidget covers a changeTheme made before the widget
 // can hear it: while its document is still loading, and after the document has reported inited
 // but before the bundle has run. Neither has a listener for the theme, so the change used to be
@@ -203,4 +235,107 @@ func widgetColorScheme(t *testing.T, page playwright.Page) string {
 	}
 	scheme, _ := v.(string)
 	return scheme
+}
+
+// TestEmbed_ThreeWidgetsKeepTheirOwnThreads covers several widgets on one page, each mounted with
+// createInstance into an element of its own for a thread of its own. Every widget asks for the
+// session as it loads and again when the reader signs in through another, and at the sign-in
+// routes' limit of two a second some of those requests were refused, which showed the reader as
+// signed out. Signing in through one shows the reader in the others without a reload, and a
+// comment posted in each lands in its own thread, which the page shows again after a reload
+func TestEmbed_ThreeWidgetsKeepTheirOwnThreads(t *testing.T) {
+	t.Parallel()
+
+	ids := []string{"remark42", "second", "third"}
+	urls := make([]string, len(ids))
+	for i, id := range ids {
+		urls[i] = threadURL(t) + "-" + id
+	}
+	page := newPage(t)
+	open := func() []playwright.FrameLocator {
+		embedConfig(t, page, map[string]any{"url": urls[0]})
+		widget(t, page)
+		_, err := page.Evaluate(`([ids, urls]) => ids.forEach((id, i) => {
+			let node = document.getElementById(id);
+			if (!node) {
+				node = document.createElement('div');
+				node.id = id;
+				document.body.appendChild(node);
+			}
+			window.REMARK42.createInstance({ ...window.remark_config, node, url: urls[i] });
+		})`, []any{ids, urls})
+		require.NoError(t, err)
+		frames := make([]playwright.FrameLocator, len(ids))
+		for i, id := range ids {
+			frames[i] = page.FrameLocator("#" + id + " iframe")
+			waitVisible(t, frames[i].Locator(commentFormSel).First())
+		}
+		return frames
+	}
+
+	frames := open()
+	signInAnon(t, page, frames[0], anonName("threewidgets"))
+	for _, frame := range frames[1:] {
+		waitVisible(t, frame.Locator(`[title="Sign out"]`))
+	}
+
+	texts := make([]string, len(ids))
+	for i, frame := range frames {
+		texts[i] = ids[i] + " thread " + runID
+		postComment(t, frame, texts[i])
+	}
+
+	// all three ask for the session again as the page loads, and each has to show the reader
+	frames = open()
+	for i, frame := range frames {
+		waitVisible(t, frame.Locator(`[title="Sign out"]`))
+		// the widgets sit below the fold of the host page, and a comment out of view is an empty
+		// placeholder until the reader scrolls to it
+		require.NoError(t, page.Locator("#"+ids[i]+" iframe").ScrollIntoViewIfNeeded())
+		waitVisible(t, comment(frame, texts[i]))
+		assert.Equal(t, 1, articleCount(t, frame), "the %s thread holds a comment posted in another widget", ids[i])
+	}
+}
+
+// TestEmbed_RemountShowsTheNewThreadAndAStaleHandleLeavesIt covers a single-page site that mounts
+// into the same element on each route. A call for another thread in that element has to show that
+// thread, where the iframe used to stay on the first one, and the handle the first call returned
+// has to leave the new widget alone: its destroy() used to take the current iframe away
+func TestEmbed_RemountShowsTheNewThreadAndAStaleHandleLeavesIt(t *testing.T) {
+	t.Parallel()
+
+	first, next := threadURL(t)+"-first", threadURL(t)+"-next"
+	page := newPage(t)
+	stubSignedOut(t, page)
+	embedConfig(t, page, map[string]any{"url": first})
+	widget(t, page)
+
+	_, err := page.Evaluate(`([first, next]) => {
+		const node = document.getElementById('remark42');
+		window.__firstHandle = window.REMARK42.createInstance({ ...window.remark_config, node, url: first });
+		window.__nextHandle = window.REMARK42.createInstance({ ...window.remark_config, node, url: next });
+	}`, []any{first, next})
+	require.NoError(t, err)
+
+	iframes := page.Locator("#remark42 iframe")
+	count, err := iframes.Count()
+	require.NoError(t, err)
+	require.Equal(t, 1, count, "the element should show one widget after the second call")
+	shown, err := iframes.First().Evaluate(`(el) => new URL(el.src).searchParams.get('url')`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, next, shown, "the element went on showing the first thread")
+	frame := page.FrameLocator("#remark42 iframe")
+	waitVisible(t, frame.Locator(commentFormSel).First())
+
+	// the handle for the first thread no longer owns the element
+	_, err = page.Evaluate(`() => window.__firstHandle.destroy()`)
+	require.NoError(t, err)
+	count, err = iframes.Count()
+	require.NoError(t, err)
+	assert.Equal(t, 1, count, "the first call's handle took the current widget away")
+	waitVisible(t, frame.Locator(commentFormSel).First())
+
+	_, err = page.Evaluate(`() => window.__nextHandle.destroy()`)
+	require.NoError(t, err)
+	waitHidden(t, page.Locator("#remark42 iframe"), "the current handle left its iframe in the page")
 }

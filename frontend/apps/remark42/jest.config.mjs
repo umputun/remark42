@@ -9,16 +9,13 @@ import path from 'node:path';
  */
 const config = {
   testEnvironment: 'jsdom',
-  // the dependency-free layer, run by `pnpm test:unit` under plain node. jest is not the runner for
+  // the dependency-free layer, run by `node --test` under plain node. jest is not the runner for
   // those files, and running them here would say nothing about whether they still work with no
   // bundler, which is the property they exist to hold
   testPathIgnorePatterns: ['/node_modules/', '\\.unit\\.test\\.ts$'],
-  // babel-jest would otherwise skip node_modules, where .babelrc.js does not reach: passing it as
-  // configFile applies the suites' own config to the ESM-only packages below as well
   transform: {
     '^.+\\.(t|j|mj)sx?$': ['babel-jest', { configFile: path.join(import.meta.dirname, '.babelrc.js') }],
   },
-  transformIgnorePatterns: ['node_modules/.pnpm/(?!(@testing-library|preact|@github))'],
   moduleDirectories: ['node_modules', 'app'],
   moduleNameMapper: {
     '\\.css': 'identity-obj-proxy',
@@ -33,8 +30,7 @@ const config = {
     '<rootDir>/app/__stubs__/static-config.ts',
   ],
   collectCoverageFrom: [
-    // the plain JavaScript files are left out: jest runs none of them, and the e2e suite tests them
-    'app/**/*.{ts,tsx}',
+    'app/**/*.{js,ts,tsx}',
     // jest excludes a file it ran as a test from coverage, but these it never runs, so without
     // this they are counted as source that nothing covers and drag the whole figure down. their
     // own coverage is reported by the node run in the unit CI job

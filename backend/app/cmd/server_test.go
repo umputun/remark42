@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/migrator"
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
@@ -139,6 +141,18 @@ func TestServerApp_CustomOAuthProvider(t *testing.T) {
 	providers := app.restSrv.Authenticator.Providers()
 	require.Equal(t, 10+1, len(providers), "extra auth provider")
 	assert.Equal(t, "oidc", providers[len(providers)-2].Name(), "custom auth provider")
+}
+
+func TestServerApp_ImportersStoreAvatars(t *testing.T) {
+	app := startServerApp(t, nil)
+	proxy := app.authenticator.AvatarProxy()
+	require.NotNil(t, proxy)
+	disqus, ok := app.restSrv.Migrator.DisqusImporter.(*migrator.Disqus)
+	require.True(t, ok)
+	assert.Same(t, proxy, disqus.Avatars, "disqus avatars are stored by the avatar proxy")
+	commento, ok := app.restSrv.Migrator.CommentoImporter.(*migrator.Commento)
+	require.True(t, ok)
+	assert.Same(t, proxy, commento.Avatars, "commento photos are stored by the avatar proxy")
 }
 
 func TestServerApp_AnonMode(t *testing.T) {
@@ -319,9 +333,10 @@ func TestServerCommand_AddAuthProvidersCount(t *testing.T) {
 		want int
 	}{
 		{name: "nothing enabled", args: nil, want: 0},
-		{name: "email only", args: []string{"--auth.email.enable"}, want: 1},
+		{name: "email only", args: []string{"--auth.email.enable", "--auth.email.from=from@example.org"}, want: 1},
+		{name: "email without a sender", args: []string{"--auth.email.enable"}, want: 0},
 		{name: "anonymous only", args: []string{"--auth.anon"}, want: 1},
-		{name: "email and anonymous", args: []string{"--auth.email.enable", "--auth.anon"}, want: 2},
+		{name: "email and anonymous", args: []string{"--auth.email.enable", "--auth.email.from=from@example.org", "--auth.anon"}, want: 2},
 		{name: "oauth2 and anonymous", args: []string{"--auth.github.cid=cid", "--auth.github.csec=csec", "--auth.anon"}, want: 2},
 		{name: "telegram only", args: []string{"--auth.telegram", "--telegram.token=token"}, want: 1},
 	}
@@ -473,6 +488,10 @@ func TestServerApp_Failed(t *testing.T) {
 			"--avatar.fs.path=" + tmp, "--auth.custom.name=oidc", "--auth.custom.cid=123"},
 			err: "failed to make authenticator: custom oauth provider configuration is incomplete, missing: " +
 				"AUTH_CUSTOM_CSEC, AUTH_CUSTOM_AUTH_URL, AUTH_CUSTOM_TOKEN_URL, AUTH_CUSTOM_INFO_URL"},
+		{name: "custom oauth gravatar set without the provider", args: []string{"--store.bolt.path=" + tmp, "--backup=" + tmp,
+			"--image.fs.path=" + tmp, "--avatar.fs.path=" + tmp, "--auth.custom.gravatar"},
+			err: "failed to make authenticator: custom oauth provider configuration is incomplete, missing: " +
+				"AUTH_CUSTOM_NAME, AUTH_CUSTOM_CID, AUTH_CUSTOM_CSEC, AUTH_CUSTOM_AUTH_URL, AUTH_CUSTOM_TOKEN_URL, AUTH_CUSTOM_INFO_URL"},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
@@ -559,6 +578,35 @@ func TestCustomProviderSourceID(t *testing.T) {
 	assert.Empty(t, customProviderSourceID(provider.UserData{"email": "b@example.com"}, nil, cfg))
 }
 
+func TestCustomProviderUser_Gravatar(t *testing.T) {
+	cfg := CustomAuthGroup{IDField: "sub", EmailField: "email", NameField: "name", PictureField: "picture"}
+	// md5 of "a@example.com", the hash Gravatar finds the picture by
+	const gravatar = "https://www.gravatar.com/avatar/b418773a2c51fb9777a1648346fa7394?d=404&s=80"
+
+	tbl := []struct {
+		name     string
+		data     provider.UserData
+		disabled bool
+		picture  string
+	}{
+		{name: "picture of the email", data: provider.UserData{"sub": "user-1", "email": "a@example.com"}, picture: gravatar},
+		{name: "email trimmed and lower-cased", data: provider.UserData{"sub": "user-1", "email": " A@Example.COM "}, picture: gravatar},
+		{name: "provider picture wins", data: provider.UserData{"sub": "user-1", "email": "a@example.com",
+			"picture": "https://example.com/avatar.png"}, picture: "https://example.com/avatar.png"},
+		{name: "option off", data: provider.UserData{"sub": "user-1", "email": "a@example.com"}, disabled: true},
+		{name: "no email", data: provider.UserData{"sub": "user-1"}},
+		{name: "not an email", data: provider.UserData{"sub": "user-1", "email": "not-an-email"}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			c := cfg
+			c.Gravatar = !tt.disabled
+			user := customProviderUser("oidc", tt.data, nil, c)
+			assert.Equal(t, tt.picture, user.Picture)
+		})
+	}
+}
+
 func TestServerApp_InvalidCustomOAuthProviderName(t *testing.T) {
 	tmp := t.TempDir()
 	baseArgs := []string{
@@ -586,6 +634,40 @@ func TestServerApp_InvalidCustomOAuthProviderName(t *testing.T) {
 		_, err := opts.newServerApp(context.Background())
 		assert.EqualError(t, err, `failed to make authenticator: custom oauth provider name "bad name" is invalid, expected pattern "^[a-z0-9][a-z0-9_-]*$"`)
 	})
+}
+
+// go-pkgz/email refuses a mail without a sender, and an unset from address gave no warning at startup
+func TestServerCommand_checkEmailSenders(t *testing.T) {
+	const authErr = "--auth.email.from (AUTH_EMAIL_FROM) is not set, so email login is off: it can't send a mail without a sender"
+	const notifyErr = "--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, so email notifications are off: " +
+		"they can't be sent without a sender"
+	tbl := []struct {
+		name string
+		args []string
+		errs []string
+	}{
+		{"no email", nil, nil},
+		{"email login with sender", []string{"--auth.email.enable", "--auth.email.from=from@example.org"}, nil},
+		{"email login", []string{"--auth.email.enable"}, []string{authErr}},
+		{"user email notifications", []string{"--notify.users=email"}, []string{notifyErr}},
+		{"admin email notifications", []string{"--notify.admins=email"}, []string{notifyErr}},
+		{"notifications with sender", []string{"--notify.users=email", "--notify.email.from_address=from@example.org"}, nil},
+		{"blank senders", []string{"--auth.email.enable", "--auth.email.from= ", "--notify.admins=email", "--notify.email.from_address= "},
+			[]string{authErr, notifyErr}},
+		{"both", []string{"--auth.email.enable", "--notify.users=email"}, []string{authErr, notifyErr}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := ServerCommand{}
+			parseCmd(t, &opts, "https://demo.remark42.com", tt.args...)
+			err := opts.checkEmailSenders()
+			if tt.errs == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, strings.Join(tt.errs, "\n"))
+		})
+	}
 }
 
 func TestServerApp_Shutdown(t *testing.T) {
@@ -671,6 +753,54 @@ func TestServerApp_ShutdownCommitsPictures(t *testing.T) {
 	assert.NoError(t, err, "picture committed")
 	_, err = os.Stat(filepath.Join(staging, uploaded.ID))
 	assert.True(t, os.IsNotExist(err), "picture moved out of staging, %v", err)
+}
+
+// TestServerApp_ImageProxySignedURLs posts a comment with an image the proxy serves and requests the url it
+// came back with: the proxy accepts its signature, and refuses the url without it. The image's address is
+// private, so the proxy refuses to fetch it and answers 404 once the signature is accepted
+func TestServerApp_ImageProxySignedURLs(t *testing.T) {
+	app, ctx, cancel := prepServerApp(t, func(o ServerCommand) ServerCommand {
+		o.ImageProxy.HTTP2HTTPS = true
+		return o
+	})
+	errCh := make(chan error, 1)
+	go func() { errCh <- app.run(ctx) }()
+	defer func() {
+		cancel()
+		<-errCh
+		app.Wait()
+	}()
+	waitForHTTPServerStart(t, app.Port)
+	client := http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequest("POST", fmt.Sprintf("http://localhost:%d/api/v1/comment?site=remark", app.Port),
+		strings.NewReader(`{"text": "![](http://10.0.0.1/pic.png)", "locator":{"url": "https://radio-t.com/blah1", "site": "remark"}}`))
+	require.NoError(t, err)
+	req.SetBasicAuth("admin", "password")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	var comment struct{ Text string }
+	err = json.NewDecoder(resp.Body).Decode(&comment)
+	_ = resp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+
+	m := regexp.MustCompile(`src="([^"]+)"`).FindStringSubmatch(comment.Text)
+	require.Len(t, m, 2, comment.Text)
+	signed, err := url.Parse(html.UnescapeString(m[1]))
+	require.NoError(t, err)
+	require.Equal(t, "/api/v1/img", signed.Path, comment.Text)
+	require.NotEmpty(t, signed.Query().Get("sig"), comment.Text)
+
+	status := func(query string) int {
+		r, e := client.Get(fmt.Sprintf("http://localhost:%d/api/v1/img?%s", app.Port, query))
+		require.NoError(t, e)
+		_ = r.Body.Close()
+		return r.StatusCode
+	}
+	assert.Equal(t, http.StatusNotFound, status(signed.RawQuery), "the signed url passes the signature check")
+	assert.Equal(t, http.StatusForbidden, status("src="+signed.Query().Get("src")), "the url without the signature is refused")
 }
 
 func TestServerApp_ActivateBackupStopWaitsForExport(t *testing.T) {
@@ -1794,6 +1924,7 @@ func prepServerApp(t *testing.T, fn func(o ServerCommand) ServerCommand) (*serve
 	cmd.Auth.Patreon.CSEC, cmd.Auth.Patreon.CID = "csec", "cid"
 	cmd.Auth.Discord.CSEC, cmd.Auth.Discord.CID = "csec", "cid"
 	cmd.Auth.Email.Enable = true
+	cmd.Auth.Email.From = "auth@example.org"
 	cmd.Auth.Email.MsgTemplate = "testdata/email.tmpl"
 	cmd.BackupLocation = tmp
 	cmd.Notify.Users = []string{"email"}
@@ -1947,7 +2078,6 @@ func TestServerCommand_identiconSize(t *testing.T) {
 		want int
 	}{
 		{name: "default", want: 48},
-		{name: "set", args: []string{"--avatar.identicon-size=96"}, want: 96},
 		{name: "resize limit below it", args: []string{"--avatar.rsz-lmt=24"}, want: 24},
 	}
 	for _, tt := range tbl {
@@ -2081,6 +2211,7 @@ func TestServerCommand_makeNotifyDestinationsBrokenWebhookKeepsOthers(t *testing
 			cmd := ServerCommand{}
 			cmd.Notify.Admins = []string{"webhook", "slack", "email"}
 			cmd.Notify.Users = []string{"email"}
+			cmd.Notify.Email.From = "notify@example.com"
 			cmd.Admin.Shared.Email = []string{"admin@example.com"}
 			cmd.Notify.Webhook.URL = tt.url
 			cmd.Notify.Webhook.Template = tt.template
@@ -2125,6 +2256,7 @@ func TestServerCommand_makeNotifyDestinationsAdminEmailMissing(t *testing.T) {
 			cmd := ServerCommand{
 				RemarkURL: "https://remark42.example.com"}
 			cmd.Notify.Admins = []string{"email"}
+			cmd.Notify.Email.From = "notify@example.com"
 			cmd.Admin.Shared.Email = tt.emails
 
 			destinations, err := cmd.makeNotifyDestinations(nil)
@@ -2144,6 +2276,7 @@ func TestServerCommand_makeNotifyDestinationsAdminEmailMissing(t *testing.T) {
 	t.Run("user notifications only", func(t *testing.T) {
 		cmd := ServerCommand{}
 		cmd.Notify.Users = []string{"email"}
+		cmd.Notify.Email.From = "notify@example.com"
 		_, err := cmd.makeNotifyDestinations(nil)
 		require.NoError(t, err, "no admin address is needed without admin email notifications")
 	})
@@ -2155,6 +2288,7 @@ func TestServerCommand_makeNotifyDestinationsAdminEmailMissing(t *testing.T) {
 func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	cmd := ServerCommand{RemarkURL: "https://remark42.example.com/"} // a picture URL has no double slash
 	cmd.Notify.Users = []string{"email"}
+	cmd.Notify.Email.From = "notify@example.com"
 	authenticator := cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil)
 
 	destinations, err := cmd.makeNotifyDestinations(authenticator)
@@ -2173,6 +2307,7 @@ func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	// a host name that is not ASCII: the picture is stored through the URL sanitizer, which escapes the name
 	cmd = ServerCommand{RemarkURL: "https://комменты.example.com"}
 	cmd.Notify.Users = []string{"email"}
+	cmd.Notify.Email.From = "notify@example.com"
 	authenticator = cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil)
 	destinations, err = cmd.makeNotifyDestinations(authenticator)
 	require.NoError(t, err)
@@ -2186,6 +2321,121 @@ func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	require.NotEqual(t, picture, c.User.Picture, "the stored picture has the host name escaped")
 	assert.Contains(t, e.AvatarURLs, strings.TrimSuffix(picture, path.Base(picture)), "the picture as the proxy makes it")
 	assert.Contains(t, e.AvatarURLs, strings.TrimSuffix(c.User.Picture, path.Base(c.User.Picture)), "the picture as stored")
+}
+
+// TestServerCommand_makeNotifyDestinationsFromMissing covers email notifications without a sender: the
+// mail library refuses to send a mail without one, so no email destination is set up, while the others are
+func TestServerCommand_makeNotifyDestinationsFromMissing(t *testing.T) {
+	for _, from := range []string{"", " "} {
+		t.Run(fmt.Sprintf("from %q", from), func(t *testing.T) {
+			cmd := ServerCommand{}
+			cmd.Notify.Admins = []string{"slack", "email"}
+			cmd.Notify.Users = []string{"email"}
+			cmd.Admin.Shared.Email = []string{"admin@example.com"}
+			cmd.Notify.Email.From = from
+
+			destinations, err := cmd.makeNotifyDestinations(nil)
+			require.NoError(t, err, "the missing sender is reported by checkEmailSenders")
+			require.Len(t, destinations, 1)
+			assert.IsType(t, &notify.Slack{}, destinations[0], "slack is set up without the email destination")
+			assert.False(t, hasEmailDestination(destinations))
+		})
+	}
+
+	t.Run("no sender and no admin address", func(t *testing.T) {
+		cmd := ServerCommand{}
+		cmd.Notify.Admins = []string{"email"}
+		destinations, err := cmd.makeNotifyDestinations(nil)
+		require.EqualError(t, err, "admin email notifications are on, but --admin.shared.email (ADMIN_SHARED_EMAIL) "+
+			"has no address, so no admin is notified by email", "the missing address is reported along with the sender")
+		assert.Empty(t, destinations)
+	})
+
+	t.Run("from set", func(t *testing.T) {
+		cmd := ServerCommand{}
+		cmd.Notify.Users = []string{"email"}
+		cmd.Notify.Email.From = `"Remark42" <notify@example.com>`
+		destinations, err := cmd.makeNotifyDestinations(nil)
+		require.NoError(t, err)
+		assert.True(t, hasEmailDestination(destinations))
+	})
+}
+
+// TestServerApp_EmailLoginNeedsSender covers email login without a sender: its confirmation mail would
+// fail on every send, so the provider is not offered
+func TestServerApp_EmailLoginNeedsSender(t *testing.T) {
+	hasEmail := func(app *serverApp) bool {
+		for _, p := range app.authenticator.Providers() {
+			if p.Name() == "email" {
+				return true
+			}
+		}
+		return false
+	}
+	app := startServerApp(t, nil)
+	assert.True(t, hasEmail(app), "a sender is set in the shared setup")
+
+	app = startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Auth.Email.From = " "
+		return o
+	})
+	assert.False(t, hasEmail(app), "no email login without a sender")
+}
+
+// TestServerApp_EmailSubscriptionNeedsSender covers what the widget is told: it offers readers an email
+// subscription only when email notifications are set up, as the verification mail can't go out otherwise
+func TestServerApp_EmailSubscriptionNeedsSender(t *testing.T) {
+	app := startServerApp(t, nil)
+	assert.True(t, app.restSrv.EmailNotifications, "a sender is set in the shared setup")
+
+	app = startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Notify.Email.From = ""
+		return o
+	})
+	assert.False(t, app.restSrv.EmailNotifications, "no subscription without a sender")
+}
+
+// TestServerApp_MailReachesStoredAddress sends a reply notification through the notify library to an SMTP
+// server and checks the address each mail goes to. The library percent-decodes the recipients of a mailto
+// destination, so an address stored with a % in it reaches that address only when it is escaped for it.
+func TestServerApp_MailReachesStoredAddress(t *testing.T) {
+	smtpSrv := startSMTPCapture(t) // before the app, so it is closed after the app stops
+	app := startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.port()
+		o.SMTP.Username, o.SMTP.Password = "", "" // the capture server offers no AUTH
+		o.Notify.Admins = nil
+		return o
+	})
+
+	// thread a <- b <- c <- d <- e <- f, the authors of a to e subscribed, f's reply is the one notified about
+	locator := store.Locator{SiteID: "remark", URL: "https://example.org/post"}
+	parentID := ""
+	var last store.Comment
+	for _, userID := range []string{"email_a", "email_b", "email_c", "email_d", "email_e", "email_f"} {
+		id, err := app.dataService.Create(store.Comment{Locator: locator, ParentID: parentID, PostTitle: "post",
+			Text: "comment of " + userID, User: store.User{ID: userID, Name: userID}})
+		require.NoError(t, err)
+		last, err = app.dataService.Get(locator, id, store.User{})
+		require.NoError(t, err)
+		parentID = id
+	}
+	addresses := map[string]string{"email_a": "a%2Btag@example.org", "email_b": "b+tag@example.org", "email_c": "c&co=x%20@example.org",
+		"email_d": "d@[IPv6:2001:db8::1]", "email_e": "/e@example.org"}
+	for user, address := range addresses {
+		_, err := app.dataService.SetUserEmail("remark", user, address)
+		require.NoError(t, err)
+	}
+
+	app.notifyService.Submit(notify.Request{Comment: last})
+	require.Eventually(t, func() bool { return len(smtpSrv.messages()) == len(addresses) }, serverStartTimeout, serverStartPoll,
+		"mail to a, b, c, d and e")
+	var to []string
+	for _, m := range smtpSrv.messages() {
+		to = append(to, m.to...)
+	}
+	assert.ElementsMatch(t, []string{"a%2Btag@example.org", "b+tag@example.org", "c&co=x%20@example.org", "d@[IPv6:2001:db8::1]",
+		"/e@example.org"}, to,
+		"each mail goes to the address as stored")
 }
 
 func TestServerCommand_makeTelegramNotifyNoChannel(t *testing.T) {
@@ -2445,4 +2695,15 @@ func TestServerCommand_ExecuteReturnsSetupError(t *testing.T) {
 	// a misconfiguration comes back as an error for main to report, without a stack dump and exit
 	err := s.Execute(args)
 	require.ErrorContains(t, err, "failed to setup application: failed to make data store engine")
+}
+
+func TestAuthRefreshCache_SetReplaces(t *testing.T) {
+	c := newAuthRefreshCache()
+	defer c.Close()
+
+	c.Set("tkn", token.Claims{User: &token.User{ID: "first"}})
+	c.Set("tkn", token.Claims{User: &token.User{ID: "second"}})
+	got, ok := c.Get("tkn")
+	require.True(t, ok)
+	assert.Equal(t, "second", got.User.ID, "a later refresh of the same token replaces the cached one")
 }

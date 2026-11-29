@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -22,42 +23,64 @@ import (
 	"github.com/umputun/remark42/backend/app/store"
 )
 
-// ipForwardingHeaders are the request headers R.RealIP derives the client IP from.
+// ipForwardingHeaders are the request headers R.RealIP and realip.Get derive the client IP from.
 var ipForwardingHeaders = []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"}
 
-// realIPMiddleware derives the client IP from forwarding headers (X-Real-IP / X-Forwarded-For /
-// CF-Connecting-IP) via R.RealIP, but honors those headers only for requests whose direct peer
-// is one of the trusted proxies. For any other peer it drops those headers and pins RemoteAddr to
-// the real socket IP, so an untrusted client can't spoof the IP that per-IP controls (rate limiting,
-// vote dedup, comment IP, anonymous id) and the request log key on.
+// realIPMiddleware sets RemoteAddr to the client IP that per-IP controls (rate limiting, vote dedup,
+// comment IP, anonymous id) and the request log key on. With trusted proxies configured, the address
+// comes from the forwarding headers only when the direct peer is one of them, see forwardedClientIP;
+// any other peer is known by its socket IP. Either way the forwarding headers are dropped from the
+// request, so nothing downstream can resolve another address from a header the client sent.
 //
 // With no trusted proxies configured it falls back to trusting the headers from any client (the
 // historical behavior). That is spoofable by design, so operators running behind a reverse proxy
-// should set --trusted-proxy to the proxy's network — see the "trusted proxy" docs.
+// should set --trusted-proxy to the proxy's address — see the "trusted proxy" docs.
 func realIPMiddleware(trustedProxies []*net.IPNet) func(http.Handler) http.Handler {
 	if len(trustedProxies) == 0 {
 		return R.RealIP
 	}
 	return func(next http.Handler) http.Handler {
-		fromTrusted := R.RealIP(next) // rewrites RemoteAddr from the forwarding headers
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			peer := directPeerIP(r.RemoteAddr)
-			if peer != nil && cidrsContain(trustedProxies, peer) {
-				fromTrusted.ServeHTTP(w, r) // trusted proxy: honor the forwarding headers
-				return
+			if peer != nil {
+				r.RemoteAddr = peer.String() // bare IP, with the port stripped
+				if cidrsContain(trustedProxies, peer) {
+					r.RemoteAddr = forwardedClientIP(r, trustedProxies, peer)
+				}
 			}
-			// untrusted peer: drop the forwarding headers and pin RemoteAddr to the real socket IP,
-			// so nothing downstream can be fooled by a spoofed header (R.RealIP normalizes
-			// RemoteAddr to a bare IP for trusted peers; do the same here for consistency)
 			for _, h := range ipForwardingHeaders {
 				r.Header.Del(h)
-			}
-			if peer != nil {
-				r.RemoteAddr = peer.String()
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// forwardedClientIP returns the client IP a trusted proxy reports, reading only what a trusted proxy
+// wrote. X-Real-IP is taken as sent, private and trusted addresses included: the proxy sets it to the
+// address it accepted the connection from. Without it, X-Forwarded-For is read right to left while
+// each entry is a trusted proxy and the first other entry is the client; if every entry is trusted,
+// the leftmost one is. A malformed entry ends the walk at the peer, so a client can't lead it past
+// such an entry to a forged one. CF-Connecting-IP is not read, a proxy relays it from any client.
+func forwardedClientIP(r *http.Request, trustedProxies []*net.IPNet, peer net.IP) string {
+	if xRealIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(xRealIP) != nil {
+		return xRealIP
+	}
+	// a client can send the header on a line of its own, the lines are one list in the order received
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	client := ""
+	for _, hop := range slices.Backward(hops) {
+		hop = strings.TrimSpace(hop)
+		ip := net.ParseIP(hop)
+		if ip == nil { // malformed or empty entry, or no header at all
+			return peer.String()
+		}
+		if !cidrsContain(trustedProxies, ip) {
+			return hop
+		}
+		client = hop
+	}
+	return client
 }
 
 // directPeerIP extracts the IP from a "host:port" (or bare host) RemoteAddr, or nil if unparseable.
@@ -529,13 +552,57 @@ func validEmailAuth() func(http.Handler) http.Handler {
 // tollbooth v8 requires explicit IP lookup method to be set.
 // keys on RemoteAddr, which realIPMiddleware sets to the client IP (from the forwarding
 // headers for trusted proxies, otherwise the real socket IP).
+//
+// tollbooth echoes the client's address and X-Forwarded-For in X-Rate-Limit-Request-* headers on every
+// response. The picture, avatar and image proxy responses are cacheable by shared caches, which would then
+// hand one visitor's address to the next, so the two headers are removed: on a refused request before
+// tollbooth writes the 429, on a passed one before the next handler runs.
 func rateLimiter(maxReq float64) func(http.Handler) http.Handler {
 	lmt := tollbooth.NewLimiter(maxReq, nil)
 	lmt.SetIPLookup(limiter.IPLookup{
 		Name:           "RemoteAddr",
 		IndexFromRight: 0,
 	})
-	return tollbooth.HTTPMiddleware(lmt)
+	dropClientAddr := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Del("X-Rate-Limit-Request-Remote-Addr")
+		w.Header().Del("X-Rate-Limit-Request-Forwarded-For")
+	}
+	lmt.SetOnLimitReached(dropClientAddr)
+	limit := tollbooth.HTTPMiddleware(lmt)
+	return func(next http.Handler) http.Handler {
+		return limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			dropClientAddr(w, r)
+			next.ServeHTTP(w, r)
+		}))
+	}
+}
+
+// widgetLoadLimit is how many requests a second one client may make to each route a comment widget
+// calls as it loads. A page can hold several widgets, and each makes these requests at once
+const widgetLoadLimit = 20
+
+// widgetLoadLimiter throttles a route group at limit requests a second per client and path, and
+// GET requests to the given paths at widgetLoadLimit, or limit where that is higher. A refused
+// request on those paths leaves a widget blank or shows a signed-in reader as signed out
+func widgetLoadLimiter(limit float64, paths ...string) func(http.Handler) http.Handler {
+	group, load := rateLimiter(limit), rateLimiter(max(limit, widgetLoadLimit))
+	return func(next http.Handler) http.Handler {
+		groupNext, loadNext := group(next), load(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && slices.Contains(paths, r.URL.Path) {
+				loadNext.ServeHTTP(w, r)
+				return
+			}
+			groupNext.ServeHTTP(w, r)
+		})
+	}
+}
+
+// authRateLimiter throttles the auth routes: sign-in, sign-out and the providers to 2 requests a
+// second per client and path, and the session probe at /auth/status, which every widget makes as
+// it loads, to widgetLoadLimit
+func authRateLimiter() func(http.Handler) http.Handler {
+	return widgetLoadLimiter(2, authRoutePrefix+"status")
 }
 
 // recoverer is the panic recovery middleware. Its first line carries the request URL, which holds the address
@@ -636,3 +703,160 @@ func (p *partitioningWriter) addCopies() {
 		p.Header()["Set-Cookie"] = out
 	}
 }
+
+// writeStallTimeout is how long one chunk of a response may take to leave: a client that reads nothing for that
+// long loses the connection, while a response the client keeps reading is written for as long as it takes, as an
+// export is. On Linux, unsentLimit lets a blocked write return as the client reads: over loopback, at 8 KB a second,
+// a write blocked for about 16 seconds, one per 128 KiB
+const writeStallTimeout = 30 * time.Second
+
+// writeStallChunk is the most a single write sends under one deadline, so a large write is timed by its progress
+const writeStallChunk = 16 * 1024
+
+// http2StreamWait is how many times writeStallTimeout a chunk of an HTTP/2 stream may take to leave. The streams of a
+// connection share it, so a chunk of one waits behind those of the others: streams of equal urgency, which covers
+// every client that sends no priority, take turns a frame at a time, and higher-urgency streams go first. Five minutes
+// is about six times what 24 streams at 8 KiB a second need, while the connection itself must still make progress
+// within writeStallTimeout; a client that withholds a stream's flow control credit holds its R.Throttle slot that long
+const http2StreamWait = 10
+
+// stalledWriteLimit cuts a response the client stops reading. Every request holds a slot of R.Throttle until its
+// response is written, and the server has no write timeout, as an export can take minutes, so clients that never
+// read their responses could otherwise hold all the slots. Each chunk of a response has timeout to leave, streamTimeout
+// on HTTP/2, and the clock is stopped between writes, so a handler may take as long as it needs between them. The rest
+// of the response, buffered when the handler returns, gets the same time: over HTTP/1.1 under the connection's write
+// deadline, over HTTP/2 flushed here
+func stalledWriteLimit(timeout, streamTimeout time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			if r.ProtoMajor == 2 {
+				sw := &stallWriter{ResponseWriter: w, d: &streamWatch{rc: rc, timeout: streamTimeout}}
+				next.ServeHTTP(sw, r)
+				if sw.err == nil {
+					sw.Flush() // the stream must not be touched once the handler is done
+				}
+				return
+			}
+			d := &connDeadline{rc: rc, timeout: timeout, body: r.ContentLength != 0}
+			d.disarm() // a deadline left by the previous request on this connection must not cut this one
+			defer d.armWrite()
+			next.ServeHTTP(&stallWriter{ResponseWriter: w, d: d}, r)
+		})
+	}
+}
+
+// writeClock times a chunk of a response, from arm to disarm
+type writeClock interface {
+	arm()
+	disarm()
+}
+
+// connDeadline times a chunk with the connection's write deadline, which over HTTP/1.1 also covers what the server
+// writes after the handler returns.
+//
+// For a request that declares a body, each chunk also gets the same time to read. Before the first chunk leaves with
+// the headers, the server reads what the handler left of the body, and a client that never sends it would block that
+// write on a read with no deadline. Both deadlines are cleared together, so the handler's own reads of the body stay
+// untimed. After the handler returns only the write deadline is set, as the request no longer holds an R.Throttle slot
+type connDeadline struct {
+	rc      *http.ResponseController
+	timeout time.Duration
+	body    bool // the request declares a body, of a length or chunked
+}
+
+func (c *connDeadline) arm() {
+	deadline := time.Now().Add(c.timeout)
+	if c.body {
+		_ = c.rc.SetReadDeadline(deadline)
+	}
+	_ = c.rc.SetWriteDeadline(deadline)
+}
+
+// armWrite sets the write deadline alone, for what the server writes after the handler returns
+func (c *connDeadline) armWrite() { _ = c.rc.SetWriteDeadline(time.Now().Add(c.timeout)) }
+
+func (c *connDeadline) disarm() {
+	if c.body {
+		_ = c.rc.SetReadDeadline(time.Time{})
+	}
+	_ = c.rc.SetWriteDeadline(time.Time{})
+}
+
+// streamWatch times a chunk of an HTTP/2 stream on a clock of its own and, when it runs out, resets the stream with
+// a deadline already passed, which resets it at once. A deadline set ahead would start a timer of Go's server, and one
+// set on a stream that has just closed is never stopped and holds the connection until it fires
+type streamWatch struct {
+	rc      *http.ResponseController
+	timeout time.Duration
+	mu      sync.Mutex
+	gen     int // moves on with every arm and disarm, so a timer that fires after its chunk does nothing
+	timer   *time.Timer
+}
+
+func (s *streamWatch) arm() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	gen := s.gen
+	s.timer = time.AfterFunc(s.timeout, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.gen == gen {
+			_ = s.rc.SetWriteDeadline(time.Now().Add(-time.Second))
+		}
+	})
+}
+
+func (s *streamWatch) disarm() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+// stallWriter times each chunk of a response
+type stallWriter struct {
+	http.ResponseWriter
+	d   writeClock
+	err error // the first failed write; the connection or the stream is gone after it
+}
+
+func (s *stallWriter) WriteHeader(code int) {
+	s.d.arm()
+	s.ResponseWriter.WriteHeader(code)
+	s.d.disarm()
+}
+
+func (s *stallWriter) Write(b []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	written := 0
+	for len(b) > 0 {
+		chunk := b[:min(len(b), writeStallChunk)]
+		s.d.arm()
+		n, err := s.ResponseWriter.Write(chunk)
+		s.d.disarm()
+		written += n
+		if err != nil {
+			s.err = err
+			return written, err
+		}
+		b = b[len(chunk):]
+	}
+	return written, nil
+}
+
+// Flush sends what is buffered, timed as a chunk
+func (s *stallWriter) Flush() {
+	s.d.arm()
+	_ = http.NewResponseController(s.ResponseWriter).Flush()
+	s.d.disarm()
+}
+
+// Unwrap lets http.ResponseController reach the writer below
+func (s *stallWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }

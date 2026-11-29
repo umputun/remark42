@@ -1,18 +1,18 @@
 # cloud.google.com/go/compute/metadata v0.10.0
 ## explicit; go 1.26.0
 cloud.google.com/go/compute/metadata
-# github.com/Depado/bfchroma/v2 v2.0.0
-## explicit; go 1.18
-github.com/Depado/bfchroma/v2
+# github.com/Depado/bfchroma/v3 v3.0.0
+## explicit; go 1.26
+github.com/Depado/bfchroma/v3
 # github.com/PuerkitoBio/goquery v1.14.0
 ## explicit; go 1.26.0
 github.com/PuerkitoBio/goquery
-# github.com/alecthomas/chroma/v2 v2.27.0
+# github.com/alecthomas/chroma/v3 v3.0.0
 ## explicit; go 1.25
-github.com/alecthomas/chroma/v2
-github.com/alecthomas/chroma/v2/formatters/html
-github.com/alecthomas/chroma/v2/lexers
-github.com/alecthomas/chroma/v2/styles
+github.com/alecthomas/chroma/v3
+github.com/alecthomas/chroma/v3/formatters/html
+github.com/alecthomas/chroma/v3/lexers
+github.com/alecthomas/chroma/v3/styles
 # github.com/andybalholm/cascadia v1.3.5
 ## explicit; go 1.25.0
 github.com/andybalholm/cascadia
@@ -34,7 +34,7 @@ github.com/didip/tollbooth/v8/errors
 github.com/didip/tollbooth/v8/internal/time/rate
 github.com/didip/tollbooth/v8/libstring
 github.com/didip/tollbooth/v8/limiter
-# github.com/dlclark/regexp2/v2 v2.13.1
+# github.com/dlclark/regexp2/v2 v2.13.3
 ## explicit; go 1.25
 github.com/dlclark/regexp2/v2
 github.com/dlclark/regexp2/v2/helpers
@@ -44,7 +44,7 @@ github.com/dlclark/regexp2/v2/syntax
 github.com/go-oauth2/oauth2/v4
 github.com/go-oauth2/oauth2/v4/errors
 github.com/go-oauth2/oauth2/v4/server
-# github.com/go-pkgz/auth/v2 v2.5.0
+# github.com/go-pkgz/auth/v2 v2.6.2
 ## explicit; go 1.25.0
 github.com/go-pkgz/auth/v2
 github.com/go-pkgz/auth/v2/avatar
@@ -53,34 +53,35 @@ github.com/go-pkgz/auth/v2/middleware
 github.com/go-pkgz/auth/v2/provider
 github.com/go-pkgz/auth/v2/provider/sender
 github.com/go-pkgz/auth/v2/token
-# github.com/go-pkgz/email v0.8.0
+# github.com/go-pkgz/email v0.9.0
 ## explicit; go 1.19
 github.com/go-pkgz/email
-# github.com/go-pkgz/expirable-cache/v3 v3.2.0
+# github.com/go-pkgz/expirable-cache/v3 v3.2.1
 ## explicit; go 1.23
 github.com/go-pkgz/expirable-cache/v3
-# github.com/go-pkgz/jrpc v0.4.2
-## explicit; go 1.24.0
+# github.com/go-pkgz/jrpc v0.5.0
+## explicit; go 1.25.0
 github.com/go-pkgz/jrpc
-# github.com/go-pkgz/lcw/v2 v2.1.2
+# github.com/go-pkgz/lcw/v2 v2.1.3
 ## explicit; go 1.21
 github.com/go-pkgz/lcw/v2
 github.com/go-pkgz/lcw/v2/eventbus
-# github.com/go-pkgz/lgr v0.13.0
+# github.com/go-pkgz/lgr v0.14.0
 ## explicit; go 1.21
 github.com/go-pkgz/lgr
-# github.com/go-pkgz/notify v1.5.0
+# github.com/go-pkgz/notify v1.6.1
 ## explicit; go 1.25.0
 github.com/go-pkgz/notify
-# github.com/go-pkgz/repeater/v2 v2.2.0
+# github.com/go-pkgz/repeater/v2 v2.3.0
 ## explicit; go 1.23
 github.com/go-pkgz/repeater/v2
-# github.com/go-pkgz/rest v1.24.0
+# github.com/go-pkgz/rest v1.25.0
 ## explicit; go 1.24.0
 github.com/go-pkgz/rest
+github.com/go-pkgz/rest/internal/requestid
 github.com/go-pkgz/rest/logger
 github.com/go-pkgz/rest/realip
-# github.com/go-pkgz/routegroup v1.6.2
+# github.com/go-pkgz/routegroup v1.6.3
 ## explicit; go 1.23
 github.com/go-pkgz/routegroup
 # github.com/golang-jwt/jwt/v5 v5.3.1
@@ -110,7 +111,7 @@ github.com/hashicorp/golang-lru/v2/simplelru
 # github.com/jessevdk/go-flags v1.6.1
 ## explicit; go 1.20
 github.com/jessevdk/go-flags
-# github.com/klauspost/compress v1.20.4
+# github.com/klauspost/compress v1.20.5
 ## explicit; go 1.25
 github.com/klauspost/compress
 github.com/klauspost/compress/fse
@@ -131,16 +132,20 @@ github.com/microcosm-cc/bluemonday/css
 # github.com/montanaflynn/stats v0.14.0
 ## explicit; go 1.17
 github.com/montanaflynn/stats
-# github.com/redis/go-redis/v9 v9.23.0
+# github.com/redis/go-redis/v9 v9.24.1
 ## explicit; go 1.26.0
 github.com/redis/go-redis/v9
 github.com/redis/go-redis/v9/auth
 github.com/redis/go-redis/v9/internal
 github.com/redis/go-redis/v9/internal/auth/streaming
+github.com/redis/go-redis/v9/internal/callbackqueue
+github.com/redis/go-redis/v9/internal/circuitbreaker
+github.com/redis/go-redis/v9/internal/failuredetector
 github.com/redis/go-redis/v9/internal/hashtag
 github.com/redis/go-redis/v9/internal/hscan
 github.com/redis/go-redis/v9/internal/interfaces
 github.com/redis/go-redis/v9/internal/maintnotifications/logs
+github.com/redis/go-redis/v9/internal/multidb
 github.com/redis/go-redis/v9/internal/otel
 github.com/redis/go-redis/v9/internal/pool
 github.com/redis/go-redis/v9/internal/proto
@@ -176,8 +181,8 @@ github.com/stretchr/testify/require
 # github.com/xdg-go/scram v1.4.0
 ## explicit; go 1.24
 github.com/xdg-go/scram
-# github.com/xdg-go/stringprep v1.0.4
-## explicit; go 1.11
+# github.com/xdg-go/stringprep v1.0.5
+## explicit; go 1.18
 github.com/xdg-go/stringprep
 # github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78
 ## explicit; go 1.17

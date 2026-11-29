@@ -1,20 +1,27 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-pkgz/auth/v2/token"
 	"github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
+	"github.com/go-pkgz/rest/realip"
 	"github.com/go-pkgz/routegroup"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -58,19 +65,28 @@ func TestRouteTimeout(t *testing.T) {
 // TestRateLimiter covers the middleware guarding every route group: a burst past the per-second
 // allowance is refused with 429, and a client under the allowance is not. The limiter keys on
 // RemoteAddr, so the two cases use different ones rather than waiting for a bucket to refill.
+// No response names the client's address or forwarding chain, as shared caches keep image responses.
 func TestRateLimiter(t *testing.T) {
 	router := routegroup.New(http.NewServeMux())
-	router.With(rateLimiter(1)).HandleFunc("GET /limited", func(http.ResponseWriter, *http.Request) {})
-	ts := httptest.NewServer(router)
-	defer ts.Close()
+	router.With(rateLimiter(1)).HandleFunc("GET /limited", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK) // commits the headers, as the picture and image handlers do
+	})
 
 	call := func(remoteAddr string) int {
 		req := httptest.NewRequest("GET", "http://example.com/limited", http.NoBody)
 		req.RemoteAddr = remoteAddr
+		req.Header.Set("X-Forwarded-For", "198.51.100.9, 10.0.0.1")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		resp := w.Result()
 		assert.NoError(t, resp.Body.Close())
+		assert.NotEmpty(t, resp.Header.Get("X-Rate-Limit-Limit"), "the limit is still announced")
+		for name, values := range resp.Header {
+			for _, v := range values {
+				assert.NotContains(t, v, "1.2.3.4", "header %s names the client's address, status %d", name, resp.StatusCode)
+				assert.NotContains(t, v, "198.51.100.9", "header %s names the forwarding chain, status %d", name, resp.StatusCode)
+			}
+		}
 		return resp.StatusCode
 	}
 
@@ -133,6 +149,96 @@ func TestRealIPMiddleware(t *testing.T) {
 		assert.Equal(t, "garbage", addr, "unparseable peer left as-is, not overwritten")
 		assert.Empty(t, hdr, "forwarding header still stripped for a non-trusted peer")
 	})
+}
+
+// a trusted proxy's request carries headers the proxy wrote next to headers the client sent. The
+// address has to come from the former only: X-Real-IP as the proxy set it, or the entries the trusted
+// proxies appended to X-Forwarded-For. 8.8.8.8 and 9.9.9.9 stand for what a client forged.
+func TestRealIPMiddleware_TrustedPeerHeaders(t *testing.T) {
+	trusted, err := ParseTrustedProxies([]string{"172.16.0.0/12", "2001:db8::/32"})
+	require.NoError(t, err)
+
+	const proxyV4, proxyV6 = "172.18.0.18:5555", "[2001:db8::5]:5555"
+	tbl := []struct {
+		name     string
+		peer     string
+		xRealIP  string
+		xff      []string // one element per header line
+		cfIP     string
+		expected string
+	}{
+		{name: "public X-Real-IP set by the proxy, client entry ahead of the proxy's in X-Forwarded-For",
+			peer: proxyV4, xRealIP: "203.0.113.7", xff: []string{"8.8.8.8, 203.0.113.7"}, expected: "203.0.113.7"},
+		{name: "proxy sets X-Real-IP only and relays the client's X-Forwarded-For",
+			peer: proxyV4, xRealIP: "203.0.113.7", xff: []string{"8.8.8.8"}, cfIP: "9.9.9.9", expected: "203.0.113.7"},
+		{name: "X-Real-IP inside the trusted range, forged X-Forwarded-For",
+			peer: proxyV4, xRealIP: "172.18.0.1", xff: []string{"8.8.8.8, 172.18.0.1"}, expected: "172.18.0.1"},
+		{name: "X-Real-IP inside the trusted range, forged CF-Connecting-IP",
+			peer: proxyV4, xRealIP: "172.18.0.1", xff: []string{"172.18.0.1"}, cfIP: "9.9.9.9", expected: "172.18.0.1"},
+		{name: "private X-Real-IP outside the trusted range, forged X-Forwarded-For",
+			peer: proxyV4, xRealIP: "192.168.1.20", xff: []string{"8.8.8.8, 192.168.1.20"}, expected: "192.168.1.20"},
+		{name: "v4-mapped X-Real-IP is kept as the proxy wrote it",
+			peer: proxyV4, xRealIP: "::ffff:203.0.113.7", expected: "::ffff:203.0.113.7"},
+		{name: "no X-Real-IP, forged entry ahead of the proxy's in X-Forwarded-For",
+			peer: proxyV4, xff: []string{"8.8.8.8, 203.0.113.7"}, expected: "203.0.113.7"},
+		{name: "no X-Real-IP, forged CF-Connecting-IP",
+			peer: proxyV4, xff: []string{"203.0.113.7"}, cfIP: "9.9.9.9", expected: "203.0.113.7"},
+		{name: "no X-Real-IP, forged X-Forwarded-For on a line of its own ahead of the proxy's line",
+			peer: proxyV4, xff: []string{"8.8.8.8", "203.0.113.7"}, expected: "203.0.113.7"},
+		{name: "X-Real-IP that is not an address is passed over for X-Forwarded-For",
+			peer: proxyV4, xRealIP: "unknown", xff: []string{"8.8.8.8, 203.0.113.7"}, expected: "203.0.113.7"},
+		{name: "CF-Connecting-IP alone is not read",
+			peer: proxyV4, cfIP: "9.9.9.9", expected: "172.18.0.18"},
+		{name: "X-Forwarded-For through two trusted proxies",
+			peer: proxyV4, xff: []string{"8.8.8.8, 198.51.100.4, 172.18.0.7"}, expected: "198.51.100.4"},
+		{name: "X-Forwarded-For with trusted addresses only gives the leftmost",
+			peer: proxyV4, xff: []string{"172.18.0.9, 172.18.0.7"}, expected: "172.18.0.9"},
+		{name: "malformed entry at the end of X-Forwarded-For gives the proxy's address",
+			peer: proxyV4, xff: []string{"8.8.8.8, unknown"}, expected: "172.18.0.18"},
+		{name: "empty entry at the end of X-Forwarded-For gives the proxy's address",
+			peer: proxyV4, xff: []string{"8.8.8.8,"}, expected: "172.18.0.18"},
+		{name: "malformed entry behind a trusted one gives the proxy's address",
+			peer: proxyV4, xff: []string{"8.8.8.8, unknown, 172.18.0.7"}, expected: "172.18.0.18"},
+		{name: "v6 proxy and v6 addresses in X-Forwarded-For",
+			peer: proxyV6, xff: []string{"2001:4860:4860::8888, 2a00:1450:4001::1, 2001:db8::7"}, expected: "2a00:1450:4001::1"},
+		{name: "v6 proxy, X-Real-IP set by the proxy",
+			peer: proxyV6, xRealIP: "2a00:1450:4001::1", xff: []string{"8.8.8.8, 2a00:1450:4001::1"}, cfIP: "9.9.9.9",
+			expected: "2a00:1450:4001::1"},
+		{name: "untrusted peer sending all three headers is known by its socket address",
+			peer: "203.0.113.9:1234", xRealIP: "8.8.8.8", xff: []string{"8.8.8.8"}, cfIP: "9.9.9.9", expected: "203.0.113.9"},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			var addr, downstream string
+			var left http.Header
+			next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				addr, left = r.RemoteAddr, r.Header.Clone()
+				// the request logger and anything else below resolve the address this way
+				var getErr error
+				downstream, getErr = realip.Get(r)
+				require.NoError(t, getErr)
+			})
+			req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+			req.RemoteAddr = tt.peer
+			if tt.xRealIP != "" {
+				req.Header.Set("X-Real-IP", tt.xRealIP)
+			}
+			for _, line := range tt.xff {
+				req.Header.Add("X-Forwarded-For", line)
+			}
+			if tt.cfIP != "" {
+				req.Header.Set("CF-Connecting-IP", tt.cfIP)
+			}
+			realIPMiddleware(trusted)(next).ServeHTTP(httptest.NewRecorder(), req)
+
+			assert.Equal(t, tt.expected, addr, "RemoteAddr the handlers see")
+			assert.Equal(t, tt.expected, downstream, "address resolved again below the middleware")
+			for _, h := range ipForwardingHeaders {
+				assert.Empty(t, left.Values(h), "%s is not passed on", h)
+			}
+		})
+	}
 }
 
 func TestParseTrustedProxies(t *testing.T) {
@@ -259,8 +365,7 @@ func TestRest_cacheControl(t *testing.T) {
 // (/web/*.html) still get the global CSP (with 'unsafe-inline' for bootstrap),
 // so the test asserts the two policies diverge across origins.
 func TestRest_apiCSP(t *testing.T) {
-	ts, _, teardown := startupT(t)
-	defer teardown()
+	ts, _ := startupT(t)
 	client := http.Client{}
 
 	// JSON API endpoint — must carry the strict policy
@@ -294,7 +399,7 @@ func TestRest_apiCSP(t *testing.T) {
 
 // check CSP, img-src should be 'self' with proxy enabled and * without it
 func TestRest_securityHeaders(t *testing.T) {
-	ts, _, teardown := startupT(t)
+	ts, _ := startupT(t)
 
 	// with proxy disabled
 	client := http.Client{}
@@ -304,17 +409,16 @@ func TestRest_securityHeaders(t *testing.T) {
 	assert.Contains(t, resp.Header.Get("Content-Security-Policy"), "img-src *;")
 	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
 	assert.Equal(t, "strict-origin-when-cross-origin", resp.Header.Get("Referrer-Policy"))
-	// httptest.Server.Close waits on connections still in use, and a deferred close does not run
-	// until the test ends, so the body has to be released before the server is torn down here
+	// httptest.Server.Close waits on connections still in use, and the cleanup of startupT does not
+	// run until the test ends, so the body has to be released before the server is closed here
 	require.NoError(t, resp.Body.Close())
 	client.CloseIdleConnections()
-	teardown()
+	ts.Close() // stop the first server here, its cleanup closing it again does nothing
 
 	// check CSP with proxy enabled
-	ts, _, teardown = startupT(t, func(srv *Rest) {
+	ts, _ = startupT(t, func(srv *Rest) {
 		srv.ExternalImageProxy = true
 	})
-	defer teardown()
 	resp, err = client.Get(ts.URL + "/web/index.html")
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -495,6 +599,7 @@ func Test_validEmailAuthLogHidesEmail(t *testing.T) {
 		{"address", "site=remark42&address=a%40example.com,secret.person%40example.com&user=someone",
 			`suspicious address rejected: mail: expected single address, got ",********"`},
 		{"site", "site=secret.person%40example.com&address=a%40example.com&user=someone", "suspicious site rejected: ********"},
+		{"line break", "site=remark42&address=a%40example.com&user=abcd%0A[INFO]FORGED", "suspicious user rejected: abcd [INFO]FORGED"},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
@@ -658,21 +763,11 @@ func Test_withoutQueryParam(t *testing.T) {
 // a token in the query must not authenticate a request, and must not get in the way of one that
 // carries its token where it belongs
 func TestRest_QueryTokenIgnored(t *testing.T) {
-	ts, _, teardown := startupT(t)
-	defer teardown()
+	ts, _ := startupT(t)
 
-	client := http.Client{Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
 	status := func(t *testing.T, path, headerToken string) int {
-		req, err := http.NewRequest(http.MethodGet, ts.URL+path, http.NoBody)
-		require.NoError(t, err)
-		if headerToken != "" {
-			req.Header.Set("X-JWT", headerToken)
-		}
-		resp, err := client.Do(req)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		return resp.StatusCode
+		_, code := call(t, http.MethodGet, ts.URL+path, "", headerToken)
+		return code
 	}
 
 	assert.Equal(t, http.StatusOK, status(t, "/api/v1/user?site=remark42", devToken), "the token is good in the header")
@@ -703,8 +798,7 @@ func TestRest_AuthRefusesEmbeddedRequests(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			// a server each: the auth routes take two requests a second from an address
-			ts, _, teardown := startupT(t)
-			defer teardown()
+			ts, _ := startupT(t)
 
 			req, err := http.NewRequest(http.MethodGet, ts.URL+c.path, http.NoBody)
 			require.NoError(t, err)
@@ -727,8 +821,7 @@ func TestRest_AuthRefusesEmbeddedRequests(t *testing.T) {
 // requests refused as embedded do not count against the two a second the auth routes take from
 // an address, so they cannot use up the allowance of the reader's own sign-out
 func TestRest_AuthRefusalsAreNotRateLimited(t *testing.T) {
-	ts, _, teardown := startupT(t)
-	defer teardown()
+	ts, _ := startupT(t)
 
 	// the status, and the header the limiter puts on every request that reaches it
 	get := func(dest string) (status int, limit string) {
@@ -983,8 +1076,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	frame := map[string]string{partitionedCookieHeader: "1"}
 
 	t.Run("sign-in from a third-party frame", func(t *testing.T) {
-		ts, _, teardown := startupT(t, headerMode)
-		defer teardown()
+		ts, _ := startupT(t, headerMode)
 
 		resp := get(t, ts.URL+login, frame)
 		require.Equal(t, http.StatusOK, resp.status)
@@ -992,8 +1084,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	})
 
 	t.Run("renewal on an api route from a third-party frame", func(t *testing.T) {
-		ts, srv, teardown := startupT(t, headerMode)
-		defer teardown()
+		ts, srv := startupT(t, headerMode)
 
 		// expired but validly signed, which is what the auth middleware renews for a cookie
 		tkn, err := srv.Authenticator.TokenService().Token(token.Claims{
@@ -1010,8 +1101,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	})
 
 	t.Run("sign-out from a third-party frame", func(t *testing.T) {
-		ts, _, teardown := startupT(t, headerMode)
-		defer teardown()
+		ts, _ := startupT(t, headerMode)
 
 		resp := get(t, ts.URL+"/auth/logout", frame)
 		require.Equal(t, http.StatusOK, resp.status)
@@ -1022,8 +1112,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	})
 
 	t.Run("sign-in without the header", func(t *testing.T) {
-		ts, _, teardown := startupT(t, headerMode)
-		defer teardown()
+		ts, _ := startupT(t, headerMode)
 
 		resp := get(t, ts.URL+login, nil)
 		require.Equal(t, http.StatusOK, resp.status)
@@ -1031,8 +1120,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	})
 
 	t.Run("sign-out without the header", func(t *testing.T) {
-		ts, _, teardown := startupT(t, headerMode)
-		defer teardown()
+		ts, _ := startupT(t, headerMode)
 
 		// remark42's own page signing out a reader whose widget, framed by another host of the
 		// same site, was given the partitioned pair: that pair is sent here as well
@@ -1042,8 +1130,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	})
 
 	t.Run("sign-out with header mode off", func(t *testing.T) {
-		ts, _, teardown := startupT(t)
-		defer teardown()
+		ts, _ := startupT(t)
 
 		// a reader given the partitioned pair while header mode was on still holds it. its JWT is
 		// HttpOnly, so unless this response expires it, it outlives the sign-out and is sent ahead
@@ -1061,8 +1148,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	})
 
 	t.Run("sign-in with header mode off", func(t *testing.T) {
-		ts, _, teardown := startupT(t)
-		defer teardown()
+		ts, _ := startupT(t)
 
 		resp := get(t, ts.URL+login, frame)
 		require.Equal(t, http.StatusOK, resp.status)
@@ -1070,8 +1156,7 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 	})
 
 	t.Run("served over http", func(t *testing.T) {
-		ts, _, teardown := startupT(t, headerMode, func(srv *Rest) { srv.RemarkURL = "http://demo.remark42.com" })
-		defer teardown()
+		ts, _ := startupT(t, headerMode, func(srv *Rest) { srv.RemarkURL = "http://demo.remark42.com" })
 
 		// a partitioned cookie has to be Secure, and a browser refuses a Secure cookie over http
 		resp := get(t, ts.URL+login, frame)
@@ -1082,4 +1167,511 @@ func TestRest_ThirdPartyFrameCookies(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.status)
 		assertOneForm(t, resp)
 	})
+}
+
+func TestStalledWriteLimit_CutsStalledClient(t *testing.T) {
+	written := make(chan error, 1)
+	ts := httptest.NewServer(stalledWriteLimit(100*time.Millisecond, 100*time.Millisecond)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		chunk := make([]byte, 1024*1024)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				written <- err
+				return
+			}
+		}
+	})))
+	defer ts.Close()
+
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close() // ahead of ts.Close, so a handler still blocked on the write gets out
+	_, err = conn.Write([]byte("GET / HTTP/1.1\r\nHost: test\r\n\r\n"))
+	require.NoError(t, err)
+
+	select {
+	case err := <-written:
+		assert.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	case <-time.After(waitTimeout):
+		t.Fatal("the response to a client that reads nothing was never cut")
+	}
+}
+
+func TestStalledWriteLimit_KeepsMovingResponse(t *testing.T) {
+	t.Run("http/1.1", func(t *testing.T) { testKeepsMovingResponse(t, false) })
+	t.Run("http/2", func(t *testing.T) { testKeepsMovingResponse(t, true) })
+}
+
+func testKeepsMovingResponse(t *testing.T, h2 bool) {
+	const timeout = 300 * time.Millisecond
+	big := bytes.Repeat([]byte("x"), 32*1024*1024)
+	written := make(chan error, 1)
+	// the same timeout for an HTTP/2 stream, so the pauses below outlast it
+	ts := httptest.NewUnstartedServer(stalledWriteLimit(timeout, timeout)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h2 != (r.ProtoMajor == 2) {
+			written <- fmt.Errorf("served over %s", r.Proto)
+			return
+		}
+		for range 2 {
+			if _, err := w.Write([]byte("chunk")); err != nil {
+				written <- err
+				return
+			}
+			_ = http.NewResponseController(w).Flush()
+			time.Sleep(2 * timeout) // the response idles past the timeout between chunks, as a long export does
+		}
+		_, err := w.Write(big) // one write that takes the slow reader below several timeouts
+		written <- err
+	})))
+	// the server Run starts, with its HTTP/2 write timeout, which must not cut a moving response either
+	ts.Config = (&Rest{writeStallTimeout: timeout}).makeHTTPServer("127.0.0.1", 0, ts.Config.Handler)
+	if h2 {
+		ts.EnableHTTP2 = true
+		ts.StartTLS()
+	} else {
+		ts.Start()
+	}
+	defer ts.Close()
+
+	resp, err := ts.Client().Get(ts.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	total, buf := 0, make([]byte, 256*1024)
+	for {
+		n, err := resp.Body.Read(buf)
+		total += n
+		if err != nil {
+			require.ErrorIs(t, err, io.EOF, "the response ends cleanly")
+			break
+		}
+		time.Sleep(time.Duration(n) * time.Millisecond / (16 * 1024)) // 16 MB/s, so the 32 MB write takes seven timeouts
+	}
+	require.NoError(t, <-written)
+	assert.Equal(t, 2*len("chunk")+len(big), total)
+}
+
+// a request with a body gets a read deadline with each chunk of its response; one left behind would fire in the pause
+// between chunks, in the server's read of the connection that follows the body, and cancel the request's context
+func TestStalledWriteLimit_KeepsContextOfRequestWithBody(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+	done := make(chan error, 1)
+	handler := stalledWriteLimit(timeout, timeout)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			done <- err
+			return
+		}
+		for range 2 {
+			if _, err := w.Write([]byte("chunk")); err != nil {
+				done <- err
+				return
+			}
+			_ = http.NewResponseController(w).Flush()
+			time.Sleep(3 * timeout)
+		}
+		done <- r.Context().Err()
+	}))
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Config = (&Rest{writeStallTimeout: timeout}).makeHTTPServer("127.0.0.1", 0, handler)
+	ts.Start()
+	defer ts.Close()
+
+	resp, err := ts.Client().Post(ts.URL, "text/plain", strings.NewReader("body"))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "chunkchunk", string(body))
+	require.NoError(t, <-done, "the request is not canceled while its response is written")
+}
+
+// a client reading steadily but slowly keeps its response. Without limitUnsent a blocked write waits for a large
+// part of an autotuned send buffer to drain, which at this rate takes longer than the timeout. limitUnsent is Linux
+// only; macOS wakes a blocked write every few hundred kilobytes either way, which at this rate comes close to the
+// timeout, so there the test would pass or fail by chance and check nothing
+func TestStalledWriteLimit_KeepsSlowReader(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("limitUnsent is Linux only")
+	}
+	const timeout, rate = 600 * time.Millisecond, 1024 * 1024 // a 128 KiB step takes a fifth of the timeout
+	big := bytes.Repeat([]byte("x"), 6*1024*1024)
+	written := make(chan error, 1)
+	handler := stalledWriteLimit(timeout, timeout)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := w.Write(big) // one write, as R.Timeout sends a buffered response
+		written <- err
+	}))
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Config = (&Rest{writeStallTimeout: timeout}).makeHTTPServer("127.0.0.1", 0, handler)
+	ts.Start()
+	defer ts.Close()
+
+	resp, err := ts.Client().Get(ts.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	start, total, buf := time.Now(), 0, make([]byte, 16*1024)
+	for {
+		n, err := resp.Body.Read(buf)
+		total += n
+		if err != nil {
+			require.ErrorIs(t, err, io.EOF, "the response ends cleanly")
+			break
+		}
+		time.Sleep(time.Until(start.Add(time.Duration(total) * time.Second / rate))) // read at rate bytes a second
+	}
+	require.NoError(t, <-written)
+	assert.Equal(t, len(big), total)
+}
+
+// over HTTP/2 the stream deadline alone can't free a handler whose client stops reading the connection, as the
+// reset frame waits behind the blocked connection write; the server built by makeHTTPServer closes the connection
+func TestStalledWriteLimit_CutsStalledHTTP2Client(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	written := make(chan error, 1)
+	handler := stalledWriteLimit(timeout, http2StreamWait*timeout)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			written <- fmt.Errorf("served over %s", r.Proto)
+			return
+		}
+		chunk := make([]byte, 1024*1024)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				written <- err
+				return
+			}
+		}
+	}))
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Config = (&Rest{writeStallTimeout: timeout}).makeHTTPServer("127.0.0.1", 0, handler)
+	ts.Listener = smallBufferListener{ts.Listener}
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+
+	stop, clientDone := make(chan struct{}), make(chan struct{})
+	tr := ts.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.(*net.TCPConn).SetReadBuffer(smallSocketBuffer); err != nil {
+			return nil, err
+		}
+		return &stopReadingConn{Conn: c, left: 64 * 1024, stop: stop}, nil
+	}
+	defer func() { // ahead of ts.Close: lets the client out and waits for it
+		close(stop)
+		<-clientDone
+		tr.CloseIdleConnections()
+	}()
+	go func() {
+		defer close(clientDone)
+		resp, err := (&http.Client{Transport: tr}).Get(ts.URL)
+		if err == nil {
+			<-stop // holds the stream open, reading nothing
+			_ = resp.Body.Close()
+		}
+	}()
+
+	select {
+	case err := <-written:
+		// the connection write failed: the stream's own timeout, which frees the handler only when the blocked
+		// connection write happens to finish, gives an error of the stream instead
+		var opErr *net.OpError
+		require.ErrorAs(t, err, &opErr, "the connection was closed for making no progress: %v", err)
+		assert.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	case <-time.After(waitTimeout):
+		t.Fatal("the response to an HTTP/2 client that stopped reading was never cut")
+	}
+}
+
+// the streams of one HTTP/2 connection take turns on it, a frame of each in a turn, so over a slow link a chunk of
+// one waits behind the others for longer than the timeout while the connection keeps moving; none of them is cut.
+// A download sends most of its body from the handler, a small response all of it after the handler returns, flushed
+// by stalledWriteLimit on the stream's clock. The connection's own timeout is longer, as at this rate Linux moves a
+// loopback connection in steps of 128 KiB and macOS wakes a blocked write every half a second
+func TestStalledWriteLimit_KeepsSharedHTTP2Connection(t *testing.T) {
+	const timeout, connTimeout, rate = 200 * time.Millisecond, 2 * time.Second, 1024 * 1024
+	const downloads, small = 32, 8 // a turn of 32 frames of 16 KiB takes half a second
+	big, little := bytes.Repeat([]byte("x"), 64*1024), bytes.Repeat([]byte("x"), 3*1024)
+	written := make(chan error, 1+downloads+small)
+	handler := (&Rest{writeStallTimeout: timeout}).stallLimit()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			written <- fmt.Errorf("served over %s", r.Proto)
+			return
+		}
+		body := little
+		if r.URL.Path == "/big" {
+			body = big
+		}
+		_, err := w.Write(body)
+		written <- err
+	}))
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Config = (&Rest{writeStallTimeout: connTimeout}).makeHTTPServer("127.0.0.1", 0, handler)
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+
+	var dials atomic.Int32
+	tr := ts.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &pacedConn{Conn: c, rate: rate}, nil
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr}
+	get := func(path string, size int, started *sync.WaitGroup) error {
+		resp, err := client.Get(ts.URL + path)
+		if started != nil {
+			started.Done()
+		}
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if len(got) != size {
+			return fmt.Errorf("%s: got %d bytes of %d", path, len(got), size)
+		}
+		return nil
+	}
+
+	require.NoError(t, get("/small", len(little), nil)) // opens the connection the requests below share
+	require.NoError(t, <-written)
+	read := make(chan error, downloads+small)
+	var started sync.WaitGroup
+	started.Add(downloads)
+	for range downloads {
+		go func() { read <- get("/big", len(big), &started) }()
+	}
+	started.Wait() // the small responses queue behind downloads already sending
+	for range small {
+		go func() { read <- get("/small", len(little), nil) }()
+	}
+	for range downloads + small {
+		require.NoError(t, <-read, "the response arrives whole")
+	}
+	for range downloads + small {
+		assert.NoError(t, <-written)
+	}
+	assert.Equal(t, int32(1), dials.Load(), "the requests share one connection")
+}
+
+// pacedConn reads from the connection at about rate bytes a second, as a slow link delivers
+type pacedConn struct {
+	net.Conn
+	rate int
+}
+
+func (c *pacedConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b[:min(len(b), 1024)])
+	time.Sleep(time.Duration(n) * time.Second / time.Duration(c.rate))
+	return n, err
+}
+
+// a stream whose body the client stops reading is cut by its own deadline, while another stream keeps the connection
+// moving, so the connection's WriteByteTimeout never fires
+func TestStalledWriteLimit_CutsStalledHTTP2Stream(t *testing.T) {
+	const timeout, streamTimeout = 300 * time.Millisecond, 1500 * time.Millisecond
+	type result struct {
+		path string
+		err  error
+		took time.Duration
+	}
+	results := make(chan result, 2)
+	handler := stalledWriteLimit(timeout, streamTimeout)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, chunk := time.Now(), make([]byte, 64*1024)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				results <- result{path: r.URL.Path, err: err, took: time.Since(start)}
+				return
+			}
+		}
+	}))
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Config = (&Rest{writeStallTimeout: timeout}).makeHTTPServer("127.0.0.1", 0, handler)
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+	client := ts.Client()
+
+	stalled, err := client.Get(ts.URL + "/stalled") // its body is never read, so its stream window runs out
+	require.NoError(t, err)
+	require.Equal(t, 2, stalled.ProtoMajor)
+	defer stalled.Body.Close()
+	stop, readerDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		resp, err := client.Get(ts.URL + "/moving") // the same connection, read as fast as it comes
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		buf := make([]byte, 64*1024)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := resp.Body.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-readerDone
+		client.Transport.(*http.Transport).CloseIdleConnections()
+	}()
+
+	select {
+	case res := <-results:
+		require.Equal(t, "/stalled", res.path, "the stream the client reads keeps going: %v", res.err)
+		require.Error(t, res.err)
+		assert.ErrorIs(t, res.err, os.ErrDeadlineExceeded, "the stream is reset by its deadline, not the connection lost")
+		assert.GreaterOrEqual(t, res.took, streamTimeout, "the stream gets the stream timeout")
+	case <-time.After(waitTimeout):
+		t.Fatal("the stream the client stopped reading was never cut")
+	}
+}
+
+// a stream the client resets while its handler still writes must not keep the connection in memory once the client
+// has closed it, as a timer of Go's server does for a deadline set on a stream that has already closed
+func TestStalledWriteLimit_ReleasesResetHTTP2Stream(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	parked, wrote := make(chan struct{}), make(chan error, 1)
+	handler := stalledWriteLimit(timeout, time.Hour)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("x"))
+		http.NewResponseController(w).Flush()
+		close(parked)
+		<-r.Context().Done() // the client reset the stream
+		_, err := w.Write([]byte("more"))
+		wrote <- err
+	}))
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Config = (&Rest{writeStallTimeout: timeout}).makeHTTPServer("127.0.0.1", 0, handler)
+	var released atomic.Bool
+	connContext := ts.Config.ConnContext
+	ts.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		// the connection's context lives as long as the connection does, and the marker with it
+		marker := new([64 * 1024]byte)
+		runtime.AddCleanup(marker, func(released *atomic.Bool) { released.Store(true) }, &released)
+		return context.WithValue(connContext(ctx, c), connMarkerKey{}, marker)
+	}
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+
+	tr := ts.Client().Transport.(*http.Transport).Clone()
+	resp, err := (&http.Client{Transport: tr}).Get(ts.URL)
+	require.NoError(t, err)
+	require.Equal(t, 2, resp.ProtoMajor)
+	<-parked
+	_ = resp.Body.Close() // resets the stream, and returns once the client has forgotten it
+	require.NoError(t, <-wrote, "the handler writes after the reset, into the stream's buffer")
+
+	require.Eventually(t, func() bool {
+		tr.CloseIdleConnections()
+		runtime.GC()
+		return released.Load()
+	}, waitTimeout, pollInterval, "the connection of the reset stream was never released")
+}
+
+type connMarkerKey struct{}
+
+// what a handler leaves buffered is flushed on the stream's clock, so a stream whose window the client never opens is
+// reset even after its handler has returned
+func TestStalledWriteLimit_CutsStalledHTTP2Tail(t *testing.T) {
+	const timeout, streamTimeout = 100 * time.Millisecond, 500 * time.Millisecond
+	const window = 64 * 1024 // the client's stream window, which the handler fills before its last write
+	inner := stalledWriteLimit(timeout, streamTimeout)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, window))
+		_, _ = w.Write([]byte("tail")) // stays buffered, as the window is used up
+	}))
+	took := make(chan time.Duration, 1)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		inner.ServeHTTP(w, r)
+		took <- time.Since(start)
+	})
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Config = (&Rest{writeStallTimeout: timeout}).makeHTTPServer("127.0.0.1", 0, handler)
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+
+	tr := ts.Client().Transport.(*http.Transport).Clone()
+	tr.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: window}
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr}).Get(ts.URL) // its body is not read until the stream is reset
+	require.NoError(t, err)
+	require.Equal(t, 2, resp.ProtoMajor)
+	defer resp.Body.Close()
+
+	select {
+	case d := <-took:
+		assert.GreaterOrEqual(t, d, streamTimeout, "the final flush runs on the stream's clock")
+	case <-time.After(waitTimeout):
+		t.Fatal("the stream whose window never opened was not reset")
+	}
+	body, err := io.ReadAll(resp.Body)
+	require.Error(t, err, "the stream was reset, so the body is cut")
+	assert.Len(t, body, window)
+}
+
+// smallSocketBuffer is set on both ends of the HTTP/2 stall test's connection. A buffer size set explicitly is not
+// grown by the kernel, so the socket fills long before the client's stream window, whatever the host's defaults
+const smallSocketBuffer = 64 * 1024
+
+// smallBufferListener sets smallSocketBuffer as the send buffer of every connection it accepts
+type smallBufferListener struct{ net.Listener }
+
+func (l smallBufferListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.(*net.TCPConn).SetWriteBuffer(smallSocketBuffer); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// stopReadingConn reads the first left bytes from the connection, then blocks until stop is closed
+type stopReadingConn struct {
+	net.Conn
+	mu   sync.Mutex
+	left int
+	stop chan struct{}
+}
+
+func (c *stopReadingConn) Read(b []byte) (int, error) {
+	c.mu.Lock()
+	left := c.left
+	c.mu.Unlock()
+	if left <= 0 {
+		<-c.stop
+		return 0, net.ErrClosed
+	}
+	n, err := c.Conn.Read(b[:min(len(b), left)])
+	c.mu.Lock()
+	c.left -= n
+	c.mu.Unlock()
+	return n, err
+}
+
+func TestRest_makeHTTPServerWriteByteTimeout(t *testing.T) {
+	srv := (&Rest{}).makeHTTPServer("127.0.0.1", 8080, http.NotFoundHandler())
+	require.NotNil(t, srv.HTTP2)
+	assert.Equal(t, writeStallTimeout, srv.HTTP2.WriteByteTimeout)
+	srv = (&Rest{writeStallTimeout: time.Second}).makeHTTPServer("127.0.0.1", 8080, http.NotFoundHandler())
+	assert.Equal(t, time.Second, srv.HTTP2.WriteByteTimeout)
 }

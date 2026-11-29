@@ -1,39 +1,47 @@
 # Frontend gotchas
 
-Non-obvious constraints in the frontend toolchain and widget. Read before bumping dependencies or the node/pnpm versions, and before changing how the widget renders or how translations are extracted.
+Non-obvious constraints in the frontend toolchain and widget. Read before bumping dependencies or the node version, and before changing how the widget renders or how translations are extracted.
 
-## The node/pnpm version is pinned in many places, not one
+## npm runs inside images only
 
-CI staying green does **not** mean every pin is consistent: CI compares only `.nvmrc` and the installation page against `package.json` (`scripts/check-documented-versions.sh`, run by `ci-docs-versions.yml`), and the other places below can silently drift. After changing the node or pnpm version, grep the whole repo and update every one of these, not just the ones CI exercises:
+Nothing on a developer's machine or a CI runner installs packages, with one exception until jest
+goes: CI's `Tests & Coverage` job and the tag-push frontend tests in `release.yml`. The type check,
+eslint, stylelint and prettier run in the image built from `frontend/apps/remark42/Dockerfile.checks`
+(`make frontend-checks`, and `make frontend-format` to apply fixes); the image calls the package.json
+scripts, so it does not repeat them; the production `Dockerfile` installs packages in its test stage, and
+`.oss-scanner/Dockerfile` in its own image. The build, the development server, the translation
+scripts, the size check and the dependency-free tests need no packages and run as `go` and `node`
+commands. Do not add a step that runs `npm install` or `npm ci` on a host.
 
-- `Dockerfile` (production image) — `FROM node:X-alpine` and `npm i -g pnpm@X.Y.Z`
+## The node version is pinned in many places, not one
+
+CI staying green does **not** mean every pin is consistent: CI compares only `.nvmrc` and the installation page against `package.json` (`scripts/check-documented-versions.sh`, run by `ci-docs-versions.yml`), and the other places below can silently drift. After changing the node version, grep the whole repo and update every one of these, not just the ones CI exercises:
+
+- `Dockerfile` (production image) and `frontend/apps/remark42/Dockerfile.checks` — `FROM node:X-alpine`
 - `frontend/.nvmrc` — what a human running `nvm use` gets. It sat at `16` through the whole node-20 migration because nothing red pointed at it; `check-documented-versions.sh` now fails when it differs from `engines.node`.
-- `frontend/apps/remark42/package.json`, both its `packageManager` field and its `engines` block
-- every `pnpm/action-setup@vN` block in `.github/workflows/ci-frontend.yml` and `release.yml` — pin `version:` to the **exact** patch (e.g. `10.10.0`), matching `packageManager`, not just the major. A floating major here is silent in CI (it just resolves to whatever the latest patch is at run time) but breaks the "Dockerfile and CI use the same pnpm" guarantee.
-- `node:` matrices in `.github/workflows/ci-frontend.yml` (every entry, not just the first) and the `node-version:` values in `release.yml`
-- `.oss-scanner/Dockerfile` — `FROM node:X-bookworm` and `npm i -g pnpm@X.Y.Z`
+- `frontend/apps/remark42/package.json`'s `engines` block
+- `node:` matrices and `node-version:` values in `.github/workflows/ci-frontend.yml` (every entry, not just the first) and `release.yml`
+- `.oss-scanner/Dockerfile` — `FROM node:X-bookworm`
 - the versions stated in `site/content/docs/getting-started/installation/index.md` (checked by CI), `site/content/docs/contributing/frontend/index.md` and the release procedure in the root `AGENTS.md`
-- the dependency-free commands live in `package.json` as `test:unit`, `translation:extract` and `translation:check`, and are **repeated inline** in the `unit` and `translations-check` jobs of `ci-frontend.yml`, which carry no pnpm by design. Change a script and that job keeps running the old one, green
-
-When bumping pnpm/node, also re-check `frontend/apps/remark42/package.json`'s `engines` field — it's separate from `packageManager` and won't update itself.
+- the dependency-free commands live in `package.json` as `test:unit`, `translation:extract`, `translation:check` and `size-check`, and are **repeated inline** in the `unit`, `translations-check` and `size-limit` jobs of `ci-frontend.yml`, which install no packages by design. Change a script and that job keeps running the old one, green
 
 `engines.node` states the major we support, currently `>=24`, which is the active LTS; 22 has dropped to maintenance. `@babel/core` 8 wants `^22.18 || >=24.11`, so 22 was the floor rather than the target. Individual dev dependencies can be stricter within that major (`@babel/core` 8 needs 24.11 or later); do not chase those patch floors into `engines` or the docs, or every lockfile refresh becomes a documentation change.
 
 ## One manifest, at `frontend/apps/remark42`
 
-`frontend/` holds no `package.json`, no lockfile and no `pnpm-workspace.yaml`. Everything pnpm reads
-lives in `frontend/apps/remark42`: the dependencies, `packageManager`, `engines` and the
-`pnpm.overrides` block. Install and run from there, not from `frontend/`.
+`frontend/` holds no `package.json` and no lockfile. Everything npm reads lives in
+`frontend/apps/remark42`: the dependencies, `engines`, the `overrides` block and
+`package-lock.json`.
 
 The directory nesting is kept because every path in the repository points at it, from the Dockerfile
 and the workflows to the published contributing docs. `frontend/` still carries `.nvmrc` and this
-file, neither of which pnpm reads.
+file, neither of which npm reads.
 
-## pnpm's `overrides` pin vulnerable transitive versions
+## `overrides` pin vulnerable transitive versions
 
-Most entries in `pnpm.overrides` raise a transitive dependency past a security fix. An entry for a package nothing installs any more does nothing, so drop it in the change that removes the last package pulling it in; the lockfile's `packages:` section shows what is installed.
+Most entries in `overrides` raise a transitive dependency past a security fix. An entry for a package nothing installs any more does nothing, so drop it in the change that removes the last package pulling it in; the lockfile's `packages` section shows what is installed.
 
-If a dependency bump breaks types or module resolution only after a pnpm major bump, suspect pnpm's hoisting layout before the dependency: pnpm 10 changed it.
+npm hoists the whole tree to the top of `node_modules`, so every `@types` package any dependency pulls in sits where the compiler looks for types. `tsconfig.json` lists the ones the code is written against in `types`; without the list the jsdom and babel typings load too and change what the DOM types allow.
 
 ## node's native fetch requires absolute URLs in tests
 
@@ -44,12 +52,11 @@ a jsdom base URL set.
 ## The bundle is compiled by `frontend/build`, the tests by babel
 
 The widget is built by the go program in `frontend/build`, which calls esbuild through its go API.
-`pnpm build` and `pnpm dev` run it (`go -C ../../build run .`, with `-serve` for the development
+The `build` and `dev` scripts name it (`go -C ../../build run .`, with `-serve` for the development
 server, which keeps its build in memory), and so do the Dockerfile and
 `scripts/prepare-release-assets.sh`. There is no bundler configuration in JavaScript: the entries,
 the browser floor and the CSS handling are all in `build.go`, each with the reason beside it. The
-build needs go and the six runtime packages in `node_modules`, which it bundles into `remark.mjs`;
-nothing else pnpm installs takes part in it. `build_test.go` builds a small fixture app, so the builder's own tests
+build needs go and nothing npm installs: no entry bundles a package. `build_test.go` builds a small fixture app, so the builder's own tests
 need nothing installed.
 
 Four things in `build.go` are easy to undo by accident:
@@ -69,44 +76,59 @@ Four things in `build.go` are easy to undo by accident:
   scripts in a second pass. The names are not an interface: they move whenever a class or a module
   is added.
 
-`.babelrc.js` is read by jest alone, as `babel-jest`'s `configFile` in `jest.config.mjs`. That
-indirection is not decoration: `.babelrc.js` is a file-relative config and would not reach
-`node_modules`, so the ESM-only packages in `transformIgnorePatterns` would arrive at jest
-untransformed. The `data-testid` attributes the suites query by ship in the bundle as written;
+`.babelrc.js` is read by jest alone, as `babel-jest`'s `configFile` in `jest.config.mjs`. No
+package the suites import needs compiling, so jest transforms nothing in `node_modules`. The
+`data-testid` attributes the suites query by ship in the bundle as written;
 nothing strips them.
 
 `tsconfig.json` types but never emits. Its `target` does not choose the output syntax, which is
-`engines`' job, but esbuild does read the file: `jsx` and `jsxImportSource`, the `baseUrl` the
-imports resolve from, `verbatimModuleSyntax`, and from `target` that class fields are assigned in
-the constructor. The build does not type check: `pnpm type-check` does, as its own CI job, in the
+`engines`' job, but esbuild does read the file: the `baseUrl` the imports resolve from, `verbatimModuleSyntax`, and from `target` that class fields are assigned in
+the constructor. The build does not type check: the checks image does (`make frontend-checks CHECKS=types`), in the
 Dockerfile's test step and in `release.yml`.
 
-## `last-comments` is plain JavaScript and imports no package
+## No entry imports a package
 
-The widget is moving off its runtime packages one entry at a time, and `last-comments` is the first
-to have none: `app/last-comments.js` and `app/components/list-comments/list-comments.js` build the
-list with the DOM API. What holds it there:
+No entry imports a package: `app/last-comments.js` with `app/components/list-comments/list-comments.js`
+builds its list with the DOM API, and the widget in `remark.mjs` is made of plain modules with no
+framework. Most draw into an element they are given and return `update` and `destroy`; the root
+draws itself again from the store and returns `destroy` alone, and the profile places itself after
+the node it is given. What holds it there:
 
-- `entries` in `frontend/build/build.go` marks the entries that may bundle from `node_modules`,
-  which is `remark` alone. `refusePackages` fails the build when any other entry reaches a file
-  there, in its script or its stylesheet, so `pnpm build` and the Docker build go red on a package
-  import. The size budget of `last-comments.mjs` in `tasks/check-size.ts` is set close above its
-  size for the same reason.
+- `refusePackages` in `frontend/build/build.go` fails the build when any entry reaches a file in
+  `node_modules`, in its script or its stylesheet, so the build and the Docker build go red on a
+  package import. The budgets of `remark.mjs` and `embed.mjs` in `tasks/check-size.ts` are set
+  close above their sizes, so a package that slips into either shows there too.
+
+The rest of this section is about `last-comments`:
+
 - The files are `.js` with types in JSDoc comments. `tsconfig.json` has `allowJs` and `checkJs`, so
-  `pnpm type-check` checks them like the rest, and `pnpm lint` and `pnpm format` cover `.js` already.
+  the type check covers them like the rest, and eslint and prettier cover `.js` already.
 - They import the helpers the rest of the widget uses (`common/constants.config.ts`,
-  `common/direction.ts`, `common/fetcher-core.ts`, `utils/loadLocale.ts`), by relative path with the
+  `common/direction.ts`, `common/fetcher-core.ts`, `utils/getLocale.ts`), by relative path with the
   extension. A helper may be imported there only while it reaches no package itself.
 - Whatever a commenter or a page supplied is set with `textContent`. The comment's HTML is parsed
   in a `<template>`, which loads none of its images, and only its text is used.
-- Its tests are in the e2e suite, `e2e/widgets_test.go`: the list is a few elements written into a
-  host page, which a browser test covers whole.
+- jest covers the list's DOM and its requests, in `app/components/list-comments/list-comments.test.ts`
+  and `app/last-comments.test.ts`; `e2e/widgets_test.go` covers what only a browser shows, the
+  stylesheet on a host page and the feed from another origin.
+
+## The store is the widget's own
+
+`app/store/create-store.js` holds the store: `createStore`, with action creators that return a
+function run by dispatch as redux-thunk ran them, `combineReducers` and `bindActionCreators`. It
+replaced redux and redux-thunk: `dispatch` hands back what such a function returns, so a caller can
+await it, and `combineReducers` returns the same state object when no reducer changed its part;
+`create-store.unit.test.ts` pins both, with no packages installed. The root subscribes to the store
+once and draws the widget again after each plain action; a function dispatched reaches the listeners
+only through the actions it dispatches in turn.
+Tests build their stores with it as well, or with `mockStore` from `__stubs__/store.ts`, which keeps
+a fixed state and records what is dispatched.
 
 ## Type-only imports have to say so
 
 esbuild compiles one file at a time with no type information, as babel does for the tests, so it
 cannot tell that an import is types-only. Left unmarked, the module and everything it imports stay in the bundle, and a single
-type import of a store-connected component is enough to pull the whole redux graph into an entry
+type import of a store-connected component is enough to pull the whole store graph into an entry
 that never uses it.
 
 `verbatimModuleSyntax` in `tsconfig.json` and `@typescript-eslint/consistent-type-imports` are what
@@ -115,35 +137,17 @@ enforce this, and the fix has to be a separate `import type { ... }` statement. 
 still loaded. That is also why `no-duplicate-imports` runs with `allowSeparateTypeImports`, since a
 module legitimately appears twice.
 
-## JSX runs on the automatic runtime, in two places that must agree
-
-`preact` 10.29 types a component's return as `ComponentChildren`, which only satisfies a JSX check on
-TypeScript 5.1+ via `JSX.ElementType`, and it scopes the `JSX` namespace to `preact/jsx-runtime` rather
-than declaring it globally. So the type layer has to use the automatic runtime:
-
-- `tsconfig.json`: `jsx: react-jsx` with `jsxImportSource: preact`, which the type checker and the
-  build both read
-- `.babelrc.js`: `@babel/preset-react` with `runtime: 'automatic'`, `importSource: 'preact'`, for
-  the suites
-
-Keep both in step. If babel were left on the classic `pragma: 'h'` transform, a new `.tsx`
-without `import { h }` would type-check, lint clean and run in the bundle, then throw in its
-tests, because `eslint-config-preact` sets `react/react-in-jsx-scope` to 0 and the local config
-turns `no-undef` off.
-
 ## `@babel/core` is pinned to 8 for the whole dependency tree
 
 `@jest/transform` and `istanbul-lib-instrument` depend on `@babel/core` 7 outright, and a babel 8
-preset loaded into a babel 7 core fails on the first `enum` it meets. The `pnpm.overrides` entry in
-`frontend/apps/remark42/package.json` is what stops that. `eslint-config-preact` is the one consumer that cannot
-take it: its `@babel/eslint-parser` loads babel 7 syntax plugins that babel 8 rejects, so a second
-scoped override, `eslint-config-preact>@babel/core`, holds that subtree on 7.
+preset loaded into a babel 7 core fails on the first `enum` it meets. The `overrides` entry in
+`frontend/apps/remark42/package.json` is what stops that.
 
 ## Held-back majors
 
 These were deliberately not bumped because each is a config-migration or bundle-changing major, not a drop-in update — don't bump them opportunistically inside an unrelated dependency PR:
 
-- `eslint` 10 (`eslint-config-preact` peers on ^9), `typescript` 7, and `redux` 5 with `redux-thunk` 3
+- `eslint` 10 and `typescript` 7
 
 ## `/web` has a second source
 
@@ -166,16 +170,21 @@ listed in `tasks/supportedLocales.json`, and never for English. `en.json` is not
 the English text is the `defaultMessage` in the code, `translation:generate` copies it into `en.json`,
 and the file exists as the reference translators work from and the extraction checks compare against.
 Change English text in the code and regenerate; an edit made only in `en.json` changes nothing on
-screen, and `extract-messages.unit.test.ts` fails until the two agree again. last-comments runs on the host page,
-so there the fetch is cross-origin and depends on the server's CORS headers, or the proxy's with
-`--proxy-cors`. Tests import a catalogue as `locales/<locale>.json`, which `tsconfig.json` and
+screen, and `extract-messages.unit.test.ts` fails until the two agree again. Tests import a catalogue as `locales/<locale>.json`, which `tsconfig.json` and
 `jest.config.mjs` map to that directory. The frontend build wins
 for any name present in both, which is what
 lets an operator override one by dropping a file next to the frontend files in `--web-root`. That
 directory replaces the embedded frontend outright when it exists, so an override belongs in a
-populated one. These files sit outside this toolchain: prettier, stylelint and `pnpm lint` do not
+populated one. These files sit outside this toolchain: prettier, stylelint and eslint do not
 see them, and they are served unminified. `devServer.static` lists the build output first and that
 directory second, matching the backend's order, so links to them resolve on the dev port too.
+
+The published entry scripts, `embed`, `counter` and `last-comments`, stay classic scripts under
+both suffixes: old pages load `embed.js` with a plain script tag, and the server answers a `.js`
+name with the bytes of the `.mjs` file. That promise covers these three only. A private module the
+widget imports in future may use module syntax and needs no classic `.js` twin. When the first one
+lands, `TestWeb_EveryBundleServesUnderBothSuffixes`, which today requires every emitted `.mjs` to
+parse as a classic script, is narrowed to the listed entry points.
 
 ## eslint config resolves from the process cwd
 
@@ -197,30 +206,19 @@ There's no automated build-output diff in CI. Before merging a dependency PR tha
 
 ## Where the alerts actually were
 
-When clearing Dependabot/audit alerts, check whether the flagged package is actually reachable from production code or only from the dev/test toolchain — `pnpm audit` does not distinguish. Several alerts here were in build-time-only tooling (webpack-dev-server, laravel-mix-equivalent dev deps) with no patched release available; those are lower-risk than a runtime dependency with the same severity label.
-
-## Don't import `preact/compat`
-
-It installs hooks on preact's shared `options` that remap `onFocus`/`onBlur` to
-`focusin`/`focusout` on every element and make `@testing-library/preact` rewrite `change` to
-`input`, so one import changes event behaviour across the whole widget, and it adds about
-3.8 kB gzipped.
-
-`forwardRef` lives only there, so a component that needs a ref takes it as an ordinary prop;
-`TextareaAutosize` is the pattern. For a component type annotation use `FunctionComponent`
-from `preact`, not `React.FC`.
+When clearing Dependabot/audit alerts, check whether the flagged package is actually reachable from production code or only from the dev/test toolchain — `npm audit` does not distinguish. Several alerts here were in build-time-only tooling (webpack-dev-server, laravel-mix-equivalent dev deps) with no patched release available; those are lower-risk than a runtime dependency with the same severity label.
 
 ## i18n is a hand-written binding, and extraction reads `id` and `defaultMessage` pairs
 
-`app/common/intl.tsx` provides `IntlProvider`, `useIntl`, `createIntl`, `defineMessages`,
-`FormattedMessage` and `IntlShape`. The formatting itself lives in `app/common/intl-message.ts`,
-whose only preact reference is a type-only import that erases at build time, so it pulls in nothing at runtime, and which is where every rule below is implemented; `intl.tsx` is the
-binding over it and re-exports `createIntl` and `defineMessages` unchanged, so no call site can tell
-the two apart. `translation:extract` is `tasks/extract-messages.ts`, a node script with no
+`app/common/intl.ts` provides `createIntl`, `defineMessages` and `IntlShape`. The formatting itself
+lives in `app/common/intl-message.ts`, which imports nothing and is where every rule below is
+implemented; `intl.ts` re-exports it unchanged, so no call site can tell the two apart. A message
+with tags is formatted with a handler per tag, and the handler returns the node the tagged text goes
+into, as the widget's footer does with its link. `translation:extract` is `tasks/extract-messages.ts`, a node script with no
 dependencies. It reads every `id` written just before its `defaultMessage`, both as plain strings,
-in an object literal or as JSX attributes, whatever function or component they are passed to, so
+in an object literal, whatever function they are passed to, so
 renaming a helper loses nothing. It has no parser: it tells a key from a ternary, an assignment or a
-destructuring default by prettier's spacing, which `pnpm lint` enforces, and it reads comments like
+destructuring default by prettier's spacing, which eslint enforces, and it reads comments like
 code, so a commented-out message keeps its key. A text given by a variable is not seen at all.
 
 It fails instead of writing in these cases, because `tasks/generateDictionary.js` calls
@@ -233,7 +231,7 @@ catalogue in `backend/app/webassets/assets/`:
   break
 - one `id` is defined twice with different text
 - a key in `en.json` is no longer in the source. When the message was removed on
-  purpose, `pnpm translation:extract --allow-removal` writes the file and `translation:generate`
+  purpose, `node ./tasks/extract-messages.ts --allow-removal` writes the file and `translation:generate`
   then drops the key from the catalogues
 
 `tasks/extract-messages.unit.test.ts` covers each case, and checks that the whole widget source
@@ -247,7 +245,7 @@ where they are not; `''` simply stays as two apostrophes.
 
 `translation:check` validates every translated value's markup and placeholders against the
 English string it translates, mirroring the binding's rule, and the catalogue sweep in
-`app/common/intl.test.tsx` additionally renders the two messages that carry a link.
+`app/common/intl-catalogues.unit.test.ts` additionally formats the two messages that carry a link in every shipped catalogue.
 `app/common/intl-message.unit.test.ts` covers the formatter's own edge cases -- broken markup, an
 unclosed tag, a regex metacharacter in a tag name -- which are the ones no shipped catalogue can
 produce and so no sweep can reach. What
@@ -263,10 +261,10 @@ files, in `app/` and in `tasks/`, import nothing but the module under test, its 
 own modules, and run under plain node straight from source:
 
 ```sh
-pnpm test:unit
+node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
 ```
 
-The `unit` job in `ci-frontend.yml` runs them with **no `pnpm install` step**, deliberately.
+The `unit` job in `ci-frontend.yml` runs them with **no package install step**, deliberately.
 `release.yml` runs the same script after an install, as a second gate. The layer's value is that a
 function over plain values can be tested without a bundler, a jsdom or a `node_modules`, and the
 absent install is the only thing that keeps that true: add an import that needs resolving and the
@@ -287,6 +285,7 @@ this layer:
   sees the file
 
 A module that mixes computation with browser state gets split instead of skipped:
-`app/common/intl-message.ts` and `app/hooks/session-storage.ts` are the pure halves of `intl.tsx`
-and `useSessionState.ts`, and `session-storage.ts` takes the store as an argument instead of reading
-the `sessionStorage` global, which is what lets a test hand it a plain object.
+`app/common/intl-message.ts` holds the formatting `intl.ts` re-exports, and
+`app/hooks/session-storage.ts` the reading and writing the Telegram subscription keeps its link
+with. `session-storage.ts` takes the store as an argument instead of reading the `sessionStorage`
+global, which is what lets a test hand it a plain object.

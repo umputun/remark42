@@ -1,7 +1,7 @@
 import tsParser from '@typescript-eslint/parser';
 import tsPlugin from '@typescript-eslint/eslint-plugin';
-import preact from 'eslint-config-preact';
-import jsxA11y from 'eslint-plugin-jsx-a11y';
+import js from '@eslint/js';
+import globals from 'globals';
 import prettierRecommended from 'eslint-plugin-prettier/recommended';
 import importPlugin from 'eslint-plugin-import';
 import confusingBrowserGlobals from 'confusing-browser-globals';
@@ -11,8 +11,64 @@ const config = [
     ignores: ['node_modules/**', 'public/**', 'coverage/**', 'dist/**'],
   },
 
-  ...preact,
-  jsxA11y.flatConfigs.recommended,
+  js.configs.recommended,
+
+  // the general rules eslint-config-preact set, kept when the widget left preact; its React, hooks
+  // and JSX rules went with the components they were for
+  {
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: {
+        ...globals.browser,
+        ...globals.es2015,
+        ...globals.node,
+        expect: true,
+        browser: true,
+        global: true,
+      },
+    },
+    rules: {
+      'constructor-super': 'error',
+      'no-caller': 'error',
+      'no-const-assign': 'error',
+      'no-delete-var': 'error',
+      'no-dupe-class-members': 'error',
+      'no-dupe-keys': 'error',
+      'no-duplicate-imports': 'error',
+      'no-else-return': 'warn',
+      'no-empty-pattern': 'off',
+      'no-empty': 'off',
+      'no-iterator': 'error',
+      'no-lonely-if': 'error',
+      'no-multi-str': 'warn',
+      'no-new-wrappers': 'error',
+      'no-proto': 'error',
+      'no-redeclare': 'error',
+      'no-shadow-restricted-names': 'error',
+      'no-shadow': 'off',
+      'no-this-before-super': 'error',
+      'no-undef-init': 'error',
+      'no-unneeded-ternary': 'error',
+      'no-unused-vars': ['error', { args: 'after-used', ignoreRestSiblings: true }],
+      'no-useless-call': 'warn',
+      'no-useless-computed-key': 'warn',
+      'no-useless-concat': 'warn',
+      'no-useless-constructor': 'warn',
+      'no-useless-escape': 'warn',
+      'no-useless-rename': 'warn',
+      'no-var': 'warn',
+      'no-with': 'error',
+      strict: ['error', 'never'],
+      'object-shorthand': 'warn',
+      'prefer-arrow-callback': 'warn',
+      'prefer-rest-params': 'warn',
+      'prefer-spread': 'warn',
+      'prefer-template': 'warn',
+      radix: 'warn',
+      'unicode-bom': 'error',
+    },
+  },
 
   {
     plugins: { import: importPlugin },
@@ -28,7 +84,6 @@ const config = [
     files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
       parser: tsParser,
-      parserOptions: { ecmaFeatures: { jsx: true } },
     },
     plugins: { '@typescript-eslint': tsPlugin },
     rules: {
@@ -112,11 +167,6 @@ const config = [
       'no-sequences': 'warn',
       'no-template-curly-in-string': 'warn',
       'no-throw-literal': 'warn',
-      'react/jsx-pascal-case': ['warn', { allowAllCaps: true, ignore: [] }],
-      'react/no-danger-with-children': 'warn',
-      'react/no-direct-mutation-state': 'warn',
-      'react/no-typos': 'error',
-      'react/style-prop-object': 'warn',
       'no-extra-bind': 'warn',
       'no-extra-label': 'warn',
       'no-label-var': 'warn',

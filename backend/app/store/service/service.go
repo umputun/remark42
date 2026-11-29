@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -25,7 +26,7 @@ import (
 // DataStore wraps store.Interface with additional methods
 type DataStore struct {
 	Engine              engine.Interface
-	EditDuration        time.Duration
+	EditDuration        time.Duration // how long the author can edit or delete a comment, 0 allows neither
 	AdminStore          admin.Store
 	MinCommentSize      int
 	MaxCommentSize      int
@@ -38,7 +39,8 @@ type DataStore struct {
 	TitleExtractor         *TitleExtractor
 	RestrictedWordsMatcher *RestrictedWordsMatcher
 	ImageService           *image.Service
-	AdminEdits             bool // allow admin unlimited edits
+	ImageURLSigner         ImageURLSigner // signs the image proxy urls of the comments read, none when nil
+	AdminEdits             bool           // let admins edit their own comments with no edit window
 
 	// granular locks
 	scopedLocks struct {
@@ -46,6 +48,11 @@ type DataStore struct {
 		sync.Once
 		locks map[string]*scopedLock
 	}
+}
+
+// ImageURLSigner adds signatures to the image proxy urls of comment html, the image proxy serves no url without one
+type ImageURLSigner interface {
+	SignURLs(commentHTML string) string
 }
 
 // scopedLock is a lock for a single scope with the number of callers holding or waiting for it
@@ -119,7 +126,9 @@ func (s *DataStore) Create(comment store.Comment) (commentID string, err error) 
 	}
 
 	commentID, err = s.Engine.Create(comment)
-	s.submitImages(comment)
+	if err == nil {
+		s.submitImages(comment)
+	}
 
 	if e := s.AdminStore.OnEvent(comment.Locator.SiteID, admin.EvCreate); e != nil {
 		log.Printf("[WARN] failed to send create event, %s", e)
@@ -219,6 +228,18 @@ func (s *DataStore) GetUserTelegram(siteID, userID string) (string, error) {
 	return entry.Telegram, err
 }
 
+// GetUserGithubAccount gets the user ID of the GitHub account the login-based GitHub user ID belongs to
+func (s *DataStore) GetUserGithubAccount(siteID, userID string) (string, error) {
+	entry, err := s.userDetail(siteID, userID, engine.UserGithubAccount, "")
+	return entry.GithubAccount, err
+}
+
+// SetUserGithubAccount sets the user ID of the GitHub account the login-based GitHub user ID belongs to
+func (s *DataStore) SetUserGithubAccount(siteID, userID, value string) (string, error) {
+	entry, err := s.userDetail(siteID, userID, engine.UserGithubAccount, value)
+	return entry.GithubAccount, err
+}
+
 // SetUserTelegram sets user telegram
 func (s *DataStore) SetUserTelegram(siteID, userID, value string) (string, error) {
 	entry, err := s.userDetail(siteID, userID, engine.UserTelegram, value)
@@ -286,13 +307,16 @@ func (s *DataStore) ResubmitStagingImages(sites []string) error {
 	return errors.Join(errs...)
 }
 
-// submitImages initiated delayed commit of all images from the comment uploaded to remark42
+// submitImages initiated delayed commit of all images from the comment uploaded to remark42, and the fetch of
+// the external images it shows through the image proxy, which the commit keeps as well
 func (s *DataStore) submitImages(comment store.Comment) {
 	if comment.Imported {
 		s.commitImages(comment)
 		return
 	}
-	s.ImageService.Submit(s.imageIDsFn(comment))
+	idsFn := s.imageIDsFn(comment)
+	s.ImageService.Submit(idsFn)
+	s.ImageService.SubmitExternal(comment.User.ID, comment.Timestamp, s.ImageService.ExternalPictures(comment.Text), idsFn)
 }
 
 // commitImages commits all images from the comment uploaded to remark42 right away
@@ -401,7 +425,7 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 	if err != nil {
 		return store.Comment{}, fmt.Errorf("can't get secret for site %s: %w", comment.Locator.SiteID, err)
 	}
-	userIPHash := store.HashValue(req.UserIP, secret)
+	userIPHash := store.HashValue(voterNetwork(req.UserIP), secret)
 	if s.isSameIPVote(req, userIPHash, comment) {
 		return comment, fmt.Errorf("the same ip already voted for %s", req.CommentID)
 	}
@@ -468,6 +492,25 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 	comment.Controversy = s.controversy(s.upsAndDowns(comment))
 	comment.Locator = req.Locator
 	return comment, s.Engine.Update(comment)
+}
+
+// voterNetwork is what a vote's address counts as for the same-ip check: an IPv4 address as it is, an IPv6 address
+// as its /64 network. A /64 is the smallest network an IPv6 subscriber gets: every interface of it picks its own
+// addresses, and temporary addresses change by themselves, so one visitor holds many addresses of it, and the rate
+// limits count a /64 as one client too. A wider prefix would join subscribers: mobile networks give each device its
+// own /64, and neighboring /64s can belong to different customers of one provider. A subscriber holding a /56 or a
+// /48 can still vote once per /64 of it. An IPv4 address mapped into IPv6 counts as that IPv4 address, and a value
+// that is not an IP address is used as it is
+func voterNetwork(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
 }
 
 // forgetVoteAddress drops the address record of the vote userID takes back, a vote of direction val. The address
@@ -561,6 +604,17 @@ func (s *DataStore) EditComment(locator store.Locator, commentID string, req Edi
 		newText = ""
 	}
 	s.deleteRemovedPictures(locator, commentID, comment.User.ID, res.oldText, newText)
+	if !req.Delete {
+		// the comment's delayed commit, submitted when it was posted, reads the edited text; the external
+		// images the edit added have to be fetched before it. An imported comment was committed at once and has
+		// no delayed commit, so its images are committed as soon as they are fetched
+		posted := comment.Timestamp
+		if comment.Imported {
+			posted = time.Time{}
+		}
+		s.ImageService.SubmitExternal(comment.User.ID, posted, s.ImageService.ExternalPictures(comment.Text),
+			s.imageIDsFn(comment))
+	}
 	return comment, nil
 }
 
@@ -583,8 +637,11 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 		if req.Admin && s.AdminEdits {
 			return nil
 		}
-		// edit allowed in editDuration window only
-		if s.EditDuration > 0 && time.Now().After(comment.Timestamp.Add(s.EditDuration)) {
+		// edit allowed in editDuration window only, and a zero window allows none
+		if s.EditDuration <= 0 {
+			return fmt.Errorf("too late to edit %s, editing is disabled", commentID)
+		}
+		if time.Now().After(comment.Timestamp.Add(s.EditDuration)) {
 			return fmt.Errorf("too late to edit %s", commentID)
 		}
 
@@ -620,9 +677,9 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 	comment.Text = req.Text
 	comment.Orig = req.Orig
 	comment.Edit = &store.Edit{Timestamp: time.Now(), Summary: req.Summary}
-	comment.Locator = locator
 	comment.PendingApproval = req.ApprovalStatus
 	comment.Sanitize()
+	comment.Locator = locator // the post the comment is stored under, whether sanitizing its url changes it or not
 
 	// match the sanitized text, as Create does, because this is the text to store and show
 	if s.RestrictedWordsMatcher != nil && s.RestrictedWordsMatcher.Match(comment.Locator.SiteID, comment.Text) {
@@ -886,8 +943,18 @@ func (s *DataStore) SetReadOnly(locator store.Locator, status bool) error {
 		roStatus = engine.FlagTrue
 	}
 	req := engine.FlagRequest{Locator: locator, Flag: engine.ReadOnly, Update: roStatus}
-	_, err := s.Engine.Flag(req)
-	return err
+	if _, err := s.Engine.Flag(req); err != nil {
+		return err
+	}
+	// a new comment is stored under the sanitized url of its post, and every spelling of the url that
+	// sanitizes the same way reaches that post, so the flag is kept for the sanitized url as well
+	if clean := (&store.Comment{}).SanitizeAsURL(locator.URL); clean != "" && clean != locator.URL {
+		req.Locator.URL = clean
+		if _, err := s.Engine.Flag(req); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // IsVerified checks if user verified
@@ -1266,6 +1333,12 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 			_, err := s.Engine.UserDetail(req)
 			errs = append(errs, err)
 		}
+		if um.Details.GithubAccount != "" {
+			req := engine.UserDetailRequest{Locator: store.Locator{SiteID: siteID}, UserID: um.ID, Detail: engine.UserGithubAccount,
+				Update: um.Details.GithubAccount}
+			_, err := s.Engine.UserDetail(req)
+			errs = append(errs, err)
+		}
 	}
 
 	return errors.Join(errs...)
@@ -1387,6 +1460,9 @@ func (s *DataStore) alterCommentCached(c store.Comment, user store.User, flags *
 	}
 	c.SanitizeEditSummary() // summaries stored before edits cleaned them
 	c.MarkLinksUGC()        // links stored before they were marked ugc
+	if s.ImageURLSigner != nil {
+		c.Text = s.ImageURLSigner.SignURLs(c.Text) // stored text holds proxied images without signatures
+	}
 	return c
 }
 

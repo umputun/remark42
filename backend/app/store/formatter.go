@@ -8,9 +8,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Depado/bfchroma/v2"
+	"github.com/Depado/bfchroma/v3"
 	"github.com/PuerkitoBio/goquery"
-	"github.com/alecthomas/chroma/v2/formatters/html"
+	"github.com/alecthomas/chroma/v3/formatters/html"
 	log "github.com/go-pkgz/lgr"
 	bf "github.com/russross/blackfriday/v2"
 )
@@ -63,13 +63,19 @@ func (f *CommentFormatter) FormatText(txt string, raw bool) (res string) {
 	return f.FormatHTML(f.unEscape(res))
 }
 
-// FormatHTML applies external converters to text that is already HTML, shortens its links and marks its images lazy.
+// FormatHTML shortens the links of text that is already HTML, sanitizes it, applies external converters and
+// marks its images lazy.
+//
+// The converters and lazyImage find images with an HTML parser, while the sanitizer reads tags one at a time,
+// and the two can disagree: an <img> inside an HTML comment within an SVG <title> is comment text to the parser
+// and a tag to the sanitizer. Sanitizing first gives the converters the tags that are stored. Links are
+// shortened before that, as the sanitizer can re-encode a link's href so that it no longer equals its text.
 func (f *CommentFormatter) FormatHTML(commentHTML string) (res string) {
-	res = commentHTML
+	res = f.shortenAutoLinks(commentHTML, shortURLLen)
+	res = sanitizeBalanced(res)
 	for _, conv := range f.converters {
 		res = conv.Convert(res)
 	}
-	res = f.shortenAutoLinks(res, shortURLLen)
 	res = f.lazyImage(res)
 	return res
 }
@@ -159,9 +165,10 @@ func GetMdExtensionsAndRenderer(raw bool) (bf.Extensions, *bfchroma.Renderer) {
 	return mdExt, extRend
 }
 
-// plainCodeOnPanic renders a code block as plain code when its highlighting panics, the same way
-// bfchroma renders one whose highlighting fails. The lexer is picked by the language the commenter
-// names after the fence, and some of chroma's lexers panic on some input.
+// plainCodeOnPanic renders a code block as plain code when its highlighting fails or panics, and writes
+// nothing of the highlighting that failed halfway. The lexer is picked by the language the commenter
+// names after the fence, and some of chroma's lexers panic on some input; chroma's HTML formatter
+// returns such a panic as an error.
 type plainCodeOnPanic struct {
 	*bfchroma.Renderer
 }
@@ -187,5 +194,9 @@ func (r plainCodeOnPanic) highlight(w io.Writer, node *bf.Node) (ok bool) {
 			ok = false
 		}
 	}()
-	return r.RenderWithChroma(w, node.Literal, node.CodeBlockData) == nil
+	if err := r.RenderWithChroma(w, node.Literal, node.CodeBlockData); err != nil {
+		log.Printf("[WARN] can't highlight code block, rendered it plain, %v", err)
+		return false
+	}
+	return true
 }

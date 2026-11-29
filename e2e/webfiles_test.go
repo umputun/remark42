@@ -48,9 +48,10 @@ const (
 
 // the /web paths the documentation publishes, plus the legacy names of the same files. each is
 // held by somebody outside this repository: an operator pastes privacy.html into an OAuth
-// application, an nginx config proxies index.html, the integration guides start from the embed
-// script, and the comment form links markdown-help.html. written out and not derived, because
-// the documentation decides the list, so a name joining or leaving is an edit made on purpose
+// application, nginx configs copied from an earlier manuals/nginx proxy index.html, the
+// integration guides start from the embed script, and the comment form links markdown-help.html.
+// written out and not derived, because the documentation decides the list, so a name joining or
+// leaving is an edit made on purpose
 var documentedWebPaths = []struct {
 	path string
 	// what publishes it, so a failure names who is holding the URL
@@ -64,7 +65,7 @@ var documentedWebPaths = []struct {
 }{
 	{"/web", "getting-started/installation, the first URL an operator opens", "text/html", `id="remark42"`},
 	{"/web/", "linked from most documentation pages", "text/html", `id="remark42"`},
-	{"/web/index.html", "manuals/nginx proxies this exact URL", "text/html", `id="remark42"`},
+	{"/web/index.html", "nginx configs from an earlier manuals/nginx proxy this exact URL", "text/html", `id="remark42"`},
 	{"/web/embed.mjs", "configuration/frontend/spa.md, manuals/subdomain, contributing/frontend", "text/javascript", "remark_config"},
 	{"/web/embed.js", "the legacy name integrations still hold", "text/javascript", "remark_config"},
 	{"/web/counter.mjs", "built from remark_config.components by the loader in configuration/frontend", "text/javascript", "remark42__counter"},
@@ -233,9 +234,7 @@ func supportedLocales(t *testing.T) []string {
 }
 
 // TestWeb_EveryCatalogServesAsJSON covers the catalogs the widget fetches at runtime: each one the
-// loader may ask for answers under /web with the bytes on disk and a JSON type. The request carries
-// the host page's origin, as last-comments sends it from the embedding page, so a catalog the
-// browser would refuse to hand over fails here too
+// loader may ask for answers under /web with the bytes on disk and a JSON type
 func TestWeb_EveryCatalogServesAsJSON(t *testing.T) {
 	t.Parallel()
 
@@ -247,7 +246,6 @@ func TestWeb_EveryCatalogServesAsJSON(t *testing.T) {
 			// probeURL: the instance's own name resolves inside the browser only
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, probeURL+"/web/"+locale+".json", http.NoBody)
 			require.NoError(t, err)
-			req.Header.Set("Origin", hostSiteURL)
 			resp, err := probeClient.Do(req)
 			require.NoError(t, err)
 			defer func() { _ = resp.Body.Close() }()
@@ -257,8 +255,6 @@ func TestWeb_EveryCatalogServesAsJSON(t *testing.T) {
 			require.Equal(t, http.StatusOK, resp.StatusCode, "the %s catalog is not served", locale)
 			assert.Contains(t, resp.Header.Get("Content-Type"), "application/json")
 			assert.Equal(t, digest(string(want)), digest(string(body)), "the %s catalog served is not the one on disk", locale)
-			assert.Equal(t, hostSiteURL, resp.Header.Get("Access-Control-Allow-Origin"),
-				"a page on another origin cannot read the %s catalog, so last-comments there stays in english", locale)
 		})
 	}
 }

@@ -1,22 +1,18 @@
 FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-deps
 
 ARG SKIP_FRONTEND_TEST
-ARG SKIP_FRONTEND_BUILD
-# pnpm installs exactly what the lockfile holds when CI is set, and the test stage sets it too
+# CI=true puts jest in the mode it runs in on GitHub Actions; the test stage sets it too
 ENV CI=true
 
 WORKDIR /srv/frontend/apps/remark42/
 
-COPY ./frontend/apps/remark42/package.json ./frontend/apps/remark42/pnpm-lock.yaml /srv/frontend/apps/remark42/
+COPY ./frontend/apps/remark42/package.json ./frontend/apps/remark42/package-lock.json /srv/frontend/apps/remark42/
 
-RUN \
-  if [[ -z "$SKIP_FRONTEND_BUILD" || -z "$SKIP_FRONTEND_TEST" ]]; then \
-    npm i -g pnpm@10.10.0; \
-  fi
-
-RUN --mount=type=cache,id=pnpm,target=/root/.pnpm-store/v3 \
-  if [[ -z "$SKIP_FRONTEND_BUILD" || -z "$SKIP_FRONTEND_TEST" ]]; then \
-    pnpm i; \
+# the packages are for the checks in the next stage only: the widget build needs none of them.
+# npm ci installs exactly what the lockfile holds
+RUN --mount=type=cache,id=npm,target=/root/.npm \
+  if [ -z "$SKIP_FRONTEND_TEST" ]; then \
+    npm ci --ignore-scripts --no-audit --no-fund; \
   fi
 
 
@@ -34,14 +30,14 @@ COPY ./backend/app/webassets/assets/*.json /srv/backend/app/webassets/assets/
 
 RUN \
   if [ -z "$SKIP_FRONTEND_TEST" ]; then \
-    pnpm lint && pnpm type-check && pnpm translation-check && pnpm test; \
+    npm run lint && npm run type-check && npm run translation-check && npm test; \
   else \
     echo 'Skip frontend test'; \
   fi
 
 # the widget is compiled by a go program, so this stage has go and no node. It takes the sources
-# from the stage that tested them, which also puts the tests ahead of the build, and with them the
-# installed runtime packages the widget is bundled with
+# from the stage that tested them, which also puts the tests ahead of the build. No entry imports a
+# package, and the build fails if one does, so it reads nothing from node_modules
 FROM --platform=$BUILDPLATFORM umputun/baseimage:buildgo-v1.21.1 AS build-frontend
 
 ARG SKIP_FRONTEND_BUILD

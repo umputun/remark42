@@ -21,7 +21,6 @@ import (
 	_ "image/jpeg" // register jpeg decoder
 	"image/png"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -52,6 +51,11 @@ type Service struct {
 	done      chan struct{} // closed by Close, so queued submits commit without waiting out EditDuration
 	closed    chan struct{} // closed once every submitted image is committed after Close
 	closeOnce sync.Once
+
+	extOnce    sync.Once        // starts the external image fetchers on the first SubmitExternal
+	extMu      sync.Mutex       // guards extPending and the sends to extJobs
+	extPending map[string]int   // external images waiting to be fetched, per user
+	extJobs    chan externalJob // external images waiting to be fetched
 }
 
 // ServiceParams contains externally adjustable parameters of Service
@@ -62,6 +66,9 @@ type ServiceParams struct {
 	MaxSize      int
 	MaxHeight    int
 	MaxWidth     int
+	// FetchExternal downloads an external image shown through the image proxy; set only when external images
+	// are cached, see SubmitExternal
+	FetchExternal func(ctx context.Context, imgURL string) ([]byte, error)
 }
 
 // StoreInfo contains image store meta information
@@ -331,13 +338,10 @@ const SizedClass = "sized"
 // a comment pointing at many big uploads can't make it read them all on every preview
 const maxSizedPictures = 32
 
-// maxDrawnHeight is the max-height the widget draws a comment image at (raw-content.css)
-const maxDrawnHeight = 300
-
-// SetSizes gives every image in the comment html that is in the store the width and height the
-// widget draws it at, so a browser reserves its space before loading it and the text below doesn't
-// move when it loads. Uploaded images are in the store from the upload on; a proxied one only once
-// the proxy has cached it, which needs CacheExternal. An image with a width or height of its own is
+// SetSizes gives every image in the comment html that is in the store its width and height as a browser
+// shows it, so the widget can reserve its space before loading it and the text below doesn't move when
+// it loads. The widget scales a sized image down to its own limits when it draws the comment. Uploaded images are in the store from the upload on; a proxied one only once
+// SubmitExternal has fetched it for a posted or previewed comment, which needs CacheExternal. An image with a width or height of its own is
 // left as it is, and so is any picture past the first maxSizedPictures different ones.
 func (s *Service) SetSizes(commentHTML string) string {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(commentHTML))
@@ -367,7 +371,7 @@ func (s *Service) SetSizes(commentHTML string) string {
 				return
 			}
 			if !seen {
-				sz.width, sz.height, sz.ok = s.drawnSize(id)
+				sz.width, sz.height, sz.ok = s.shownSize(id)
 				sizes[id] = sz
 			}
 			if !sz.ok {
@@ -388,16 +392,13 @@ func (s *Service) SetSizes(commentHTML string) string {
 	return res
 }
 
-// drawnSize returns the size the widget draws the stored image with the given id at in a column wide
-// enough for it: as the browser shows it, turned by the EXIF orientation of a jpeg, and scaled down
-// to maxDrawnHeight. The scaled width is rounded up, so the height that follows from it once the
-// picture loads is never below maxDrawnHeight, which caps it. An image some browser may draw at
-// another size than the one in its file is not sized: a png or webp whose EXIF orientation turns it
-// a quarter, as browsers differ on whether they turn it; a jpeg or png whose EXIF pixel dimensions
-// differ from its size, which browsers may take as a density to scale it by; a jpeg whose segments
-// can't be walked to its EXIF; and a gif whose first frame doesn't cover its logical screen, which
-// some browsers draw at the frame's size.
-func (s *Service) drawnSize(id string) (width, height int, ok bool) {
+// shownSize returns the size of the stored image with the given id as a browser shows it, turned by the
+// EXIF orientation of a jpeg. An image some browser may draw at another size than the one in its file
+// is not sized: a png or webp whose EXIF orientation turns it a quarter, as browsers differ on whether
+// they turn it; a jpeg or png whose EXIF pixel dimensions differ from its size, which browsers may take
+// as a density to scale it by; a jpeg whose segments can't be walked to its EXIF; and a gif whose first
+// frame doesn't cover its logical screen, which some browsers draw at the frame's size.
+func (s *Service) shownSize(id string) (width, height int, ok bool) {
 	data, err := s.store.Load(id)
 	if err != nil {
 		return 0, 0, false
@@ -424,10 +425,6 @@ func (s *Service) drawnSize(id string) (width, height int, ok bool) {
 			return 0, 0, false
 		}
 		width, height = height, width
-	}
-	if height > maxDrawnHeight {
-		width = int(math.Ceil(float64(width) * maxDrawnHeight / float64(height)))
-		height = maxDrawnHeight
 	}
 	return width, height, true
 }

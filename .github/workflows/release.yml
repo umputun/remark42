@@ -36,18 +36,15 @@ jobs:
           go-mod: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: install pnpm
-        uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 10.10.0
-          run_install: false
-
+      # node serves the frontend tests below, which run on a tag push. The release assets need
+      # none of it: prepare-release-assets.sh compiles them with the go program in frontend/build
       - name: install node
+        if: github.event_name == 'push'
         uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
+          cache: "npm"
+          cache-dependency-path: frontend/apps/remark42/package-lock.json
 
       - name: test and build backend
         if: github.event_name == 'push'
@@ -67,19 +64,21 @@ jobs:
         env:
           TZ: "America/Chicago"
 
-      - name: install frontend dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: frontend/apps/remark42
-        env:
-          CI: "true"
-
-      - name: check frontend
+      # the type check, eslint, stylelint and prettier run in the checks image, which installs its
+      # packages inside itself
+      - name: check frontend sources
         if: github.event_name == 'push'
         run: |
-          pnpm lint
-          pnpm type-check
-          pnpm test --runInBand
-          pnpm test:unit
+          docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+          docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks
+
+      # jest is the one frontend check that still installs packages on the runner; it goes with jest
+      - name: test frontend
+        if: github.event_name == 'push'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test -- --runInBand
+          node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
         working-directory: frontend/apps/remark42
         env:
           CI: "true"
@@ -90,8 +89,6 @@ jobs:
         with:
           version: latest
           args: release --snapshot --clean --skip=publish
-        env:
-          SKIP_PNPM_INSTALL: "true"
 
       - name: clean generated release assets
         if: always()
@@ -115,25 +112,6 @@ jobs:
           go-mod: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: install pnpm
-        uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 10.10.0
-          run_install: false
-
-      - name: install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
-
-      - name: install frontend dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: frontend/apps/remark42
-        env:
-          CI: "true"
-
       - name: run goreleaser
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -141,7 +119,6 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SKIP_PNPM_INSTALL: "true"
 
       - name: clean generated release assets
         if: always()

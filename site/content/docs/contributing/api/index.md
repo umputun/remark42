@@ -63,8 +63,8 @@ const (
 - `GET /auth/email/login?site=site-id&user=name&address=user@example.org` - send a sign-in token to the address, with `AUTH_EMAIL_ENABLE` set; see [email authentication](https://remark42.com/docs/configuration/email/). Returns `{"user": "name", "address": "user@example.org"}`. The address has to be a bare one: with a display name, a comment, a group, a quoted local part, a second address or spaces around it the call gets 403. `GET /auth/email/login?token=token` then signs the user in, within 30 minutes; a token used once gets 403
 - `GET /auth/telegram/login?site=site-id` - start Telegram sign-in, with `AUTH_TELEGRAM` set. Returns `{"token": "token", "bot": "bot-name"}`; the user sends `/start token` to the bot. `GET /auth/telegram/login?site=site-id&token=token` then signs the user in. Both steps have to finish within 10 minutes; the call answers 404 while the bot has no message, and for an unknown, expired or already used token
 - `GET /auth/anonymous/login?user=name&aud=site-id` - sign in anonymously, with `AUTH_ANON` set. The [authorization page](https://remark42.com/docs/configuration/authorization/#anonymous) describes the accepted names
-- `GET /auth/user` - the signed-in user as stored in the token, 401 without a valid token
-- `GET /auth/status` - returns `{"status": "logged in", "user": "name"}` or `{"status": "not logged in"}`
+- `GET /auth/user` - the signed-in user as stored in the token, 401 without a valid token or for a session the server refuses, such as a blocked user's. Admin Basic credentials, accepted when `ADMIN_PASSWD` is set, take precedence over the token and return the admin user
+- `GET /auth/status` - returns `{"status": "logged in", "user": "name"}` or `{"status": "not logged in"}`, with the same checks as `/auth/user`
 - `GET /auth/list` - list of enabled providers
 - `GET /auth/logout` - logout
 
@@ -134,11 +134,11 @@ The call takes more optional parameters:
 - `limit`, when positive, returns the first `limit` comments; the `tree` format returns whole top-level threads, and always at least one. `info.count_left` is the number of comments after the page, deleted placeholders the result keeps included, and `info.last_comment` is the ID of the last returned comment, top-level in the `tree` format.
 - `offset_id` returns the comments after the one with this ID, so `info.last_comment` passed as `offset_id` gives the next page. An ID not in the result starts from the beginning, and the `tree` format matches top-level comments only.
 
-In the `tree` format, the first page of a request with `limit` (no `offset_id`) also carries `pinned`, the post's pinned comments that are not deleted, oldest first, wherever their pages are.
+In the `tree` format, the first page of a request with `limit` (no `offset_id`) also carries `pinned` when more pages follow (`info.count_left` above zero) and the post has pinned comments that are not deleted: those comments, oldest first, wherever their pages are. A first page that holds the whole thread leaves it out, as its pins are in the tree.
 
 Without `url`, the call returns up to 1000 latest comments of the site that are not deleted.
 
-- `PUT /api/v1/comment/{id}?site=site-id&url=post-url` - edit or delete own comment, _auth required_, any number of times within `EDIT_TIME` since creation (a duration, `5m` by default; `0` removes the limit) and only while the comment has no reply that is not deleted; the check looks at the latest 1000 comments of the site. With `ADMIN_EDIT` set, an admin edits own comments without these limits. Another user's comment gets 403, and a deleted comment cannot be edited. Body is `EditRequest` JSON; `delete` set deletes the comment. Returns the updated `Comment`. The new text is checked as a new comment's is: it must not be empty, must fit `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE`, and the destinations of its Markdown links and images must start with `http://`, `https://` or `mailto:`. A request with `delete` set skips this check, even when it carries text.
+- `PUT /api/v1/comment/{id}?site=site-id&url=post-url` - edit or delete own comment, _auth required_, any number of times within `EDIT_TIME` since creation (a duration, `5m` by default; `0` refuses every edit and delete) and only while the comment has no reply that is not deleted. With `ADMIN_EDIT` set, an admin edits own comments without these limits. Another user's comment gets 403, and a deleted comment cannot be edited. Body is `EditRequest` JSON; `delete` set deletes the comment. Returns the updated `Comment`. The new text is checked as a new comment's is: it must not be empty, must fit `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE`, and the destinations of its Markdown links and images must start with `http://`, `https://` or `mailto:`. A request with `delete` set skips this check, even when it carries text.
 
 ```go
 type EditRequest struct {
@@ -278,7 +278,7 @@ data: {"url":"https://radio-t.com/blah1","count":9,"first_time":"2019-06-18T12:5
 
 _returned ID should be appended to load image URL on the caller side_
 
-- `GET /api/v1/img?src=encoded-url` - load an external image through the server; `src` is the image URL in URL-safe base64 with padding
+- `GET /api/v1/img?src=encoded-url&sig=signature` - load an external image through the server; `src` is the image URL in URL-safe base64 with padding, and `sig` is the signature the server adds to the image URLs in the comments and previews it returns. A preview's URLs also carry `exp`, the time their signature expires. A request without a valid signature gets 403
 - `GET /api/v1/avatar/{id}` - load a user's avatar, also served as `/avatar/{id}`
 
 ## Email Subscription
@@ -298,7 +298,7 @@ _returned ID should be appended to load image URL on the caller side_
 ## Telegram Subscription
 
 - `GET /api/v1/telegram/subscribe?site=site-id` - start a subscription to notifications over Telegram, _auth required_. Returns `{"token": "token", "bot": "bot-name"}`; the user sends `/start token` to the bot. A user who already has a subscription gets 409, and a server without Telegram notifications answers 500
-- `GET /api/v1/telegram/subscribe?site=site-id&tkn=token` - complete the subscription, _auth required_, as the user who started it and within 10 minutes of the first call. Returns `{"updated": true, "address": "telegram-id"}`. 404 means the bot has no message yet, the token is unknown, expired or already used, or another user sent the request
+- `GET /api/v1/telegram/subscribe?site=site-id&tkn=token` - complete the subscription, _auth required_, as the user who started it and within 10 minutes of the first call. Returns `{"updated": true}`. 404 means the bot has no message yet, the token is unknown, expired or already used, or another user sent the request
 - `DELETE /api/v1/telegram?site=site-id` - removes user's Telegram subscription, _auth required_
 - `GET /api/v1/qr/telegram?url=https://t.me/...` - PNG with the QR code of a `https://t.me/` link, used for Telegram sign-in and subscription
 

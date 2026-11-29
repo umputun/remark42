@@ -80,6 +80,8 @@ type Rest struct {
 	adminRest        admin
 	rssRest          rss
 	openRouteLimiter float64
+	// writeStallTimeout is how long a chunk of a response may wait for the client to read it
+	writeStallTimeout time.Duration
 }
 
 // LoadingCache defines interface for caching
@@ -113,8 +115,8 @@ type commentsWithInfo struct {
 type treeWithInfo struct {
 	*service.Tree
 	Info store.PostInfo `json:"info"`
-	// the pinned comments of the whole post, set on the first page of a limited tree only, so that
-	// a pin on a later page is shown before the page holding it is loaded
+	// the pinned comments of the whole post, set only on the first page of a limited tree with more
+	// pages to come, so that a pin on a later page is shown before the page holding it is loaded
 	Pinned []store.Comment `json:"pinned,omitempty"`
 }
 
@@ -207,9 +209,31 @@ func (s *Rest) makeHTTPServer(address string, port int, router http.Handler) *ht
 		Addr:              fmt.Sprintf("%s:%d", address, port),
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
-		// WriteTimeout:      120 * time.Second, // TODO: such a long timeout needed for blocking export (backup) request
+		// no WriteTimeout, as a long export would hit it; stalledWriteLimit cuts a response the client stops reading
 		IdleTimeout: 30 * time.Second,
+		// over HTTP/2 the deadline stalledWriteLimit sets is the stream's, and resetting a stream takes a frame
+		// written to the connection; a client that stops reading the connection blocks that write, so the
+		// connection itself is closed once a write to it makes no progress for writeStallTimeout
+		HTTP2: &http.HTTP2Config{WriteByteTimeout: s.stallTimeout()},
+		// a write blocked on a slow client returns as the client reads, so the timeouts above see its progress
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			limitUnsent(c)
+			return ctx
+		},
 	}
+}
+
+// stallLimit is stalledWriteLimit with the server's timeouts, http2StreamWait times as long for an HTTP/2 stream
+func (s *Rest) stallLimit() func(http.Handler) http.Handler {
+	return stalledWriteLimit(s.stallTimeout(), http2StreamWait*s.stallTimeout())
+}
+
+// stallTimeout is how long a write may wait for the client to read, writeStallTimeout unless a test set another
+func (s *Rest) stallTimeout() time.Duration {
+	if s.writeStallTimeout == 0 {
+		return writeStallTimeout
+	}
+	return s.writeStallTimeout
 }
 
 // authProviderRegistered reports whether the authenticator has a sign-in provider of that name
@@ -224,7 +248,7 @@ func (s *Rest) routes() http.Handler {
 		s.openRouteLimiter = openRouteLimiter
 	}
 	router := routegroup.New(http.NewServeMux())
-	router.Use(R.Throttle(1000), realIPMiddleware(s.TrustedProxies), recoverer(log.Default()))
+	router.Use(s.stallLimit(), R.Throttle(1000), realIPMiddleware(s.TrustedProxies), recoverer(log.Default()))
 	router.Use(ignoreQueryToken) // ahead of everything that authenticates a request
 	router.Use(securityHeadersMiddleware(s.ExternalImageProxy, s.AllowedAncestors))
 	if !s.DisableSignature {
@@ -264,7 +288,7 @@ func (s *Rest) routes() http.Handler {
 		// sign-in and sign-out are not for an image or another embedded resource. Refused ahead of
 		// the limiter, so such requests do not use up what it allows the reader's own. singleAuthPath
 		// also goes ahead of the limiter and of validEmailAuth, which both go by the path
-		r.Use(logInfoWithBody, rejectEmbedded, singleAuthPath(s.authProviderRegistered), rateLimiter(2), R.NoCache)
+		r.Use(logInfoWithBody, rejectEmbedded, singleAuthPath(s.authProviderRegistered), authRateLimiter(), R.NoCache)
 		r.Use(validEmailAuth()) // reject suspicious email logins
 		r.Handle(authRoutePrefix, authHandler)
 	})
@@ -288,7 +312,8 @@ func (s *Rest) routes() http.Handler {
 	// open routes
 	rapi.Group().Route(func(ropen *routegroup.Bundle) {
 		ropen.Use(R.Timeout(30 * time.Second))
-		ropen.Use(rateLimiter(s.openRouteLimiter))
+		// every widget loads its configuration and its thread as it starts
+		ropen.Use(widgetLoadLimiter(s.openRouteLimiter, apiRoutePath+"/config", apiRoutePath+"/find"))
 		ropen.Use(authMiddleware.Trace, R.NoCache, logInfoWithBody)
 		ropen.HandleFunc("GET /config", s.configCtrl)
 		ropen.HandleFunc("GET /find", s.pubRest.findCommentsCtrl)
@@ -324,7 +349,8 @@ func (s *Rest) routes() http.Handler {
 
 	// protected routes, require auth
 	rapi.Group().Route(func(rauth *routegroup.Bundle) {
-		rauth.Use(rateLimiter(10))
+		// every widget of a signed-in reader asks for the reader as it starts
+		rauth.Use(widgetLoadLimiter(10, apiRoutePath+"/user"))
 		rauth.Use(authMiddleware.Auth, matchSiteID, R.NoCache, logInfoWithBody)
 
 		// GET /userdata streams a gzipped export of the user's data straight to the client, so it
@@ -416,6 +442,8 @@ func (s *Rest) routes() http.Handler {
 		rroot.HandleFunc("POST /email/unsubscribe.html", s.privRest.emailUnsubscribeCtrl)
 		rroot.HandleFunc("GET /email/subscribe.html", s.privRest.emailSubscribeCtrl)
 		rroot.HandleFunc("POST /email/subscribe.html", s.privRest.emailSubscribeCtrl)
+		rroot.HandleFunc("GET /email/login.html", s.privRest.emailLoginCtrl)
+		rroot.HandleFunc("POST /email/login.html", s.privRest.emailLoginCtrl)
 	})
 
 	// file server for /web: the frontend build first, then the assets embedded in the binary.
@@ -445,6 +473,7 @@ func (s *Rest) controllerGroups() (public, private, admin, rss) {
 		dataService:                s.DataService,
 		cache:                      s.Cache,
 		imageService:               s.ImageService,
+		imageProxy:                 s.ImageProxy,
 		commentFormatter:           s.CommentFormatter,
 		readOnlyAge:                s.ReadOnlyAge,
 		authenticator:              s.Authenticator,
@@ -644,6 +673,10 @@ func parseError(err error, defaultCode int) (code int) {
 	// voting errors
 	case strings.Contains(err.Error(), "can not vote for his own comment"):
 		code = rest.ErrVoteSelf
+	// another user voted from the same address within VOTES_IP_TIME, or at all when it is 0: this user
+	// has not voted, so it is a rejected action, not a repeated vote
+	case strings.HasPrefix(err.Error(), "the same ip already voted for"):
+		code = rest.ErrActionRejected
 	case strings.Contains(err.Error(), "already voted for"):
 		code = rest.ErrVoteDbl
 	case strings.Contains(err.Error(), "maximum number of votes exceeded for comment"):

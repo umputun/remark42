@@ -3,10 +3,12 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"strings"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -27,14 +29,14 @@ func TestConfig_ColorsReachTheWidget(t *testing.T) {
 
 	page := newPage(t)
 	stubSignedOut(t, page)
-	embedConfig(t, page, map[string]any{"__colors__": map[string]any{"--color15": "rgb(1, 2, 3)"}})
+	embedConfig(t, page, map[string]any{"__colors__": map[string]any{"--primary-color": "1, 2, 3"}})
 	widget(t, page)
 
 	value, err := page.FrameLocator("#remark42 iframe").Locator(":root").Evaluate(
-		`(el) => getComputedStyle(el).getPropertyValue('--color15').trim()`, nil,
+		`(el) => getComputedStyle(el).getPropertyValue('--primary-color').trim()`, nil,
 		playwright.LocatorEvaluateOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
 	require.NoError(t, err)
-	assert.Equal(t, "rgb(1, 2, 3)", value, "the colors an integrator sets never reached the widget document")
+	assert.Equal(t, "1, 2, 3", value, "the colors an integrator sets never reached the widget document")
 }
 
 // TestConfig_CustomPropertiesReachTheWidget covers custom_properties, the plainly-named
@@ -66,25 +68,39 @@ func TestConfig_CustomPropertiesReachTheWidget(t *testing.T) {
 
 // TestConfig_ThemeDecidesTheTextColors covers the colors text is rendered in. The light theme has
 // its own, dark enough to read on white, keyed on a class of the widget document's root element;
-// the dark theme keeps the lighter ones. A color an integrator passes in custom_properties is an
-// inline style on that same element and has to win over both. Nothing but a browser can check
-// this: the unit tests never load a stylesheet
+// the dark theme has the ones custom-properties.css sets on .dark. A color an integrator passes in
+// custom_properties is an inline style on the root element, so it wins over the light theme's. It
+// does not reach the dark theme for a property .dark sets again, --primary-color among them: .dark
+// is on the body, below the root. Links read --link-color, which .dark leaves alone, so an
+// integrator's link color applies in both themes. Nothing but a browser can check this: the unit
+// tests never load a stylesheet
 func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 	t.Parallel()
 
 	tbl := []struct {
-		name         string
-		config       map[string]any
-		link, button string
+		name                string
+		config              map[string]any
+		link, button, label string
 	}{
-		{name: "light", config: map[string]any{"theme": "light"}, link: "rgb(0, 117, 117)", button: "rgb(0, 117, 117)"},
-		{name: "dark", config: map[string]any{"theme": "dark"}, link: "rgb(0, 170, 170)", button: "rgb(0, 153, 153)"},
+		{name: "light", config: map[string]any{"theme": "light"},
+			link: "rgb(0, 117, 117)", button: "rgb(0, 117, 117)", label: "rgb(255, 255, 255)"},
+		{name: "dark", config: map[string]any{"theme": "dark"},
+			link: "rgb(0, 170, 170)", button: "rgb(0, 153, 153)", label: "rgb(255, 255, 255)"},
 		{name: "an integrator's link color in light",
-			config: map[string]any{"theme": "light", "custom_properties": map[string]any{"--color9": "rgb(1, 2, 3)"}},
-			link:   "rgb(1, 2, 3)", button: "rgb(0, 117, 117)"},
+			config: map[string]any{"theme": "light", "custom_properties": map[string]any{"--link-color": "1, 2, 3"}},
+			link:   "rgb(1, 2, 3)", button: "rgb(0, 117, 117)", label: "rgb(255, 255, 255)"},
 		{name: "an integrator's link color in dark",
-			config: map[string]any{"theme": "dark", "custom_properties": map[string]any{"--color9": "rgb(1, 2, 3)"}},
-			link:   "rgb(1, 2, 3)", button: "rgb(0, 153, 153)"},
+			config: map[string]any{"theme": "dark", "custom_properties": map[string]any{"--link-color": "1, 2, 3"}},
+			link:   "rgb(1, 2, 3)", button: "rgb(0, 153, 153)", label: "rgb(255, 255, 255)"},
+		{name: "an integrator's primary color in light",
+			config: map[string]any{"theme": "light", "custom_properties": map[string]any{"--primary-color": "1, 2, 3"}},
+			link:   "rgb(0, 117, 117)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)"},
+		// --inverse-text-color is not among the properties .dark sets again, so it shows that the
+		// dark theme still takes an integrator's value where it has none of its own
+		{name: "an integrator's primary color in dark",
+			config: map[string]any{"theme": "dark", "custom_properties": map[string]any{
+				"--primary-color": "1, 2, 3", "--inverse-text-color": "4, 5, 6"}},
+			link: "rgb(0, 170, 170)", button: "rgb(0, 153, 153)", label: "rgb(4, 5, 6)"},
 	}
 
 	for _, tt := range tbl {
@@ -107,6 +123,7 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 
 			assert.Equal(t, tt.link, color(`a[href="markdown-help.html"]`, "color"), "the link under the comment form")
 			assert.Equal(t, tt.button, color(".auth-button", "backgroundColor"), "the fill of the sign-in button")
+			assert.Equal(t, tt.label, color(".auth-button", "color"), "the label of the sign-in button")
 		})
 	}
 }
@@ -213,6 +230,117 @@ func TestConfig_UnknownLocaleFallsBackToEnglish(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Your comment here", placeholder,
 		"an unrecognized locale did not fall back to the english defaults")
+}
+
+// TestConfig_LocaleCodesUseTheStandardTag covers the two codes the widget took before it used
+// standard language tags, `bp` and `ua`, next to the tags themselves and a tag in another case,
+// `pt-br`, which has to find the `pt-BR` catalog. Each has to load the renamed catalog, give the
+// widget document that language and date a comment the way the language does, which for `bp` was
+// the browser's own default and for an English browser the American order. The comment is posted
+// through the API, as the sign-in labels are translated
+func TestConfig_LocaleCodesUseTheStandardTag(t *testing.T) {
+	t.Parallel()
+
+	const datedAt = "2026-11-28T12:00:00Z"
+
+	// each case is named apart from its code: threadURL lowercases the name of a case, so a case
+	// named pt-br would share the thread of pt-BR
+	for _, tc := range []struct{ name, code, tag, placeholder string }{
+		{"bp", "bp", "pt-BR", "Seu comentário aqui"},
+		{"pt-BR", "pt-BR", "pt-BR", "Seu comentário aqui"},
+		{"lowercase-pt-br", "pt-br", "pt-BR", "Seu comentário aqui"},
+		{"ua", "ua", "uk", "Написати коментар"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := threadURL(t)
+			body, err := json.Marshal(map[string]any{"text": "dated " + runID, "locator": map[string]string{"site": "remark", "url": url}})
+			require.NoError(t, err)
+			req, err := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.SetBasicAuth("admin", "password")
+			resp, err := probeClient.Do(req)
+			require.NoError(t, err)
+			var posted struct {
+				Time string `json:"time"`
+			}
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&posted))
+			require.NoError(t, resp.Body.Close())
+			require.Equal(t, http.StatusCreated, resp.StatusCode, "could not post the comment")
+
+			// a code the browser does not know falls back to the browser's own language, so that is
+			// pinned: under an en-GB default a raw bp would already read 28/11/2026
+			page := newPageInContext(t, browser, playwright.BrowserNewContextOptions{Locale: new("en-US")})
+			stubSignedOut(t, page)
+			// the comment is dated a fixed day above twelve: on 10 October, 11 November and 12 December
+			// the Brazilian and the American date read the same, and the case would prove nothing
+			require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+				// the fetch is made outside the browser, which is the only place the stack's name resolves
+				resp, ferr := route.Fetch(playwright.RouteFetchOptions{
+					URL: new(strings.Replace(route.Request().URL(), baseURL, probeURL, 1)),
+				})
+				if ferr != nil {
+					_ = route.Abort()
+					return
+				}
+				body, berr := resp.Body()
+				if berr != nil {
+					_ = route.Abort()
+					return
+				}
+				_ = route.Fulfill(playwright.RouteFulfillOptions{
+					Response: resp,
+					Body:     strings.ReplaceAll(string(body), posted.Time, datedAt),
+				})
+			}))
+			catalog := make(chan string, 4)
+			page.OnRequest(func(r playwright.Request) {
+				if strings.Contains(r.URL(), "/web/") && strings.HasSuffix(r.URL(), ".json") && !strings.HasSuffix(r.URL(), "/emoji.json") {
+					select {
+					case catalog <- r.URL():
+					default:
+					}
+				}
+			})
+			embedConfig(t, page, map[string]any{"url": url, "locale": tc.code})
+			// not widget(): it finds the form by its aria-label, which is translated
+			frame := page.FrameLocator("#remark42 iframe")
+			textarea := frame.Locator("form textarea").First()
+			waitVisible(t, textarea)
+
+			placeholder, err := textarea.GetAttribute("placeholder")
+			require.NoError(t, err)
+			assert.Equal(t, tc.placeholder, placeholder, "locale=%s did not load the %s catalog", tc.code, tc.tag)
+			select {
+			case got := <-catalog:
+				assert.True(t, strings.HasSuffix(got, "/web/"+tc.tag+".json"), "locale=%s asked for %s", tc.code, got)
+			default:
+				t.Fatalf("locale=%s asked for no catalog", tc.code)
+			}
+
+			lang, err := frame.Locator("html").GetAttribute("lang")
+			require.NoError(t, err)
+			assert.Equal(t, tc.tag, lang, "locale=%s gave the widget document the wrong language", tc.code)
+
+			// formatted in the page by the same Intl the widget uses, so this asserts which tag reached
+			// the formatter and not that two libraries agree on a format
+			want, err := page.Evaluate(`([iso, tag]) => [
+				new Intl.DateTimeFormat(tag).format(new Date(iso)),
+				new Intl.DateTimeFormat().format(new Date(iso)),
+			]`, []any{datedAt, tc.tag})
+			require.NoError(t, err)
+			days, ok := want.([]any)
+			require.True(t, ok && len(days) == 2, "unexpected shape from the page: %#v", want)
+			day, fallback := days[0].(string), days[1].(string)
+			require.NotEqual(t, fallback, day, "the browser's own language dates the day the same way, so the case would prove nothing")
+
+			// a comment out of view is an empty placeholder, and the widget sits below the fold here
+			require.NoError(t, frame.Locator("article").First().ScrollIntoViewIfNeeded())
+			shown, err := comment(frame, "dated "+runID).Locator(`a[href*="#remark42__comment-"]`).First().InnerText()
+			require.NoError(t, err)
+			assert.Contains(t, shown, day, "locale=%s dated the comment %q, not in %s", tc.code, shown, tc.tag)
+		})
+	}
 }
 
 // TestConfig_TimesRenderInTheReadersTimezone covers the one part of a comment's rendering that
@@ -354,4 +482,37 @@ func TestConfig_StandaloneWidgetSendsNoPlaceholderTitle(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
 	require.NotNil(t, sent.Title, "the request carried no title field: %s", raw)
 	assert.Empty(t, *sent.Title, "the widget sent its own placeholder title instead of leaving it to the backend")
+}
+
+// TestConfig_MaxShownCommentsLimitsTheThread covers max_shown_comments, which used to take effect
+// on mobile only, so a desktop reader saw every comment whatever the site set (#812). The thread
+// gets four top-level comments; with the setting at two a desktop reader sees two and a Show more
+// button that reveals the rest. The page that posted them carries no setting and is the control:
+// it shows all four, which is what a desktop reader keeps getting from a site that never set it
+func TestConfig_MaxShownCommentsLimitsTheThread(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	embedConfig(t, page, map[string]any{})
+	frame := widget(t, page)
+	signInAnon(t, page, frame, anonName("maxshown"))
+	for i := range 4 {
+		postComment(t, frame, fmt.Sprintf("shown %d %s", i, runID))
+	}
+	assert.Equal(t, 4, articleCount(t, frame), "a desktop thread with no max_shown_comments was cut short")
+
+	limited := newPage(t)
+	stubSignedOut(t, limited)
+	embedConfig(t, limited, map[string]any{"max_shown_comments": 2})
+	limitedFrame := widget(t, limited)
+	more := limitedFrame.GetByRole(*playwright.AriaRoleButton, playwright.FrameLocatorGetByRoleOptions{Name: "Show more"})
+	waitVisible(t, more)
+	assert.Equal(t, 2, articleCount(t, limitedFrame), "max_shown_comments=2 did not limit the desktop thread")
+
+	require.NoError(t, more.Click())
+	eventually(t, waitTimeout, "Show more did not reveal the rest of the thread", func() bool {
+		n, err := limitedFrame.Locator("article").Count()
+		return err == nil && n == 4
+	})
+	waitHidden(t, more, "Show more stayed with every comment already shown")
 }

@@ -2,7 +2,7 @@
 
 ## What this project does and where untrusted input enters
 
-Remark42 is a self-hosted comment engine. A Go server (`backend/`) stores comments in BoltDB and serves a REST API; a Preact widget (`frontend/apps/remark42/`) is embedded into third-party sites through an iframe and renders comments in the Remark42 origin. The pages that host the widget and the comment counter script `counter.mjs` are plain files in `backend/app/webassets/assets/`, embedded in the binary outside the widget build. One server can host several sites (`--site`), each with its own comments. With the default shared admin store (`--admin.type=shared`), the admin list and admin email are the same for every site (`store/admin/admin.go`); only the RPC admin store (`--admin.type=rpc`) can give each site its own admins.
+Remark42 is a self-hosted comment engine. A Go server (`backend/`) stores comments in BoltDB and serves a REST API; a widget written without a framework, in TypeScript and JSDoc-typed JavaScript (`frontend/apps/remark42/`) is embedded into third-party sites through an iframe and renders comments in the Remark42 origin. The pages that host the widget and the comment counter script `counter.mjs` are plain files in `backend/app/webassets/assets/`, embedded in the binary outside the widget build. One server can host several sites (`--site`), each with its own comments. With the default shared admin store (`--admin.type=shared`), the admin list and admin email are the same for every site (`store/admin/admin.go`); only the RPC admin store (`--admin.type=rpc`) can give each site its own admins.
 
 Untrusted input comes from:
 
@@ -10,7 +10,7 @@ Untrusted input comes from:
 - authenticated commenters: comment create, edit and preview, votes, image upload, email and Telegram subscriptions, account deletion. Login is cheap: OAuth providers, email confirmation, Telegram, and an optional anonymous login, so treat "authenticated" as "any internet user"
 - OAuth providers and user-supplied avatar URLs
 - remote servers the backend fetches from: the image proxy (`rest/proxy`) and the page title extractor (`store/service/title.go`)
-- the host page that embeds the widget, through `postMessage` (`app/utils/post-message.ts`, `app/embed.ts`, `app/remark.tsx`)
+- the host page that embeds the widget, through `postMessage` (`app/utils/post-message.ts`, `app/embed.ts`, `app/remark.ts`)
 - the deletion link an administrator opens, `/web/deleteme.html?site_id=…&token=…`: the widget reads the token from the page address (`app/common/settings.ts`) and sends it to `GET /api/v1/admin/deleteme` with the administrator's session (`app/deleteme.ts`), and the token is whatever the sender of the link put there
 
 With the RPC admin store, site admins are trusted for their own site but not for other sites on the same server. With the default shared admin store, every admin is an admin of every site by design, so an admin acting on another site is not an isolation break. The operator who sets the command-line flags is fully trusted.
@@ -31,7 +31,7 @@ Lower priority: admin import, export and remap parsers (`rest/api/migrator.go`, 
 The image contains `/src/backend`, `/src/frontend/apps/remark42` and the git history in `/src/.git`; the docs, site and e2e directories are not in it. Go dependencies are vendored and work offline; widget dependencies are installed in `node_modules`.
 
 - Backend tests: `cd /src/backend/app && go test ./...`. Tests in `rest/api` start the full server and are the easiest base for an end-to-end reproducer.
-- Widget tests: `cd /src/frontend/apps/remark42 && pnpm test` (jest) or `pnpm test:unit`.
+- Widget tests: `cd /src/frontend/apps/remark42 && npm test` (jest) or `node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"`.
 - Running server: `/usr/local/bin/remark42` is built with the widget embedded. A minimal local instance: `SECRET=test REMARK_URL=http://127.0.0.1:8080 remark42 server --site=remark --auth.anon --admin-passwd=password --store.bolt.path=/tmp/r42 --backup=/tmp/r42`, then use the API with `curl`. Admin basic auth is user `admin` with that password.
 
 ## How to rate severity

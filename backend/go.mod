@@ -3,18 +3,18 @@ module github.com/umputun/remark42/backend
 go 1.27
 
 require (
-	github.com/Depado/bfchroma/v2 v2.0.0
+	github.com/Depado/bfchroma/v3 v3.0.0
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/alecthomas/chroma/v2 v2.27.0
+	github.com/alecthomas/chroma/v3 v3.0.0
 	github.com/didip/tollbooth/v8 v8.0.1
-	github.com/go-pkgz/auth/v2 v2.5.0
-	github.com/go-pkgz/jrpc v0.4.2
-	github.com/go-pkgz/lcw/v2 v2.1.2
-	github.com/go-pkgz/lgr v0.13.0
-	github.com/go-pkgz/notify v1.5.0
-	github.com/go-pkgz/repeater/v2 v2.2.0
-	github.com/go-pkgz/rest v1.24.0
-	github.com/go-pkgz/routegroup v1.6.2
+	github.com/go-pkgz/auth/v2 v2.6.2
+	github.com/go-pkgz/jrpc v0.5.0
+	github.com/go-pkgz/lcw/v2 v2.1.3
+	github.com/go-pkgz/lgr v0.14.0
+	github.com/go-pkgz/notify v1.6.1
+	github.com/go-pkgz/repeater/v2 v2.3.0
+	github.com/go-pkgz/rest v1.25.0
+	github.com/go-pkgz/routegroup v1.6.3
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/feeds v1.2.0
@@ -30,6 +30,7 @@ require (
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
+	golang.org/x/sys v0.50.0
 )
 
 require (
@@ -38,26 +39,25 @@ require (
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dghubble/oauth1 v0.7.3 // indirect
-	github.com/dlclark/regexp2/v2 v2.13.1 // indirect
+	github.com/dlclark/regexp2/v2 v2.13.3 // indirect
 	github.com/go-oauth2/oauth2/v4 v4.6.0 // indirect
-	github.com/go-pkgz/email v0.8.0 // indirect
-	github.com/go-pkgz/expirable-cache/v3 v3.2.0 // indirect
+	github.com/go-pkgz/email v0.9.0 // indirect
+	github.com/go-pkgz/expirable-cache/v3 v3.2.1 // indirect
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
-	github.com/klauspost/compress v1.20.4 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/montanaflynn/stats v0.14.0 // indirect
-	github.com/redis/go-redis/v9 v9.23.0 // indirect
+	github.com/redis/go-redis/v9 v9.24.1 // indirect
 	github.com/rrivera/identicon v0.0.0-20240116195454-d5ba35832c0d // indirect
 	github.com/slack-go/slack v0.36.0 // indirect
 	github.com/xdg-go/scram v1.4.0 // indirect
-	github.com/xdg-go/stringprep v1.0.4 // indirect
+	github.com/xdg-go/stringprep v1.0.5 // indirect
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	go.mongodb.org/mongo-driver v1.17.10 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )

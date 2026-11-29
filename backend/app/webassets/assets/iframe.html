@@ -100,7 +100,7 @@
 
           // the bundle has not registered its own listener yet: it runs only once this document
           // is parsed, after `inited` below, which is when the parent posts the current theme. Keep
-          // the latest one where remark.tsx reads it on start, and match color-scheme to the iframe
+          // the latest one where remark.ts reads it on start, and match color-scheme to the iframe
           // element meanwhile
           if (data.theme === 'light' || data.theme === 'dark') {
             remark_config.theme = data.theme;
@@ -124,6 +124,11 @@
                 c[splitted[0]] = decodeURIComponent(splitted[1]);
                 return c;
               }, {});
+
+      // the address every request of the widget goes to, with the reader's session. Read from where
+      // this document was served, never from its query, which whichever page frames it writes. The
+      // instance serves it as <host>/web/iframe.html, and its policy allows requests to this origin only
+      remark_config.host = location.origin + location.pathname.replace(/\/[^/]*$/, '').replace(/\/web$/, '');
 
       window.parent.postMessage({ inited: true }, '*');
     </script>

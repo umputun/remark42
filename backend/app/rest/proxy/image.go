@@ -3,17 +3,27 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"html"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
 	log "github.com/go-pkgz/lgr"
 	"github.com/go-pkgz/repeater/v2"
+	nethtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+	"golang.org/x/net/idna"
 
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/safehttp"
@@ -34,6 +44,8 @@ type Image struct {
 	CacheExternal bool
 	Timeout       time.Duration
 	ImageService  *image.Service
+	// Secret keys the signatures of proxied image urls. Without it no url is signed and the handler serves none
+	Secret string
 	// Transport, if non-nil, is used as-is for outbound image fetches and is the
 	// caller's responsibility to make SSRF-safe. When nil, safehttp.Transport()
 	// is installed, which refuses any private/reserved target, also through an
@@ -41,47 +53,51 @@ type Image struct {
 	Transport http.RoundTripper
 }
 
-// Convert img src links to proxied links depends on enabled options
+// Convert img src links to proxied links depends on enabled options.
+// The src is set on the parsed element: in the html text it is escaped (& is &amp;) and can occur outside src,
+// so searching the text for it would miss some images and rewrite text that isn't one.
 func (p Image) Convert(commentHTML string) string {
 	toHTTPS := p.HTTP2HTTPS && !strings.HasPrefix(p.RemarkURL, "http://")
 	if !p.CacheExternal && !toHTTPS {
 		return commentHTML
 	}
-	imgs, err := p.extract(commentHTML, func(img string) bool {
-		return (p.CacheExternal && !strings.HasPrefix(img, p.RemarkURL)) || (toHTTPS && strings.HasPrefix(img, "http://"))
-	})
-	if err != nil {
-		return commentHTML
-	}
-	return p.replace(commentHTML, imgs)
-}
-
-// extract gets all images matching predicate and return list of src
-func (p Image) extract(commentHTML string, imgSrcPred func(string) bool) ([]string, error) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(commentHTML))
 	if err != nil {
-		return nil, fmt.Errorf("can't create document: %w", err)
+		// the parser refuses html nested too deep, and the images in it can't be found, so none is left in
+		log.Printf("[WARN] can't parse comment to proxy its images, returned it escaped: %v", err)
+		return html.EscapeString(commentHTML)
 	}
-	result := []string{}
+	changed := false
 	doc.Find("img").Each(func(_ int, s *goquery.Selection) {
-		if im, ok := s.Attr("src"); ok {
-			if imgSrcPred(im) {
-				result = append(result, im)
-			}
+		src, ok := s.Attr("src")
+		if !ok || !p.proxied(src, toHTTPS) {
+			return
 		}
+		s.SetAttr("src", p.RemarkURL+p.RoutePath+"?src="+base64.URLEncoding.EncodeToString([]byte(src)))
+		changed = true
 	})
-	return result, nil
+	if !changed {
+		return commentHTML
+	}
+	resHTML, err := doc.Find("body").Html()
+	if err != nil {
+		log.Printf("[WARN] can't render comment with proxied images, returned it escaped: %v", err)
+		return html.EscapeString(commentHTML)
+	}
+	return resHTML
 }
 
-// replace img links in commentHTML with route to proxy, base64 encoded original link
-func (p Image) replace(commentHTML string, imgs []string) string {
-	for _, img := range imgs {
-		encodedImgURL := base64.URLEncoding.EncodeToString([]byte(img))
-		resImgURL := p.RemarkURL + p.RoutePath + "?src=" + encodedImgURL
-		commentHTML = strings.ReplaceAll(commentHTML, img, resImgURL)
+// proxied reports whether an image src goes through the proxy: any image not served by remark42 itself when
+// external images are cached, and a plain http image when they are served over https
+func (p Image) proxied(src string, toHTTPS bool) bool {
+	if src == "" {
+		return false
 	}
-
-	return commentHTML
+	if toHTTPS && len(src) >= len("http://") && strings.EqualFold(src[:len("http://")], "http://") {
+		return true
+	}
+	// the slash keeps https://remark42.example.com.attacker.example and https://remark42.example.com@attacker.example out
+	return p.CacheExternal && !strings.HasPrefix(src, p.RemarkURL+"/")
 }
 
 // etagVersionPrefix is the security-version tag bumped whenever cached responses for the
@@ -103,7 +119,20 @@ const etagVersionPrefix = "v2:"
 func (p Image) Handler(w http.ResponseWriter, r *http.Request) {
 	rest.SetImageDefenseHeaders(w)
 
-	srcParam := r.URL.Query().Get("src")
+	query := r.URL.Query()
+	srcParam := query.Get("src")
+	// the handler serves only the urls remark42 signed in the comments and previews it returned, see SignURLs
+	valid, ttl := p.checkSignature(query, time.Now())
+	if !valid {
+		sendImageProxyError(w, r, http.StatusForbidden, errors.New("missing, invalid or expired signature"),
+			"image url is not signed", rest.ErrAssetNotFound)
+		return
+	}
+	// a response to a url whose signature expires is cached no longer than the signature is valid
+	cacheControl := "max-age=2592000" // 30 days
+	if ttl > 0 {
+		cacheControl = "max-age=" + strconv.Itoa(int(min(ttl, 30*24*time.Hour)/time.Second))
+	}
 	src, err := base64.URLEncoding.DecodeString(srcParam)
 	if err != nil {
 		sendImageProxyError(w, r, http.StatusBadRequest, err, "can't decode image url", rest.ErrDecode)
@@ -129,12 +158,14 @@ func (p Image) Handler(w http.ResponseWriter, r *http.Request) {
 	// upstream DoS amplification on hot comment pages without CacheExternal.
 	if match := r.Header.Get("If-None-Match"); match != "" && rest.EtagMatches(match, etag) {
 		w.Header().Set("Etag", etag)
-		w.Header().Set("Cache-Control", "max-age=2592000") // 30 days
+		w.Header().Set("Cache-Control", cacheControl)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 
-	// try to load from cache for case it was saved when CacheExternal was enabled
+	// a stored copy is there when CacheExternal is on and a posted comment shows the image, see
+	// image.Service.SubmitExternal. A request alone never stores an image, even a signed one: a preview's url is
+	// signed too, and the image service decides what a comment keeps
 	img, _ := p.ImageService.Load(imgID)
 	if img == nil {
 		img, err = p.downloadImage(r.Context(), imgURL)
@@ -146,9 +177,6 @@ func (p Image) Handler(w http.ResponseWriter, r *http.Request) {
 			}
 			sendImageProxyError(w, r, http.StatusNotFound, fmt.Errorf("failed to fetch"), "can't get image", rest.ErrAssetNotFound)
 			return
-		}
-		if p.CacheExternal {
-			p.cacheImage(bytes.NewReader(img), imgID)
 		}
 	}
 
@@ -166,12 +194,212 @@ func (p Image) Handler(w http.ResponseWriter, r *http.Request) {
 	// poisoned validators don't match and a fresh validated 200 is returned. See
 	// etagVersionPrefix godoc for the limitation on browser-local caches.
 	w.Header().Set("Etag", etag)
-	w.Header().Set("Cache-Control", "max-age=2592000") // 30 days
+	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("Content-Type", contentType)
 	_, err = io.Copy(w, bytes.NewReader(img))
 	if err != nil {
 		log.Printf("[WARN] can't copy image stream, %s", err)
 	}
+}
+
+// the query parameters of a proxied image url holding its signature and, for a signature that expires, the unix
+// time it expires at
+const (
+	sigParam = "sig"
+	expParam = "exp"
+)
+
+// signingKey derives the key of image url signatures from Secret, so that a signature is never a value
+// signed with Secret itself for some other use, such as an auth token
+func (p Image) signingKey() []byte {
+	mac := hmac.New(sha256.New, []byte(p.Secret))
+	mac.Write([]byte("remark42 image proxy url"))
+	return mac.Sum(nil)
+}
+
+// signature returns the signature of a proxied image url by its src query parameter, one that expires at the
+// unix time exp or, for a zero exp, never. The two kinds sign differently prefixed messages, so neither can
+// pass for the other
+func (p Image) signature(src string, exp int64) string {
+	msg := "p:" + src
+	if exp != 0 {
+		msg = "e:" + strconv.FormatInt(exp, 10) + ":" + src
+	}
+	mac := hmac.New(sha256.New, p.signingKey())
+	mac.Write([]byte(msg))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16])
+}
+
+// checkSignature reports whether the query of a proxied image request carries a valid signature of its src,
+// and, for one that expires, how long before it does. Nothing is valid without Secret
+func (p Image) checkSignature(q url.Values, now time.Time) (valid bool, ttl time.Duration) {
+	src, sig := q.Get("src"), q.Get(sigParam)
+	if p.Secret == "" || src == "" || sig == "" {
+		return false, 0
+	}
+	var exp int64
+	if e := q.Get(expParam); e != "" {
+		var err error
+		if exp, err = strconv.ParseInt(e, 10, 64); err != nil || exp <= now.Unix() {
+			return false, 0
+		}
+		ttl = time.Unix(exp, 0).Sub(now)
+	}
+	return hmac.Equal([]byte(sig), []byte(p.signature(src, exp))), ttl
+}
+
+// SignURLs adds a signature that never expires to every image of commentHTML served by the proxy of this
+// remark42, the signature Handler requires, and to a link to one of those images, which comments stored by
+// earlier releases may hold. It runs as a comment is read, so the stored text keeps the urls without it and
+// the images of comments stored before signing are signed too. A src under either scheme of RemarkURL counts,
+// as remark42 may have moved from http to https, and so does one naming the scheme's default port or omitting
+// it. A signature already in a src is replaced. The text is returned as it is when it has no such image or
+// can't be parsed
+func (p Image) SignURLs(commentHTML string) string {
+	return p.signURLs(commentHTML, 0)
+}
+
+// SignURLsUntil is SignURLs with signatures that expire at until, for the images of a comment preview, which
+// is not posted and so must not hand out a signature for good
+func (p Image) SignURLsUntil(commentHTML string, until time.Time) string {
+	return p.signURLs(commentHTML, until.Unix())
+}
+
+// htmlPart is a piece of tokenized html: a start tag, with its token, or anything else as it is in the text
+type htmlPart struct {
+	raw string
+	tok *nethtml.Token
+}
+
+func (p Image) signURLs(commentHTML string, exp int64) string {
+	if p.Secret == "" || !strings.Contains(commentHTML, p.RoutePath+"?") {
+		return commentHTML
+	}
+	own, err := url.Parse(p.RemarkURL + p.RoutePath)
+	if err != nil {
+		return commentHTML
+	}
+	var parts []htmlPart
+	shown := map[string]bool{} // src parameters of the proxied images the comment shows
+	z := nethtml.NewTokenizer(strings.NewReader(commentHTML))
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			if !errors.Is(z.Err(), io.EOF) {
+				return commentHTML // keep the text as it is instead of writing out part of it
+			}
+			break
+		}
+		part := htmlPart{raw: string(z.Raw())}
+		if tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken {
+			tok := z.Token()
+			part.tok = &tok
+			if tok.DataAtom == atom.Img {
+				if _, src, ok := ownProxied(attrVal(tok, "src"), own); ok {
+					shown[src] = true
+				}
+			}
+		}
+		parts = append(parts, part)
+	}
+	if len(shown) == 0 {
+		return commentHTML
+	}
+	var b strings.Builder
+	for _, part := range parts {
+		if part.tok == nil || !p.signTagURL(part.tok, own, shown, exp) {
+			b.WriteString(part.raw)
+			continue
+		}
+		b.WriteString(part.tok.String())
+	}
+	return b.String()
+}
+
+// signTagURL signs the src of an <img> token or the href of an <a> or <area> token pointing at the proxy own for one of
+// the images shown, reporting whether the token changed. A link is signed only for an image the comment shows,
+// so a link to the proxy alone gets no signature. The signed url keeps only the src query parameter of the
+// original besides the signature
+func (p Image) signTagURL(tok *nethtml.Token, own *url.URL, shown map[string]bool, exp int64) bool {
+	key := ""
+	switch tok.DataAtom {
+	case atom.Img:
+		key = "src"
+	case atom.A, atom.Area:
+		key = "href"
+	default:
+		return false
+	}
+	for i, attr := range tok.Attr {
+		if attr.Key != key {
+			continue
+		}
+		u, src, ok := ownProxied(attr.Val, own)
+		if !ok || !shown[src] {
+			return false
+		}
+		q := "src=" + queryValue(src)
+		if exp != 0 {
+			q += "&" + expParam + "=" + strconv.FormatInt(exp, 10)
+		}
+		u.RawQuery = q + "&" + sigParam + "=" + p.signature(src, exp)
+		u.Fragment, u.RawFragment = "", ""
+		tok.Attr[i].Val = u.String()
+		return true
+	}
+	return false
+}
+
+// ownProxied parses link as a url of the proxy own and returns it with its src query parameter. The scheme may
+// be http or https and the default port of the link's scheme may be named or left out
+func ownProxied(link string, own *url.URL) (u *url.URL, src string, ok bool) {
+	if link == "" {
+		return nil, "", false
+	}
+	u, err := url.Parse(link)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+		hostKey(u) != hostKey(own) || u.Path != own.Path {
+		return nil, "", false
+	}
+	if src = u.Query().Get("src"); src == "" {
+		return nil, "", false
+	}
+	return u, src, true
+}
+
+// hostKey is the host of u in one spelling, so that two spellings of the same host match: an IP address in its
+// canonical form, a domain name in its ASCII form, which a Unicode name and its Punycode spelling share. The port
+// follows, without the default port of u's scheme
+func hostKey(u *url.URL) string {
+	port := u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	host := u.Hostname()
+	if addr, err := netip.ParseAddr(host); err == nil {
+		host = addr.String()
+	} else if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
+	return strings.ToLower(host) + ":" + port
+}
+
+// attrVal returns the value of the attribute key of tok, empty when it has none
+func attrVal(tok nethtml.Token, key string) string {
+	for _, attr := range tok.Attr {
+		if attr.Key == key {
+			return attr.Val
+		}
+	}
+	return ""
+}
+
+// queryValue escapes v for a url query, keeping a base64 value, as the proxy's src is, as it is
+func queryValue(v string) string {
+	if strings.Trim(v, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=") == "" {
+		return v
+	}
+	return url.QueryEscape(v)
 }
 
 // sendImageProxyError writes a no-store error response so a transient failure (4xx)
@@ -183,12 +411,21 @@ func sendImageProxyError(w http.ResponseWriter, r *http.Request, status int, err
 	rest.SendErrorJSONFromHelper(w, r, status, err, details, errCode)
 }
 
-// cache image from provided Reader using given ID
-func (p Image) cacheImage(r io.Reader, imgID string) {
-	err := p.ImageService.SaveWithID(imgID, r)
-	if err != nil {
-		log.Printf("[WARN] unable to save image to the storage: %+v", err)
+// Download fetches an external image for storing, with the limits and checks the proxy applies to it
+func (p Image) Download(ctx context.Context, imgURL string) ([]byte, error) {
+	return p.downloadImage(ctx, imgURL)
+}
+
+// transport returns Transport, or when it is nil safehttp.Transport() without compression: an image is read up
+// to the size limit as it was sent, and asking for gzip would let a site send a few kilobytes that unpack into
+// a full-size image
+func (p Image) transport() http.RoundTripper {
+	if p.Transport != nil {
+		return p.Transport
 	}
+	t := safehttp.Transport()
+	t.DisableCompression = true
+	return t
 }
 
 // download an image.
@@ -203,17 +440,21 @@ func (p Image) downloadImage(ctx context.Context, imgURL string) ([]byte, error)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	transport := p.Transport
-	if transport == nil {
-		transport = safehttp.Transport()
-	}
 	client := http.Client{
 		Timeout:   30 * time.Second,
-		Transport: transport,
+		Transport: p.transport(),
 	}
 	defer client.CloseIdleConnections()
 	var resp *http.Response
-	err := repeater.NewFixed(5, time.Second).Do(ctx, func() error {
+	rep := repeater.NewFixed(5, time.Second)
+	// a refused address stays refused, and a name the resolver doesn't know stays unknown (the resolver retries
+	// on its own); retrying either only delays the failure, and a delay that differs between the two would tell
+	// a visitor which internal host names exist
+	rep.SetErrorClassifier(func(err error) bool {
+		var dnsErr *net.DNSError
+		return !errors.Is(err, safehttp.ErrPrivateAddress) && !errors.As(err, &dnsErr)
+	})
+	err := rep.Do(ctx, func() error {
 		var e error
 		// SSRF safety: client.Transport is safehttp.Transport() when p.Transport is nil
 		// (see Image.Transport contract above); when caller supplies a transport they
@@ -224,7 +465,7 @@ func (p Image) downloadImage(ctx context.Context, imgURL string) ([]byte, error)
 		}
 		resp, e = client.Do(req.WithContext(ctx)) //nolint:bodyclose,gosec // body closed in defer; transport contract above
 		return e
-	}, safehttp.ErrPrivateAddress) // a refused address stays refused, retrying only delays the failure
+	})
 	if err != nil {
 		return nil, fmt.Errorf("can't download image %s: %w", imgURL, err)
 	}
