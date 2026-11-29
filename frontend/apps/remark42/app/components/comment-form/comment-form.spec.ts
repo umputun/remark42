@@ -79,7 +79,8 @@ describe('the comment form', () => {
 
   describe('page title sent with a new comment', () => {
     afterEach(() => {
-      delete window.remark_config.host_page_title;
+      delete window.remark42HostPageTitle;
+      delete (window.remark_config as Record<string, unknown>).host_page_title;
       document.title = '';
     });
 
@@ -94,8 +95,26 @@ describe('the comment form', () => {
 
     it('sends the title the host page posted', async () => {
       document.title = 'Comments';
-      window.remark_config.host_page_title = 'A post on the host page';
+      window.remark42HostPageTitle = 'A post on the host page';
       expect(await submit()).toHaveBeenCalledWith('hello', 'A post on the host page');
+    });
+
+    // a comment's markup keeps element ids, and an element is reachable as a global by its id
+    it('sends no title when an element of the document has the id of the posted title', async () => {
+      const element = document.createElement('a');
+      element.id = 'remark42HostPageTitle';
+      document.body.appendChild(element);
+      try {
+        expect(await submit()).toHaveBeenCalledWith('hello', '');
+      } finally {
+        element.remove();
+      }
+    });
+
+    // remark_config comes from the iframe URL, which the page framing the widget writes
+    it('sends no title a host page put into remark_config', async () => {
+      (window.remark_config as Record<string, unknown>).host_page_title = 'Set by the host page';
+      expect(await submit()).toHaveBeenCalledWith('hello', '');
     });
 
     // a widget opened on its own has only the placeholder from iframe.html, which names no page.

@@ -89,6 +89,26 @@ describe('embed', () => {
     delete window.remark_config.theme;
   });
 
+  it('posts the whole title when one of its text nodes changes', async () => {
+    const title = document.createElement('title');
+    const badge = document.createTextNode(' (3)');
+    title.append(document.createTextNode('Inbox'), badge);
+    document.head.appendChild(title);
+    try {
+      const root = await mount();
+      const posted = jest.spyOn(root.querySelector<HTMLIFrameElement>(MARKED)!.contentWindow!, 'postMessage');
+
+      badge.data = '';
+      // the observer reports in a microtask; jest's fake timers leave promise jobs alone
+      await Promise.resolve();
+
+      expect(posted).toHaveBeenCalledWith({ title: 'Inbox' }, '*');
+      window.REMARK42.destroy!();
+    } finally {
+      title.remove();
+    }
+  });
+
   it('reuses its own iframe on a second createInstance', async () => {
     const root = await mount();
     const first = root.querySelector(MARKED);
@@ -714,6 +734,45 @@ describe('embed', () => {
 
       expect(stray.isConnected).toBe(false);
       expect(node.querySelectorAll(MARKED)).toHaveLength(1);
+    });
+
+    // a site's dark-mode switch calls the page-wide method once, whatever the number of widgets
+    it('changes the theme of every widget through the page-wide changeTheme', async () => {
+      await mount();
+      const widgets = ['first', 'second', 'third'].map((name) => widget(`https://example.com/${name}`));
+      const posted = widgets.map(({ iframe }) => jest.spyOn(iframe.contentWindow!, 'postMessage'));
+
+      window.REMARK42.changeTheme!('dark');
+
+      posted.forEach((spy) => expect(spy).toHaveBeenCalledWith({ theme: 'dark' }, '*'));
+      delete window.remark_config.theme;
+    });
+
+    it('destroys every widget through the page-wide destroy', async () => {
+      await mount();
+      const widgets = ['first', 'second', 'third'].map((name) => widget(`https://example.com/${name}`));
+
+      window.REMARK42.destroy!();
+
+      widgets.forEach(({ node }) => expect(node.querySelectorAll('iframe')).toHaveLength(0));
+      expect(window.REMARK42.destroy).toBeUndefined();
+      expect(window.REMARK42.changeTheme).toBeUndefined();
+    });
+
+    // the last one created, which the page-wide methods used to act on alone
+    it('keeps the page-wide methods working for the others when a handle destroys its widget', async () => {
+      await mount();
+      const [first, second, third] = ['first', 'second', 'third'].map((name) => widget(`https://example.com/${name}`));
+      const posted = [first, second].map(({ iframe }) => jest.spyOn(iframe.contentWindow!, 'postMessage'));
+
+      third.handle.destroy();
+
+      expect(third.node.querySelectorAll('iframe')).toHaveLength(0);
+      window.REMARK42.changeTheme!('dark');
+      posted.forEach((spy) => expect(spy).toHaveBeenCalledWith({ theme: 'dark' }, '*'));
+      window.REMARK42.destroy!();
+      [first, second].forEach(({ node }) => expect(node.querySelectorAll('iframe')).toHaveLength(0));
+      delete window.remark_config.theme;
     });
 
     it('leaves the others working when one is destroyed', async () => {

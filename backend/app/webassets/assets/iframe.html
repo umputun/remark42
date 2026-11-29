@@ -108,10 +108,15 @@
 
           // the title of the page the comments are on, which a new comment carries. kept apart
           // from document.title, whose placeholder above names no page: a document opened on its
-          // own never receives a title, and then the backend reads it from the page instead
-          if (data.title) {
-            document.title = data.title;
-            remark_config.host_page_title = data.title;
+          // own never receives a title, and then the backend reads it from the page instead. Kept
+          // out of remark_config: this document's query fills that, and whoever opens or frames
+          // this document writes the query. An empty one is kept too: a host page that clears its
+          // title leaves the backend to read the page again, instead of the title it had before
+          if (typeof data.title === 'string') {
+            window.remark42HostPageTitle = data.title;
+            if (data.title) {
+              document.title = data.title;
+            }
           }
 
           // the bundle has not registered its own listener yet: it runs only once this document
