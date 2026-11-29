@@ -53,4 +53,17 @@ e2e-ui:
 e2e-cover:
 	./e2e/coverage.sh
 
-.PHONY: bin docker release race_test backend rundev e2e e2e-up e2e-down e2e-ui e2e-cover
+# the widget's source checks (the type check, eslint, stylelint and prettier) in an image built on
+# the spot from frontend/apps/remark42/Dockerfile.checks. npm runs inside it and never on the host;
+# CHECKS picks some of them, for example `make frontend-checks CHECKS="types lint"`
+frontend-checks:
+	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
+		docker run --rm -v "$(CURDIR):/repo:ro" "$$id" $(CHECKS)
+
+# applies what prettier, eslint and stylelint can fix, in the same image, and writes the changed
+# files back into frontend/apps/remark42
+frontend-format:
+	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
+		docker run --rm -v "$(CURDIR):/repo:ro" -v "$(CURDIR)/frontend/apps/remark42:/out" "$$id" fix
+
+.PHONY: bin docker release race_test backend rundev e2e e2e-up e2e-down e2e-ui e2e-cover frontend-checks frontend-format

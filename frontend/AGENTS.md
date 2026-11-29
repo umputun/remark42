@@ -1,39 +1,47 @@
 # Frontend gotchas
 
-Non-obvious constraints in the frontend toolchain and widget. Read before bumping dependencies or the node/pnpm versions, and before changing how the widget renders or how translations are extracted.
+Non-obvious constraints in the frontend toolchain and widget. Read before bumping dependencies or the node version, and before changing how the widget renders or how translations are extracted.
 
-## The node/pnpm version is pinned in many places, not one
+## npm runs inside images only
 
-CI staying green does **not** mean every pin is consistent: CI compares only `.nvmrc` and the installation page against `package.json` (`scripts/check-documented-versions.sh`, run by `ci-docs-versions.yml`), and the other places below can silently drift. After changing the node or pnpm version, grep the whole repo and update every one of these, not just the ones CI exercises:
+Nothing on a developer's machine or a CI runner installs packages, with one exception until jest
+goes: CI's `Tests & Coverage` job and the tag-push frontend tests in `release.yml`. The type check,
+eslint, stylelint and prettier run in the image built from `frontend/apps/remark42/Dockerfile.checks`
+(`make frontend-checks`, and `make frontend-format` to apply fixes); the image calls the package.json
+scripts, so it does not repeat them; the production `Dockerfile` installs packages in its test stage, and
+`.oss-scanner/Dockerfile` in its own image. The build, the development server, the translation
+scripts, the size check and the dependency-free tests need no packages and run as `go` and `node`
+commands. Do not add a step that runs `npm install` or `npm ci` on a host.
 
-- `Dockerfile` (production image) — `FROM node:X-alpine` and `npm i -g pnpm@X.Y.Z`
+## The node version is pinned in many places, not one
+
+CI staying green does **not** mean every pin is consistent: CI compares only `.nvmrc` and the installation page against `package.json` (`scripts/check-documented-versions.sh`, run by `ci-docs-versions.yml`), and the other places below can silently drift. After changing the node version, grep the whole repo and update every one of these, not just the ones CI exercises:
+
+- `Dockerfile` (production image) and `frontend/apps/remark42/Dockerfile.checks` — `FROM node:X-alpine`
 - `frontend/.nvmrc` — what a human running `nvm use` gets. It sat at `16` through the whole node-20 migration because nothing red pointed at it; `check-documented-versions.sh` now fails when it differs from `engines.node`.
-- `frontend/apps/remark42/package.json`, both its `packageManager` field and its `engines` block
-- every `pnpm/action-setup@vN` block in `.github/workflows/ci-frontend.yml` and `release.yml` — pin `version:` to the **exact** patch (e.g. `10.10.0`), matching `packageManager`, not just the major. A floating major here is silent in CI (it just resolves to whatever the latest patch is at run time) but breaks the "Dockerfile and CI use the same pnpm" guarantee.
-- `node:` matrices in `.github/workflows/ci-frontend.yml` (every entry, not just the first) and the `node-version:` values in `release.yml`
-- `.oss-scanner/Dockerfile` — `FROM node:X-bookworm` and `npm i -g pnpm@X.Y.Z`
+- `frontend/apps/remark42/package.json`'s `engines` block
+- `node:` matrices and `node-version:` values in `.github/workflows/ci-frontend.yml` (every entry, not just the first) and `release.yml`
+- `.oss-scanner/Dockerfile` — `FROM node:X-bookworm`
 - the versions stated in `site/content/docs/getting-started/installation/index.md` (checked by CI), `site/content/docs/contributing/frontend/index.md` and the release procedure in the root `AGENTS.md`
-- the dependency-free commands live in `package.json` as `test:unit`, `translation:extract` and `translation:check`, and are **repeated inline** in the `unit` and `translations-check` jobs of `ci-frontend.yml`, which carry no pnpm by design. Change a script and that job keeps running the old one, green
-
-When bumping pnpm/node, also re-check `frontend/apps/remark42/package.json`'s `engines` field — it's separate from `packageManager` and won't update itself.
+- the dependency-free commands live in `package.json` as `test:unit`, `translation:extract`, `translation:check` and `size-check`, and are **repeated inline** in the `unit`, `translations-check` and `size-limit` jobs of `ci-frontend.yml`, which install no packages by design. Change a script and that job keeps running the old one, green
 
 `engines.node` states the major we support, currently `>=24`, which is the active LTS; 22 has dropped to maintenance. `@babel/core` 8 wants `^22.18 || >=24.11`, so 22 was the floor rather than the target. Individual dev dependencies can be stricter within that major (`@babel/core` 8 needs 24.11 or later); do not chase those patch floors into `engines` or the docs, or every lockfile refresh becomes a documentation change.
 
 ## One manifest, at `frontend/apps/remark42`
 
-`frontend/` holds no `package.json`, no lockfile and no `pnpm-workspace.yaml`. Everything pnpm reads
-lives in `frontend/apps/remark42`: the dependencies, `packageManager`, `engines` and the
-`pnpm.overrides` block. Install and run from there, not from `frontend/`.
+`frontend/` holds no `package.json` and no lockfile. Everything npm reads lives in
+`frontend/apps/remark42`: the dependencies, `engines`, the `overrides` block and
+`package-lock.json`.
 
 The directory nesting is kept because every path in the repository points at it, from the Dockerfile
 and the workflows to the published contributing docs. `frontend/` still carries `.nvmrc` and this
-file, neither of which pnpm reads.
+file, neither of which npm reads.
 
-## pnpm's `overrides` pin vulnerable transitive versions
+## `overrides` pin vulnerable transitive versions
 
-Most entries in `pnpm.overrides` raise a transitive dependency past a security fix. An entry for a package nothing installs any more does nothing, so drop it in the change that removes the last package pulling it in; the lockfile's `packages:` section shows what is installed.
+Most entries in `overrides` raise a transitive dependency past a security fix. An entry for a package nothing installs any more does nothing, so drop it in the change that removes the last package pulling it in; the lockfile's `packages` section shows what is installed.
 
-If a dependency bump breaks types or module resolution only after a pnpm major bump, suspect pnpm's hoisting layout before the dependency: pnpm 10 changed it.
+npm hoists the whole tree to the top of `node_modules`, so every `@types` package any dependency pulls in sits where the compiler looks for types. `tsconfig.json` lists the ones the code is written against in `types`; without the list the jsdom and babel typings load too and change what the DOM types allow.
 
 ## node's native fetch requires absolute URLs in tests
 
@@ -44,11 +52,11 @@ a jsdom base URL set.
 ## The bundle is compiled by `frontend/build`, the tests by babel
 
 The widget is built by the go program in `frontend/build`, which calls esbuild through its go API.
-`pnpm build` and `pnpm dev` run it (`go -C ../../build run .`, with `-serve` for the development
+The `build` and `dev` scripts name it (`go -C ../../build run .`, with `-serve` for the development
 server, which keeps its build in memory), and so do the Dockerfile and
 `scripts/prepare-release-assets.sh`. There is no bundler configuration in JavaScript: the entries,
 the browser floor and the CSS handling are all in `build.go`, each with the reason beside it. The
-build needs go and nothing pnpm installs: no entry bundles a package. `build_test.go` builds a small fixture app, so the builder's own tests
+build needs go and nothing npm installs: no entry bundles a package. `build_test.go` builds a small fixture app, so the builder's own tests
 need nothing installed.
 
 Four things in `build.go` are easy to undo by accident:
@@ -75,7 +83,7 @@ nothing strips them.
 
 `tsconfig.json` types but never emits. Its `target` does not choose the output syntax, which is
 `engines`' job, but esbuild does read the file: the `baseUrl` the imports resolve from, `verbatimModuleSyntax`, and from `target` that class fields are assigned in
-the constructor. The build does not type check: `pnpm type-check` does, as its own CI job, in the
+the constructor. The build does not type check: the checks image does (`make frontend-checks CHECKS=types`), in the
 Dockerfile's test step and in `release.yml`.
 
 ## No entry imports a package
@@ -87,14 +95,14 @@ draws itself again from the store and returns `destroy` alone, and the profile p
 the node it is given. What holds it there:
 
 - `refusePackages` in `frontend/build/build.go` fails the build when any entry reaches a file in
-  `node_modules`, in its script or its stylesheet, so `pnpm build` and the Docker build go red on a
+  `node_modules`, in its script or its stylesheet, so the build and the Docker build go red on a
   package import. The budgets of `remark.mjs` and `embed.mjs` in `tasks/check-size.ts` are set
   close above their sizes, so a package that slips into either shows there too.
 
 The rest of this section is about `last-comments`:
 
 - The files are `.js` with types in JSDoc comments. `tsconfig.json` has `allowJs` and `checkJs`, so
-  `pnpm type-check` checks them like the rest, and `pnpm lint` and `pnpm format` cover `.js` already.
+  the type check covers them like the rest, and eslint and prettier cover `.js` already.
 - They import the helpers the rest of the widget uses (`common/constants.config.ts`,
   `common/direction.ts`, `common/fetcher-core.ts`, `utils/getLocale.ts`), by relative path with the
   extension. A helper may be imported there only while it reaches no package itself.
@@ -132,7 +140,7 @@ module legitimately appears twice.
 ## `@babel/core` is pinned to 8 for the whole dependency tree
 
 `@jest/transform` and `istanbul-lib-instrument` depend on `@babel/core` 7 outright, and a babel 8
-preset loaded into a babel 7 core fails on the first `enum` it meets. The `pnpm.overrides` entry in
+preset loaded into a babel 7 core fails on the first `enum` it meets. The `overrides` entry in
 `frontend/apps/remark42/package.json` is what stops that.
 
 ## Held-back majors
@@ -167,7 +175,7 @@ screen, and `extract-messages.unit.test.ts` fails until the two agree again. Tes
 for any name present in both, which is what
 lets an operator override one by dropping a file next to the frontend files in `--web-root`. That
 directory replaces the embedded frontend outright when it exists, so an override belongs in a
-populated one. These files sit outside this toolchain: prettier, stylelint and `pnpm lint` do not
+populated one. These files sit outside this toolchain: prettier, stylelint and eslint do not
 see them, and they are served unminified. `devServer.static` lists the build output first and that
 directory second, matching the backend's order, so links to them resolve on the dev port too.
 
@@ -198,7 +206,7 @@ There's no automated build-output diff in CI. Before merging a dependency PR tha
 
 ## Where the alerts actually were
 
-When clearing Dependabot/audit alerts, check whether the flagged package is actually reachable from production code or only from the dev/test toolchain — `pnpm audit` does not distinguish. Several alerts here were in build-time-only tooling (webpack-dev-server, laravel-mix-equivalent dev deps) with no patched release available; those are lower-risk than a runtime dependency with the same severity label.
+When clearing Dependabot/audit alerts, check whether the flagged package is actually reachable from production code or only from the dev/test toolchain — `npm audit` does not distinguish. Several alerts here were in build-time-only tooling (webpack-dev-server, laravel-mix-equivalent dev deps) with no patched release available; those are lower-risk than a runtime dependency with the same severity label.
 
 ## i18n is a hand-written binding, and extraction reads `id` and `defaultMessage` pairs
 
@@ -210,7 +218,7 @@ into, as the widget's footer does with its link. `translation:extract` is `tasks
 dependencies. It reads every `id` written just before its `defaultMessage`, both as plain strings,
 in an object literal, whatever function they are passed to, so
 renaming a helper loses nothing. It has no parser: it tells a key from a ternary, an assignment or a
-destructuring default by prettier's spacing, which `pnpm lint` enforces, and it reads comments like
+destructuring default by prettier's spacing, which eslint enforces, and it reads comments like
 code, so a commented-out message keeps its key. A text given by a variable is not seen at all.
 
 It fails instead of writing in these cases, because `tasks/generateDictionary.js` calls
@@ -223,7 +231,7 @@ catalogue in `backend/app/webassets/assets/`:
   break
 - one `id` is defined twice with different text
 - a key in `en.json` is no longer in the source. When the message was removed on
-  purpose, `pnpm translation:extract --allow-removal` writes the file and `translation:generate`
+  purpose, `node ./tasks/extract-messages.ts --allow-removal` writes the file and `translation:generate`
   then drops the key from the catalogues
 
 `tasks/extract-messages.unit.test.ts` covers each case, and checks that the whole widget source
@@ -253,10 +261,10 @@ files, in `app/` and in `tasks/`, import nothing but the module under test, its 
 own modules, and run under plain node straight from source:
 
 ```sh
-pnpm test:unit
+node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
 ```
 
-The `unit` job in `ci-frontend.yml` runs them with **no `pnpm install` step**, deliberately.
+The `unit` job in `ci-frontend.yml` runs them with **no package install step**, deliberately.
 `release.yml` runs the same script after an install, as a second gate. The layer's value is that a
 function over plain values can be tested without a bundler, a jsdom or a `node_modules`, and the
 absent install is the only thing that keeps that true: add an import that needs resolving and the

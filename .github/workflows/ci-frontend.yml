@@ -41,7 +41,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # no pnpm install, as in the unit job: extraction and the check are node scripts with no
+      # no package install, as in the unit job: extraction and the check are node scripts with no
       # dependencies, and the missing install is what keeps them that way. these are the
       # translation:extract and translation:check scripts of package.json, repeated here
       - name: Translations check
@@ -50,77 +50,33 @@ jobs:
           node ./tasks/checkTranslation.js
         working-directory: ./frontend/apps/remark42
 
-  type-check:
-    name: Type check
+  source-checks:
+    name: Type check, lint and format
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      matrix:
-        node: [24]
-
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 10.10.0
-          run_install: false
+      # the packages these checks need are installed inside this image and nowhere else; it is
+      # the same image `make frontend-checks` runs on a developer's machine
+      - name: Build the checks image
+        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
 
-      - name: Install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
+      - name: Type check
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks types
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: ./frontend/apps/remark42
+      - name: Eslint
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks lint
 
-      - name: Run type check
-        run: pnpm type-check
-        working-directory: ./frontend/apps/remark42
+      - name: Stylelint
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks styles
 
-  lint:
-    name: Eslint & Stylelint
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        node: [24]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 10.10.0
-          run_install: false
-
-      - name: Install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: ./frontend/apps/remark42
-
-      - name: Run linters
-        run: pnpm lint
-        working-directory: ./frontend/apps/remark42
+      - name: Prettier
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks format
 
   size-limit:
     name: Size limit
@@ -134,25 +90,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 10.10.0
-          run_install: false
-
-      # no matrix here, so the check keeps the name "Size limit"
+      # no package install: the size check is a node script with no dependencies, and the widget
+      # is compiled by the go program in frontend/build
       - name: Install node
         uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: ./frontend/apps/remark42
-
-      # the widget is compiled by the go program in frontend/build, which `pnpm build` runs
       - name: Set up Go
         uses: ./.github/actions/setup-go
         with:
@@ -160,9 +104,12 @@ jobs:
           cache-dependency-path: frontend/build/go.sum
 
       # the budgets live in tasks/check-size.ts; the check prints each file's gzipped size against
-      # its budget and fails when one is over or missing
+      # its budget and fails when one is over or missing. These are the build and size-check
+      # scripts of package.json, run without npm
       - name: Check bundle size
-        run: pnpm size-check
+        run: |
+          go -C ../../build run .
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ./tasks/check-size.ts
         working-directory: ./frontend/apps/remark42
 
   builder:
@@ -214,7 +161,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # deliberately no pnpm install: these tests import nothing but the module under test and
+      # deliberately no package install: these tests import nothing but the module under test and
       # node:test, and the runtime strips the types itself. a run that needs node_modules to pass
       # has picked up a dependency, and the missing install step is what says so.
       #
@@ -262,25 +209,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 10.10.0
-          run_install: false
-
+      # the one job that still installs packages on the runner; it goes with jest
       - name: Install node
         uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
+          cache: "npm"
+          cache-dependency-path: frontend/apps/remark42/package-lock.json
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: ./frontend/apps/remark42
 
       - name: Test & Coverage
-        run: pnpm coverage
+        run: npm run coverage
         working-directory: ./frontend/apps/remark42
 
       - name: Upload coverage to Codecov

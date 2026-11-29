@@ -17,12 +17,15 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
   - Run all tests: `cd backend/app && go test -timeout=300s -count 1 ./...`
   - Run single test: `cd backend/app && go test -run TestName ./path/to/package`
   - **IMPORTANT**: Run example tests: `cd backend/_example/memory_store && go test -race ./... && go build -race ./...`
-- **Frontend**:
-  - Development: `cd frontend/apps/remark42 && pnpm dev`
-  - Build: `cd frontend/apps/remark42 && pnpm build`, which runs the go program in `frontend/build`
+- **Frontend**: npm is never run on the host. Packages are installed only inside the checks image.
+  - Development: `cd frontend/apps/remark42 && go -C ../../build run . -serve`
+  - Build: `cd frontend/apps/remark42 && go -C ../../build run .`, the go program in `frontend/build`
     (esbuild through its go API). Its own tests: `cd frontend/build && go test ./...`
-  - Tests: `cd frontend/apps/remark42 && pnpm test`
-  - Dependency-free tests: `cd frontend/apps/remark42 && pnpm test:unit`.
+  - Source checks (type check, eslint, stylelint, prettier): `make frontend-checks`, in an image
+    built on the spot from `frontend/apps/remark42/Dockerfile.checks`. `CHECKS="types lint"` picks some;
+    `make frontend-format` applies what prettier, eslint and stylelint can fix.
+  - Jest tests run in CI's `Tests & Coverage` job until jest is removed.
+  - Dependency-free tests: `cd frontend/apps/remark42 && node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"`.
     `*.unit.test.ts` files run straight from source with no `node_modules`, and the `unit` CI job
     installs nothing so a test that needs `node_modules` goes red. Their **value** imports write the
     extension in full (`./types.ts`) and use a relative path, never the `common/…` alias, because
@@ -32,7 +35,7 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
 - **Lint**:
   - Backend: `cd backend && golangci-lint run`
   - **IMPORTANT**: Example lint: `cd backend/_example/memory_store && golangci-lint run --config ../../.golangci.yml`
-  - Frontend: `cd frontend/apps/remark42 && pnpm lint`
+  - Frontend: `make frontend-checks`
   - **Before committing**: Always run tests and linter on both main backend AND examples
 - **Go module changes**:
   - **Any** change to `backend/go.mod` or `backend/go.sum` requires `go mod tidy` in `backend/_example/memory_store` in the same commit. That covers dependency bumps, adding or removing a dependency, and changing the `go` directive, not only version updates.
@@ -76,7 +79,7 @@ git push origin backend/vX.Y.Z
 
 GoReleaser must ignore `backend/*` tags in `.goreleaser.yml` so release notes and current-tag detection use only product tags. Docker image publishing stays separate and is handled by the existing Docker workflow.
 
-For local artifact runs, install GoReleaser and Go 1.27, then use `make release`; the release assets are compiled by the Go program in `frontend/build` and need no `pnpm install`. The target runs a snapshot/no-publish GoReleaser build, leaves local artifacts and metadata in `dist/`, and cleans generated frontend embed files after GoReleaser exits. Do not run raw `goreleaser release` for local artifacts unless you also run `./scripts/cleanup-release-assets.sh` afterward.
+For local artifact runs, install GoReleaser and Go 1.27, then use `make release`; the release assets are compiled by the Go program in `frontend/build` and need no package install. The target runs a snapshot/no-publish GoReleaser build, leaves local artifacts and metadata in `dist/`, and cleans generated frontend embed files after GoReleaser exits. Do not run raw `goreleaser release` for local artifacts unless you also run `./scripts/cleanup-release-assets.sh` afterward.
 
 ## Milestones and Issue Labels
 

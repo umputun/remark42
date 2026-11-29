@@ -16,10 +16,11 @@ While developing, we set up environment which imitates real world example. We se
 
 You must have at least 2GB RAM or swap enabled for building.
 
-- install [Node.js 24](https://nodejs.org/en/) or higher (we recommend using [NVM](https://github.com/nvm-sh/nvm) for node version autoswitch)
-- install [PNPM 10](https://pnpm.io/installation)
-- install [Go](https://go.dev/dl/), the release named in `frontend/build/go.mod` or a newer one: the widget is compiled by a Go program, and `pnpm build` and `pnpm dev` run it
-- run `pnpm i` inside `./frontend/apps/remark42`
+- install [Go](https://go.dev/dl/), the release named in `frontend/build/go.mod` or a newer one: the widget is compiled by a Go program
+- install [Node.js 24](https://nodejs.org/en/) or higher (we recommend using [NVM](https://github.com/nvm-sh/nvm) for node version autoswitch) for the translation scripts and the dependency-free tests, which use no packages
+- install [Docker](https://docs.docker.com/get-docker/) for the source checks, which install their packages inside an image
+
+No package is installed on your machine: npm runs only inside the checks image, described under [Code Style](#code-style).
 
 The repository installs no git hooks. A clone where an earlier `pnpm i` set them up still has `core.hooksPath` pointing at `frontend/.husky`, where nothing runs any more; `git config --unset core.hooksPath` removes the setting, and the leftover `frontend/.husky` directory can be deleted.
 
@@ -31,12 +32,12 @@ The repository installs no git hooks. A clone where an earlier `pnpm i` set them
 
 You can run frontend against demo instance of Remark42. This method of running Remark42 frontend code is preferred when you make a translation or visual adjustments that are easy to see without extensive testing. For this method we use our demo instance of Remark42 served on https://demo.remark42.com
 
-For local development, use `pnpm dev:demo`. It builds the widget, builds it again whenever a source file changes, and serves it on `127.0.0.1:9000`. By visiting <http://127.0.0.1:9000/web/>, you will get a page with the main comments' widget communicating with a demo server backend running on `https://demo.remark42.com`. But you will not be able to log in with any OAuth providers due to security reasons. Reload the page to see a change; there is no hot reloading.
+For local development, run `go -C ../../build run . -serve -api-base=https://demo.remark42.com` from the `frontend/apps/remark42` folder. It builds the widget, builds it again whenever a source file changes, and serves it on `127.0.0.1:9000`. By visiting <http://127.0.0.1:9000/web/>, you will get a page with the main comments' widget communicating with a demo server backend running on `https://demo.remark42.com`. But you will not be able to log in with any OAuth providers due to security reasons. Reload the page to see a change; there is no hot reloading.
 
-`pnpm dev`, run from the `frontend/apps/remark42` folder, attaches the frontend to a backend running locally on `http://127.0.0.1:8080`. To use another backend, pass its address:
+`go -C ../../build run . -serve`, run from the `frontend/apps/remark42` folder, attaches the frontend to a backend running locally on `http://127.0.0.1:8080`. To use another backend, pass its address:
 
 ```shell
-pnpm dev -api-base=http://127.0.0.1:8081
+go -C ../../build run . -serve -api-base=http://127.0.0.1:8081
 ```
 
 The `REMARK_API_BASE_URL` environment variable sets the same address.
@@ -63,7 +64,7 @@ Then in the new terminal tab or window, run the following to start the frontend,
 
 ```shell
 cd frontend/apps/remark42
-pnpm dev
+go -C ../../build run . -serve
 ```
 
 To access the frontend served this way, go to <http://127.0.0.1:9000/web/>. The store is the widget's own, so Redux DevTools do not connect to it; it is available as `window.ReduxStore` inside the widget's iframe.
@@ -78,17 +79,17 @@ Frontend Docker Compose config (`compose-dev-frontend.yml`) by default skips run
 
 Remark42 frontend can be built statically, and that's how the production version works: frontend is built and then resulting files embedded into the backend, which serves them as-is. Node is not running when a user starts Remark42, only the backend written in Go programming language, which also serves pre-built frontend HTML and JS and CSS files.
 
-Run `pnpm build` inside `./frontend/apps/remark42`, and result files will be saved in `./frontend/apps/remark42/public`. The build is the Go program in `./frontend/build`, which compiles the widget with [esbuild](https://esbuild.github.io/); `pnpm build` runs it, and `go run .` in that directory does the same. The browsers the scripts and styles are written for are listed there, in `build.go`.
+Run `go -C ../../build run .` inside `./frontend/apps/remark42`, and result files will be saved in `./frontend/apps/remark42/public`. The build is the Go program in `./frontend/build`, which compiles the widget with [esbuild](https://esbuild.github.io/); `go run .` in that directory does the same. The browsers the scripts and styles are written for are listed there, in `build.go`.
 
-`/web` is served from two sources. This build output comes first; anything it does not emit is served from `backend/app/webassets/assets`, embedded in the backend binary, which is where `privacy.html`, `markdown-help.html`, `400x400.jpeg`, the ghost avatar, the sign-in provider icons, the emoji table `emoji.json`, the message catalogues `<locale>.json`, the widget document `iframe.html`, the demo, counter, last-comments, deleteme and comments pages and the `counter.mjs` script live. A plain page or image the bundler does not process belongs there rather than here. Those files sit outside the frontend toolchain, so prettier, stylelint and `pnpm lint` do not see them.
+`/web` is served from two sources. This build output comes first; anything it does not emit is served from `backend/app/webassets/assets`, embedded in the backend binary, which is where `privacy.html`, `markdown-help.html`, `400x400.jpeg`, the ghost avatar, the sign-in provider icons, the emoji table `emoji.json`, the message catalogues `<locale>.json`, the widget document `iframe.html`, the demo, counter, last-comments, deleteme and comments pages and the `counter.mjs` script live. A plain page or image the bundler does not process belongs there rather than here. Those files sit outside the frontend toolchain, so prettier, stylelint and eslint do not see them.
 
 ## Code Style
 
 - The project uses TypeScript to analyze code statically
-- The `last-comments` entry, `app/last-comments.js` with `app/components/list-comments/list-comments.js`, is plain JavaScript that imports no package. Its types are JSDoc comments, checked by the same `pnpm type-check`, and it builds its elements with the DOM API
-- The project uses Eslint and Stylelint to check the frontend code. You can manually run via `pnpm lint`
-- `pnpm format` reformats the code with prettier, and `pnpm lint` runs in CI on every pull request
-- If you want IDE integration, you need Eslint and Stylelint plugins to be installed. Eslint reads `eslint.config.mjs` from the directory it is run in, so point your editor at the app directory: for VSCode, `"eslint.workingDirectories": ["frontend/apps/remark42"]`
+- The `last-comments` entry, `app/last-comments.js` with `app/components/list-comments/list-comments.js`, is plain JavaScript that imports no package. Its types are JSDoc comments, checked by the same type check, and it builds its elements with the DOM API
+- The type check, Eslint, Stylelint and the prettier check run with `make frontend-checks` from the repository root. It builds an image from `frontend/apps/remark42/Dockerfile.checks`, installs the packages inside it, and runs the checks on a copy of the widget; `make frontend-checks CHECKS="types lint"` runs some of them (`types`, `lint`, `styles`, `format`). CI runs the same image on every pull request
+- `make frontend-format` runs prettier, `eslint --fix` and `stylelint --fix` in the same image and writes the changed files back into `frontend/apps/remark42`
+- If you want IDE integration, you need Eslint and Stylelint plugins, and the packages installed for your editor to find. Nothing in the project needs them on your machine. Eslint reads `eslint.config.mjs` from the directory it is run in, so point your editor at the app directory: for VSCode, `"eslint.workingDirectories": ["frontend/apps/remark42"]`
 
 ## CSS Styles
 
@@ -113,7 +114,7 @@ Tests come in two layers, and which one a test belongs in is decided by what it 
 - Project uses [Jest](https://jestjs.io) as test framework
 - The [DOM Testing Library](https://testing-library.com/docs/dom-testing-library/intro) is used for UI tests
 - Jest runs the `*.test.ts(x)` and `*.spec.ts(x)` files, for example `comment.test.ts` and `comment-form.spec.ts`, and skips `*.unit.test.ts`
-- Nothing runs the tests on commit or push; CI runs them on pull requests and on pushes to master that change code under `frontend/`
+- Nothing runs the tests on commit or push; CI runs them on pull requests and on pushes to master that change code under `frontend/`. Jest is being removed, so it has no local entry point
 - Example tests can be found in `./app/components/auth/auth.spec.ts`; `app/tests/` draws each part as the widget draws it
 
 ### Dependency-free tests, `*.unit.test.ts`
@@ -121,12 +122,12 @@ Tests come in two layers, and which one a test belongs in is decided by what it 
 Anything that is a function over plain values -- a parser, a reducer, a decoder -- is tested without a framework, a bundler or `node_modules`. These files import nothing but the module under test, its fixtures and `node:test`, and the runtime strips the types itself:
 
 ```shell
-pnpm test:unit
+node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
 ```
 
 It needs nothing you do not already have.
 
-The `unit` job in `ci-frontend.yml` runs them with **no `pnpm install` step at all**. That missing step is the point: a test that starts needing `node_modules` to pass has quietly acquired a dependency, and the job fails instead of hiding it. `release.yml` runs the same script after an install, as a second gate and not as the dependency check.
+The `unit` job in `ci-frontend.yml` runs them with **no package install step at all**. That missing step is the point: a test that starts needing `node_modules` to pass has quietly acquired a dependency, and the job fails instead of hiding it. `release.yml` runs the same script after an install, as a second gate and not as the dependency check.
 
 `node --test` exits 0 on a glob that matches nothing, so on its own it cannot tell a renamed suffix from a passing run. The CI step counts the files first and fails when none match.
 

@@ -9,7 +9,7 @@ import path from 'node:path';
  */
 const config = {
   testEnvironment: 'jsdom',
-  // the dependency-free layer, run by `pnpm test:unit` under plain node. jest is not the runner for
+  // the dependency-free layer, run by `node --test` under plain node. jest is not the runner for
   // those files, and running them here would say nothing about whether they still work with no
   // bundler, which is the property they exist to hold
   testPathIgnorePatterns: ['/node_modules/', '\\.unit\\.test\\.ts$'],

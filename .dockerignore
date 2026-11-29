@@ -8,7 +8,7 @@
 # image builds backend/_example/memory_store out of this same context
 !backend
 
-# the widget. package.json and pnpm-lock.yaml prime the dependency layer, the rest of the
+# the widget. package.json and package-lock.json prime the dependency layer, the rest of the
 # directory feeds the build stage, and frontend/build is the program that compiles it
 !frontend/apps/remark42
 !frontend/build

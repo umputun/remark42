@@ -19,6 +19,10 @@
     "baseUrl": "app",
     "esModuleInterop": true,
     "skipLibCheck": true,
+    // the type packages the code is written against. npm hoists every @types package of the tree
+    // to the top, and without this list the compiler would load all of them, the jsdom and babel
+    // ones included
+    "types": ["jest", "node"],
     "paths": {
       "locales/*": ["../../../../backend/app/webassets/assets/*"]
     }

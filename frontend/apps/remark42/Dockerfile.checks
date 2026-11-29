@@ -1,0 +1,77 @@
+# The widget's source checks: the type check, eslint, stylelint and the prettier check.
+#
+# Checks only. This image builds no assets and nothing in the production image or the release
+# comes from it: the widget is compiled by the go program in frontend/build. npm runs inside this
+# image and nowhere else, so neither CI nor a developer installs packages on the host.
+#
+#   make frontend-checks                all four checks
+#   make frontend-checks CHECKS=lint    one or more of: types lint styles format
+#   make frontend-format                applies what prettier, eslint and stylelint can fix
+#
+# The repository is mounted read-only at /repo. The checks run on a copy of the widget and its
+# message catalogues, so a node_modules left on the host is never read. Only `fix` writes back, to
+# the widget directory mounted separately at /out.
+FROM node:24-alpine
+
+WORKDIR /srv
+
+COPY package.json package-lock.json /srv/
+
+# the packages live in /srv/node_modules, an ancestor of the copy the checks run on, which is
+# where node and the tools look for them
+RUN --mount=type=cache,target=/root/.npm \
+  npm ci --ignore-scripts --no-audit --no-fund
+
+ENV PATH=/srv/node_modules/.bin:$PATH
+
+# runs the package.json scripts, so the image and package.json cannot drift apart
+COPY <<'SCRIPT' /usr/local/bin/remark42-checks
+#!/bin/sh
+set -eu
+set -o pipefail
+app=frontend/apps/remark42
+catalogues=backend/app/webassets/assets
+[ -f "/repo/$app/package.json" ] || { echo "mount the repository at /repo" >&2; exit 2; }
+mkdir -p "/srv/work/$app" "/srv/work/$catalogues"
+tar -C "/repo/$app" --exclude=./node_modules --exclude=./public --exclude=./coverage -cf - . | tar -C "/srv/work/$app" -xf -
+cp "/repo/$catalogues"/*.json "/srv/work/$catalogues/"
+cd "/srv/work/$app"
+checks="${*:-types lint styles format}"
+for check in $checks; do
+  echo "== $check"
+  case "$check" in
+    types) npm run --silent type-check ;;
+    lint) npm run --silent lint:scripts ;;
+    styles) npm run --silent lint:styles ;;
+    format) npm run --silent format:check ;;
+    fix)
+      # rewrites what prettier, eslint and stylelint can fix, then copies the files they changed to
+      # the widget directory mounted writable at /out. A file changed on the host during the run is
+      # left as it is and reported
+      [ -d /out ] || { echo "fix needs the widget directory mounted at /out" >&2; exit 2; }
+      cp -a . /srv/orig
+      rc=0
+      npm run --silent format
+      # problems left after fixing are the normal outcome (eslint 1, stylelint 2); any other code
+      # means the tool did not run, which fails the run once the fixes are copied
+      npm run --silent lint:scripts -- --fix || { s=$?; [ "$s" -eq 1 ] || rc=$s; }
+      npm run --silent lint:styles -- --fix || { s=$?; [ "$s" -eq 2 ] || rc=$s; }
+      find . -path ./node_modules -prune -o -path ./public -prune -o -path ./coverage -prune -o -type f -print |
+        while read -r f; do
+          cmp -s "$f" "/srv/orig/$f" && continue
+          if cmp -s "/srv/orig/$f" "/out/$f"; then
+            cp "$f" "/out/$f"
+            echo "fixed $f"
+          else
+            echo "skipped $f: changed on the host during the run" >&2
+          fi
+        done
+      [ "$rc" -eq 0 ] || { echo "a linter failed to run (exit $rc)" >&2; exit "$rc"; }
+      ;;
+    *) echo "unknown check: $check (types, lint, styles, format, fix)" >&2; exit 2 ;;
+  esac
+done
+SCRIPT
+RUN chmod +x /usr/local/bin/remark42-checks
+
+ENTRYPOINT ["remark42-checks"]
