@@ -98,6 +98,14 @@ function httpStatus(e: RequestError): number | undefined {
 /** How many times a request of the handoff that did not get through is sent again */
 export const HANDOFF_RETRIES = 4;
 
+/**
+ * How long the frame looks for the session again after the backend refused it a session of its own
+ * because it shares the site's cookies, and how often. The refusal also comes while the popup's
+ * callback response, which sets that session, is still on its way to the browser
+ */
+export const HANDOFF_SETTLE_MS = 5000;
+export const HANDOFF_SETTLE_POLL_MS = 250;
+
 type HandoffStatus = { status: 'pending' | 'done' | 'canceled'; user?: string };
 
 /**
@@ -219,12 +227,18 @@ async function completeHandoff(a: Attempt, live: () => boolean): Promise<User> {
     }
     // a token in memory is read ahead of the cookie, and may be a session of another site
     forgetToken();
-    const again = await seenUser();
-    if (!again || again.id !== expected) {
-      throw e;
+    const deadline = Date.now() + HANDOFF_SETTLE_MS;
+    for (;;) {
+      const again = await seenUser();
+      if (again && again.id === expected) {
+        handoff('cancel', body).catch(() => undefined);
+        return again;
+      }
+      if (Date.now() >= deadline || !live()) {
+        throw e;
+      }
+      await pause(HANDOFF_SETTLE_POLL_MS);
     }
-    handoff('cancel', body).catch(() => undefined);
-    return again;
   }
   // the token in memory, if any, is the other session's
   forgetToken();

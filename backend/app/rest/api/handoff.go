@@ -544,11 +544,20 @@ func (h *handoffs) redeemCtrl(w http.ResponseWriter, r *http.Request) {
 	// or allowed the site's cookies. Its embedded pair would land in the site's own partition and
 	// turn the site's pages to it, so it is refused, and the widget takes the session it sees. A
 	// frame already on its embedded session cannot take that one, which its requests never read, so
-	// it is given its own whatever else it sends
+	// it is given its own whatever else it sends.
+	// A frame that sends this transaction's binding cookie shares the popup's cookies too, but the
+	// callback response, which sets the session and expires that cookie at once, has not reached the
+	// browser yet: the transaction completes as that response goes out. It is refused the same way,
+	// and the widget looks for the session again while it settles
 	ordinary, embedded := cookieValues(r, authJWTCookie), isEmbedded(r)
+	_, berr := r.Cookie(h.bindingName(req.Txn))
+	settling := berr == nil
 	seen := func(c token.Claims) bool {
 		if embedded || c.User == nil {
 			return false
+		}
+		if settling {
+			return true
 		}
 		for _, tkn := range ordinary {
 			got, perr := h.tokens.Parse(tkn)

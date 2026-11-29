@@ -857,6 +857,32 @@ func TestHandoff_RedeemRefusedWhereTheSessionIsSeen(t *testing.T) {
 	assert.Contains(t, set, embeddedJWTCookie)
 }
 
+// TestHandoff_RedeemRefusedWhileTheCallbackSettles redeems from a frame that shares the popup's cookies
+// after the transaction completed but before the browser stored what the callback response sets: the
+// session, and the binding cookie's expiry. The frame still sends the binding cookie and no session yet.
+// It is refused, so its embedded pair does not land in the site's own partition, and the transaction
+// stays for a frame that does not share those cookies
+func TestHandoff_RedeemRefusedWhileTheCallbackSettles(t *testing.T) {
+	e := newHandoffEnv(t)
+	verifier, challenge := newVerifier(t)
+	data := e.start(challenge)
+	name := e.srv.handoffsForTest().bindingName(data["txn"])
+	binding := e.popup[name]
+	require.NotEmpty(t, binding)
+	e.login(data["next"], "bob")
+
+	settling := browserJar{name: binding}
+	resp, set, body := e.do(settling, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, nil)
+	assert.Equal(t, http.StatusConflict, resp.StatusCode, "%s", body)
+	assert.Empty(t, set, "no embedded pair before the callback's session reached the browser")
+
+	// a frame already on its embedded session reads none of the site's cookies, and gets its own
+	embedded := browserJar{name: binding, embeddedMarkerCookie: "1"}
+	resp, set, body = e.do(embedded, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier}, nil)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode, "the refusal kept the transaction: %s", body)
+	assert.Contains(t, set, embeddedJWTCookie)
+}
+
 // TestHandoff_RedeemOnTheEmbeddedSession signs a frame in again after it signed out of its embedded
 // session, in a browser that now sends it the site's session for the same account as well. The
 // frame's requests read its embedded session alone, so the site's is no use to it: it is given its

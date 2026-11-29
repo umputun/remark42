@@ -19,6 +19,8 @@ import {
   LOGOUT_RETRY_DELAY_MS,
   HANDOFF_RETRY_DELAY_MS,
   HANDOFF_RETRIES,
+  HANDOFF_SETTLE_MS,
+  HANDOFF_SETTLE_POLL_MS,
   POPUP_BLOCKED,
 } from './auth.api';
 import * as handoff from './auth.handoff';
@@ -504,6 +506,45 @@ describe('oauthSignin with the handoff', () => {
     postFromPopup({ type: handoff.HANDOFF_MESSAGE, txn });
 
     await expect(pending).resolves.toEqual(user);
+    expect(calls('/handoff/redeem')).toBe(1);
+  });
+
+  it('waits for the session the callback sets when the backend refuses the redeem before it arrives', async () => {
+    let userCalls = 0;
+    serve({
+      '/handoff/status': () => ({ body: { status: 'done', user: user.id } }),
+      // the callback response that sets the session reaches the browser a few probes later; until then
+      // the frame may still see the account it was signed in as before
+      '/api/v1/user': () => {
+        userCalls++;
+        if (userCalls === 1) {
+          return { status: 401 };
+        }
+        return userCalls <= 3 ? { body: { ...user, id: 'previous' } } : { body: user };
+      },
+      '/handoff/redeem': () => ({ status: 409, body: { code: 3, error: 'signed in already' } }),
+      '/handoff/cancel': () => ({ body: {} }),
+    });
+    const pending = oauthSignin('/auth/github/login');
+    postFromPopup({ type: handoff.HANDOFF_MESSAGE, txn });
+    await jest.advanceTimersByTimeAsync(HANDOFF_SETTLE_POLL_MS * 3);
+
+    await expect(pending).resolves.toEqual(user);
+    expect(calls('/handoff/redeem')).toBe(1);
+  });
+
+  it('gives the refused redeem up once the session never arrives', async () => {
+    serve({
+      '/handoff/status': () => ({ body: { status: 'done', user: user.id } }),
+      '/api/v1/user': () => ({ status: 401 }),
+      '/handoff/redeem': () => ({ status: 409, body: { code: 3, error: 'signed in already' } }),
+    });
+    const pending = oauthSignin('/auth/github/login');
+    const rejected = expect(pending).rejects.toMatchObject({ status: 409 });
+    postFromPopup({ type: handoff.HANDOFF_MESSAGE, txn });
+    await jest.advanceTimersByTimeAsync(HANDOFF_SETTLE_MS + HANDOFF_SETTLE_POLL_MS * 2);
+
+    await rejected;
     expect(calls('/handoff/redeem')).toBe(1);
   });
 
