@@ -66,21 +66,20 @@ func TestConfig_CustomPropertiesReachTheWidget(t *testing.T) {
 	assert.Equal(t, "Georgia", value, "custom_properties never reached the widget document")
 }
 
-// TestConfig_ThemeDecidesTheTextColors covers the colors text is rendered in. The light theme has
-// its own, dark enough to read on white, keyed on a class of the widget document's root element;
-// the dark theme has the ones custom-properties.css sets on .dark. A color an integrator passes in
-// custom_properties is an inline style on the root element, so it wins over the light theme's. It
-// does not reach the dark theme for a property .dark sets again, --primary-color among them: .dark
-// is on the body, below the root. Links read --link-color, which .dark leaves alone, so an
-// integrator's link color applies in both themes. Nothing but a browser can check this: the unit
-// tests never load a stylesheet
+// TestConfig_ThemeDecidesTheTextColors covers the colors text is rendered in. Each theme has its
+// own, the light one dark enough to read on white, keyed on a class of the widget document's root
+// element. A color an integrator passes in custom_properties is an inline style on that element,
+// so it wins over both themes' own, also after a switch at runtime. Nothing but a browser can
+// check this: the unit tests never load a stylesheet
 func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 	t.Parallel()
 
 	tbl := []struct {
 		name                string
 		config              map[string]any
+		switchTo            string // a theme the page switches to once the widget is up
 		link, button, label string
+		text                string // the widget's text color, checked where set
 	}{
 		{name: "light", config: map[string]any{"theme": "light"},
 			link: "rgb(0, 117, 117)", button: "rgb(0, 117, 117)", label: "rgb(255, 255, 255)"},
@@ -95,12 +94,34 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 		{name: "an integrator's primary color in light",
 			config: map[string]any{"theme": "light", "custom_properties": map[string]any{"--primary-color": "1, 2, 3"}},
 			link:   "rgb(0, 117, 117)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)"},
-		// --inverse-text-color is not among the properties .dark sets again, so it shows that the
-		// dark theme still takes an integrator's value where it has none of its own
+		// --primary-color has a value of the dark theme's own, --inverse-text-color has none
 		{name: "an integrator's primary color in dark",
 			config: map[string]any{"theme": "dark", "custom_properties": map[string]any{
 				"--primary-color": "1, 2, 3", "--inverse-text-color": "4, 5, 6"}},
-			link: "rgb(0, 170, 170)", button: "rgb(0, 153, 153)", label: "rgb(4, 5, 6)"},
+			link: "rgb(0, 170, 170)", button: "rgb(1, 2, 3)", label: "rgb(4, 5, 6)"},
+		{name: "an integrator's primary color after a switch to dark",
+			config:   map[string]any{"theme": "light", "custom_properties": map[string]any{"--primary-color": "1, 2, 3"}},
+			switchTo: "dark",
+			link:     "rgb(0, 170, 170)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)",
+			// a color the dark theme sets on the root element and the light one does not
+			text: "rgb(241, 245, 249)"},
+		{name: "an integrator's dark primary color in light",
+			config: map[string]any{"theme": "light",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			link: "rgb(0, 117, 117)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)"},
+		{name: "an integrator's dark primary color in dark",
+			config: map[string]any{"theme": "dark",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			link: "rgb(0, 170, 170)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)"},
+		{name: "an integrator's dark primary color after a switch to dark",
+			config: map[string]any{"theme": "light",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			switchTo: "dark",
+			link:     "rgb(0, 170, 170)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)",
+			text: "rgb(241, 245, 249)"},
 	}
 
 	for _, tt := range tbl {
@@ -109,11 +130,22 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 			stubSignedOut(t, page)
 			embedConfig(t, page, tt.config)
 			frame := widget(t, page)
+			if tt.switchTo != "" {
+				_, err := page.Evaluate(`(theme) => window.REMARK42.changeTheme(theme)`, tt.switchTo)
+				require.NoError(t, err)
+				// the class remark.ts sets on the body once the widget has taken the theme
+				waitVisible(t, frame.Locator("body."+tt.switchTo))
+			}
 
 			color := func(selector, property string) string {
 				loc := frame.Locator(selector).First()
 				waitVisible(t, loc)
-				v, err := loc.Evaluate(`(el, property) => getComputedStyle(el)[property]`, property,
+				// after the colors finish the transition global.css gives them, which a theme switch
+				// starts: read during it, a color is still the one before the switch
+				v, err := loc.Evaluate(`async (el, property) => {
+					await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})));
+					return getComputedStyle(el)[property];
+				}`, property,
 					playwright.LocatorEvaluateOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
 				require.NoError(t, err)
 				res, ok := v.(string)
@@ -124,6 +156,9 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 			assert.Equal(t, tt.link, color(`a[href="markdown-help.html"]`, "color"), "the link under the comment form")
 			assert.Equal(t, tt.button, color(".auth-button", "backgroundColor"), "the fill of the sign-in button")
 			assert.Equal(t, tt.label, color(".auth-button", "color"), "the label of the sign-in button")
+			if tt.text != "" {
+				assert.Equal(t, tt.text, color("#remark42 ."+tt.switchTo, "color"), "the text of the widget")
+			}
 		})
 	}
 }

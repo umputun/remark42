@@ -38,8 +38,10 @@ function isTheme(value: unknown): value is Theme {
 
 function applyTheme(next: Theme) {
   document.body.classList.toggle('dark', next === 'dark');
-  // global.css keys the light theme's own colors on this class
+  // global.css and custom-properties.css key each theme's own colors on these classes, on the
+  // element a site's custom_properties are set on, so a site's value wins in both themes
   document.documentElement.classList.toggle('light', next === 'light');
+  document.documentElement.classList.toggle('dark', next === 'dark');
   document.documentElement.style.colorScheme = next;
   // the widget draws from the store, whose initial theme is the URL's
   boundActions.setTheme(next);

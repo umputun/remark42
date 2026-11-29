@@ -38,8 +38,9 @@
           }
 
           document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-          // remark.css keys the colors of the light theme on this class, the preloader's included
+          // remark.css keys the colors of each theme on these classes, the preloader's included
           document.documentElement.classList.toggle('light', theme !== 'dark');
+          document.documentElement.classList.toggle('dark', theme === 'dark');
         } catch (e) {}
       })();
       (function () {
@@ -62,6 +63,21 @@
                   continue;
                 }
                 root.style.setProperty(color, colors[color]);
+              }
+            }
+            // the values a site gives the dark theme alone: a rule for the root in that theme,
+            // important so it wins over the inline values above, which apply in both themes.
+            // Built through the CSS object model, so a value cannot add rules of its own
+            var darkColors = name.__dark_colors__;
+            if (darkColors) {
+              var sheet = document.head.appendChild(document.createElement('style')).sheet;
+              var rule = sheet.cssRules[sheet.insertRule(':root.dark {}', 0)];
+              for (var darkColor in darkColors) {
+                if (!darkColor.startsWith('--')) {
+                  console.info('Key ' + darkColor + ' must start with `--`');
+                  continue;
+                }
+                rule.style.setProperty(darkColor, darkColors[darkColor], 'important');
               }
             }
           } catch (e) {}
@@ -106,6 +122,7 @@
             remark_config.theme = data.theme;
             document.documentElement.style.colorScheme = data.theme;
             document.documentElement.classList.toggle('light', data.theme === 'light');
+            document.documentElement.classList.toggle('dark', data.theme === 'dark');
           }
         } catch (e) {}
       });

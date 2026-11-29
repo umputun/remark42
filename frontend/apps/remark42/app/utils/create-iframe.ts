@@ -8,6 +8,7 @@ type Params = {
   /** @deprecated use `custom_properties` instead - merged with it if both are set */
   __colors__?: Record<string, string>;
   custom_properties?: Record<string, string>;
+  custom_properties_dark?: Record<string, string>;
   styles?: StylesDeclaration;
   onReveal?: () => void;
 };
@@ -31,15 +32,26 @@ const REVEAL_TIMEOUT = 5000;
  * `styles` is applied last, so a caller passing `visibility` overrides the hiding
  * and brings the white flash back.
  */
-export function createIframe({ __colors__, custom_properties, styles, onReveal, ...params }: Params) {
+export function createIframe({
+  __colors__,
+  custom_properties,
+  custom_properties_dark,
+  styles,
+  onReveal,
+  ...params
+}: Params) {
   const iframe = document.createElement('iframe');
   const query = new URLSearchParams(params as Record<string, string>).toString();
 
   setAttributes(iframe, {
     src: `${BASE_URL}/web/iframe.html?${query}`,
     // wire format stays __colors__ - only iframe.html reads this, and it never sees the
-    // public config names above. custom_properties wins on a key both set.
-    name: JSON.stringify({ __colors__: { ...__colors__, ...custom_properties } }),
+    // public config names above. custom_properties wins on a key both set. The dark theme's
+    // own values go apart, as __dark_colors__, only when a site sets them
+    name: JSON.stringify({
+      __colors__: { ...__colors__, ...custom_properties },
+      ...(custom_properties_dark && { __dark_colors__: custom_properties_dark }),
+    }),
     tabindex: '0',
     title: 'Comments | Remark42',
   });

@@ -57,6 +57,10 @@ type RemarkConfig = {
   // `window.name`), so it is not a runtime API - changing it after the widget has mounted has no
   // effect without a reload. See the frontend configuration docs.
   custom_properties?: Record<string, string>;
+  // Optional. CSS custom properties for the dark theme only, e.g. { '--primary-color': '0, 150, 255' }.
+  // A key set here wins over the same key in `custom_properties` while the widget is dark; in the
+  // light theme `custom_properties` alone applies. Read once at load time, like `custom_properties`.
+  custom_properties_dark?: Record<string, string>;
   // @deprecated use `custom_properties` instead. The historical name from when this was
   // presumed colors-only; it never actually was, and is merged with `custom_properties` if both
   // are set (which wins on a key they share).
