@@ -506,6 +506,89 @@ func TestConfig_ClearedPageTitleIsNotSent(t *testing.T) {
 	assert.Empty(t, *sent.Title, "the widget sent the title the host page had before it cleared it")
 }
 
+// TestConfig_TitleOfSeveralTextNodesIsSentWhole covers a host page whose title is more than one
+// text node, such as a name and a counter of new messages. Every change posts the whole title:
+// posting the node that changed would send an empty title once the counter empties, and a comment
+// would go out without the page's title
+func TestConfig_TitleOfSeveralTextNodesIsSentWhole(t *testing.T) {
+	t.Parallel()
+
+	title := "A title in parts " + runID
+
+	page := newPage(t)
+	embedConfig(t, page, map[string]any{})
+	frame := widget(t, page)
+
+	// two parts that stay and a counter that empties, so the whole title is more than any one node
+	_, err := page.Evaluate(`(t) => document.querySelector('title').replaceChildren('A title ', t.slice(8), ' (3)')`, title)
+	require.NoError(t, err)
+	_, err = page.Evaluate(`() => { document.querySelector('title').lastChild.data = ''; }`)
+	require.NoError(t, err)
+
+	signInAnon(t, page, frame, anonName("twoparts"))
+	req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
+		submitForm(t, frame.Locator(commentFormSel).First(), "two parts "+runID)
+		return nil
+	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	raw, err := req.PostData()
+	require.NoError(t, err)
+
+	var sent struct {
+		Title *string `json:"title"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
+	require.NotNil(t, sent.Title, "the request carried no title field: %s", raw)
+	assert.Equal(t, title, *sent.Title, "the widget did not send the page's whole title")
+}
+
+// TestConfig_ElementCannotStandInForThePageTitle covers a comment whose markup carries an element
+// with the id of the global the widget keeps the posted title in. Until a title arrives, as in a
+// widget opened on its own, that name resolves to the element, so the form reads the global only
+// when it is a string; otherwise every new comment would carry the element and the server would
+// refuse it
+func TestConfig_ElementCannotStandInForThePageTitle(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	_, err := page.Goto(fmt.Sprintf("%s/web/iframe.html?site_id=remark&url=%s",
+		baseURL, neturl.QueryEscape(threadURL(t))))
+	require.NoError(t, err)
+	waitVisible(t, page.Locator(commentFormSel).First())
+
+	pauseForAuthLimit()
+	require.NoError(t, page.Locator(".auth-button").Click())
+	waitVisible(t, page.Locator(".auth-dropdown"))
+	tab := page.Locator(`label[for="form-provider-anonymous"]`)
+	if n, cerr := tab.Count(); cerr == nil && n > 0 {
+		require.NoError(t, tab.Click())
+	}
+	require.NoError(t, page.Locator(".auth-input-username").Fill(anonName("elementtitle")))
+	_, err = page.ExpectResponse("**/auth/anonymous/login**", func() error {
+		return page.Locator(".auth-submit").Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	waitVisible(t, page.Locator(`[title="Sign out"]`))
+
+	submitForm(t, page.Locator(commentFormSel).First(),
+		`<a id="remark42HostPageTitle" href="https://example.com/">an anchor `+runID+`</a>`)
+	waitVisible(t, page.Locator("article #remark42HostPageTitle"))
+
+	req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
+		submitForm(t, page.Locator(commentFormSel).First(), "after the anchor "+runID)
+		return nil
+	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	raw, err := req.PostData()
+	require.NoError(t, err)
+
+	var sent struct {
+		Title any `json:"title"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
+	assert.Equal(t, "", sent.Title, "the widget sent something other than an empty title: %s", raw)
+}
+
 // TestConfig_StandaloneWidgetSendsNoPlaceholderTitle covers the widget document opened on its own,
 // with no host page to post a title into it. Its own title is the placeholder in iframe.html, and
 // sent with a comment it was stored as the thread's title "Comments", because the backend reads
