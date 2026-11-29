@@ -181,8 +181,7 @@ jobs:
             "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
         working-directory: ./frontend/apps/remark42
 
-      # the modules this layer covers are reached by jest only indirectly, and some not at all,
-      # so without this upload moving code into them reads as a coverage regression
+      # the frontend's only coverage report since the widget's tests are this layer and the e2e suite
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         with:
@@ -193,40 +192,3 @@ jobs:
           # on codecov's own search
           files: ./coverage/lcov.info
           flags: unit
-
-  test:
-    name: Tests & Coverage
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        node: [24]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      # the one job that still installs packages on the runner; it goes with jest
-      - name: Install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          cache: "npm"
-          cache-dependency-path: frontend/apps/remark42/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: ./frontend/apps/remark42
-
-      - name: Test & Coverage
-        run: npm run coverage
-        working-directory: ./frontend/apps/remark42
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          working-directory: ./frontend/apps/remark42

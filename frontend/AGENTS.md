@@ -4,8 +4,7 @@ Non-obvious constraints in the frontend toolchain and widget. Read before bumpin
 
 ## npm runs inside images only
 
-Nothing on a developer's machine or a CI runner installs packages, with one exception until jest
-goes: CI's `Tests & Coverage` job and the tag-push frontend tests in `release.yml`. The type check,
+Nothing on a developer's machine or a CI runner installs packages. The type check,
 eslint, stylelint and prettier run in the image built from `frontend/apps/remark42/Dockerfile.checks`
 (`make frontend-checks`, and `make frontend-format` to apply fixes); the image calls the package.json
 scripts, so it does not repeat them; the production `Dockerfile` installs packages in its test stage, and
@@ -25,7 +24,7 @@ CI staying green does **not** mean every pin is consistent: CI compares only `.n
 - the versions stated in `site/content/docs/getting-started/installation/index.md` (checked by CI), `site/content/docs/contributing/frontend/index.md` and the release procedure in the root `AGENTS.md`
 - the dependency-free commands live in `package.json` as `test:unit`, `translation:extract`, `translation:check` and `size-check`, and are **repeated inline** in the `unit`, `translations-check` and `size-limit` jobs of `ci-frontend.yml`, which install no packages by design. Change a script and that job keeps running the old one, green
 
-`engines.node` states the major we support, currently `>=24`, which is the active LTS; 22 has dropped to maintenance. `@babel/core` 8 wants `^22.18 || >=24.11`, so 22 was the floor rather than the target. Individual dev dependencies can be stricter within that major (`@babel/core` 8 needs 24.11 or later); do not chase those patch floors into `engines` or the docs, or every lockfile refresh becomes a documentation change.
+`engines.node` states the major we support, currently `>=24`, which is the active LTS; 22 has dropped to maintenance. Individual dev dependencies can be stricter within that major; do not chase those patch floors into `engines` or the docs, or every lockfile refresh becomes a documentation change.
 
 ## One manifest, at `frontend/apps/remark42`
 
@@ -41,15 +40,9 @@ file, neither of which npm reads.
 
 Most entries in `overrides` raise a transitive dependency past a security fix. An entry for a package nothing installs any more does nothing, so drop it in the change that removes the last package pulling it in; the lockfile's `packages` section shows what is installed.
 
-npm hoists the whole tree to the top of `node_modules`, so every `@types` package any dependency pulls in sits where the compiler looks for types. `tsconfig.json` lists the ones the code is written against in `types`; without the list the jsdom and babel typings load too and change what the DOM types allow.
+npm hoists the whole tree to the top of `node_modules`, so every `@types` package any dependency pulls in sits where the compiler looks for types. `tsconfig.json` lists the ones the code is written against in `types`; without the list every hoisted typing loads too, and one can change what the DOM types allow.
 
-## node's native fetch requires absolute URLs in tests
-
-It rejects relative request URLs, and the failure is
-silent: requests simply never match. Any test harness that mocks fetch needs absolute base URLs and
-a jsdom base URL set.
-
-## The bundle is compiled by `frontend/build`, the tests by babel
+## The bundle is compiled by `frontend/build`
 
 The widget is built by the go program in `frontend/build`, which calls esbuild through its go API.
 The `build` and `dev` scripts name it (`go -C ../../build run .`, with `-serve` for the development
@@ -76,10 +69,7 @@ Four things in `build.go` are easy to undo by accident:
   scripts in a second pass. The names are not an interface: they move whenever a class or a module
   is added.
 
-`.babelrc.js` is read by jest alone, as `babel-jest`'s `configFile` in `jest.config.mjs`. No
-package the suites import needs compiling, so jest transforms nothing in `node_modules`. The
-`data-testid` attributes the suites query by ship in the bundle as written;
-nothing strips them.
+The `data-testid` attributes ship in the bundle as written; nothing strips them.
 
 `tsconfig.json` types but never emits. Its `target` does not choose the output syntax, which is
 `engines`' job, but esbuild does read the file: the `baseUrl` the imports resolve from, `verbatimModuleSyntax`, and from `target` that class fields are assigned in
@@ -108,9 +98,8 @@ The rest of this section is about `last-comments`:
   extension. A helper may be imported there only while it reaches no package itself.
 - Whatever a commenter or a page supplied is set with `textContent`. The comment's HTML is parsed
   in a `<template>`, which loads none of its images, and only its text is used.
-- jest covers the list's DOM and its requests, in `app/components/list-comments/list-comments.test.ts`
-  and `app/last-comments.test.ts`; `e2e/widgets_test.go` covers what only a browser shows, the
-  stylesheet on a host page and the feed from another origin.
+- `e2e/widgets_test.go` covers the list in a browser: the text of each comment and its direction,
+  the stylesheet on a host page, the feed from another origin, and that no catalogue is asked for.
 
 ## The store is the widget's own
 
@@ -121,12 +110,12 @@ await it, and `combineReducers` returns the same state object when no reducer ch
 `create-store.unit.test.ts` pins both, with no packages installed. The root subscribes to the store
 once and draws the widget again after each plain action; a function dispatched reaches the listeners
 only through the actions it dispatches in turn.
-Tests build their stores with it as well, or with `mockStore` from `__stubs__/store.ts`, which keeps
-a fixed state and records what is dispatched.
+Tests build their stores with it as well, with the reducers they need, as
+`store/comments/loading.unit.test.ts` does.
 
 ## Type-only imports have to say so
 
-esbuild compiles one file at a time with no type information, as babel does for the tests, so it
+esbuild compiles one file at a time with no type information, as node does for the unit tests, so it
 cannot tell that an import is types-only. Left unmarked, the module and everything it imports stay in the bundle, and a single
 type import of a store-connected component is enough to pull the whole store graph into an entry
 that never uses it.
@@ -136,12 +125,6 @@ enforce this, and the fix has to be a separate `import type { ... }` statement. 
 `import { type X }` does **not** work here: verbatim semantics keep the statement, so the module is
 still loaded. That is also why `no-duplicate-imports` runs with `allowSeparateTypeImports`, since a
 module legitimately appears twice.
-
-## `@babel/core` is pinned to 8 for the whole dependency tree
-
-`@jest/transform` and `istanbul-lib-instrument` depend on `@babel/core` 7 outright, and a babel 8
-preset loaded into a babel 7 core fails on the first `enum` it meets. The `overrides` entry in
-`frontend/apps/remark42/package.json` is what stops that.
 
 ## Held-back majors
 
@@ -170,8 +153,7 @@ listed in `tasks/supportedLocales.json`, and never for English. `en.json` is not
 the English text is the `defaultMessage` in the code, `translation:generate` copies it into `en.json`,
 and the file exists as the reference translators work from and the extraction checks compare against.
 Change English text in the code and regenerate; an edit made only in `en.json` changes nothing on
-screen, and `extract-messages.unit.test.ts` fails until the two agree again. Tests import a catalogue as `locales/<locale>.json`, which `tsconfig.json` and
-`jest.config.mjs` map to that directory. The frontend build wins
+screen, and `extract-messages.unit.test.ts` fails until the two agree again. The frontend build wins
 for any name present in both, which is what
 lets an operator override one by dropping a file next to the frontend files in `--web-root`. That
 directory replaces the embedded frontend outright when it exists, so an override belongs in a
@@ -256,7 +238,7 @@ the interface.
 
 ## `*.unit.test.ts` runs with no toolchain, and that is what it is for
 
-Two test layers, split by what they need to run. Jest owns anything with a DOM in it; `*.unit.test.ts`
+The widget's tests are this layer and the e2e suite in `e2e/`, which drives the widget in real browsers. `*.unit.test.ts`
 files, in `app/` and in `tasks/`, import nothing but the module under test, its fixtures and node's
 own modules, and run under plain node straight from source:
 
@@ -265,11 +247,10 @@ node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
 ```
 
 The `unit` job in `ci-frontend.yml` runs them with **no package install step**, deliberately.
-`release.yml` runs the same script after an install, as a second gate. The layer's value is that a
-function over plain values can be tested without a bundler, a jsdom or a `node_modules`, and the
+`release.yml` runs the same command, with no install either, as a second gate. The layer's value
+is that a function over plain values can be tested without a bundler, a DOM or a `node_modules`, and the
 absent install is the only thing that keeps that true: add an import that needs resolving and the
-job goes red instead of quietly acquiring the dependency. `jest.config.mjs` excludes the suffix, so
-a file is in exactly one layer.
+job goes red instead of quietly acquiring the dependency.
 
 `node --test` exits 0 on a glob that matches nothing, so it cannot tell a renamed suffix from a
 passing run. The CI step counts the files first and fails when none match. Two import rules follow
@@ -279,13 +260,23 @@ this layer:
 - **write the extension in full**, `./types.ts`. This is why `app/store/thread/reducers.ts` and
   `app/store/user/reducers.ts` import `./types.ts` while their neighbours do not, and why
   `app/common/json-store.ts` and `app/utils/errorUtils.ts` carry it too. `allowImportingTsExtensions` in `tsconfig.json` is what
-  stops `tsc` rejecting it, and the builder and jest resolve the explicit path unchanged
-- **import by relative path**, never through the `common/…` alias, which only the builder, jest
-  and `tsc` know about. A type-only import of an alias is fine, since it erases before either runtime
+  stops `tsc` rejecting it, and the builder resolves the explicit path unchanged
+- **import by relative path**, never through the `common/…` alias, which only the builder and `tsc` know
+  about. A type-only import of an alias is fine, since it erases before either runtime
   sees the file
 
 A module that mixes computation with browser state gets split instead of skipped:
 `app/common/intl-message.ts` holds the formatting `intl.ts` re-exports, and
 `app/hooks/session-storage.ts` the reading and writing the Telegram subscription keeps its link
 with. `session-storage.ts` takes the store as an argument instead of reading the `sessionStorage`
-global, which is what lets a test hand it a plain object.
+global, which is what lets a test hand it a plain object. The same goes for the paging and reload
+races in `app/store/comments/loading.ts`, which takes the request for comments and the page size,
+and for the reader across frames in `app/store/user/reader-sync.ts`, which takes the channel, the
+API and the store's actions.
+
+A module that reads the browser only as it loads, such as `common/settings.ts` reading the page's
+address or `common/constants.ts` reading localStorage, can be loaded as it is: a test imports
+`app/tests/browser-globals.ts` before it, and ES modules are evaluated in the order they are
+imported. That is how `app/common/fetcher.unit.test.ts`, `loading.unit.test.ts` and
+`components/auth/auth.api.unit.test.ts` load their subjects, with `fetch`, `document.cookie` and,
+for the OAuth sign-in, the window it opens and listens on stood in for by the test itself.

@@ -102,20 +102,12 @@ Run `go -C ../../build run .` inside `./frontend/apps/remark42`, and result file
 - Imports for TypeScript, JavaScript files should be without extension: `./index`, not `./index.ts`
 - The exceptions are the `*.unit.test.ts` files and the plain JavaScript entry: their imports are relative and name the extension, as in `./common/direction.ts`
 - If the file resides in the same directory or subdirectory, the import should be relative: `./types/something`
-- Otherwise, it should be imported by absolute path relative to the `app` folder like `common/types` which maps to `./app/common/types.ts` in the build, tsconfig, and Jest
-- The extension rule and the alias rule above are reversed inside the dependency-free test layer described under Testing, and in any module it imports: node's ESM resolver refuses an extensionless specifier and knows nothing of the alias, so those files write `./types.ts` in full and never `common/…`. The build, Jest and `tsc` all resolve the explicit relative form too, which is why the exception costs nothing outside those files. It applies to value imports only; a type-only import erases before either runtime sees it, and keeps the ordinary style
+- Otherwise, it should be imported by absolute path relative to the `app` folder like `common/types` which maps to `./app/common/types.ts` in the build and tsconfig
+- The extension rule and the alias rule above are reversed inside the dependency-free test layer described under Testing, and in any module it imports: node's ESM resolver refuses an extensionless specifier and knows nothing of the alias, so those files write `./types.ts` in full and never `common/…`. The build and `tsc` both resolve the explicit relative form too, which is why the exception costs nothing outside those files. It applies to value imports only; a type-only import erases before either runtime sees it, and keeps the ordinary style
 
 ## Testing
 
-Tests come in two layers, and which one a test belongs in is decided by what it needs to run.
-
-### Component and integration tests, under Jest
-
-- Project uses [Jest](https://jestjs.io) as test framework
-- The [DOM Testing Library](https://testing-library.com/docs/dom-testing-library/intro) is used for UI tests
-- Jest runs the `*.test.ts(x)` and `*.spec.ts(x)` files, for example `comment.test.ts` and `comment-form.spec.ts`, and skips `*.unit.test.ts`
-- Nothing runs the tests on commit or push; CI runs them on pull requests and on pushes to master that change code under `frontend/`. Jest is being removed, so it has no local entry point
-- Example tests can be found in `./app/components/auth/auth.spec.ts`; `app/tests/` draws each part as the widget draws it
+The widget's tests come in two layers: the dependency-free tests below, and the end-to-end suite in `e2e/`, which drives the widget in Chromium, Firefox and WebKit against a running server. A behaviour a reader sees belongs in the end-to-end suite; a function over plain values, or a race between requests, belongs in the dependency-free layer. Nothing runs the tests on commit or push; CI runs them on pull requests and on pushes to master that change code under `frontend/`.
 
 ### Dependency-free tests, `*.unit.test.ts`
 
@@ -127,16 +119,16 @@ node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
 
 It needs nothing you do not already have.
 
-The `unit` job in `ci-frontend.yml` runs them with **no package install step at all**. That missing step is the point: a test that starts needing `node_modules` to pass has quietly acquired a dependency, and the job fails instead of hiding it. `release.yml` runs the same script after an install, as a second gate and not as the dependency check.
+The `unit` job in `ci-frontend.yml` runs them with **no package install step at all**. That missing step is the point: a test that starts needing `node_modules` to pass has quietly acquired a dependency, and the job fails instead of hiding it. `release.yml` runs the same command, with no install either, as a second gate.
 
 `node --test` exits 0 on a glob that matches nothing, so on its own it cannot tell a renamed suffix from a passing run. The CI step counts the files first and fails when none match.
 
 Two rules follow from having no bundler, and both apply to **value** imports only. A type-only import is erased before node sees the file, so it may keep the alias and drop the extension, which is why `import type { Comment } from 'common/types'` is correct inside this layer:
 
 - import with the extension in full, `./types.ts`, since node resolves nothing else
-- import by relative path, never by the `common/…` alias, which only the build, Jest and `tsc` know about
+- import by relative path, never by the `common/…` alias, which only the build and `tsc` know about
 
-Prefer this layer whenever the thing under test does not genuinely need a DOM. Where a module mixes the two -- a part that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/common/intl-message.ts` and `app/hooks/session-storage.ts` are kept apart for exactly this reason.
+Where a module mixes the two -- a part that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/common/intl-message.ts` and `app/hooks/session-storage.ts` are kept apart for exactly this reason, and `app/store/comments/loading.ts` takes the request it makes as an argument. A module that only reads the page's address, config or localStorage as it loads can be tested as it is, after importing `app/tests/browser-globals.ts`.
 
 ## Notes
 

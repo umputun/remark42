@@ -43,8 +43,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: "npm"
-          cache-dependency-path: frontend/apps/remark42/package-lock.json
 
       - name: test and build backend
         if: github.event_name == 'push'
@@ -72,16 +70,11 @@ jobs:
           docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
           docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks
 
-      # jest is the one frontend check that still installs packages on the runner; it goes with jest
+      # no package install, as in the unit job of ci-frontend.yml: these tests need none
       - name: test frontend
         if: github.event_name == 'push'
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm test -- --runInBand
-          node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
+        run: node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
         working-directory: frontend/apps/remark42
-        env:
-          CI: "true"
 
       - name: check goreleaser snapshot
         if: github.event_name == 'pull_request'

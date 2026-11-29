@@ -2,8 +2,8 @@
  * Validating the host an integrator configured the widget with.
  *
  * Kept apart from constants.config.ts so the rules can be tested against arbitrary input: that module
- * reads window.remark_config and window.location at import time, and the jest suite has to run in a
- * jsdom pinned to an https url just to reach one of the branches.
+ * reads window.remark_config and window.location at import time, so a test of it has to stand in for
+ * a page on an https url just to reach one of the branches.
  *
  * This value comes from the host page, so it is attacker-controlled wherever the page is. A host of
  * `javascript:...` would otherwise be loaded as the widget's own origin, which is why the protocol

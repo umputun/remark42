@@ -111,8 +111,9 @@ const config = [
         'error',
         { 'ts-ignore': true, 'ts-nocheck': true, 'ts-expect-error': 'allow-with-description' },
       ],
-      // babel strips types without a type checker, so an unmarked type-only import keeps its
-      // module in the bundle; marking them is what lets `verbatimModuleSyntax` hold
+      // esbuild and node strip types one file at a time without a type checker, so an unmarked
+      // type-only import keeps its module in the bundle; marking them is what lets
+      // `verbatimModuleSyntax` hold
       '@typescript-eslint/consistent-type-imports': ['error', { disallowTypeAnnotations: false }],
       'no-array-constructor': 'off',
       'no-useless-constructor': 'off',

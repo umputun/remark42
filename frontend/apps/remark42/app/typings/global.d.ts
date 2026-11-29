@@ -1,4 +1,3 @@
-import 'jest-fetch-mock';
 import type { Sorting, ThemeSetting } from 'common/types';
 
 type RemarkConfig = {
