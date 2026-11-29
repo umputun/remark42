@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -16,9 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// score reads the vote counter of the comment carrying the text
+// score reads the vote counter of the comment carrying the text. The counter is titled Score until
+// a comment has votes both ways, and with its controversy from then on
 func score(frame playwright.FrameLocator, text string) playwright.Locator {
-	return comment(frame, text).Locator(`[title="Score"]`).First()
+	return comment(frame, text).Locator(`[title="Score"], [title^="Controversy:"]`).First()
 }
 
 // voteScenario posts a comment as one user and returns a second, signed-in user's page and
@@ -385,4 +387,232 @@ func TestVote_ArrowsAreDrawn(t *testing.T) {
 		assert.Equal(t, "http://www.w3.org/2000/svg true true true", got,
 			"%s: namespace, a 14px box, a path with an area, no class named undefined", title)
 	}
+}
+
+// tallWindow is a window tall enough for a short thread to be in view whole: a comment out of the
+// window is an empty article, with no text or buttons to read
+const tallWindow = 2400
+
+// anonVoteLoopback is the instance that takes anonymous votes, at the address every engine reaches:
+// only Chromium resolves the instances' names
+func anonVoteLoopback() string {
+	return "http://" + parseServices(anonVoteURL)[0].loopback()
+}
+
+// TestVote_ScoreThresholdsDimAndCollapseAComment covers LOW_SCORE and CRITICAL_SCORE, which decide
+// how a reader sees a comment others voted down: one below the low score is dimmed, and one at the
+// critical score or under it comes collapsed, its text and its replies put away until the reader
+// opens it. No instance runs with thresholds one vote can reach, so each page is served the
+// instance's config with one threshold moved next to a comment at -1. The comment beside it, at
+// zero, is the control: without it a page that dimmed or collapsed everything would pass.
+//
+// It runs in every engine, since the dimming is the stylesheet's and the collapse the widget's
+func TestVote_ScoreThresholdsDimAndCollapseAComment(t *testing.T) {
+	t.Parallel()
+
+	instance := anonVoteLoopback()
+	thread := threadURLOn(t, instance)
+	low := "voted down " + runID
+	level := "left at zero " + runID
+	reply := "under the one voted down " + runID
+
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("scoreauthor"))
+	postComment(t, authorFrame, level)
+	postComment(t, authorFrame, low)
+	require.NoError(t, actions(authorFrame, low).Locator(`button:has-text("Reply")`).Click())
+	submitForm(t, replyForm(t, authorFrame), reply)
+	waitVisible(t, comment(authorFrame, reply))
+	// by id from here on: a collapsed comment shows no text to find it by
+	lowID, err := comment(authorFrame, low).First().GetAttribute("id")
+	require.NoError(t, err)
+	levelID, err := comment(authorFrame, level).GetAttribute("id")
+	require.NoError(t, err)
+	require.NotEmpty(t, lowID)
+	require.NotEmpty(t, levelID)
+
+	voter := newPage(t)
+	voterFrame := openURL(t, voter, thread)
+	signInAnon(t, voter, voterFrame, anonName("scorevoter"))
+	require.NoError(t, voterFrame.Locator("#"+lowID).Locator(`button[title="Vote down"]`).Click())
+	waitText(t, voterFrame.Locator("#"+lowID).Locator(`[title="Score"]`).First(), "-1", "the downvote did not register")
+	voterFrame = reload(t, voter)
+	waitText(t, voterFrame.Locator("#"+lowID).Locator(`[title="Score"]`).First(), "-1", "the downvote was not stored")
+
+	// the least opacity between a comment's text and the comment itself: the dimming is on a part
+	// of the comment whose class the build hashes, so it is read as the reader sees it
+	const opacityJS = `el => {
+		const text = el.querySelector('.raw-content');
+		if (!text) return -1;
+		let least = 1;
+		for (let node = text; node && node !== el.parentElement; node = node.parentElement) {
+			least = Math.min(least, parseFloat(getComputedStyle(node).opacity));
+		}
+		return least;
+	}`
+	opacity := func(frame playwright.FrameLocator, id string) float64 {
+		got, evalErr := frame.Locator("#"+id).Evaluate(opacityJS, nil, playwright.LocatorEvaluateOptions{
+			Timeout: new(float64(pollTimeout.Milliseconds())),
+		})
+		if evalErr != nil {
+			return -1
+		}
+		switch v := got.(type) {
+		case float64:
+			return v
+		case int:
+			return float64(v)
+		}
+		return -1
+	}
+	toggleSel := func(id string) string {
+		return fmt.Sprintf(`[role="listitem"]:has(> article#%s) > [role="button"]`, id)
+	}
+
+	t.Run("low score", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, page playwright.Page) {
+			stubSignedOut(t, page)
+			require.NoError(t, page.SetViewportSize(1280, tallWindow))
+			rewritten := configWith(t, page, instance, instance, map[string]any{"low_score": 0, "critical_score": -10})
+			frame := openURL(t, page, thread)
+			require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+			waitVisible(t, frame.Locator("#"+lowID).Locator(".raw-content"))
+			waitVisible(t, frame.Locator("#"+levelID).Locator(".raw-content"))
+
+			// the opacity eases in, so the settled value is waited for
+			eventually(t, waitTimeout, "the comment under the low score was not dimmed", func() bool {
+				return opacity(frame, lowID) == 0.35
+			})
+			assert.InDelta(t, 1.0, opacity(frame, levelID), 0, "a comment at the low score itself was dimmed")
+			// dimmed, and still whole: the thread stays open with the reply under it
+			expanded, aerr := pollAttr(frame.Locator(toggleSel(lowID)), "aria-expanded")
+			require.NoError(t, aerr)
+			assert.Equal(t, "true", expanded, "a comment over the critical score came collapsed")
+			waitVisible(t, comment(frame, reply))
+		})
+	})
+
+	t.Run("critical score", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, page playwright.Page) {
+			stubSignedOut(t, page)
+			require.NoError(t, page.SetViewportSize(1280, tallWindow))
+			rewritten := configWith(t, page, instance, instance, map[string]any{"low_score": -5, "critical_score": -1})
+			frame := openURL(t, page, thread)
+			require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+			waitVisible(t, frame.Locator("#"+levelID).Locator(".raw-content"))
+
+			toggle := frame.Locator(toggleSel(lowID))
+			eventually(t, waitTimeout, "the comment at the critical score did not come collapsed", func() bool {
+				v, aerr := pollAttr(toggle, "aria-expanded")
+				return aerr == nil && v == "false"
+			})
+			// counted, not found by text: the two comments are there and the reply is not drawn
+			assert.Equal(t, 2, articleCount(t, frame), "a collapsed thread drew its replies")
+			n, cerr := frame.Locator("#" + lowID).Locator(".raw-content").Count()
+			require.NoError(t, cerr)
+			assert.Zero(t, n, "a collapsed comment showed its text")
+			expanded, aerr := pollAttr(frame.Locator(toggleSel(levelID)), "aria-expanded")
+			require.NoError(t, aerr)
+			assert.Equal(t, "true", expanded, "a comment over the critical score came collapsed")
+
+			// put away, not gone: the reader opens it and gets the text and the reply
+			require.NoError(t, toggle.Click())
+			waitText(t, frame.Locator("#"+lowID).Locator(".raw-content"), low, "opening the collapsed comment did not show its text")
+			waitVisible(t, comment(frame, reply))
+
+			// the same comment at -1 is over this page's low score of -5, so it is not dimmed: the
+			// dimming follows the setting, not a fixed zero. The pointer is moved off the widget
+			// first, since a dimmed comment under the pointer shows in full
+			require.NoError(t, page.Mouse().Move(0, 0))
+			eventually(t, waitTimeout, "a comment over the low score was dimmed", func() bool {
+				return opacity(frame, lowID) == 1
+			})
+		})
+	})
+}
+
+// TestVote_PositiveScoreKeepsTheDownvoteAboveZero covers POSITIVE_SCORE, under which no vote takes a
+// score below zero. The server refuses a downvote on a comment at zero or under it, so the widget
+// offers none there; above zero the downvote stays, which is also how a reader takes an upvote
+// back, and pressing it lowers the score. The widget used to take the downvote away at every score
+// from zero up, which left it nowhere.
+//
+// The page first loads with the instance's own config, where a comment at zero offers both votes,
+// and then with the setting on; no instance runs with it. It runs in every engine, each with a
+// comment of its own at +1, since the press takes that one down to zero
+func TestVote_PositiveScoreKeepsTheDownvoteAboveZero(t *testing.T) {
+	t.Parallel()
+
+	instance := anonVoteLoopback()
+	thread := threadURLOn(t, instance)
+	zero := "left at zero under positive only " + runID
+
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("positiveauthor"))
+	postComment(t, authorFrame, zero)
+
+	// both buttons in one read, so a change between two reads cannot pass for a state
+	buttons := func(frame playwright.FrameLocator, text string) string {
+		got, err := comment(frame, text).Evaluate(`el => {
+			const up = el.querySelector('button[title="Vote up"]');
+			const down = el.querySelector('button[title="Vote down"]');
+			if (!up || !down) return 'missing';
+			return (down.disabled ? 'no down' : 'down') + ', ' + (up.disabled ? 'no up' : 'up');
+		}`, nil, playwright.LocatorEvaluateOptions{Timeout: new(float64(pollTimeout.Milliseconds()))})
+		if err != nil {
+			return "unread"
+		}
+		state, _ := got.(string)
+		return state
+	}
+	// a vote the server has answered, so the reload after it reads the stored score
+	vote := func(t *testing.T, page playwright.Page, frame playwright.FrameLocator, text, button string) {
+		t.Helper()
+		resp, err := page.ExpectResponse(regexp.MustCompile(`/api/v1/vote/`), func() error {
+			return comment(frame, text).Locator(`button[title="` + button + `"]`).Click()
+		}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+		require.NoError(t, err, "%s made no request", button)
+		require.Equal(t, http.StatusOK, resp.Status(), "the server refused %s", button)
+	}
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		engine := page.Context().Browser().BrowserType().Name()
+		liked := "upvoted once for " + engine + " " + runID
+		postComment(t, authorFrame, liked)
+		liker := newPage(t)
+		likerFrame := openURL(t, liker, thread)
+		signInAnon(t, liker, likerFrame, anonName("positiveliker"+engine))
+		waitVisible(t, comment(likerFrame, liked))
+		vote(t, liker, likerFrame, liked, "Vote up")
+
+		// the thread gains a comment for every engine, and the one at zero ends under them
+		require.NoError(t, page.SetViewportSize(1280, tallWindow))
+		frame := openURL(t, page, thread)
+		signInAnon(t, page, frame, anonName("positivevoter"+engine))
+		waitVisible(t, comment(frame, zero))
+		waitText(t, score(frame, zero), "0", "the comment is not at zero, where the setting tells")
+		eventually(t, waitTimeout, "the instance's own config offered no downvote at zero, so the setting would not tell", func() bool {
+			return buttons(frame, zero) == "down, up"
+		})
+
+		rewritten := configWith(t, page, instance, instance, map[string]any{"positive_score": true})
+		frame = reload(t, page)
+		require.True(t, rewritten.Load(), "the widget loaded again without asking for the config this case changes")
+		waitVisible(t, comment(frame, zero))
+		waitVisible(t, comment(frame, liked))
+		eventually(t, waitTimeout, "a comment at zero kept its downvote under a positive-only score", func() bool {
+			return buttons(frame, zero) == "no down, up"
+		})
+		waitText(t, score(frame, liked), "1", "the upvoted comment is not at one")
+		eventually(t, waitTimeout, "a comment above zero lost its downvote under a positive-only score", func() bool {
+			return buttons(frame, liked) == "down, up"
+		})
+
+		vote(t, page, frame, liked, "Vote down")
+		waitText(t, score(frame, liked), "0", "the downvote above zero did not lower the score")
+		frame = reload(t, page)
+		waitText(t, score(frame, liked), "0", "the downvote above zero was not stored")
+	})
 }

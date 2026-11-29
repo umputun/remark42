@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	neturl "net/url"
 	"os"
@@ -278,6 +279,15 @@ func TestComment_PostFailureKeepsTheText(t *testing.T) {
 // widget reads the window from, and reports whether it did. No instance runs with EDIT_TIME=0
 func zeroEditWindow(t *testing.T, page playwright.Page, instance, probe string) *atomic.Bool {
 	t.Helper()
+	return configWith(t, page, instance, probe, map[string]any{"edit_duration": 0})
+}
+
+// configWith serves the page the instance's own config with the given fields changed, and reports
+// whether it did. The widget reads its server-side settings from that answer alone, so a setting
+// no instance of the stack runs with is reached this way. instance is the address the page asks,
+// probe the one this process reaches the same instance at
+func configWith(t *testing.T, page playwright.Page, instance, probe string, fields map[string]any) *atomic.Bool {
+	t.Helper()
 	var rewritten atomic.Bool
 	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
 		// the fetch is made outside the browser, which is the only place the stack's name resolves
@@ -294,7 +304,7 @@ func zeroEditWindow(t *testing.T, page playwright.Page, instance, probe string) 
 			_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
 			return
 		}
-		config["edit_duration"] = 0
+		maps.Copy(config, fields)
 		changed, _ := json.Marshal(config)
 		rewritten.Store(true)
 		_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp, Body: string(changed)})

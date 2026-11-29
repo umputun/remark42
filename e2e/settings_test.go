@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -91,4 +92,60 @@ func TestSettings_BlockedUserIsUnblockedAndBlockedAgain(t *testing.T) {
 		user + " block=0 ttl= 200",
 		user + " block=1 ttl= 200",
 	}, got, "a block from the comment, then the unblock and the permanent block from the settings, all for that user")
+}
+
+// TestSettings_ClosingAfterAnUnblockLoadsTheThreadAgain covers what closing the settings does once
+// somebody was unblocked there: the thread is asked for again. The admin's page held the thread as
+// it was before the block; the unblocked reader then posts, and that comment can reach the admin's
+// page only with the thread loaded again, since the widget hears of no comment by itself
+func TestSettings_ClosingAfterAnUnblockLoadsTheThreadAgain(t *testing.T) {
+	t.Parallel()
+
+	name := anonName("unblockreload")
+	before := "before the block " + runID
+	after := "after the unblock " + runID
+
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, name)
+	postComment(t, authorFrame, before)
+
+	admin := newPage(t)
+	frame := openThread(t, admin)
+	signInDev(t, admin, frame)
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+
+	moderation := actions(frame, before)
+	_, err := moderation.Locator("select").SelectOption(playwright.SelectOptionValues{Values: &[]string{"1440m"}})
+	require.NoError(t, err)
+	waitVisible(t, moderation.Locator(`button:has-text("Unblock")`))
+
+	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Click())
+	blocked := frame.Locator(`[role="region"][aria-label="Blocked users"]`)
+	waitVisible(t, blocked)
+	row := blocked.Locator("li", playwright.LocatorLocatorOptions{HasText: name})
+	waitVisible(t, row)
+
+	// the unblock has to be the server's before the reader posts, or the comment is refused
+	unblocked, err := admin.ExpectResponse(regexp.MustCompile(`/api/v1/admin/user/[^?]+\?.*block=0`), func() error {
+		return row.GetByText("unblock", playwright.LocatorGetByTextOptions{Exact: new(true)}).Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "the unblock press made no request")
+	require.Equal(t, http.StatusOK, unblocked.Status(), "the server refused the unblock")
+
+	postComment(t, authorFrame, after)
+
+	// the settings take the thread's place while they are open, so there is no thread to look at
+	// until they close
+	_, err = admin.ExpectResponse(regexp.MustCompile(`/api/v1/find\?`), func() error {
+		return frame.Locator(`button:has-text("Hide settings")`).Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "closing the settings after an unblock did not ask for the thread again")
+	// the newest comment leads the thread; the one from before the block is under it, and out of
+	// the window it is an empty article, so it is counted
+	waitVisible(t, comment(frame, after))
+	eventually(t, waitTimeout, "the thread loaded again did not hold both comments", func() bool {
+		n, cerr := frame.Locator("article").Count()
+		return cerr == nil && n == 2
+	})
 }

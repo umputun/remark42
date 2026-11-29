@@ -329,3 +329,73 @@ func TestThread_LinkToACommentScrollsToItAndHighlightsIt(t *testing.T) {
 		return cerr == nil && !strings.Contains(class, "comment_highlighting")
 	})
 }
+
+// TestThread_HashSetAfterLoadScrollsToTheCommentAndHighlightsIt is the same link followed on a page
+// that is already open, which is what a link to a comment in the page's own text does: the address
+// gains the comment's hash and nothing loads again. The host script hears the change and passes it
+// to the frame, the frame's document takes it for its own address, and the widget answers as it
+// does for a page opened on the link. It runs in every engine, since the chain is the browsers' own
+// hashchange and message events; the thread is on the loopback address, which all of them reach.
+//
+// The engines differ in who moves the page. Chromium and WebKit bring the target of a frame's own
+// address into the window by themselves, across the frame's edge; Firefox leaves the page where it
+// is, and there it moves only on the position the widget sends. With that position sent as zero the
+// scroll assertion fails in Firefox alone
+func TestThread_HashSetAfterLoadScrollsToTheCommentAndHighlightsIt(t *testing.T) {
+	t.Parallel()
+
+	thread := renderURL(t)
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("hashlink"))
+	text := func(i int) string { return fmt.Sprintf("hash target %d %s", i, runID) }
+	for i := range 4 {
+		postComment(t, authorFrame, text(i))
+	}
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		stubSignedOut(t, page)
+		// a short window, so the comment is out of sight until the page scrolls to it
+		require.NoError(t, page.SetViewportSize(800, 300))
+		frame := openURL(t, page, thread)
+		eventually(t, waitTimeout, "the thread did not load its four comments", func() bool {
+			n, err := frame.Locator("article").Count()
+			return err == nil && n == 4
+		})
+
+		// the lowest comment, whichever the sort made it; one out of view is still an article with
+		// its id on it
+		target := frame.Locator("article").Last()
+		id, err := target.GetAttribute("id")
+		require.NoError(t, err)
+		require.True(t, strings.HasPrefix(id, "remark42__comment-"), "unexpected comment id %q", id)
+		target = frame.Locator("#" + id)
+		box, err := target.BoundingBox()
+		require.NoError(t, err)
+		require.NotNil(t, box)
+		require.GreaterOrEqual(t, box.Y, 300.0, "the comment is in the window before the link is followed, so a scroll would not show")
+		n, err := frame.Locator("article.comment_highlighting").Count()
+		require.NoError(t, err)
+		require.Zero(t, n, "a comment is highlighted before any link is followed")
+
+		_, err = page.Evaluate(`id => { window.location.hash = '#' + id; }`, id)
+		require.NoError(t, err)
+
+		eventually(t, waitTimeout, "the linked comment was not highlighted", func() bool {
+			class, cerr := pollAttr(target, "class")
+			return cerr == nil && strings.Contains(class, "comment_highlighting")
+		})
+		n, err = frame.Locator("article.comment_highlighting").Count()
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "more than the linked comment was highlighted")
+		// the box is measured in the page's own window, so the comment has to be scrolled into it
+		eventually(t, waitTimeout, "the page did not scroll to the linked comment", func() bool {
+			box, berr := target.BoundingBox()
+			return berr == nil && box != nil && box.Y >= 0 && box.Y < 300
+		})
+		eventually(t, waitTimeout, "the highlight stayed on the linked comment", func() bool {
+			class, cerr := pollAttr(target, "class")
+			return cerr == nil && !strings.Contains(class, "comment_highlighting")
+		})
+	})
+}
