@@ -443,45 +443,53 @@ func TestConfig_PageTitleReachesTheStoredComment(t *testing.T) {
 // with no host page to post a title into it. Its own title is the placeholder in iframe.html, and
 // sent with a comment it was stored as the thread's title "Comments", because the backend reads
 // the page's title only when the widget sends none. Spam gets posted this way, from the widget's
-// own address
+// own address. A host_page_title in the document's query must not stand in for a posted title
+// either: the widget used to keep the posted title in remark_config, which the query fills
 func TestConfig_StandaloneWidgetSendsNoPlaceholderTitle(t *testing.T) {
 	t.Parallel()
 
-	page := newPage(t)
-	_, err := page.Goto(fmt.Sprintf("%s/web/iframe.html?site_id=remark&url=%s",
-		baseURL, neturl.QueryEscape(threadURL(t))))
-	require.NoError(t, err)
-	waitVisible(t, page.Locator(commentFormSel).First())
+	for _, tt := range []struct{ name, query string }{
+		{name: "placeholder"},
+		{name: "query", query: "&host_page_title=" + neturl.PathEscape("A title from the query "+runID)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			page := newPage(t)
+			_, err := page.Goto(fmt.Sprintf("%s/web/iframe.html?site_id=remark&url=%s%s",
+				baseURL, neturl.QueryEscape(threadURL(t)), tt.query))
+			require.NoError(t, err)
+			waitVisible(t, page.Locator(commentFormSel).First())
 
-	// signInAnon drives a widget inside a host page; this one is the page itself
-	pauseForAuthLimit()
-	require.NoError(t, page.Locator(".auth-button").Click())
-	waitVisible(t, page.Locator(".auth-dropdown"))
-	tab := page.Locator(`label[for="form-provider-anonymous"]`)
-	if n, cerr := tab.Count(); cerr == nil && n > 0 {
-		require.NoError(t, tab.Click())
+			// signInAnon drives a widget inside a host page; this one is the page itself
+			pauseForAuthLimit()
+			require.NoError(t, page.Locator(".auth-button").Click())
+			waitVisible(t, page.Locator(".auth-dropdown"))
+			tab := page.Locator(`label[for="form-provider-anonymous"]`)
+			if n, cerr := tab.Count(); cerr == nil && n > 0 {
+				require.NoError(t, tab.Click())
+			}
+			require.NoError(t, page.Locator(".auth-input-username").Fill(anonName("standalone"+tt.name)))
+			_, err = page.ExpectResponse("**/auth/anonymous/login**", func() error {
+				return page.Locator(".auth-submit").Click()
+			}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err)
+			waitVisible(t, page.Locator(`[title="Sign out"]`))
+
+			req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
+				submitForm(t, page.Locator(commentFormSel).First(), "standalone "+runID)
+				return nil
+			}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err)
+			raw, err := req.PostData()
+			require.NoError(t, err)
+
+			var sent struct {
+				Title *string `json:"title"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
+			require.NotNil(t, sent.Title, "the request carried no title field: %s", raw)
+			assert.Empty(t, *sent.Title, "the widget sent a title of its own instead of leaving it to the backend")
+		})
 	}
-	require.NoError(t, page.Locator(".auth-input-username").Fill(anonName("standalone")))
-	_, err = page.ExpectResponse("**/auth/anonymous/login**", func() error {
-		return page.Locator(".auth-submit").Click()
-	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
-	require.NoError(t, err)
-	waitVisible(t, page.Locator(`[title="Sign out"]`))
-
-	req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
-		submitForm(t, page.Locator(commentFormSel).First(), "standalone "+runID)
-		return nil
-	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
-	require.NoError(t, err)
-	raw, err := req.PostData()
-	require.NoError(t, err)
-
-	var sent struct {
-		Title *string `json:"title"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
-	require.NotNil(t, sent.Title, "the request carried no title field: %s", raw)
-	assert.Empty(t, *sent.Title, "the widget sent its own placeholder title instead of leaving it to the backend")
 }
 
 // TestConfig_MaxShownCommentsLimitsTheThread covers max_shown_comments, which used to take effect

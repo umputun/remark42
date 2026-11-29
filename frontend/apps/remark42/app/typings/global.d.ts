@@ -33,9 +33,6 @@ type RemarkConfig = {
   theme?: ThemeSetting;
   // Optional, 'document.title' by default. Title for current comments page.
   page_title?: string;
-  // Not for the host page to set. The host page's title as the embed script last posted it,
-  // kept by iframe.html inside the widget document.
-  host_page_title?: string;
   // Optional, 'en' by default. Interface localization.
   locale?: string;
   // Optional, 'true' by default. Shows the email subscription control when email notifications for users are
@@ -68,6 +65,9 @@ declare global {
     /** only for dev env */
     ReduxStore: typeof store;
     remark_config: RemarkConfig;
+    // the host page's title as the embed script last posted it, kept by iframe.html in the
+    // widget document and out of remark_config, which the iframe URL fills
+    remark42HostPageTitle?: string;
     REMARK42: {
       changeTheme?: (theme: ThemeSetting) => void;
       destroy?: () => void;
