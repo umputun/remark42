@@ -214,8 +214,8 @@ func (e *Email) Send(ctx context.Context, req Request) error {
 }
 
 func (e *Email) buildAndSendMessage(ctx context.Context, req Request, email string, forAdmin bool) error {
-	// an admin's address comes from the server's options and goes in as it is written there
-	recipient := email
+	// an admin's address comes from the server's options and is not checked
+	recipient := mailtoAdmins(email)
 	if !forAdmin {
 		var err error
 		if recipient, err = mailtoRecipient(email); err != nil {
@@ -288,11 +288,11 @@ var errMailtoAddress = errors.New("recipient is not one plain email address")
 
 // mailtoRecipient returns the address to put into the mailto destination of a mail to a user, or
 // an error for one that would change that mail. The notify library takes a mail's recipients,
-// sender and subject as one mailto URL and reads the recipients from it as they stand, so the
-// address goes in unescaped. There a comma adds a recipient, and a "?" or a "#" ends the
-// recipients, with what follows read as the query: a sender and a subject of the address's own,
-// ahead of ours. A quoted local part is refused too, the mail library sends to it with the quotes
-// taken off, and what they held can be a list.
+// sender and subject as one mailto URL and reads the recipients from it as they stand, apart from
+// percent-decoding each, so only "%" is escaped. There a comma adds a recipient, and a "?" or a
+// "#" ends the recipients, with what follows read as the query: a sender and a subject of the
+// address's own, ahead of ours. A quoted local part is refused too, the mail library sends to it
+// with the quotes taken off, and what they held can be a list.
 //
 // The address of a subscriber is whatever was stored as typed, so it is checked here, where the
 // destination is made. One written with a display name or with spaces around it is mailed at the
@@ -307,7 +307,35 @@ func mailtoRecipient(address string) (string, error) {
 	if err != nil || bare.Address != addr.Address || strings.ContainsAny(addr.Address, "?#") {
 		return "", errMailtoAddress
 	}
-	return addr.Address, nil
+	return mailtoPercent(addr.Address), nil
+}
+
+// mailtoPercent escapes "%" in an address for the mailto destination, where the notify library
+// percent-decodes each recipient: unescaped, a literal "%2E" would be mailed as "."
+func mailtoPercent(address string) string {
+	return strings.ReplaceAll(address, "%", "%25")
+}
+
+// mailtoAdmins escapes "%" in the mailbox of each address of an admin's list. The notify library
+// decodes only the mailbox, so a display name keeps its "%" as written
+func mailtoAdmins(list string) string {
+	addrs, err := mail.ParseAddressList(list)
+	if err != nil {
+		return list // the notify library refuses it the same way
+	}
+	// the name is quoted by hand: mail.Address.String would encode a non-ASCII one as =?utf-8?...?=,
+	// whose "?" ends the recipients. Without a name it only restores a quoted local part's quotes
+	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	parts := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
+		mailbox := (&mail.Address{Address: mailtoPercent(addr.Address)}).String()
+		if addr.Name == "" {
+			parts = append(parts, mailbox)
+			continue
+		}
+		parts = append(parts, `"`+quote.Replace(addr.Name)+`" `+mailbox)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // buildVerificationMessage generates verification email message based on given input

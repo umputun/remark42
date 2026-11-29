@@ -482,14 +482,14 @@ func TestEmail_BuildMessageKeepsCommentInsideItsBlock(t *testing.T) {
 	assert.Equal(t, strings.Count(plain, "</div>"), strings.Count(body, "</div>"), "no block closed by the comment")
 }
 
-// an address goes into the mailto destination as it is, where a comma adds a recipient and "?" or
-// "#" starts a query with a sender and a subject of its own
+// notify percent-decodes the mailbox, so a literal "%" in a subscriber's address went to another one
 func TestMailtoRecipient(t *testing.T) {
 	accepted := []struct{ address, recipient string }{
 		{"reader@example.org", "reader@example.org"},
 		{"Some.Reader+tag@sub.example.org", "Some.Reader+tag@sub.example.org"},
 		{"читатель@example.org", "читатель@example.org"},
 		{"reader&co=x%20@example.org", "reader&co=x%20@example.org"}, // none of these ends the recipient
+		{"reader%2Etag@example.org", "reader%2Etag@example.org"},
 		// stored as typed before addresses were checked, and mailed at the bare address
 		{" reader@example.org ", "reader@example.org"},
 		{"Some Reader <reader@example.org>", "reader@example.org"},
@@ -500,15 +500,15 @@ func TestMailtoRecipient(t *testing.T) {
 		t.Run(tt.address, func(t *testing.T) {
 			recipient, err := mailtoRecipient(tt.address)
 			require.NoError(t, err)
-			assert.Equal(t, tt.recipient, recipient)
 
-			// read back the way the notify library reads the destination
 			u, err := url.Parse(fmt.Sprintf("mailto:%s?from=%s&subject=%s", recipient, url.QueryEscape("from@example.org"), url.QueryEscape("subject")))
 			require.NoError(t, err)
 			to, err := mail.ParseAddressList(u.Opaque)
 			require.NoError(t, err)
 			require.Len(t, to, 1)
-			assert.Equal(t, tt.recipient, to[0].Address)
+			mailed, err := url.PathUnescape(to[0].Address)
+			require.NoError(t, err)
+			assert.Equal(t, tt.recipient, mailed)
 			assert.Equal(t, "from@example.org", u.Query().Get("from"))
 			assert.Equal(t, "subject", u.Query().Get("subject"))
 		})
@@ -532,6 +532,43 @@ func TestMailtoRecipient(t *testing.T) {
 			recipient, err := mailtoRecipient(address)
 			require.ErrorIs(t, err, errMailtoAddress)
 			assert.Empty(t, recipient)
+		})
+	}
+}
+
+// notify decodes the mailbox of each recipient, so an admin address with a literal % went to another one
+func TestMailtoAdmins(t *testing.T) {
+	tbl := []struct {
+		list string
+		want []mail.Address
+	}{
+		{"admin@example.org", []mail.Address{{Address: "admin@example.org"}}},
+		{`"100% Support" <admin%2Etag@example.org>, second@example.org`,
+			[]mail.Address{{Name: "100% Support", Address: "admin%2Etag@example.org"}, {Address: "second@example.org"}}},
+		{`"José" <admin@example.org>`, []mail.Address{{Name: "José", Address: "admin@example.org"}}},
+		{`"José \"Jo\" Ruiz" <jo%2Etag@example.org>`, []mail.Address{{Name: `José "Jo" Ruiz`, Address: "jo%2Etag@example.org"}}},
+		{`"first last"@example.org, "a,b"@example.org`, []mail.Address{{Address: "first last@example.org"}, {Address: "a,b@example.org"}}},
+		{"not an address", nil},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.list, func(t *testing.T) {
+			u, err := url.Parse(fmt.Sprintf("mailto:%s?from=%s", mailtoAdmins(tt.list), url.QueryEscape("from@example.org")))
+			require.NoError(t, err)
+			to, err := mail.ParseAddressList(u.Opaque)
+			if tt.want == nil {
+				require.Error(t, err)
+				assert.Equal(t, tt.list, mailtoAdmins(tt.list))
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, to, len(tt.want))
+			got := make([]mail.Address, 0, len(to))
+			for _, addr := range to {
+				mailbox, err := url.PathUnescape(addr.Address)
+				require.NoError(t, err)
+				got = append(got, mail.Address{Name: addr.Name, Address: mailbox})
+			}
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

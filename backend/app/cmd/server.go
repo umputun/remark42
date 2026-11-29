@@ -617,6 +617,10 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	}
 	log.Printf("[INFO] root url=%s", s.RemarkURL)
 
+	if senderErr := s.checkEmailSenders(); senderErr != nil {
+		log.Printf("[WARN] %s", strings.ReplaceAll(senderErr.Error(), "\n", "; "))
+	}
+
 	// parse trusted proxies up front so a bad CIDR fails before any resource is allocated
 	trustedProxies, err := api.ParseTrustedProxies(s.TrustedProxies)
 	if err != nil {
@@ -1136,6 +1140,20 @@ func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 		return cache.NewScache[[]byte](&cache.Nop[[]byte]{}), nil
 	}
 	return nil, fmt.Errorf("unsupported cache type %s", s.Cache.Type)
+}
+
+// checkEmailSenders reports email login and email notifications set up without a from address:
+// go-pkgz/email rejects a mail without a sender, so every such send fails
+func (s *ServerCommand) checkEmailSenders() error {
+	var errs []error
+	if s.Auth.Email.Enable && strings.TrimSpace(s.Auth.Email.From) == "" {
+		errs = append(errs, errors.New("--auth.email.from (AUTH_EMAIL_FROM) is not set, email login can't send a mail without a sender"))
+	}
+	emailNotify := contains("email", s.Notify.Users) || contains("email", s.Notify.Admins)
+	if emailNotify && strings.TrimSpace(s.Notify.Email.From) == "" {
+		errs = append(errs, errors.New("--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, email notifications can't be sent without a sender"))
+	}
+	return errors.Join(errs...)
 }
 
 // addAuthProviders registers the configured sign-in providers and returns how many the authenticator

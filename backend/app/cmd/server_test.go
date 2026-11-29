@@ -634,6 +634,37 @@ func TestServerApp_InvalidCustomOAuthProviderName(t *testing.T) {
 	})
 }
 
+// go-pkgz/email refuses a mail without a sender, and an unset from address gave no warning at startup
+func TestServerCommand_checkEmailSenders(t *testing.T) {
+	const authErr = "--auth.email.from (AUTH_EMAIL_FROM) is not set, email login can't send a mail without a sender"
+	const notifyErr = "--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, email notifications can't be sent without a sender"
+	tbl := []struct {
+		name string
+		args []string
+		errs []string
+	}{
+		{"no email", nil, nil},
+		{"email login with sender", []string{"--auth.email.enable", "--auth.email.from=from@example.org"}, nil},
+		{"email login", []string{"--auth.email.enable"}, []string{authErr}},
+		{"user email notifications", []string{"--notify.users=email"}, []string{notifyErr}},
+		{"admin email notifications", []string{"--notify.admins=email"}, []string{notifyErr}},
+		{"notifications with sender", []string{"--notify.users=email", "--notify.email.from_address=from@example.org"}, nil},
+		{"both", []string{"--auth.email.enable", "--notify.users=email"}, []string{authErr, notifyErr}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := ServerCommand{}
+			parseCmd(t, &opts, "https://demo.remark42.com", tt.args...)
+			err := opts.checkEmailSenders()
+			if tt.errs == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, strings.Join(tt.errs, "\n"))
+		})
+	}
+}
+
 func TestServerApp_Shutdown(t *testing.T) {
 	app, ctx, cancel := prepServerApp(t, nil)
 
