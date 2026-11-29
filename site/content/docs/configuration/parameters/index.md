@@ -163,8 +163,8 @@ services:
 | restricted-words               | RESTRICTED_WORDS               |                         | words banned in comments (can use `*`), matched against whole words, case-insensitively, up to 64 characters each, _multi_ |
 | restricted-words-file          | RESTRICTED_WORDS_FILE          |                         | file with words banned in comments, one per line (can use `*`, lines starting with `#` are skipped), added to `restricted-words` and re-read when changed; a file that cannot be read at start stops the server |
 | restricted-names               | RESTRICTED_NAMES               |                         | names that anonymous users and non-admin email users cannot take, compared with the whole name case-insensitively; a user with such a name is blocked. Names from other sign-in methods are not checked, _multi_ |
-| edit-time                      | EDIT_TIME                      | `5m`                    | edit window; `0` hides editing in the widget and disables staged image cleanup, but the API does not limit edit time |
-| admin-edit                     | ADMIN_EDIT                     | `false`                 | unlimited edit for admins                                |
+| edit-time                      | EDIT_TIME                      | `5m`                    | how long the author can edit or delete a comment; `0` disables both, and staged image cleanup with them. Admins edit and delete their own comments at any time with `ADMIN_EDIT` |
+| admin-edit                     | ADMIN_EDIT                     | `false`                 | let admins edit and delete their own comments at any time, `EDIT_TIME=0` included |
 | read-age                       | READONLY_AGE                   | `0`                     | read-only age of comments, days                          |
 | image-proxy.http2https         | IMAGE_PROXY_HTTP2HTTPS         | `false`                 | enable HTTP->HTTPS proxy for images; has no effect when `REMARK_URL` is http |
 | image-proxy.cache-external     | IMAGE_PROXY_CACHE_EXTERNAL     | `false`                 | proxy external images, store the ones posted comments show |

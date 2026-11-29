@@ -1083,6 +1083,42 @@ func TestRest_UpdateReadOnlyPost(t *testing.T) {
 	}
 }
 
+// with EDIT_TIME=0 the API refuses the author's edit and delete, as the widget offers neither, and an admin with
+// ADMIN_EDIT still edits their own comment
+func TestRest_UpdateZeroEditTime(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		srv.DataService.EditDuration = 0
+		srv.DataService.AdminEdits = true
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	put := func(tkn, id, body string) (code int, respBody string) {
+		respBody, code = call(t, http.MethodPut, fmt.Sprintf("%s/api/v1/comment/%s?site=remark42&url=%s", ts.URL, id, locator.URL),
+			body, tkn)
+		return code, respBody
+	}
+	devID := addComment(t, store.Comment{Text: "dev text", Locator: locator}, ts)
+	adminID, err := srv.DataService.Create(store.Comment{Text: "<p>admin text</p>\n", Orig: "admin text", Locator: locator,
+		User: store.User{ID: "github_ef0f706a7", Name: "Umputun", Admin: true}})
+	require.NoError(t, err)
+
+	for _, body := range []string{`{"text":"updated text", "summary":"my edit"}`, `{"delete": true}`} {
+		code, resp := put(devToken, devID, body)
+		assert.Equal(t, http.StatusBadRequest, code, body)
+		assert.JSONEq(t, `{"code":10,"details":"can't update comment","error":"too late to edit `+devID+`, editing is disabled"}`,
+			resp, body)
+	}
+	c, err := srv.DataService.Get(locator, devID, store.User{})
+	require.NoError(t, err)
+	assert.Equal(t, "dev text", c.Orig, "the author's comment is not edited")
+	assert.False(t, c.Deleted, "the author's comment is not deleted")
+
+	code, resp := put(adminUmputunToken, adminID, `{"text":"updated text", "summary":"my edit"}`)
+	require.Equal(t, http.StatusOK, code, resp)
+	c, err = srv.DataService.Get(locator, adminID, store.User{})
+	require.NoError(t, err)
+	assert.Equal(t, "updated text", c.Orig, "an admin with ADMIN_EDIT edits their comment")
+}
+
 func TestRest_UpdateDeleteDoesNotRenderText(t *testing.T) {
 	var rendered atomic.Int32
 	ts, _ := startupT(t, func(srv *Rest) {
