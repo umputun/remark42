@@ -136,9 +136,9 @@ func TestRest_EmailLoginLink(t *testing.T) {
 
 	// a session of the same reader on another site served from this host does not count
 	otherSite, err := srv.Authenticator.TokenService().Token(token.Claims{
-		User: &token.User{ID: readerID, Name: "reader one"},
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"another-site"}, Issuer: "remark42", ID: "x",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+		User:     &token.User{ID: readerID, Name: "reader one"},
+		Audience: jwt.ClaimStrings{"another-site"}, Issuer: "remark42", ID: "x",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
 	})
 	require.NoError(t, err)
 	req, err := http.NewRequest(http.MethodGet, ts+link, http.NoBody)
@@ -153,9 +153,9 @@ func TestRest_EmailLoginLink(t *testing.T) {
 
 	// nor does a session of this reader under another name: the link signs in with the name it was asked for
 	otherName, err := srv.Authenticator.TokenService().Token(token.Claims{
-		User: &token.User{ID: readerID, Name: "reader two"},
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42", ID: "z",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+		User:     &token.User{ID: readerID, Name: "reader two"},
+		Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42", ID: "z",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
 	})
 	require.NoError(t, err)
 	req, err = http.NewRequest(http.MethodGet, ts+link, http.NoBody)
@@ -205,9 +205,9 @@ func TestRest_EmailLoginLink(t *testing.T) {
 	// a session whose short-lived token has expired is still this reader's: the cookie outlives the token
 	// and the next request of the comments renews it
 	expired, err := srv.Authenticator.TokenService().Token(token.Claims{
-		User: &token.User{ID: readerID, Name: "reader one"},
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42", ID: "y",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute))},
+		User:     &token.User{ID: readerID, Name: "reader one"},
+		Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42", ID: "y",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
 	})
 	require.NoError(t, err)
 	req, err = http.NewRequest(http.MethodGet, ts+link, http.NoBody)
@@ -310,9 +310,9 @@ func TestRest_EmailLoginLinkBlockedUser(t *testing.T) {
 	readerID := "email_" + token.HashID(sha1.New(), "reader@example.com") //nolint:gosec // the auth library's id scheme
 	// a session issued before the block, which the comments have not renewed since
 	before, err := srv.Authenticator.TokenService().Token(token.Claims{
-		User: &token.User{ID: readerID, Name: "reader one"},
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42", ID: "z",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute))},
+		User:     &token.User{ID: readerID, Name: "reader one"},
+		Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42", ID: "z",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
 	})
 	require.NoError(t, err)
 	require.NoError(t, srv.DataService.SetBlock("remark42", readerID, true, 0))
