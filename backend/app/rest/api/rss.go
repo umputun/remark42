@@ -14,7 +14,6 @@ import (
 )
 
 type rss struct {
-	// ! todo: what if we pass the premoderator to the store instead?
 	dataService  rssStore
 	premoderator Premoderator
 	cache        LoadingCache
@@ -46,7 +45,7 @@ func (s *rss) postCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 			return "", e
 		}
 		comments = s.premoderator.FilterVisibleTo(comments, user)
-		return s.toRssFeed(locator.URL, comments, "post comments for "+locator.URL)
+		return s.toRssFeed(locator.URL, comments, "post comments for "+locator.URL, user)
 	}, "can't find comments", rest.ErrPostNotFound)
 }
 
@@ -63,7 +62,7 @@ func (s *rss) siteCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 			return "", e
 		}
 		comments = s.premoderator.FilterVisibleTo(comments, user)
-		return s.toRssFeed(siteID, comments, "site comment for "+siteID)
+		return s.toRssFeed(siteID, comments, "site comment for "+siteID, user)
 	}, "can't get last comments", rest.ErrSiteNotFound)
 }
 
@@ -81,7 +80,7 @@ func (s *rss) repliesCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 		user := rest.GetUserOrEmpty(r)
 		replies = s.premoderator.FilterVisibleTo(replies, user)
-		return s.toRssFeed(siteID, replies, "replies to "+userName)
+		return s.toRssFeed(siteID, replies, "replies to "+userName, user)
 	}, "can't get replies", rest.ErrSiteNotFound)
 }
 
@@ -108,7 +107,9 @@ func (s *rss) cachedFeed(w http.ResponseWriter, r *http.Request, key cache.Key, 
 	}
 }
 
-func (s *rss) toRssFeed(url string, comments []store.Comment, description string) (string, error) {
+// toRssFeed renders the feed for the reader, who sees the comments FilterVisibleTo left and whose view
+// of a quoted parent is the same as everywhere else
+func (s *rss) toRssFeed(url string, comments []store.Comment, description string, user store.User) (string, error) {
 	if description == "" {
 		description = "comment updates"
 	}
@@ -139,13 +140,13 @@ func (s *rss) toRssFeed(url string, comments []store.Comment, description string
 		}
 		if c.ParentID != "" {
 			// add indication to parent comment
-			parentComment, err := s.dataService.Get(c.Locator, c.ParentID, store.User{})
+			parentComment, err := s.dataService.Get(c.Locator, c.ParentID, user)
 			if err == nil {
 				f.Title = fmt.Sprintf("%s > %s", c.User.Name, parentComment.User.Name)
-				text := parentComment.Snippet(300)
-				if parentComment.PendingApproval {
+				// a held parent is quoted only for those who can see it, as its text is not public yet
+				if s.premoderator.VisibleTo(parentComment, user) {
+					f.Description = f.Description + "<blockquote><p>" + parentComment.Snippet(300) + "</p></blockquote>"
 				}
-				f.Description = f.Description + "<blockquote><p>" + text + "</p></blockquote>"
 			} else {
 				log.Printf("[WARN] failed to get info about parent comment, %s", err)
 			}
