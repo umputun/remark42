@@ -1,10 +1,8 @@
 // The reader across the widget frames of one site, on this page or in another tab: a frame tells
 // the others when the reader signed in or out in it, and each shows the reader it is told about.
-// What it needs from the browser, the API and the store is passed in, so this runs under plain node.
+// What it needs from the browser, the API and the state is passed in, so this runs under plain node.
 
-import type { User } from '../../common/types';
-import type { StoreAction, StoreDispatch } from '../index';
-import type { USER_SET_ACTION } from './types.ts';
+import type { User } from '../common/types.ts';
 
 export type ReaderNotice = 'signin' | 'signout';
 
@@ -16,20 +14,20 @@ export interface ReaderSyncDeps {
   getUser: () => Promise<User | null>;
   /** forgets the session this frame holds, the copy of the token included */
   dropSession: () => void;
-  /** the action that shows a reader */
-  setUser: (user: User | null) => USER_SET_ACTION;
-  /** what the frame does once the reader it shows has changed */
-  readerChanged: (dispatch: StoreDispatch) => void;
+  /** the reader this frame shows */
+  shown: () => User | null;
+  /** shows a reader, and says whether it is another one than before */
+  show: (user: User | null, changed: boolean) => void;
 }
 
 /** following the reader across frames, and telling the other frames about this one */
-export function createReaderSync({ channel, getUser, dropSession, setUser, readerChanged }: ReaderSyncDeps) {
+export function createReaderSync({ channel, getUser, dropSession, shown, show }: ReaderSyncDeps) {
   let readerChannel: BroadcastChannel | null = null;
   // counts the notices, so only the answer to the newest one is shown
   let readerProbe = 0;
 
   /** Makes this frame show the reader that signed in or out in another one, and tell the others */
-  const follow = (): StoreAction => (dispatch, getState) => {
+  const follow = (): void => {
     const Channel = channel();
     if (typeof Channel !== 'function') {
       return;
@@ -52,11 +50,7 @@ export function createReaderSync({ channel, getUser, dropSession, setUser, reade
           if (probe !== readerProbe) {
             return;
           }
-          const before = getState().user?.id;
-          dispatch(setUser(user));
-          if (user?.id !== before) {
-            readerChanged(dispatch);
-          }
+          show(user, user?.id !== shown()?.id);
         },
         () => undefined
       );

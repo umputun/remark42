@@ -18,7 +18,7 @@ import styles from './settings.module.css';
  * @property {import('../../common/types.ts').Theme} theme
  * @property {import('../../common/intl-message.ts').IntlShape} intl
  * @property {User | null} user  the reader
- * @property {BlockedUser[]} blockedUsers
+ * @property {readonly BlockedUser[]} blockedUsers
  * @property {Record<string, User>} hiddenUsers
  * @property {(id: string, name: string, ttl: import('../../common/types.ts').BlockTTL) => Promise<void>} blockUser
  * @property {(id: string) => Promise<void>} unblockUser

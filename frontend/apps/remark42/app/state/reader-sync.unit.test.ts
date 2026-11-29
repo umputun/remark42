@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import type { User } from '../../common/types';
+import type { User } from '../common/types.ts';
 import { createReaderSync } from './reader-sync.ts';
 
 /** a channel that records what this frame posts, and lets a test post as another frame */
@@ -29,7 +29,8 @@ class FakeChannel {
 /** a frame showing `shown`, with the server answering `getUser` with what the test hands it; `null` is no channel */
 function frame(shown: User | null, getUser: () => Promise<User | null>, Channel: unknown = FakeChannel) {
   FakeChannel.last = null;
-  const dispatched: unknown[] = [];
+  /** every reader the frame was told to show, in order */
+  const readers: Array<User | null> = [];
   let dropped = 0;
   let changed = 0;
   let user = shown;
@@ -39,23 +40,17 @@ function frame(shown: User | null, getUser: () => Promise<User | null>, Channel:
     dropSession: () => {
       dropped++;
     },
-    setUser: (u) => ({ type: 'USER/SET', user: u }) as never,
-    readerChanged: () => {
-      changed++;
+    shown: () => user,
+    show: (u, another) => {
+      readers.push(u);
+      user = u;
+      if (another) changed++;
     },
   });
-  const dispatch = (action: unknown): unknown => {
-    if (typeof action === 'function') return action(dispatch, getState);
-    dispatched.push(action);
-    const set = action as { type: string; user: User | null };
-    if (set.type === 'USER/SET') user = set.user;
-    return action;
-  };
-  const getState = () => ({ user }) as never;
   return {
-    follow: () => sync.follow()(dispatch as never, getState, undefined as never),
+    follow: sync.follow,
     announce: sync.announce,
-    dispatched,
+    readers,
     dropped: () => dropped,
     changed: () => changed,
   };
@@ -72,7 +67,7 @@ describe('the reader across widget frames', () => {
     FakeChannel.last!.receive();
     await settled();
 
-    assert.deepEqual(f.dispatched, [{ type: 'USER/SET', user: { id: '1' } }]);
+    assert.deepEqual(f.readers, [{ id: '1' }]);
     assert.equal(f.changed(), 1);
   });
 
@@ -129,7 +124,7 @@ describe('the reader across widget frames', () => {
 
     assert.equal(f.dropped(), 1);
     await settled();
-    assert.deepEqual(f.dispatched, [{ type: 'USER/SET', user: null }]);
+    assert.deepEqual(f.readers, [null]);
   });
 
   it('keeps a sign-in in another frame from dropping the session it holds', async () => {
@@ -151,10 +146,10 @@ describe('the reader across widget frames', () => {
     FakeChannel.last!.receive('signin');
     FakeChannel.last!.receive('signout');
     await settled();
-    assert.deepEqual(f.dispatched, [{ type: 'USER/SET', user: null }]);
+    assert.deepEqual(f.readers, [null]);
     answerFirst({ id: '1' } as User);
     await settled();
 
-    assert.deepEqual(f.dispatched, [{ type: 'USER/SET', user: null }]);
+    assert.deepEqual(f.readers, [null]);
   });
 });

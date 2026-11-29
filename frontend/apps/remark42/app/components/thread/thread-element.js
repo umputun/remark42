@@ -1,17 +1,14 @@
 // A thread in plain JavaScript: a comment, the replies drawn under it and the control that folds
-// them, kept in step with the store as the preact Thread was.
+// them, drawn from the state.
 
 import { classes, placeChildren } from '../../common/dom.js';
 import { keyedList } from '../../common/list.js';
 import { defineMessages } from '../../common/intl-message.ts';
-import { setCollapse } from '../../store/thread/actions.ts';
-import { getThreadIsCollapsed } from '../../store/thread/getters.ts';
+import { state } from '../../state/state.ts';
+import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
 import { mountConnectedComment } from '../comment/connect.ts';
 import { watchInView } from '../root/in-view/in-view.js';
 import styles from './thread.module.css';
-
-/** @typedef {import('../../store/index.ts').StoreState} StoreState */
-/** @typedef {import('../../store/index.ts').Store} Store */
 
 /** the deepest indent. Replies to a comment at this level are drawn at this level too */
 export const MAX_LEVEL = 6;
@@ -35,12 +32,11 @@ const messages = defineMessages({
  * and nested one inside another they would make the depth of the page's elements, and of the calls
  * that draw them, follow the length of a chain of replies.
  *
- * @param {StoreState} state
  * @param {string} id
  * @param {number} level
- * @returns {string[]}
+ * @returns {readonly string[]}
  */
-export function getReplies(state, id, level) {
+export function getReplies(id, level) {
   const { allComments, childComments } = state.comments;
   const childs = childComments[id];
 
@@ -60,7 +56,7 @@ export function getReplies(state, id, level) {
     replies.push(replyId);
 
     const deeper = childComments[replyId];
-    if (!deeper || getThreadIsCollapsed(reply)(state)) continue;
+    if (!deeper || isThreadCollapsed(state, reply)) continue;
     for (let i = deeper.length - 1; i >= 0; i--) {
       pending.push(deeper[i]);
     }
@@ -71,7 +67,6 @@ export function getReplies(state, id, level) {
 
 /**
  * @typedef {object} ThreadDeps
- * @property {Store} store
  * @property {import('../../common/intl-message.ts').IntlShape} intl
  * @property {() => ReadonlySet<string>} revealed  ids of comments drawn in full whether or not
  *   they are in view
@@ -86,7 +81,7 @@ export function getReplies(state, id, level) {
  */
 export function mountThread(root, props, deps) {
   const { id, level } = props;
-  const { store, intl } = deps;
+  const { intl } = deps;
   let inView = false;
 
   const article = document.createElement('article');
@@ -114,10 +109,7 @@ export function mountThread(root, props, deps) {
   toggle.setAttribute('role', 'button');
   toggle.tabIndex = 0;
   toggle.append(document.createElement('div'));
-  const collapse = () => {
-    const state = store.getState();
-    store.dispatch(setCollapse(id, !getThreadIsCollapsed(state.comments.allComments[id])(state)));
-  };
+  const collapse = () => setCollapse(id, !isThreadCollapsed(state, state.comments.allComments[id]));
   toggle.addEventListener('click', collapse);
   toggle.addEventListener('keypress', (event) => {
     if (event.key === ' ' || event.key === 'Enter') {
@@ -127,36 +119,32 @@ export function mountThread(root, props, deps) {
   });
 
   /** @returns {import('../comment/connect.ts').OwnProps} */
-  const own = () => {
-    const state = store.getState();
-    return {
-      view: 'main',
-      data: state.comments.allComments[id],
-      repliesCount: state.comments.childComments[id]?.length ?? 0,
-      level,
-      inView: inView || deps.revealed().has(id),
-    };
-  };
+  const own = () => ({
+    view: /** @type {const} */ ('main'),
+    data: state.comments.allComments[id],
+    repliesCount: state.comments.childComments[id]?.length ?? 0,
+    level,
+    inView: inView || deps.revealed().has(id),
+  });
 
-  const comment = mountConnectedComment(article, own(), { store, intl, forms: true });
+  const comment = mountConnectedComment(article, own(), intl);
   const stopWatching = watchInView(article, (now) => {
     inView = now;
     comment.update(own());
   });
 
   function render() {
-    const state = store.getState();
     const data = state.comments.allComments[id];
-    const collapsed = getThreadIsCollapsed(data)(state);
+    const collapsed = isThreadCollapsed(state, data);
 
     root.className = classes(styles.root, level > 0 && styles.indented, state.theme === 'dark' && styles.themeDark);
     root.setAttribute('role', 'listitem');
     comment.update(own());
 
     // a collapsed thread draws no replies. The comment of an author the reader hid is one line,
-    // and the replies to it are drawn under that line as under any comment. A reply the store
+    // and the replies to it are drawn under that line as under any comment. A reply the state
     // holds twice, as an answer racing a reload can leave it, is drawn once
-    const shown = collapsed ? noReplies : getReplies(state, id, level);
+    const shown = collapsed ? noReplies : getReplies(id, level);
     const drawn = Array.from(new Set(shown.filter((replyId) => state.comments.allComments[replyId])));
 
     /** @type {Node[]} */
@@ -186,7 +174,7 @@ export function mountThread(root, props, deps) {
   render();
 
   return {
-    /** draws the thread from the store as it is now */
+    /** draws the thread from the state as it is now */
     update: render,
     destroy() {
       stopWatching();

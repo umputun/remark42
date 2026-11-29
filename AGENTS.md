@@ -113,7 +113,7 @@ For local artifact runs, install GoReleaser and Go 1.27, then use `make release`
 
 ## Repository Structure
 - Backend: Go server using BoltDB for storage
-- Frontend: a plain JavaScript UI with its own store (`app/store/create-store.js`) and iframe embedding
+- Frontend: a plain JavaScript and TypeScript UI with its state in one plain object (`app/state/state.ts`) and iframe embedding
 - `/web` is served from two sources, in lookup order: the frontend build output
   (`frontend/apps/remark42/public`, embedded at `backend/app/cmd/web` or read from `--web-root`),
   then `backend/app/webassets/assets`, embedded in the binary. Every HTML page is a plain file in

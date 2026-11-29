@@ -81,7 +81,7 @@ Dockerfile's test step and in `release.yml`.
 No entry imports a package: `app/last-comments.js` with `app/components/list-comments/list-comments.js`
 builds its list with the DOM API, and the widget in `remark.mjs` is made of plain modules with no
 framework. Most draw into an element they are given and return `update` and `destroy`; the root
-draws itself again from the store and returns `destroy` alone, and the profile places itself after
+draws itself again from the state and returns `destroy` alone, and the profile places itself after
 the node it is given. What holds it there:
 
 - `refusePackages` in `frontend/build/build.go` fails the build when any entry reaches a file in
@@ -101,24 +101,53 @@ The rest of this section is about `last-comments`:
 - `e2e/widgets_test.go` covers the list in a browser: the text of each comment and its direction,
   the stylesheet on a host page, the feed from another origin, and that no catalogue is asked for.
 
-## The store is the widget's own
+## The state is one plain object
 
-`app/store/create-store.js` holds the store: `createStore`, with action creators that return a
-function run by dispatch as redux-thunk ran them, `combineReducers` and `bindActionCreators`. It
-replaced redux and redux-thunk: `dispatch` hands back what such a function returns, so a caller can
-await it, and `combineReducers` returns the same state object when no reducer changed its part;
-`create-store.unit.test.ts` pins both, with no packages installed. The root subscribes to the store
-once and draws the widget again after each plain action; a function dispatched reaches the listeners
-only through the actions it dispatches in turn.
-Tests build their stores with it as well, with the reducers they need, as
-`store/comments/loading.unit.test.ts` does.
+`app/state/state.ts` holds what the widget knows: the reader, the lists of blocked and hidden users,
+the theme, the post's info, the folded threads and the comments. There is no store, action, reducer
+or subscription. The parts read `state`; the functions in `state/comments.ts`, `state/user.ts` and
+`state/thread.ts` talk to the server where they have to and change the state through `change(fn)`,
+which runs `fn` on the state and then draws the widget again. The root says how the widget is drawn
+with `setRedraw` when it mounts, and one draw covers the whole widget: the root patches itself in
+place and a comment leaves itself alone when nothing it draws has changed (`shallowEqual` in
+`components/comment/connect.ts`).
+
+Three rules keep this working, and each is held by something that fails:
+
+- **A change of the state goes through `change()`**, so the widget is drawn after it. `state` is
+  typed read-only down to the records: an assignment to a field, an edit of a list or a map, and a
+  call of a `*-data.ts` function on `state` all fail the type check outside `change()`;
+  `state.unit.test.ts` holds the lines that must not compile. The type goes no further. It stops
+  at the records, so `state.info.read_only = true` compiles, and the third rule is what forbids
+  it. And TypeScript refuses a read-only list where a function wants one to change, but not a
+  read-only field, so a function that changes a part of the state with no list in it would take
+  `state`: write such a function to return the new value, as `withCollapse` in `state/thread.ts`
+  does. `fn` only changes the state: it is synchronous, it stores nothing in the browser, and no
+  function that changes the state is called inside it, since the widget would be drawn half-way
+  through. If `fn` throws all the same, what it had changed stays in the state, the error goes to
+  the caller and nothing is drawn; `state.unit.test.ts` pins that.
+- **A change of the comments counts itself in `comments.revision`.** A load compares the revision
+  before and after its request to tell that the comments it asked for are not the ones in the
+  state any more, and then asks again. Every function of `state/comments-data.ts` does it, and
+  `comments-data.unit.test.ts` has a case per function and fails when one is added without a case.
+- **A record is replaced and never edited in place**: a comment, the reader, the post's info, a
+  list of ids. The parts tell what to draw again by identity. The map `comments.allComments` is the
+  one container edited in place. The same test runs every function over frozen comments and lists,
+  and `user-data.unit.test.ts` and `thread.unit.test.ts` check the lists outside the comments.
+  Where a change may leave a record as it was, `cmpRef` keeps the object the state had.
+
+The `*-data.ts` modules are plain functions over the state with no API or browser behind them.
+Loading the thread (`state/loading.ts`) and the reader across frames (`state/reader-sync.ts`) take
+what they need as arguments, so their tests hand them a state of their own from `createState()`.
+`state/comments.ts` loads under node as well, after `app/tests/browser-globals.ts` and with `fetch`
+stood in for, which is how `comments.unit.test.ts` tests a function that talks to the server.
 
 ## Type-only imports have to say so
 
 esbuild compiles one file at a time with no type information, as node does for the unit tests, so it
 cannot tell that an import is types-only. Left unmarked, the module and everything it imports stay in the bundle, and a single
-type import of a store-connected component is enough to pull the whole store graph into an entry
-that never uses it.
+type import of a component that reads the state is enough to pull the state and the API into an
+entry that never uses them.
 
 `verbatimModuleSyntax` in `tsconfig.json` and `@typescript-eslint/consistent-type-imports` are what
 enforce this, and the fix has to be a separate `import type { ... }` statement. Inline
@@ -257,9 +286,8 @@ passing run. The CI step counts the files first and fails when none match. Two i
 from node's ESM resolver, and they contradict the repository's usual style, so they are local to
 this layer:
 
-- **write the extension in full**, `./types.ts`. This is why `app/store/thread/reducers.ts` and
-  `app/store/user/reducers.ts` import `./types.ts` while their neighbours do not, and why
-  `app/common/json-store.ts` and `app/utils/errorUtils.ts` carry it too. `allowImportingTsExtensions` in `tsconfig.json` is what
+- **write the extension in full**, `./types.ts`. This is why the modules under `app/state`,
+  `app/common/json-store.ts` and `app/utils/errorUtils.ts` carry it. `allowImportingTsExtensions` in `tsconfig.json` is what
   stops `tsc` rejecting it, and the builder resolves the explicit path unchanged
 - **import by relative path**, never through the `common/…` alias, which only the builder and `tsc` know
   about. A type-only import of an alias is fine, since it erases before either runtime
@@ -270,9 +298,9 @@ A module that mixes computation with browser state gets split instead of skipped
 `app/hooks/session-storage.ts` the reading and writing the Telegram subscription keeps its link
 with. `session-storage.ts` takes the store as an argument instead of reading the `sessionStorage`
 global, which is what lets a test hand it a plain object. The same goes for the paging and reload
-races in `app/store/comments/loading.ts`, which takes the request for comments and the page size,
-and for the reader across frames in `app/store/user/reader-sync.ts`, which takes the channel, the
-API and the store's actions.
+races in `app/state/loading.ts`, which takes the request for comments, the page size, the state
+and what changes it, and for the reader across frames in `app/state/reader-sync.ts`, which takes
+the channel, the API and what shows a reader.
 
 A module that reads the browser only as it loads, such as `common/settings.ts` reading the page's
 address or `common/constants.ts` reading localStorage, can be loaded as it is: a test imports

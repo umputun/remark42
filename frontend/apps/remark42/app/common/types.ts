@@ -149,11 +149,10 @@ export type ThemeSetting = Theme | 'auto';
  * Comment component's edit mode:
  * whether it should have reply or edit Input shown
  */
-export enum CommentMode {
-  None,
-  Reply,
-  Edit,
-}
+export const CommentMode = { None: 0, Reply: 1, Edit: 2 } as const;
+// the value and its type share a name, as they did when this was an enum, which node cannot load
+// eslint-disable-next-line @typescript-eslint/no-redeclare
+export type CommentMode = (typeof CommentMode)[keyof typeof CommentMode];
 
 /**
  * Used as api.uploadImage response type

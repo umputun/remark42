@@ -1,5 +1,3 @@
-import { bindActionCreators } from 'store/create-store';
-
 import { createIntl } from 'common/intl';
 import { getDirection } from 'common/direction';
 import { getDocumentLang } from 'common/document-lang';
@@ -7,23 +5,16 @@ import { loadLocale } from 'utils/loadLocale';
 import { parseMessage, isFromParent } from 'utils/post-message';
 import { mountRoot } from 'components/root/root-element.js';
 import { mountProfile } from 'components/profile/profile-element.js';
-import { profileDeps } from 'components/profile/profile-deps';
-import { store } from 'store';
+import { votesDeps } from './components/comment/connect.ts';
+import { requestDeletion } from './utils/email.ts';
 import { NODE_ID, THEMES } from 'common/constants';
 import type { Theme } from 'common/types';
 import { StaticStore } from 'common/static-store';
-import { getConfig } from 'common/api';
+import { getConfig, getUserComments } from 'common/api';
 import type { IntlShape } from 'common/intl';
-import { fetchHiddenUsers, followReaderAcrossFrames } from 'store/user/actions';
-import { restoreCollapsedThreads } from 'store/thread/actions';
-import { setTheme } from 'store/theme/actions';
+import { fetchHiddenUsers, followReaderAcrossFrames, setTheme } from './state/user.ts';
+import { restoreCollapsedThreads } from './state/thread.ts';
 import { locale, theme, rawParams } from 'common/settings';
-
-// above the call below: init can run right away, and a const declared after it is not yet initialized
-const boundActions = bindActionCreators(
-  { fetchHiddenUsers, followReaderAcrossFrames, restoreCollapsedThreads, setTheme },
-  store.dispatch
-);
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);
@@ -43,8 +34,8 @@ function applyTheme(next: Theme) {
   document.documentElement.classList.toggle('light', next === 'light');
   document.documentElement.classList.toggle('dark', next === 'dark');
   document.documentElement.style.colorScheme = next;
-  // the widget draws from the store, whose initial theme is the URL's
-  boundActions.setTheme(next);
+  // the widget draws from the state, whose initial theme is the URL's
+  setTheme(next);
 }
 
 async function init(): Promise<void> {
@@ -83,10 +74,10 @@ async function init(): Promise<void> {
   // an empty catalogue means the widget shows English, either chosen or because the catalogue failed to load
   document.documentElement.lang = Object.keys(messages).length > 0 ? getDocumentLang(locale) : 'en';
 
-  boundActions.fetchHiddenUsers();
-  boundActions.restoreCollapsedThreads();
+  fetchHiddenUsers();
+  restoreCollapsedThreads();
   if (rawParams.page !== 'profile') {
-    boundActions.followReaderAcrossFrames();
+    followReaderAcrossFrames();
   }
 
   const config = await getConfig();
@@ -99,7 +90,7 @@ async function init(): Promise<void> {
   if (rawParams.page === 'profile') {
     drawProfile(node, intl);
   } else {
-    mountRoot(node, { store, intl });
+    mountRoot(node, { intl });
   }
 }
 
@@ -107,5 +98,5 @@ async function init(): Promise<void> {
 function drawProfile(node: HTMLElement, intl: IntlShape) {
   const anchor = document.createTextNode('');
   node.append(anchor);
-  mountProfile(anchor, profileDeps(intl, store.dispatch));
+  mountProfile(anchor, { intl, getUserComments, requestDeletion, votes: votesDeps(intl) });
 }
