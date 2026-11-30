@@ -245,7 +245,10 @@ func (b *BoltDB) Update(comment store.Comment) error {
 					// we are sending it back to unapproved
 					val = -1
 				}
-				b.count(tx, comment.Locator.URL, val)
+				_, err := b.count(tx, comment.Locator.URL, val)
+				if err != nil {
+					return err
+				}
 			}
 			// preserve immutable fields
 			comment.ParentID = curComment.ParentID
@@ -513,18 +516,20 @@ func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDelete
 				skipComments++
 				continue
 			}
-			// a reference counts towards limit even if its comment can't be loaded
+			// a reference counts towards the limit even if its comment can't be loaded, while a held
+			// comment its reader cannot see is passed over without using the limit up
 			url, commentID, e := b.parseRef(v)
 			if e != nil {
-				refs++
 				return fmt.Errorf("can't parse reference %s: %w", v, e)
 			}
 			comment := store.Comment{}
-			if postBkt, e := b.getPostBucket(tx, url); e == nil && b.load(postBkt, commentID, &comment) == nil {
-				if comment.PendingApproval && !adminReq {
-					continue
-				}
-				refs++
+			postBkt, loadErr := b.getPostBucket(tx, url)
+			loaded := loadErr == nil && b.load(postBkt, commentID, &comment) == nil
+			if loaded && comment.PendingApproval && !adminReq {
+				continue
+			}
+			refs++
+			if loaded {
 				comments = append(comments, comment)
 			}
 		}
@@ -554,8 +559,8 @@ func (b *BoltDB) countUserComments(tx *bolt.Tx, userIDBkt *bolt.Bucket) (count i
 		if postBkt == nil {
 			return nil
 		}
-		if e := b.load(postBkt, commentID, &comment); e != nil {
-			return e
+		if loadErr := b.load(postBkt, commentID, &comment); loadErr != nil {
+			return loadErr
 		}
 
 		if live && !comment.PendingApproval {

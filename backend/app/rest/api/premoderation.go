@@ -58,12 +58,12 @@ type Premoderator struct {
 }
 
 // NewPremoderator creates a Premoderator with the given strategy and store.
-func NewPremoderator(strategy string, store PremoderationStore) (Premoderator, error) {
-	strat, err := newPremoderationStrategy(strategy)
+func NewPremoderator(strategy string, dataStore PremoderationStore) (Premoderator, error) {
+	ps, err := newPremoderationStrategy(strategy)
 	if err != nil {
 		return Premoderator{}, err
 	}
-	return Premoderator{strategy: strat, store: store}, nil
+	return Premoderator{strategy: ps, store: dataStore}, nil
 }
 
 // IsAdmin reports whether the user administers the site, as admin status is kept per site.
