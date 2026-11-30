@@ -44,44 +44,35 @@
         } catch (e) {}
       })();
       (function () {
-        function isCSSVariablesSupported() {
-          if (typeof window === `undefined`) {
-            return true;
+        try {
+          var name = JSON.parse(window.name);
+          var colors = name.__colors__;
+          var root = document.documentElement;
+          if (colors) {
+            for (var color in colors) {
+              if (!color.startsWith('--')) {
+                console.info('Key ' + color + ' must start with `--`');
+                continue;
+              }
+              root.style.setProperty(color, colors[color]);
+            }
           }
-
-          return window.CSS && window.CSS.supports && window.CSS.supports('color', 'var(--fake-var)');
-        }
-        if (isCSSVariablesSupported()) {
-          try {
-            var name = JSON.parse(window.name);
-            var colors = name.__colors__;
-            var root = document.documentElement;
-            if (colors) {
-              for (var color in colors) {
-                if (!color.startsWith('--')) {
-                  console.info('Key ' + color + ' must start with `--`');
-                  continue;
-                }
-                root.style.setProperty(color, colors[color]);
+          // the values a site gives the dark theme alone: a rule for the root in that theme,
+          // important so it wins over the inline values above, which apply in both themes.
+          // Built through the CSS object model, so a value cannot add rules of its own
+          var darkColors = name.__dark_colors__;
+          if (darkColors) {
+            var sheet = document.head.appendChild(document.createElement('style')).sheet;
+            var rule = sheet.cssRules[sheet.insertRule(':root.dark {}', 0)];
+            for (var darkColor in darkColors) {
+              if (!darkColor.startsWith('--')) {
+                console.info('Key ' + darkColor + ' must start with `--`');
+                continue;
               }
+              rule.style.setProperty(darkColor, darkColors[darkColor], 'important');
             }
-            // the values a site gives the dark theme alone: a rule for the root in that theme,
-            // important so it wins over the inline values above, which apply in both themes.
-            // Built through the CSS object model, so a value cannot add rules of its own
-            var darkColors = name.__dark_colors__;
-            if (darkColors) {
-              var sheet = document.head.appendChild(document.createElement('style')).sheet;
-              var rule = sheet.cssRules[sheet.insertRule(':root.dark {}', 0)];
-              for (var darkColor in darkColors) {
-                if (!darkColor.startsWith('--')) {
-                  console.info('Key ' + darkColor + ' must start with `--`');
-                  continue;
-                }
-                rule.style.setProperty(darkColor, darkColors[darkColor], 'important');
-              }
-            }
-          } catch (e) {}
-        }
+          }
+        } catch (e) {}
       })();
     </script>
     <link rel="stylesheet" href="remark.css" />
