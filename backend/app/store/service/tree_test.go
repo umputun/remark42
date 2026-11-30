@@ -2,6 +2,8 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"testing"
 	"time"
@@ -257,6 +259,33 @@ func BenchmarkTree(b *testing.B) {
 		res := MakeTree(comments, "time", 0, "")
 		assert.NotNil(b, res)
 	}
+}
+
+func BenchmarkTreeLarge(b *testing.B) {
+	comments := makeBenchForest(1000)
+	b.ReportAllocs()
+	for b.Loop() {
+		res := MakeTree(comments, "-active", 50, "")
+		assert.NotNil(b, res)
+	}
+}
+
+// makeBenchForest generates n comments in shuffled order: every fifth is top-level, the rest reply to a random
+// earlier comment, and every tenth is deleted
+func makeBenchForest(n int) []store.Comment {
+	rnd := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // deterministic input for a benchmark
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	comments := make([]store.Comment, n)
+	for i := range comments {
+		c := store.Comment{ID: fmt.Sprintf("c%d", i), Text: "text", Timestamp: base.Add(time.Duration(i) * time.Minute)}
+		if i > 0 && i%5 != 0 {
+			c.ParentID = fmt.Sprintf("c%d", rnd.IntN(i))
+		}
+		c.Deleted = i%10 == 9
+		comments[i] = c
+	}
+	rnd.Shuffle(len(comments), func(i, j int) { comments[i], comments[j] = comments[j], comments[i] })
+	return comments
 }
 
 // loadJsonFile read fixtrue file and clear any custom json formatting
