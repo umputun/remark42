@@ -21,7 +21,6 @@ export function createSubscribeUrl(type, urlParams = '') {
 /**
  * @typedef {object} RssProps
  * @property {string | null} userId
- * @property {'light' | 'dark'} theme
  */
 
 /**
@@ -53,7 +52,6 @@ export function mountSubscribeByRss(root, initial, initialIntl) {
       title: intl.formatMessage(messages.title),
       buttonTitle: intl.formatMessage(messages.buttonTitle),
       mix: styles.rssDropdown,
-      theme: props.theme,
     };
   }
 

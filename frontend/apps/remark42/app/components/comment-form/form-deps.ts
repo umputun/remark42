@@ -8,7 +8,7 @@ import {
   unsubscribeFromEmailUpdates,
 } from '../../common/api.ts';
 import type { IntlShape } from '../../common/intl.ts';
-import type { Theme, User } from '../../common/types.ts';
+import type { User } from '../../common/types.ts';
 import { state } from '../../state/state.ts';
 import { setUserSubscribed } from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
@@ -32,13 +32,12 @@ export function resetTextareaIds(): void {
   textareaCounter = 0;
 }
 
-/** The props and deps of the plain email subscription, for this reader, theme and locale. */
-export function subscribeByEmailArgs(user: User | null, theme: Theme, intl: IntlShape) {
+/** The props and deps of the plain email subscription, for this reader and locale. */
+export function subscribeByEmailArgs(user: User | null, intl: IntlShape) {
   const props: Parameters<typeof mountSubscribeByEmail>[1] = {
     subscribed: Boolean(user?.email_subscription),
     userId: user?.id,
     anonymous: isUserAnonymous(user),
-    theme,
   };
   const deps: Parameters<typeof mountSubscribeByEmail>[2] = {
     intl,
@@ -52,12 +51,11 @@ export function subscribeByEmailArgs(user: User | null, theme: Theme, intl: Intl
   return { props, deps };
 }
 
-/** The props and deps of the plain Telegram subscription, for this reader, theme and locale. */
-export function subscribeByTelegramArgs(user: User | null, theme: Theme, intl: IntlShape) {
+/** The props and deps of the plain Telegram subscription, for this reader and locale. */
+export function subscribeByTelegramArgs(user: User | null, intl: IntlShape) {
   const props: Parameters<typeof mountSubscribeByTelegram>[1] = {
     userId: user?.id ?? '',
     anonymous: isUserAnonymous(user),
-    theme,
   };
   const deps: Parameters<typeof mountSubscribeByTelegram>[2] = {
     intl,
@@ -74,16 +72,15 @@ export function subscribeByTelegramArgs(user: User | null, theme: Theme, intl: I
   return { props, deps };
 }
 
-/** what every form takes from the state and the locale: the reader, the theme and the sign-in */
+/** what every form takes from the state and the locale: the reader, and the sign-in, whose icons follow the theme */
 export function formBase(intl: IntlShape): CommentFormBase {
   const { user, theme } = state;
   return {
     nextTextareaId,
     loadEmoji,
-    theme,
     signIn: signInDeps(intl, theme),
     rssIntl: intl,
-    email: subscribeByEmailArgs(user, theme, intl),
-    telegram: subscribeByTelegramArgs(user, theme, intl),
+    email: subscribeByEmailArgs(user, intl),
+    telegram: subscribeByTelegramArgs(user, intl),
   };
 }

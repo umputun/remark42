@@ -46,7 +46,6 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
  * @property {'main' | 'pinned' | 'user'} view  the thread, the pinned block, or a profile
  * @property {boolean} [disabled]  a copy shown outside the thread, with no id of its own
  * @property {boolean} [collapsed]
- * @property {import('../../common/types.ts').Theme} theme
  * @property {boolean} [inView]  false draws an empty placeholder of the comment's size
  * @property {number} [level]
  * @property {string} [mix]
@@ -69,7 +68,6 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
  * @typedef {object} CommentFormBase  what every form under a comment shares
  * @property {() => string} nextTextareaId  the id the field of a form that appears takes
  * @property {() => Promise<Record<string, string>>} loadEmoji
- * @property {import('../../common/types.ts').Theme} theme  the widget's theme
  * @property {import('../auth/sign-in.js').SignInDeps} signIn
  * @property {IntlShape} rssIntl
  * @property {import('../comment-form/comment-form-element.js').CommentFormDeps['email']} email
@@ -399,7 +397,6 @@ export function mountComment(root, initial, initialDeps) {
             id: o.id,
             textareaId: '',
             user: props.user,
-            theme: props.theme,
             mode: 'reply',
             mix: styles.input,
             autofocus: true,
@@ -408,7 +405,6 @@ export function mountComment(root, initial, initialDeps) {
             id: o.id,
             textareaId: '',
             user: props.user,
-            theme: props.theme,
             value: o.orig,
             mode: 'edit',
             isReply: Boolean(o.pid),
@@ -442,9 +438,8 @@ export function mountComment(root, initial, initialDeps) {
       onCancel: mode === CommentMode.Reply ? toggleReplying : toggleEditing,
       uploadImage: uploadImage && ((image) => uploadImage(image)),
       loadEmoji: base.loadEmoji,
-      theme: base.theme,
       signIn: base.signIn,
-      rss: { props: { userId: props.user?.id ?? null, theme: base.theme }, intl: base.rssIntl },
+      rss: { props: { userId: props.user?.id ?? null }, intl: base.rssIntl },
       email: base.email,
       telegram: base.telegram,
     };
@@ -584,11 +579,7 @@ export function mountComment(root, initial, initialDeps) {
     // the replies under it still have a parent to point at. Nothing of the comment itself is on
     // the page: no name, no picture, no text and no actions
     if (o.hidden) {
-      const hiddenClass = classes(
-        styles.root,
-        props.theme === 'dark' ? styles.themeDark : styles.themeLight,
-        props.collapsed && styles.collapsed
-      );
+      const hiddenClass = classes(styles.root, props.collapsed && styles.collapsed);
       if (hiddenClass !== drawnClass) {
         root.className = hiddenClass;
         drawnClass = hiddenClass;
@@ -637,7 +628,6 @@ export function mountComment(root, initial, initialDeps) {
 
     const rootClass = classes(
       styles.root,
-      props.theme === 'dark' ? styles.themeDark : styles.themeLight,
       viewClass,
       isUseless && styles.useless,
       props.view === 'main' && isReplying && styles.replying,

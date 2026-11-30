@@ -8,7 +8,6 @@ const SIZE = { middle: styles.sizeMiddle, large: styles.sizeLarge };
  * @typedef {object} ButtonLook
  * @property {'primary' | 'secondary' | 'link'} [kind]
  * @property {'middle' | 'large'} [size]
- * @property {'light' | 'dark'} [theme]
  * @property {string | string[]} [mix]
  * @property {string} [className]
  * @property {'button' | 'submit' | 'reset'} [type]  button when not given
@@ -19,15 +18,8 @@ const SIZE = { middle: styles.sizeMiddle, large: styles.sizeLarge };
  *
  * @param {ButtonLook} look
  */
-export function buttonClassName({ kind, size, theme, mix, className }) {
-  return classes(
-    styles.root,
-    kind && KIND[kind],
-    size && SIZE[size],
-    theme === 'dark' && styles.themeDark,
-    ...(Array.isArray(mix) ? mix : [mix]),
-    className
-  );
+export function buttonClassName({ kind, size, mix, className }) {
+  return classes(styles.root, kind && KIND[kind], size && SIZE[size], ...(Array.isArray(mix) ? mix : [mix]), className);
 }
 
 /**

@@ -11,7 +11,7 @@ import { errorMessages, extractErrorMessageFromResponse } from '../../utils/erro
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { replaceSelection } from '../../utils/replaceSelection.ts';
 import { mountSignIn } from '../auth/sign-in.js';
-import { buttonClassName, buttonElement } from '../button/button-element.js';
+import { buttonElement } from '../button/button-element.js';
 import { textareaElement } from '../textarea-element.js';
 import { mountSubscribeByEmail } from './__subscribe-by-email/subscribe-by-email-element.js';
 import { mountSubscribeByRss } from './__subscribe-by-rss/subscribe-by-rss-element.js';
@@ -29,7 +29,6 @@ const UPLOAD_DELAY = 5000;
 const SETTLE_DELAY = 100;
 
 /** @typedef {import('../../common/types.ts').User} User */
-/** @typedef {import('../../common/types.ts').Theme} Theme */
 /** @typedef {import('../../common/types.ts').Image} Image */
 /** @typedef {import('../../common/intl-message.ts').IntlShape} IntlShape */
 
@@ -43,7 +42,6 @@ const SETTLE_DELAY = 100;
  * @property {string | string[]} [mix]
  * @property {'main' | 'edit' | 'reply'} [mode]
  * @property {boolean} [isReply]  in an edit, whether the comment is a reply, which sets the placeholder
- * @property {Theme} theme
  * @property {boolean} [autofocus]
  */
 
@@ -55,7 +53,6 @@ const SETTLE_DELAY = 100;
  * @property {() => void} [onCancel]
  * @property {(image: File) => Promise<Image>} [uploadImage]
  * @property {() => Promise<Record<string, string>>} loadEmoji
- * @property {Theme} theme  the widget's theme, which the parts that read it from the store draw with
  * @property {import('../auth/sign-in.js').SignInDeps} signIn
  * @property {{ props: import('./__subscribe-by-rss/subscribe-by-rss-element.js').RssProps, intl: IntlShape }} rss
  * @property {{
@@ -211,12 +208,7 @@ export function mountCommentForm(root, initial, initialDeps) {
   const actions = document.createElement('div');
   actions.className = styles.actions;
   const buttons = document.createElement('div');
-  const previewButton = buttonElement({
-    kind: 'secondary',
-    theme: props.theme,
-    size: 'large',
-    className: styles.button,
-  });
+  const previewButton = buttonElement({ kind: 'secondary', size: 'large', className: styles.button });
   previewButton.addEventListener('click', () => getPreview());
   const submitButton = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
   buttons.append(submitButton);
@@ -555,12 +547,11 @@ export function mountCommentForm(root, initial, initialDeps) {
   function render() {
     const { config } = StaticStore;
     const { intl } = deps;
-    const { mode, user, theme } = props;
+    const { mode, user } = props;
     const simple = config.simple_view;
 
     form.className = classes(
       styles.root,
-      theme === 'dark' ? styles.themeDark : styles.themeLight,
       (!mode || mode === 'reply') && styles.typeReply,
       simple && styles.simple,
       ...(Array.isArray(props.mix) ? props.mix : [props.mix])
@@ -597,12 +588,11 @@ export function mountCommentForm(root, initial, initialDeps) {
       if (field.parentNode !== expander) {
         expander.append(field);
       }
-      const completionProps = { theme: deps.theme };
       const completionDeps = { loadEmoji: deps.loadEmoji };
       if (completion) {
-        completion.update(completionProps, completionDeps);
+        completion.update(completionDeps);
       } else {
-        completion = emojiCompletion(expander, field, completionProps, completionDeps);
+        completion = emojiCompletion(expander, field, completionDeps);
       }
     } else if (completion) {
       completion.destroy();
@@ -616,7 +606,6 @@ export function mountCommentForm(root, initial, initialDeps) {
     renderMarkdownTip();
     const signInRoot = signIn.place(!user, (part) => part.update(deps.signIn));
     if (user) {
-      previewButton.className = buttonClassName({ kind: 'secondary', theme, size: 'large', className: styles.button });
       previewButton.textContent = intl.formatMessage(messages.preview);
       previewButton.disabled = state.isDisabled;
       const labels = { main: messages.send, edit: messages.save, reply: messages.reply };

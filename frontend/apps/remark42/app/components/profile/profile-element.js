@@ -31,7 +31,6 @@ const GRAVATAR_AVATARS_URL = 'https://gravatar.com/profile/avatars';
 /** @typedef {import('../../common/types.ts').Comment} CommentData */
 /** @typedef {import('../../common/types.ts').Profile} ProfileUser */
 /** @typedef {import('../../common/types.ts').User} User */
-/** @typedef {import('../../common/types.ts').Theme} Theme */
 
 /**
  * @typedef {object} ProfileDeps
@@ -63,7 +62,6 @@ export function mountProfile(anchor, initialDeps) {
   let deps = initialDeps;
   let destroyed = false;
   const query = parseQuery();
-  const theme = /** @type {Theme} */ (query.theme || 'light');
 
   // the author whose name was clicked, or, when readers open their own profile, whoever the widget
   // frame answers is signed in
@@ -276,7 +274,6 @@ export function mountProfile(anchor, initialDeps) {
       data,
       level: 0,
       view: 'user',
-      theme,
     });
   }
 

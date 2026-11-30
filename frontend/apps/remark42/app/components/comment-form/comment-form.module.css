@@ -4,6 +4,8 @@
   border-style: solid;
   border-width: 6px 12px 12px 12px;
   border-radius: 2px;
+  border-color: rgb(var(--secondary-background-color));
+  background: rgb(var(--primary-background-color));
 }
 
 .simple {
@@ -133,68 +135,38 @@
   white-space: nowrap;
 }
 
-.themeDark {
+.root .actions {
+  background: rgb(var(--secondary-background-color));
+  color: rgb(var(--primary-text-color));
+}
+
+.root .error {
+  border-top: 8px solid rgb(var(--secondary-background-color));
+  background: rgb(var(--error-background));
+  color: rgb(var(--error-color));
+}
+
+.root .field {
+  background: rgb(var(--primary-background-color));
+  color: rgb(var(--primary-text-color));
+}
+
+.root .preview {
   border-color: rgb(var(--secondary-background-color));
   background: rgb(var(--primary-background-color));
+  color: rgb(var(--primary-text-color));
+}
 
+.root .previewWrapper {
+  background: rgb(var(--secondary-background-color));
+}
+
+:global(.dark) {
   & .actions {
-    background: rgb(var(--secondary-background-color));
     color: rgb(var(--secondary-text-color));
-  }
-
-  & .error {
-    border-top: 8px solid rgb(var(--secondary-background-color));
-    background: rgb(var(--error-background));
-    color: rgb(var(--error-color));
-  }
-
-  & .field {
-    background: rgb(var(--primary-background-color));
-    color: rgb(var(--primary-text-color));
   }
 
   & .preview {
     border-color: rgb(var(--primary-background-color));
-    background: rgb(var(--primary-background-color));
-    color: rgb(var(--primary-text-color));
-  }
-
-  & .previewWrapper {
-    background: rgb(var(--secondary-background-color));
-  }
-
-  & .controlPanel {
-    background-color: rgb(var(--secondary-background-color));
-  }
-}
-
-.themeLight {
-  border-color: rgb(var(--secondary-background-color));
-  background: rgb(var(--primary-background-color));
-
-  & .actions {
-    background: rgb(var(--secondary-background-color));
-    color: rgb(var(--primary-text-color));
-  }
-
-  & .error {
-    border-top: 8px solid rgb(var(--secondary-background-color));
-    background: rgb(var(--error-background));
-    color: rgb(var(--error-color));
-  }
-
-  & .field {
-    background: rgb(var(--primary-background-color));
-    color: rgb(var(--primary-text-color));
-  }
-
-  & .preview {
-    border-color: rgb(var(--secondary-background-color));
-    background: rgb(var(--primary-background-color));
-    color: rgb(var(--primary-text-color));
-  }
-
-  & .previewWrapper {
-    background: rgb(var(--secondary-background-color));
   }
 }

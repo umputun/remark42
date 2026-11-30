@@ -219,7 +219,6 @@ export function mountRoot(node, deps) {
   const main = document.createElement('div');
 
   const settingsProps = () => ({
-    theme: state.theme,
     intl,
     user: state.user,
     hiddenUsers: state.hiddenUsers,
@@ -237,7 +236,7 @@ export function mountRoot(node, deps) {
   /** @type {string | null} */
   let textareaId = null;
   const formArgs = () => {
-    const { user, theme } = state;
+    const { user } = state;
     textareaId ??= nextTextareaId();
     /** @type {Parameters<typeof mountCommentForm>[1]} */
     const props = {
@@ -246,7 +245,6 @@ export function mountRoot(node, deps) {
       user,
       mix: styles.input,
       mode: 'main',
-      theme,
     };
     /** @type {Parameters<typeof mountCommentForm>[2]} */
     const formDeps = {
@@ -255,11 +253,10 @@ export function mountRoot(node, deps) {
       getPreview,
       uploadImage: isUserAnonymous(user) ? undefined : uploadImage,
       loadEmoji,
-      theme,
       signIn: signInFor(),
-      rss: { props: { userId: user?.id ?? null, theme }, intl },
-      email: subscribeByEmailArgs(user, theme, intl),
-      telegram: subscribeByTelegramArgs(user, theme, intl),
+      rss: { props: { userId: user?.id ?? null }, intl },
+      email: subscribeByEmailArgs(user, intl),
+      telegram: subscribeByTelegramArgs(user, intl),
     };
     return /** @type {const} */ ([props, formDeps]);
   };
@@ -436,7 +433,7 @@ export function mountRoot(node, deps) {
     }
 
     widget.setAttribute('dir', getDirection(intl.locale));
-    widget.className = classes(styles.root, state.theme === 'dark' ? styles.themeDark : styles.themeLight, state.theme);
+    widget.className = classes(styles.root, state.theme);
 
     // the elements go on the page first, and the parts are drawn into them after
     /** @type {Node[]} */

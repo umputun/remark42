@@ -1,5 +1,11 @@
 .root {
   padding: 10px 0;
+
+  & .action {
+    &::before {
+      color: rgb(var(--lighter-text-color));
+    }
+  }
 }
 
 .section + .section {
@@ -61,20 +67,4 @@
 
 .dimmed {
   opacity: 0.5;
-}
-
-.themeDark {
-  & .action {
-    &::before {
-      color: rgb(var(--lighter-text-color));
-    }
-  }
-}
-
-.themeLight {
-  & .action {
-    &::before {
-      color: rgb(var(--lighter-text-color));
-    }
-  }
 }

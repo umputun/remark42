@@ -137,7 +137,7 @@ export function mountThread(root, props, deps) {
     const data = state.comments.allComments[id];
     const collapsed = isThreadCollapsed(state, data);
 
-    root.className = classes(styles.root, level > 0 && styles.indented, state.theme === 'dark' && styles.themeDark);
+    root.className = classes(styles.root, level > 0 && styles.indented);
     root.setAttribute('role', 'listitem');
     comment.update(own());
 
