@@ -482,6 +482,10 @@ func TestComment_Hrefs(t *testing.T) {
 		{name: "first stops at one", text: `<a href="https://a.com">x</a> <a href="https://b.com">y</a>`, first: true,
 			want: map[string]bool{"https://a.com": true}},
 		{name: "first with no links", text: "no links here", first: true, want: map[string]bool{}},
+		{name: "image map link", text: `<img src="x.png" usemap="#m"><map name="m"><area href="https://a.com" alt="a"></map>`,
+			want: map[string]bool{"https://a.com": true}},
+		{name: "image map link first", text: `<map name="m"><area href="https://a.com" alt="a"></map>`, first: true,
+			want: map[string]bool{"https://a.com": true}},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {

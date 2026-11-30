@@ -416,7 +416,8 @@ func (c *Comment) SanitizeText(inp string) string {
 	return strings.TrimSpace(c.escapeHTMLWithSome(clean))
 }
 
-// Hrefs collects the set of href attribute values from <a> elements in the comment text.
+// Hrefs collects the set of href attribute values from the links in the comment text, the <a> elements and the
+// <area> elements of an image map, which the sanitizer keeps as well.
 // If first is true, it stops at the first href found and returns a map with at most one entry.
 func (c *Comment) Hrefs(first bool) (map[string]bool, error) {
 	doc, err := nethtml.Parse(strings.NewReader(c.Text))
@@ -429,7 +430,7 @@ func (c *Comment) Hrefs(first bool) (map[string]bool, error) {
 		if first && len(hrefs) > 0 {
 			return
 		}
-		if n.Type == nethtml.ElementNode && n.Data == "a" {
+		if n.Type == nethtml.ElementNode && (n.Data == "a" || n.Data == "area") {
 			for _, attr := range n.Attr {
 				if attr.Key == "href" {
 					hrefs[strings.ToLower(attr.Val)] = true

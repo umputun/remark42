@@ -1049,6 +1049,37 @@ func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
 func TestRest_UpdatePremoderationLinks(t *testing.T) {
 	// a rejection keeps the comment held whatever the author does to the text, and so does an edit of a comment
 	// that waits for its first approval
+	// the sanitizer keeps the links of an image map, so they hold a comment as any other link does, on posting and
+	// on an edit that changes one
+	t.Run("image map link", func(t *testing.T) {
+		ts, srv := startupT(t, func(srv *Rest) {
+			p, err := NewPremoderator("links", srv.DataService)
+			require.NoError(t, err)
+			srv.Premoderator = p
+		})
+		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+		imageMap := func(href string) string {
+			return `<img src=\"https://radio-t.com/x.png\" usemap=\"#m\"><map name=\"m\"><area href=\"` + href +
+				`\" alt=\"a\"></map>`
+		}
+		stored := func(id string) store.Comment {
+			c, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+			require.NoError(t, err)
+			return c
+		}
+
+		id := addComment(t, store.Comment{Text: strings.ReplaceAll(imageMap("https://example.com"), `\`, ""), Locator: locator}, ts)
+		require.Contains(t, stored(id).Text, `<area href="https://example.com"`, "the sanitizer keeps the link")
+		assert.True(t, stored(id).PendingApproval, "a comment whose only link is in an image map is held")
+
+		_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
+		require.NoError(t, err)
+		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+			`{"text":"`+imageMap("https://other.com")+`", "summary":"edit"}`, devToken)
+		require.Equal(t, http.StatusOK, code, body)
+		assert.True(t, stored(id).PendingApproval, "changing the image map link holds the comment again")
+	})
+
 	t.Run("held comments stay held after an edit without links", func(t *testing.T) {
 		ts, srv := startupT(t, func(srv *Rest) {
 			p, err := NewPremoderator("links", srv.DataService)
