@@ -32,7 +32,7 @@ import { buttonElement } from '../auth/components/button-element.js';
 import { signInDeps } from '../auth/sign-in-deps.ts';
 import { mountAuthPanel } from '../auth-panel/panel.js';
 import { mountCommentForm } from '../comment-form/comment-form-element.js';
-import { nextTextareaId, subscribeByEmailArgs, subscribeByTelegramArgs } from '../comment-form/form-deps.ts';
+import { subscribeByEmailArgs, subscribeByTelegramArgs } from '../comment-form/form-deps.ts';
 import { loadEmoji } from '../comment-form/emoji-data.ts';
 import { mountConnectedComment } from '../comment/connect.ts';
 import { preloaderElement } from '../preloader-element.js';
@@ -111,17 +111,13 @@ function getCommentsAround(comment) {
  * @template {{ destroy(): void }} P
  * @param {() => HTMLElement} make
  * @param {(root: HTMLElement) => P} mount
- * @param {() => void} [onGone]  called when a part that was drawn is destroyed
  */
-function slot(make, mount, onGone) {
+function slot(make, mount) {
   /** @type {{ root: HTMLElement, part: P | null } | null} */
   let current = null;
 
   function destroy() {
-    if (current?.part) {
-      current.part.destroy();
-      onGone?.();
-    }
+    current?.part?.destroy();
     current = null;
   }
 
@@ -233,15 +229,11 @@ export function mountRoot(node, deps) {
   });
   const settings = slot(blank('div'), (root) => mountSettings(root, settingsProps()));
 
-  /** @type {string | null} */
-  let textareaId = null;
   const formArgs = () => {
     const { user } = state;
-    textareaId ??= nextTextareaId();
     /** @type {Parameters<typeof mountCommentForm>[1]} */
     const props = {
       id: encodeURI(url || ''),
-      textareaId,
       user,
       mix: styles.input,
       mode: 'main',
@@ -260,14 +252,7 @@ export function mountRoot(node, deps) {
     };
     return /** @type {const} */ ([props, formDeps]);
   };
-  const form = slot(
-    blank('div'),
-    (root) => mountCommentForm(root, ...formArgs()),
-    () => {
-      // a form that comes back is a new form, and takes a new id
-      textareaId = null;
-    }
-  );
+  const form = slot(blank('div'), (root) => mountCommentForm(root, ...formArgs()));
 
   const pinnedRegion = document.createElement('div');
   pinnedRegion.className = styles.pinnedComments;

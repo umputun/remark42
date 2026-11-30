@@ -49,7 +49,6 @@ const GROUPS = [
 
 /**
  * @typedef {object} ToolbarProps
- * @property {string} textareaId  the field the toolbar edits, named in its `for` attribute
  * @property {boolean} allowUpload  whether the toolbar offers to attach an image
  */
 
@@ -89,7 +88,6 @@ export function markdownToolbar(initial, initialDeps) {
 
   const root = document.createElement('markdown-toolbar');
   root.className = styles.toolbar;
-  root.setAttribute('for', props.textareaId);
   root.setAttribute('role', 'toolbar');
   root.setAttribute('tabindex', '0');
 
@@ -213,7 +211,6 @@ export function markdownToolbar(initial, initialDeps) {
     update(next, nextDeps) {
       props = next;
       deps = nextDeps;
-      root.setAttribute('for', props.textareaId);
       render();
     },
     destroy() {

@@ -35,7 +35,6 @@ const SETTLE_DELAY = 100;
 /**
  * @typedef {object} CommentFormProps
  * @property {string} id  the comment, reply or page the text is kept under while it is a draft
- * @property {string} textareaId  the field's id
  * @property {User | null} user
  * @property {string} [errorMessage]
  * @property {string} [value]  the text to start from, as when editing
@@ -177,7 +176,6 @@ export function mountCommentForm(root, initial, initialDeps) {
   fieldWrapper.className = styles.fieldWrapper;
   const area = textareaElement(
     {
-      id: props.textareaId,
       class: styles.field,
       placeholder: '',
       autofocus: Boolean(props.autofocus),
@@ -194,8 +192,6 @@ export function mountCommentForm(root, initial, initialDeps) {
   // set while text cut at the limit waits to go back into the field
   let cutPending = false;
 
-  const expander = document.createElement('text-expander');
-  expander.setAttribute('keys', ':');
   /** @type {ReturnType<typeof emojiCompletion> | null} */
   let completion = null;
   const counter = document.createElement('span');
@@ -561,7 +557,7 @@ export function mountCommentForm(root, initial, initialDeps) {
 
     // the toolbar
     if (!simple) {
-      const toolbarProps = { textareaId: props.textareaId, allowUpload: Boolean(deps.uploadImage) };
+      const toolbarProps = { allowUpload: Boolean(deps.uploadImage) };
       const toolbarDeps = { intl, field: () => field, uploadImages };
       if (toolbar) {
         toolbar.update(toolbarProps, toolbarDeps);
@@ -585,14 +581,11 @@ export function mountCommentForm(root, initial, initialDeps) {
     }
     field.disabled = state.isDisabled;
     if (config.emoji_enabled) {
-      if (field.parentNode !== expander) {
-        expander.append(field);
-      }
       const completionDeps = { loadEmoji: deps.loadEmoji };
       if (completion) {
         completion.update(completionDeps);
       } else {
-        completion = emojiCompletion(expander, field, completionDeps);
+        completion = emojiCompletion(field, completionDeps);
       }
     } else if (completion) {
       completion.destroy();
@@ -600,7 +593,8 @@ export function mountCommentForm(root, initial, initialDeps) {
     }
     const charactersLeft = config.max_comment_size - state.text.length;
     counter.textContent = String(charactersLeft);
-    placeChildren(fieldWrapper, [config.emoji_enabled ? expander : field, ...(charactersLeft < 100 ? [counter] : [])]);
+    const emojiList = completion?.openList();
+    placeChildren(fieldWrapper, [field, ...(emojiList ? [emojiList] : []), ...(charactersLeft < 100 ? [counter] : [])]);
 
     // the buttons, or the sign-in form for a guest
     renderMarkdownTip();

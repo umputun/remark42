@@ -19,19 +19,6 @@ import type { mountSubscribeByEmail } from './__subscribe-by-email/subscribe-by-
 import type { mountSubscribeByTelegram } from './__subscribe-by-telegram/subscribe-by-telegram-element.js';
 import { loadEmoji } from './emoji-data.ts';
 
-let textareaCounter = 0;
-
-/** the id the field of a form that appears takes, counted across every form on the page */
-export function nextTextareaId(): string {
-  textareaCounter += 1;
-  return `textarea_${textareaCounter}`;
-}
-
-/** starts the count of field ids again, for a test that draws a page of its own */
-export function resetTextareaIds(): void {
-  textareaCounter = 0;
-}
-
 /** The props and deps of the plain email subscription, for this reader and locale. */
 export function subscribeByEmailArgs(user: User | null, intl: IntlShape) {
   const props: Parameters<typeof mountSubscribeByEmail>[1] = {
@@ -76,7 +63,6 @@ export function subscribeByTelegramArgs(user: User | null, intl: IntlShape) {
 export function formBase(intl: IntlShape): CommentFormBase {
   const { user, theme } = state;
   return {
-    nextTextareaId,
     loadEmoji,
     signIn: signInDeps(intl, theme),
     rssIntl: intl,

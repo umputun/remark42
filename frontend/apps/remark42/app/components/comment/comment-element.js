@@ -66,7 +66,6 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
 
 /**
  * @typedef {object} CommentFormBase  what every form under a comment shares
- * @property {() => string} nextTextareaId  the id the field of a form that appears takes
  * @property {() => Promise<Record<string, string>>} loadEmoji
  * @property {import('../auth/sign-in.js').SignInDeps} signIn
  * @property {IntlShape} rssIntl
@@ -198,7 +197,6 @@ export function mountComment(root, initial, initialDeps) {
    * @type {{
    *   mode: CommentMode,
    *   root: HTMLDivElement,
-   *   textareaId: string,
    *   form?: ReturnType<typeof mountCommentForm>,
    * } | undefined}
    */
@@ -395,7 +393,6 @@ export function mountComment(root, initial, initialDeps) {
       mode === CommentMode.Reply
         ? {
             id: o.id,
-            textareaId: '',
             user: props.user,
             mode: 'reply',
             mix: styles.input,
@@ -403,7 +400,6 @@ export function mountComment(root, initial, initialDeps) {
           }
         : {
             id: o.id,
-            textareaId: '',
             user: props.user,
             value: o.orig,
             mode: 'edit',
@@ -457,13 +453,12 @@ export function mountComment(root, initial, initialDeps) {
       return;
     }
     if (form) {
-      form.form?.update({ ...formProps(wanted), textareaId: form.textareaId }, formDeps(wanted, deps.form));
+      form.form?.update(formProps(wanted), formDeps(wanted, deps.form));
       return;
     }
     // mounted by mountPlacedForm once its element is on the page: the form sizes its field to the
-    // text when it mounts, and a detached field has no height to measure. The field's id is taken
-    // once, when the form appears, as the preact form took it
-    form = { mode: wanted, root: document.createElement('div'), textareaId: deps.form.nextTextareaId() };
+    // text when it mounts, and a detached field has no height to measure
+    form = { mode: wanted, root: document.createElement('div') };
   }
 
   /** mounts a form placeForm made, now that its element is on the page */
@@ -471,11 +466,7 @@ export function mountComment(root, initial, initialDeps) {
     if (!form || form.form || !deps.form) {
       return;
     }
-    form.form = mountCommentForm(
-      form.root,
-      { ...formProps(form.mode), textareaId: form.textareaId },
-      formDeps(form.mode, deps.form)
-    );
+    form.form = mountCommentForm(form.root, formProps(form.mode), formDeps(form.mode, deps.form));
   }
 
   function placeVotes() {

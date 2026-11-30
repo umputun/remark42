@@ -159,14 +159,14 @@ function visible(element) {
  */
 
 /**
- * Adds the completion to a field. The list is drawn inside host, which holds the field, and
- * positioned there under the caret.
+ * Adds the completion to a field. The list is drawn right after the field, in the same parent,
+ * and positioned there under the caret; a parent that sets its children again keeps `openList()`
+ * among them.
  *
- * @param {HTMLElement} host
  * @param {HTMLTextAreaElement} textarea
  * @param {EmojiCompletionDeps} initialDeps
  */
-export function emojiCompletion(host, textarea, initialDeps) {
+export function emojiCompletion(textarea, initialDeps) {
   let deps = initialDeps;
   // the combobox reads Ctrl+N and Ctrl+P as the arrows on a Mac
   const ctrlBindings = Boolean(navigator.userAgent.match(/Macintosh/));
@@ -300,7 +300,7 @@ export function emojiCompletion(host, textarea, initialDeps) {
     menu = list;
     composing = false;
     list.id = `text-expander-${Math.floor(Math.random() * 100000).toString()}`;
-    host.append(list);
+    textarea.after(list);
     textarea.setAttribute('role', 'combobox');
     textarea.setAttribute('aria-controls', list.id);
     textarea.setAttribute('aria-expanded', 'false');
@@ -463,6 +463,8 @@ export function emojiCompletion(host, textarea, initialDeps) {
   textarea.addEventListener('compositionend', onComposition);
 
   return {
+    /** the list while it is open */
+    openList: () => menu,
     /** @param {EmojiCompletionDeps} nextDeps */
     update(nextDeps) {
       deps = nextDeps;
