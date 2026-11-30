@@ -150,9 +150,9 @@ func (m *MemData) Count(req engine.FindRequest) (count int, err error) {
 			return c.Locator == req.Locator && !c.Deleted && !c.PendingApproval
 		})
 		return len(comments), nil
-	case req.UserID != "":
+	case req.UserID != "": // held comments are counted for an admin request only, as Find lists them
 		comments := m.match(m.posts[req.Locator.SiteID], func(c store.Comment) bool {
-			return c.User.ID == req.UserID && !c.Deleted && !c.PendingApproval
+			return c.User.ID == req.UserID && !c.Deleted && (req.AdminRequest || !c.PendingApproval)
 		})
 		return len(comments), nil
 	default:

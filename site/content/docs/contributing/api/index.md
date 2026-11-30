@@ -153,7 +153,7 @@ type EditRequest struct {
 
 - `GET /api/v1/last/{max}?site=site-id&since=ts-msec` - get up to `{max}` last comments, newest first, `since` (epoch time, milliseconds) is optional. `{max}` is 1000 at most, and `0` means 1000. Deleted comments are left out
 - `GET /api/v1/id/{id}?site=site-id&url=post-url` - get comment by `comment id`. `url` is required: the comment is looked up among the post's comments, and without `url` the answer is 400
-- `GET /api/v1/comments?site=site-id&user=id&limit=N&skip=M` - get comments by `user id`, newest first, returns `userComments` object. `limit` is 500 at most, and `0` means 500; `skip` skips that many comments. Deleted comments are left out of the list and of `count`.
+- `GET /api/v1/comments?site=site-id&user=id&limit=N&skip=M` - get comments by `user id`, newest first, returns `userComments` object. `limit` is 500 at most, and `0` means 500; `skip` skips that many comments. Deleted comments are left out of the list and of `count`. Comments held for premoderation are listed, and counted in `count`, for the user themselves and the site's admins only.
 
 **Important**: original comment text in Markdown in the `orig` field should never be rendered as HTML as-is, only `text` containing HTML is sanitized and safe for render.
 
@@ -198,7 +198,7 @@ type User struct {
 ```
 
 - `PUT /api/v1/vote/{id}?site=site-id&url=post-url&vote=1` - vote for comment, _auth required_. `vote=1` increases the score, and any other value, a missing one included, decreases it. A vote opposite to the user's earlier one cancels it, and a second one casts the opposite vote. Returns `{"id": "comment-id", "score": N}`. A vote for one's own comment, a repeated vote in the same direction, and a vote refused by `MAX_VOTES`, `POSITIVE_SCORE` or `VOTES_IP` get 400; a blocked user or a read-only post gets 403
-- `GET /api/v1/userdata?site=site-id` - export user data to gz stream, _auth required_. The document is `{"info": {...}, "details": {...}, "comments": [...]}`: user info, notification email and Telegram (`details` is left out when neither is stored), and up to 10,000 of the user's comments, newest first. Deleted comments are left out
+- `GET /api/v1/userdata?site=site-id` - export user data to gz stream, _auth required_. The document is `{"info": {...}, "details": {...}, "comments": [...]}`: user info, notification email and Telegram (`details` is left out when neither is stored), and up to 10,000 of the user's comments, newest first, the ones held for premoderation included. Deleted comments are left out
 - `POST /api/v1/deleteme?site=site-id` - request deletion of user data, _auth required_. The call deletes nothing itself. It returns `{"site": "site-id", "user_id": "user-id", "token": "token", "link": "url"}`, and the data is deleted when an admin opens `link` within three months
 - `GET /api/v1/config?site=site-id` - returns configuration (parameters) for given site. `edit_duration` is in seconds, and `premoderation` reports whether comments can be held for approval
 

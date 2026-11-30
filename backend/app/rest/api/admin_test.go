@@ -310,8 +310,10 @@ func TestAdmin_DeleteUserPictures(t *testing.T) {
 }
 
 func TestAdmin_DeleteUserAvatar(t *testing.T) {
-	for _, avatarExists := range []bool{true, false} {
-		t.Run(fmt.Sprintf("avatar exists %v", avatarExists), func(t *testing.T) {
+	for _, tt := range []struct{ avatarExists, held bool }{{true, false}, {false, false}, {true, true}} {
+		avatarExists := tt.avatarExists
+		// a held comment, the only one the user has, gives the avatar as well
+		t.Run(fmt.Sprintf("avatar exists %v, held %v", avatarExists, tt.held), func(t *testing.T) {
 			ts, srv := startupT(t)
 
 			avatarFile := testAvatarDir(srv) + "/42/pic.image"
@@ -320,7 +322,8 @@ func TestAdmin_DeleteUserAvatar(t *testing.T) {
 				require.NoError(t, os.WriteFile(avatarFile, []byte("some image data"), 0o600))
 			}
 			c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
-				User: store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/pic.image"}}
+				User:            store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/pic.image"},
+				PendingApproval: tt.held}
 			_, err := srv.DataService.Create(c)
 			require.NoError(t, err)
 

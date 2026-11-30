@@ -75,7 +75,8 @@ func (a *admin) deleteUserCtrl(w http.ResponseWriter, r *http.Request) {
 	// hard delete clears the comments: if the removal fails, nothing is deleted yet and a retry still
 	// finds the avatar, and a retry after a failed DeleteUser meets avatar.ErrNotFound, which is tolerated
 	picture := ""
-	comments, err := a.dataService.User(siteID, userID, 1, 0, store.User{})
+	// read as the user, so a held comment, which may be all they have, gives the avatar as well
+	comments, err := a.dataService.User(siteID, userID, 1, 0, store.User{ID: userID})
 	switch {
 	case err == nil && len(comments) > 0:
 		picture = comments[0].User.Picture

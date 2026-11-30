@@ -63,7 +63,7 @@ func (m *githubAccountsMock) IsBlocked(siteID, userID string) bool {
 }
 
 // UserCount answers as the engines do for a user without comments: with zero
-func (m *githubAccountsMock) UserCount(siteID, userID string) (int, error) {
+func (m *githubAccountsMock) UserCount(siteID, userID string, _ store.User) (int, error) {
 	if m.countErr != nil {
 		return 0, m.countErr
 	}

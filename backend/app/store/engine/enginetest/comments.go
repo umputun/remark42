@@ -350,6 +350,11 @@ func (s suite) countUserWithPending(t *testing.T) {
 	c, err := e.Count(engine.FindRequest{Locator: site, UserID: "user1"})
 	require.NoError(t, err)
 	assert.Equal(t, 2, c, "count should exclude pending comments")
+
+	// an admin request lists the pending comments, so it counts them as well
+	c, err = e.Count(engine.FindRequest{Locator: site, UserID: "user1", AdminRequest: true})
+	require.NoError(t, err)
+	assert.Equal(t, 3, c, "an admin count includes pending comments")
 }
 
 // a held comment is kept out of the post's count and info until it is approved, and taken out again when

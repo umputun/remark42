@@ -1901,7 +1901,7 @@ func TestRest_HeldCommentAfterSwitchToNone(t *testing.T) {
 		})
 	}
 	for _, viewer := range []struct{ name, token string }{{"author", devToken}, {"admin", adminUmputunToken}} {
-		for _, r := range routes[:4] {
+		for _, r := range routes[:5] { // the threads, the comment and the author's list of comments
 			t.Run(viewer.name+", "+r.name, func(t *testing.T) {
 				body, code := call(t, http.MethodGet, ts.URL+r.url, "", viewer.token)
 				require.Equal(t, http.StatusOK, code, body)
@@ -1931,4 +1931,44 @@ func TestRest_HeldCommentAfterSwitchToNone(t *testing.T) {
 	assert.Equal(t, 3, findCount(t), "the approved comment is counted in the post info")
 	body, _ = call(t, http.MethodGet, ts.URL+"/api/v1/find?"+q, "", "")
 	assert.Contains(t, body, "HELD-TEXT", "the approved comment is shown to everyone")
+}
+
+// the count of a user's comments matches the list each reader gets: the user and the admins see the held
+// comments in the list and in the count, so paging by the count reaches every comment, the oldest included
+func TestRest_UserCommentsCountMatchesList(t *testing.T) {
+	ts, srv := startupT(t)
+	now := time.Now().Add(-time.Hour)
+	for i, held := range []bool{false, false, true} { // the held one is the newest
+		_, err := srv.DataService.Engine.Create(store.Comment{ID: fmt.Sprintf("c%d", i), Text: "text", PendingApproval: held,
+			Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/count"}, Timestamp: now.Add(time.Duration(i) * time.Second),
+			User: store.User{ID: "provider1_dev", Name: "developer one"}})
+		require.NoError(t, err)
+	}
+
+	for _, viewer := range []struct {
+		name, token string
+		want        []string
+	}{
+		{"guest", "", []string{"c1", "c0"}},
+		{"author", devToken, []string{"c2", "c1", "c0"}},
+		{"admin", adminUmputunToken, []string{"c2", "c1", "c0"}},
+	} {
+		t.Run(viewer.name, func(t *testing.T) {
+			ids := []string{}
+			count := -1
+			for skip := 0; count < 0 || skip < count; skip += 2 { // pages as the profile does, while count says more
+				page := callJSON[struct {
+					Comments []store.Comment `json:"comments"`
+					Count    int             `json:"count"`
+				}](t, http.MethodGet,
+					fmt.Sprintf("%s/api/v1/comments?site=remark42&user=provider1_dev&limit=2&skip=%d", ts.URL, skip), "", viewer.token)
+				count = page.Count
+				for _, c := range page.Comments {
+					ids = append(ids, c.ID)
+				}
+			}
+			assert.Equal(t, len(viewer.want), count, "the count matches the list")
+			assert.Equal(t, viewer.want, ids, "paging by the count reaches every comment")
+		})
+	}
 }

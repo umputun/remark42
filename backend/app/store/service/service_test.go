@@ -3902,15 +3902,15 @@ func TestService_UserCount(t *testing.T) {
 	_, err := b.Create(comment)
 	assert.NoError(t, err)
 
-	c, err := b.UserCount("radio-t", "user1")
+	c, err := b.UserCount("radio-t", "user1", store.User{})
 	assert.NoError(t, err)
 	assert.Equal(t, 2, c)
 
-	c, err = b.UserCount("radio-t", "user2")
+	c, err = b.UserCount("radio-t", "user2", store.User{})
 	assert.NoError(t, err)
 	assert.Equal(t, 1, c)
 
-	c, err = b.UserCount("radio-t", "userBad")
+	c, err = b.UserCount("radio-t", "userBad", store.User{})
 	assert.NoError(t, err)
 	assert.Zero(t, c, "a user with no comments")
 }
@@ -4788,10 +4788,14 @@ func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// a plain listing of the author's comments leaves the held ones out, wherever they are
-	listed, err := svc.User(first.SiteID, user.ID, 10, 0, user)
+	// another reader's listing of the author's comments leaves the held ones out, wherever they are, while the
+	// author's own listing has them
+	listed, err := svc.User(first.SiteID, user.ID, 10, 0, store.User{ID: "someone-else"})
 	require.NoError(t, err)
-	assert.Empty(t, listed, "a plain listing leaves the held comments out")
+	assert.Empty(t, listed, "another reader's listing leaves the held comments out")
+	listed, err = svc.User(first.SiteID, user.ID, 10, 0, user)
+	require.NoError(t, err)
+	assert.Len(t, listed, 2, "the author's own listing has the held comments")
 
 	comment, released, err := svc.ApproveComments(first, held.ID, true, true)
 	require.NoError(t, err)

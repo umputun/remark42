@@ -1384,10 +1384,11 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 	return errors.Join(errs...)
 }
 
-// User gets comment for given userID on siteID
+// User gets comment for given userID on siteID. The held comments are included for the site's admins and for
+// the user reading their own comments
 func (s *DataStore) User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error) {
 	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID,
-		Limit: limit, Skip: skip, Sort: "-time", AdminRequest: s.AdminForSite(siteID, user)}
+		Limit: limit, Skip: skip, Sort: "-time", AdminRequest: s.ownOrAdmin(siteID, userID, user)}
 	comments, err := s.Engine.Find(req)
 	if err != nil {
 		return comments, err
@@ -1395,10 +1396,16 @@ func (s *DataStore) User(siteID, userID string, limit, skip int, user store.User
 	return s.alterComments(comments, user), nil
 }
 
-// UserCount is comments count by user
-func (s *DataStore) UserCount(siteID, userID string) (int, error) {
-	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID}
+// UserCount is comments count by user, the held ones included for the readers User lists them for, so the count
+// tells such a reader how many comments they can page through
+func (s *DataStore) UserCount(siteID, userID string, user store.User) (int, error) {
+	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID, AdminRequest: s.ownOrAdmin(siteID, userID, user)}
 	return s.Engine.Count(req)
+}
+
+// ownOrAdmin reports whether the reader sees the held comments of the user: they are the user, or an admin of the site
+func (s *DataStore) ownOrAdmin(siteID, userID string, user store.User) bool {
+	return (user.ID != "" && user.ID == userID) || s.AdminForSite(siteID, user)
 }
 
 // Last gets last comments for site, cross-post. Limited by count and optional since ts

@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -419,4 +421,26 @@ func TestPremoderatorApproveComment(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, "boom", err.Error())
 	})
+}
+
+// under "first" the user's earlier approved comment approves a new one however many of their newer comments are
+// held, as the held ones take no room in the comments read for it
+func TestPremoderateCommentFirstWithManyHeld(t *testing.T) {
+	_, srv := startupT(t)
+	p, err := NewPremoderator("first", srv.DataService)
+	require.NoError(t, err)
+	user := store.User{ID: "prolific", Name: "prolific", SiteID: "remark42"}
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/first"}
+	start := time.Now().Add(-time.Hour)
+	_, err = srv.DataService.Engine.Create(store.Comment{ID: "approved", Text: "approved", Locator: locator, User: user, Timestamp: start})
+	require.NoError(t, err)
+	for i := 1; i <= 100; i++ { // rejected by an admin since, so held
+		_, err = srv.DataService.Engine.Create(store.Comment{ID: fmt.Sprintf("held-%d", i), Text: "held", Locator: locator,
+			User: user, Timestamp: start.Add(time.Duration(i) * time.Second), PendingApproval: true})
+		require.NoError(t, err)
+	}
+
+	c, err := p.premoderateComment(store.Comment{Text: "new", Locator: locator, User: user, PendingApproval: true}, user)
+	require.NoError(t, err)
+	assert.False(t, c.PendingApproval, "the earlier approved comment approves the new one")
 }

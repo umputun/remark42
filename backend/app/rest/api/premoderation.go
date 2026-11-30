@@ -97,7 +97,8 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 
 	case PremoderationFirst:
 		comment.PendingApproval = true
-		prevComments, err := p.store.User(user.SiteID, user.ID, 100, 0, user)
+		// read as a guest reads them, so the held comments of the user, which do not count here, take no room
+		prevComments, err := p.store.User(user.SiteID, user.ID, 100, 0, store.User{})
 		if err != nil {
 			return store.Comment{}, fmt.Errorf("error accessing user's comments: %s", err.Error())
 		}
