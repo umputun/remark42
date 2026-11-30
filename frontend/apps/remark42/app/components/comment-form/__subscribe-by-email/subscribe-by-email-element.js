@@ -12,11 +12,11 @@ import {
   unsubscribeFromEmailUpdates,
 } from '../../../common/api.ts';
 import { element, placeChildren } from '../../../common/dom.js';
+import { isJwtExpired } from '../../../common/fetcher-core.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { isUserAnonymous } from '../../../utils/isUserAnonymous.ts';
-import { isJwtExpired } from '../../../utils/jwt.ts';
 import { getPersistedEmail, isCompleteToken } from '../../auth/auth.utils.ts';
 import { buttonElement } from '../../button/button-element.js';
 import { dropdownElement } from '../../dropdown/dropdown-element.js';

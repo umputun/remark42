@@ -8,7 +8,6 @@
 
 import { classes, element } from '../../common/dom.js';
 import { isFromParent, parseMessage } from '../../utils/post-message.ts';
-import { sleep } from '../../utils/sleep.ts';
 import { buttonClassName, buttonElement } from '../button/button-element.js';
 import styles from './dropdown.module.css';
 
@@ -120,7 +119,7 @@ export function dropdownElement(root, initial, openContent) {
     root.append(panel);
     content = openContent(items, control);
 
-    await sleep(0);
+    await new Promise((resolve) => setTimeout(resolve));
     if (!active || destroyed) {
       return;
     }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { invalidToken, validToken } from '../__stubs__/jwt.ts';
 import {
   authHeaders,
   clockSkewMs,
   frameHeaders,
+  isJwtExpired,
   jwtLifetimeMs,
   jwtPayload,
   requestBody,
@@ -25,6 +27,12 @@ describe('jwtPayload', () => {
 
   it('substitutes the base64url alphabet', () => {
     assert.deepEqual(jwtPayload(B64URL_TOKEN), { jti: '603~1e?6t' });
+  });
+
+  // atob gives one character per byte, so without decoding the bytes as UTF-8 a name outside ASCII
+  // would read as two characters per letter
+  it('decodes the payload as UTF-8', () => {
+    assert.deepEqual(jwtPayload('h.eyJuYW1lIjoiWm_DqyDDmGxzZW4ifQ.s'), { name: 'Zoë Ølsen' });
   });
 
   // returning null instead of throwing is what lets a request whose token this widget cannot read
@@ -56,6 +64,39 @@ describe('jwtPayload', () => {
 
     assert.equal(jwtPayload('h.!!!!.s'), null);
     assert.equal(errors.mock.callCount(), 1);
+  });
+});
+
+/**
+ * The token in __stubs__ expired in January 2020, so `isJwtExpired` answers true against a real
+ * clock whatever it does with the claim. The expiry cases below pin `Date.now` on either side of
+ * the token's own `exp` instead, which is the only way the comparison itself is under test.
+ */
+describe('isJwtExpired', () => {
+  // exp is in seconds, Date.now in milliseconds, and getting that conversion wrong is the mistake
+  // worth catching: a token would then read as valid for a thousand times its lifetime
+  it('is not expired a second before exp', (t) => {
+    t.mock.method(Date, 'now', () => 1579986981 * 1000);
+    assert.equal(isJwtExpired(validToken), false);
+  });
+
+  it('is not expired exactly at exp', (t) => {
+    t.mock.method(Date, 'now', () => 1579986982 * 1000);
+    assert.equal(isJwtExpired(validToken), false);
+  });
+
+  it('is expired a second after exp', (t) => {
+    t.mock.method(Date, 'now', () => 1579986983 * 1000);
+    assert.equal(isJwtExpired(validToken), true);
+  });
+
+  // the sign-in and the email subscription tell a token that is no token at all by the throw
+  it('throws on a truncated token', () => {
+    assert.throws(() => isJwtExpired(invalidToken));
+  });
+
+  it('throws when there is no payload segment at all', () => {
+    assert.throws(() => isJwtExpired('not-a-token'));
   });
 });
 

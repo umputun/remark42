@@ -1,4 +1,4 @@
-import { isJwtExpired } from 'utils/jwt';
+import { isJwtExpired } from 'common/fetcher-core';
 import { StaticStore } from 'common/static-store';
 import type { FormProvider, OAuthProvider } from 'common/types';
 

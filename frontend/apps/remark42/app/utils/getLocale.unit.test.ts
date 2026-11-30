@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-import { getLocale, resolveLocale } from './getLocale.ts';
+import { resolveLocale } from './getLocale.ts';
 
 const supportedLocales: string[] = JSON.parse(
   readFileSync(new URL('../../tasks/supportedLocales.json', import.meta.url), 'utf8')
@@ -56,13 +56,5 @@ describe('resolveLocale', () => {
   it('is English when the page sets none', () => {
     assert.equal(resolveLocale(undefined), 'en');
     assert.equal(resolveLocale(''), 'en');
-  });
-});
-
-describe('getLocale', () => {
-  it('resolves the locale of a configuration', () => {
-    assert.equal(getLocale({ locale: 'bp' }), 'pt-BR');
-    assert.equal(getLocale({ locale: 'PT-br' }), 'pt-BR');
-    assert.equal(getLocale({}), 'en');
   });
 });
