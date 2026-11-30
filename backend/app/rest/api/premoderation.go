@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -8,6 +9,9 @@ import (
 
 	"github.com/umputun/remark42/backend/app/store"
 )
+
+// errPremoderationDisabled reports an attempt to change a comment's approval while premoderation is off.
+var errPremoderationDisabled = errors.New("premoderation is disabled")
 
 // Premoderation strategy defined in the system as part of the initialization.
 // Unapproved messages are only visible to mods who can decide to approve it.
@@ -139,6 +143,10 @@ func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User)
 // call released comments from premoderation, those comments, so they can be announced to their readers.
 func (p Premoderator) ApproveComment(locator store.Locator, id string, approveStatus bool) (
 	comment store.Comment, released []store.Comment, err error) {
+	if !p.Active() {
+		return store.Comment{}, nil, errPremoderationDisabled
+	}
+
 	switch p.strategy {
 	// if we use the "ApproveFirst" strategy we need to approve all pending comments once one is approved
 	case PremoderationFirst:

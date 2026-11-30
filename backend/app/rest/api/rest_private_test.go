@@ -925,24 +925,27 @@ func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
 			c1 := store.Comment{Text: "hello world", Locator: locator}
 			id := addComment(t, c1, ts)
 
-			// approve it
-			approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-			req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-			require.NoError(t, err)
-			resp, err := sendReq(req, adminUmputunToken)
-			require.NoError(t, err)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-			require.NoError(t, resp.Body.Close())
+			// approve it, except with premoderation off, where it is approved from the start and
+			// the approval endpoint rejects the request
+			if tc.strategy != "none" {
+				approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
+				req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
+				require.NoError(t, err)
+				resp, err := sendReq(req, adminUmputunToken)
+				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+				require.NoError(t, resp.Body.Close())
+			}
 
 			// edit to add a link
 			client := http.Client{}
 			defer client.CloseIdleConnections()
-			req, err = http.NewRequest(http.MethodPut,
+			req, err := http.NewRequest(http.MethodPut,
 				ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
 				strings.NewReader(`{"text":"`+tc.text+`", "summary":"edit"}`))
 			require.NoError(t, err)
 			req.Header.Add("X-JWT", devToken)
-			resp, err = client.Do(req)
+			resp, err := client.Do(req)
 			require.NoError(t, err)
 			body, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)

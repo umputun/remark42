@@ -122,6 +122,7 @@ export type Provider = OAuthProvider | FormProvider;
 
 export interface Config {
   version: string;
+  premoderation: boolean;
   auth_providers: Provider[];
   edit_duration: number;
   admin_edit: boolean;

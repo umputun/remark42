@@ -341,6 +341,14 @@ func TestPremoderatorApproveComment(t *testing.T) {
 	loc := store.Locator{SiteID: "site1", URL: "http://example.com/post"}
 	approved := store.Comment{ID: "c1", PendingApproval: false}
 
+	t.Run("none strategy rejects approval", func(t *testing.T) {
+		m := &mockPremoderationStore{approved: approved}
+		p := Premoderator{strategy: PremoderationNone, store: m}
+		_, _, err := p.ApproveComment(loc, "c1", true)
+		require.ErrorIs(t, err, errPremoderationDisabled)
+		assert.Empty(t, m.approveID, "the store is not asked to change anything")
+	})
+
 	t.Run("first strategy passes approvePrevious=true", func(t *testing.T) {
 		m := &mockPremoderationStore{approved: approved}
 		p := Premoderator{strategy: PremoderationFirst, store: m}

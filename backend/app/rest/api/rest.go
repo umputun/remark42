@@ -549,6 +549,7 @@ func (s *Rest) configCtrl(w http.ResponseWriter, r *http.Request) {
 
 	cnf := struct {
 		Version               string   `json:"version"`
+		Premoderation         bool     `json:"premoderation"`
 		EditDuration          int      `json:"edit_duration"`
 		AdminEdit             bool     `json:"admin_edit"`
 		MinCommentSize        int      `json:"min_comment_size"`
@@ -570,6 +571,7 @@ func (s *Rest) configCtrl(w http.ResponseWriter, r *http.Request) {
 		SubscribersOnly       bool     `json:"subscribers_only"`
 	}{
 		Version:               s.Version,
+		Premoderation:         s.Premoderator.Active(),
 		EditDuration:          int(s.DataService.EditDuration.Seconds()),
 		AdminEdit:             s.DataService.AdminEdits,
 		MinCommentSize:        s.DataService.MinCommentSize,

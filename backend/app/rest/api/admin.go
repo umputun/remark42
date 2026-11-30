@@ -379,6 +379,10 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	comment, released, err := a.premoderator.ApproveComment(locator, id, approveStatus)
 
 	if err != nil {
+		if errors.Is(err, errPremoderationDisabled) {
+			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "premoderation is disabled", rest.ErrActionRejected)
+			return
+		}
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
 		return
 	}

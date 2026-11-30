@@ -1047,6 +1047,7 @@ func TestRest_Config(t *testing.T) {
 	ts, _ := startupT(t)
 
 	j := callJSON[R.JSON](t, http.MethodGet, ts.URL+"/api/v1/config?site=remark42", "", "")
+	assert.False(t, j["premoderation"].(bool))
 	assert.Equal(t, 300.0, j["edit_duration"])
 	assert.EqualValues(t, []any{"a1", "a2"}, j["admins"])
 	assert.Equal(t, "admin@remark-42.com", j["admin_email"])

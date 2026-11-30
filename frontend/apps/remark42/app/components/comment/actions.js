@@ -18,6 +18,7 @@ import styles from './comment-actions.module.css';
  * @property {boolean | undefined} pinned
  * @property {boolean | undefined} copied
  * @property {boolean | undefined} pendingApproval  the comment waits for an admin to approve it
+ * @property {boolean} [premoderation]  comments may be held for approval, so the approval action is offered
  * @property {boolean | undefined} deleted  the comment is deleted, so it can't be approved
  * @property {boolean | undefined} bannedUser  its author is blocked
  * @property {boolean | undefined} readOnly
@@ -96,6 +97,7 @@ export function mountActions(root, initial, initialIntl) {
       pinned,
       copied,
       pendingApproval,
+      premoderation,
       deleted,
       bannedUser,
       readOnly,
@@ -147,7 +149,7 @@ export function mountActions(root, initial, initialIntl) {
     }
     if (admin) {
       more.push(copy, pin);
-      if (!deleted) {
+      if (!deleted && premoderation) {
         more.push(approve);
       }
       more.push(bannedUser || !block ? unblock : block.root);
