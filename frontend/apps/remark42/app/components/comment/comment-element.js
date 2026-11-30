@@ -47,7 +47,7 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
  * @property {'main' | 'pinned' | 'user'} view  the thread, the pinned block, or a profile
  * @property {boolean} [disabled]  a copy shown outside the thread, with no id of its own
  * @property {boolean} [collapsed]
- * @property {boolean} [inView]  false draws an empty placeholder of the comment's size
+ * @property {boolean} [inView]  false draws an empty placeholder, 100 pixels square
  * @property {number} [level]
  * @property {string} [mix]
  */
@@ -59,7 +59,6 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
 export function mountComment(root, initial) {
   let props = initial;
   let destroyed = false;
-  let mounted = false;
   let rendering = false;
   let again = false;
 
@@ -535,15 +534,14 @@ export function mountComment(root, initial) {
     }
 
     if (renderDummy && !props.editMode) {
-      const [width, height] = mounted ? [root.scrollWidth, root.scrollHeight] : [100, 100];
       // the placeholder has no class, as the preact one had none
       if (drawnClass !== undefined) {
         root.removeAttribute('class');
         drawnClass = undefined;
       }
       setId(id);
-      root.style.width = `${width}px`;
-      root.style.height = `${height}px`;
+      root.style.width = '100px';
+      root.style.height = '100px';
       destroyParts();
       placeChildren(root, []);
       return;
@@ -721,10 +719,6 @@ export function mountComment(root, initial) {
     form = undefined;
   }
 
-  render();
-  // the preact component drew once more right after it appeared, which sized a placeholder from
-  // what was on the page
-  mounted = true;
   render();
 
   return {

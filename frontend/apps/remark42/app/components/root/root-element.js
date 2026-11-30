@@ -3,6 +3,7 @@
 
 import '../../styles/global.css';
 import { classes, element, placeChildren } from '../../common/dom.js';
+import { keyedParts } from '../../common/list.js';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
@@ -152,10 +153,7 @@ export function mountRoot(node) {
   const widget = element('div');
   node.append(widget);
 
-  const preloader = slot(
-    () => preloaderElement(styles.preloader),
-    () => ({ destroy() {} })
-  );
+  const preloader = preloaderElement(styles.preloader);
 
   const authPanelProps = () => ({
     user: state.user,
@@ -190,8 +188,12 @@ export function mountRoot(node) {
     role: 'region',
     'aria-label': intl.formatMessage(messages.pinnedComments),
   });
-  /** @type {Map<string, { article: HTMLElement, part: ReturnType<typeof mountConnectedComment> }>} */
-  const pinned = new Map();
+  const pinned = keyedParts(
+    pinnedRegion,
+    'article',
+    (article, id) => mountConnectedComment(article, pinnedProps(id)),
+    (part, id) => part.update(pinnedProps(id))
+  );
 
   const sortPickerBox = element('div', { class: styles.sortPicker, 'data-nosnippet': 'true' });
   const sortPicker = slot(blank('span'), (root) => {
@@ -203,12 +205,13 @@ export function mountRoot(node) {
   const threadsBox = element('div', { class: styles.threads });
   // the list holds the threads only: the preloader and the button below are not its items
   const threadList = element('div', { role: 'list' });
-  /** @type {Map<string, { item: HTMLElement, part: ReturnType<typeof mountThread> }>} */
-  const threads = new Map();
-  const commentsPreloader = slot(
-    () => preloaderElement(styles.preloader),
-    () => ({ destroy() {} })
+  const threads = keyedParts(
+    threadList,
+    'div',
+    (item, id) => mountThread(item, { id, level: 0 }, revealed),
+    (part) => part.update()
   );
+  const commentsPreloader = preloaderElement(styles.preloader);
   const showMoreButton = buttonElement({ className: styles.moreComments });
   showMoreButton.append(element('span', { 'data-nosnippet': 'true' }, [intl.formatMessage(messages.showMore)]));
   showMoreButton.addEventListener('click', () => showMore());
@@ -231,20 +234,6 @@ export function mountRoot(node) {
 
   const revealed = () => revealedComments;
 
-  function destroyThreads() {
-    for (const { part } of threads.values()) {
-      part.destroy();
-    }
-    threads.clear();
-  }
-
-  function destroyPinned() {
-    for (const { part } of pinned.values()) {
-      part.destroy();
-    }
-    pinned.clear();
-  }
-
   /** The pinned comments to show. */
   function pinnedShown() {
     return state.comments.pinnedComments
@@ -253,33 +242,17 @@ export function mountRoot(node) {
   }
 
   /**
-   * Draws the pinned comments into their region, which is on the page.
-   *
-   * @param {ReturnType<typeof pinnedShown>} shown
+   * @param {string} id
+   * @returns {import('../comment/connect.ts').OwnProps}
    */
-  function renderPinned(shown) {
-    const ids = new Set(shown.map((comment) => comment.id));
-    for (const [id, { part }] of pinned) {
-      if (!ids.has(id)) {
-        part.destroy();
-        pinned.delete(id);
-      }
-    }
-    for (const comment of shown) {
-      /** @type {import('../comment/connect.ts').OwnProps} */
-      const own = { view: 'pinned', data: comment, level: 0, disabled: true, mix: styles.pinnedComment };
-      const drawn = pinned.get(comment.id);
-      if (drawn) {
-        drawn.part.update(own);
-      } else {
-        const article = pinnedRegion.appendChild(element('article'));
-        pinned.set(comment.id, { article, part: mountConnectedComment(article, own) });
-      }
-    }
-    placeChildren(
-      pinnedRegion,
-      shown.map((comment) => /** @type {HTMLElement} */ (pinned.get(comment.id)?.article))
-    );
+  function pinnedProps(id) {
+    return {
+      view: 'pinned',
+      data: state.comments.allComments[id],
+      level: 0,
+      disabled: true,
+      mix: styles.pinnedComment,
+    };
   }
 
   /**
@@ -294,12 +267,10 @@ export function mountRoot(node) {
     const isShowMoreButtonVisible = hasHiddenComments || countLeft > 0;
 
     if (state.comments.isFetching) {
-      destroyThreads();
-      placeChildren(threadsBox, [/** @type {Node} */ (commentsPreloader.element(true))]);
-      commentsPreloader.settle();
+      threads.destroy();
+      placeChildren(threadsBox, [commentsPreloader]);
       return;
     }
-    commentsPreloader.element(false);
 
     // a failed load stays in view, with its Retry, until the thread loads: a comment the reader
     // posts meanwhile is drawn below it and does not stand for the thread
@@ -319,27 +290,7 @@ export function mountRoot(node) {
     }
     placeChildren(threadsBox, children);
 
-    const ids = new Set(renderComments);
-    for (const [id, { part }] of threads) {
-      if (!ids.has(id)) {
-        part.destroy();
-        threads.delete(id);
-      }
-    }
-    for (const id of renderComments) {
-      const thread = threads.get(id);
-      if (thread) {
-        thread.part.update();
-      } else {
-        // put on the page before it is drawn; placeChildren puts it in its place below
-        const item = threadList.appendChild(element('div'));
-        threads.set(id, { item, part: mountThread(item, { id, level: 0 }, revealed) });
-      }
-    }
-    placeChildren(
-      threadList,
-      renderComments.map((id) => /** @type {HTMLElement} */ (threads.get(id)?.item))
-    );
+    threads.update(renderComments);
   }
 
   function render() {
@@ -355,20 +306,18 @@ export function mountRoot(node) {
     let pinnedComments = [];
     let mainShown = false;
     if (isUserLoading) {
-      children.push(/** @type {Node} */ (preloader.element(true)));
+      children.push(preloader);
       authPanel.element(false);
       settings.element(false);
       form.element(false);
     } else {
-      preloader.element(false);
       children.push(/** @type {Node} */ (authPanel.element(true)), main);
 
       if (isSettingsVisible) {
         form.element(false);
         sortPicker.element(false);
-        destroyThreads();
-        destroyPinned();
-        commentsPreloader.element(false);
+        threads.destroy();
+        pinned.destroy();
         inMain.push(/** @type {Node} */ (settings.element(true)));
       } else {
         mainShown = true;
@@ -391,13 +340,13 @@ export function mountRoot(node) {
     }
     placeChildren(widget, children);
 
-    preloader.settle();
     authPanel.settle((panel) => panel.update(authPanelProps()));
     settings.settle((part) => part.update(settingsProps()));
     form.settle((part) => part.update(formProps()));
     sortPicker.settle((part) => part.update(state.comments.sort));
     if (mainShown) {
-      renderPinned(pinnedComments);
+      // a comment the state lists twice is drawn once
+      pinned.update(Array.from(new Set(pinnedComments.map((comment) => comment.id))));
       renderThreads();
     }
   }
