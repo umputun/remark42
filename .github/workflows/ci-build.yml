@@ -5,11 +5,7 @@ on:
     paths:
       - ".github/workflows/ci-build.yml"
       - "backend/**"
-      - "frontend/apps/**"
-      - "frontend/build/**"
       - ".dockerignore"
-      - "docker-init.sh"
-      - "Dockerfile"
       - "!**.md"
 
 concurrency:
@@ -37,18 +33,6 @@ jobs:
           sudo rm -rf /opt/ghc
           sudo rm -rf /usr/local/share/boost
           docker system prune -af
-
-      - name: build docker image without pushing
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64
-          load: true
-          cache-from: type=gha,scope=main
-          cache-to: type=gha,scope=main,mode=max,ignore-error=true
-          build-args: |
-            SKIP_BACKEND_TEST=true
-            SKIP_FRONTEND_TEST=true
 
       - name: build example docker image without pushing
         uses: docker/build-push-action@v7
