@@ -108,7 +108,8 @@ func (n *Native) exportMeta(siteID string, w io.Writer) (err error) {
 	return nil
 }
 
-// WithMapper wraps reader with url-mapper.
+// WithMapper wraps reader with url-mapper. The reader it returns is an io.ReadCloser, and a caller that may
+// stop reading before its end closes it, so the goroutine writing the mapped records ends.
 func WithMapper(reader io.Reader, mapper Mapper) io.Reader {
 	r, w := io.Pipe()
 	go func() {

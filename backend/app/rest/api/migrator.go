@@ -234,7 +234,13 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 			return 0, fmt.Errorf("can't seek temp file: %w", err)
 		}
 		log.Printf("[DEBUG] start import for site=%s", siteID)
-		size, err := m.NativeImporter.Import(migrator.WithMapper(fh, mapper), siteID)
+		mapped := migrator.WithMapper(fh, mapper)
+		defer func() { // an importer that stops before the end of its input leaves the mapper writing to it
+			if c, ok := mapped.(io.Closer); ok {
+				_ = c.Close()
+			}
+		}()
+		size, err := m.NativeImporter.Import(mapped, siteID)
 		m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
 		return size, err
 	})
