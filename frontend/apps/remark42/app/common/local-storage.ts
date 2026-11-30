@@ -22,12 +22,6 @@ export const getItem = IS_STORAGE_AVAILABLE
       return null;
     };
 
-export const removeItem = IS_STORAGE_AVAILABLE
-  ? localStorage.removeItem.bind(localStorage)
-  : () => {
-      console.error(failMessage);
-    };
-
 /** The storage the helpers below read and write, honouring the guards above. */
 const store = { getItem: (key: string) => getItem(key), setItem: (key: string, value: string) => setItem(key, value) };
 

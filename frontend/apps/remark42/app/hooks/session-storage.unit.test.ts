@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { readStored, resolveUpdate, writeStored, type SessionStore } from './session-storage.ts';
+import { readStored, writeStored, type SessionStore } from './session-storage.ts';
 
 /**
  * The decoder behind useSessionStorage. Every case here is a shape a browser cannot be asked to
@@ -59,15 +59,4 @@ test('writes in the form the read expects to find', () => {
 
   assert.equal(s.written.k, '{"a":1}');
   assert.deepEqual(readStored(s, 'k'), { a: 1 });
-});
-
-test('resolves an update given as a value', () => {
-  assert.equal(resolveUpdate(2, 1), 2);
-});
-
-test('resolves an update given as a function of the current value', () => {
-  assert.equal(
-    resolveUpdate((current: number) => current + 1, 1),
-    2
-  );
 });

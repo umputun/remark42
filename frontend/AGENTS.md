@@ -81,8 +81,8 @@ Dockerfile's test step and in `release.yml`.
 No entry imports a package: `app/last-comments.js` with `app/components/list-comments/list-comments.js`
 builds its list with the DOM API, and the widget in `remark.mjs` is made of plain modules with no
 framework. Most draw into an element they are given and return `update` and `destroy`; the root
-draws itself again from the state and returns `destroy` alone, and the profile places itself after
-the node it is given. They make their elements with `element()` from `common/dom.js`, and their
+draws itself again from the state and returns nothing, since the widget's document goes with its
+frame, and the profile places itself after the node it is given. They make their elements with `element()` from `common/dom.js`, and their
 SVG with `svgElement()` beside it. What holds it there:
 
 - `refusePackages` in `frontend/build/build.go` fails the build when any entry reaches a file in

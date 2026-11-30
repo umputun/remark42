@@ -38,8 +38,3 @@ export function readStored<T>(storage: SessionStore, key: string, initial?: T): 
 export function writeStored<T>(storage: SessionStore, key: string, value: T): void {
   storage.setItem(key, JSON.stringify(value));
 }
-
-/** Resolves a state update, which callers may pass either as a value or as a function of the current one. */
-export function resolveUpdate<T>(update: T | ((current: T) => T), current: T): T {
-  return update instanceof Function ? update(current) : update;
-}

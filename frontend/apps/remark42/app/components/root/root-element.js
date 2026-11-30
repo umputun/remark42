@@ -103,11 +103,6 @@ function slot(make, mount) {
   /** @type {{ root: HTMLElement, part: P | null } | null} */
   let current = null;
 
-  function destroy() {
-    current?.part?.destroy();
-    current = null;
-  }
-
   return {
     /**
      * @param {boolean} wanted
@@ -115,7 +110,8 @@ function slot(make, mount) {
      */
     element(wanted) {
       if (!wanted) {
-        destroy();
+        current?.part?.destroy();
+        current = null;
         return null;
       }
       current ??= { root: make(), part: null };
@@ -132,7 +128,6 @@ function slot(make, mount) {
         current.part = mount(current.root);
       }
     },
-    destroy,
   };
 }
 
@@ -140,7 +135,7 @@ function slot(make, mount) {
 const blank = (tag) => () => element(tag);
 
 /**
- * Draws the widget into an empty element, and again whenever the state changes, until destroyed.
+ * Draws the widget into an empty element, and again whenever the state changes.
  *
  * @param {HTMLElement} node  the element the widget is drawn in; it holds the widget alone
  */
@@ -154,20 +149,6 @@ export function mountRoot(node) {
   let isSettingsVisible = false;
   /** @type {ReadonlySet<string>} */
   let revealedComments = new Set();
-  let destroyed = false;
-  /** @type {Set<number>} the timers a link to a comment set, cleared on destroy */
-  const timers = new Set();
-  /**
-   * @param {() => void} fn
-   * @param {number} [ms]
-   */
-  const later = (fn, ms = 0) => {
-    const id = window.setTimeout(() => {
-      timers.delete(id);
-      fn();
-    }, ms);
-    timers.add(id);
-  };
 
   const widget = element('div');
   node.append(widget);
@@ -238,7 +219,7 @@ export function mountRoot(node) {
   retryButton.textContent = intl.formatMessage(messages.retry);
   // the link the page was opened with is followed once the thread is there, as after a first load
   retryButton.addEventListener('click', () => {
-    void loadComments().then((loaded) => loaded && later(() => checkUrlHash()));
+    void loadComments().then((loaded) => loaded && window.setTimeout(() => checkUrlHash()));
   });
 
   const footerText = element('span', { 'data-nosnippet': 'true' });
@@ -363,10 +344,6 @@ export function mountRoot(node) {
   }
 
   function render() {
-    if (destroyed) {
-      return;
-    }
-
     widget.setAttribute('dir', getDirection(intl.locale));
     widget.className = classes(styles.root, state.theme);
 
@@ -431,7 +408,7 @@ export function mountRoot(node) {
   /** @type {ResizeObserver | null} */
   let heightObserver = null;
   function startHeightReporting() {
-    if (heightObserver || destroyed) {
+    if (heightObserver) {
       return;
     }
     updateIframeHeight();
@@ -521,9 +498,7 @@ export function mountRoot(node) {
     updateIframeHeight();
     postMessageToParent({ scrollTo: comment.getBoundingClientRect().top });
     comment.classList.add('comment_highlighting');
-    later(() => {
-      comment.classList.remove('comment_highlighting');
-    }, 5e3);
+    window.setTimeout(() => comment.classList.remove('comment_highlighting'), 5e3);
   }
 
   /**
@@ -533,9 +508,6 @@ export function mountRoot(node) {
    * @param {boolean} [restLoaded]
    */
   function checkUrlHash(e, restLoaded = false) {
-    if (destroyed) {
-      return;
-    }
     const hash = e ? `#${e.newURL.split('#')[1]}` : window.location.hash;
 
     if (hash.indexOf(`#${COMMENT_NODE_CLASSNAME_PREFIX}`) !== 0) {
@@ -555,16 +527,11 @@ export function mountRoot(node) {
       // this thread: with several widgets on the page the link reaches all of them, and the others
       // would load their whole threads for a comment none of them holds
       getComment(hash.slice(COMMENT_NODE_CLASSNAME_PREFIX.length + 1)).then(
-        () => {
-          // a widget gone while the server answered loads nothing more
-          if (destroyed) {
-            return undefined;
-          }
-          return loadMoreComments({ rest: true }).then(
+        () =>
+          loadMoreComments({ rest: true }).then(
             () => checkUrlHash(undefined, true),
             (err) => console.error('Remark42: failed to load the linked comment', err)
-          );
-        },
+          ),
         () => undefined
       );
       return;
@@ -573,10 +540,8 @@ export function mountRoot(node) {
     const multiplierCollapsed = Math.ceil(indexHash / MAX_SHOWN_ROOT_COMMENTS);
     commentsShown += MAX_SHOWN_ROOT_COMMENTS * multiplierCollapsed;
     render();
-    later(() => toMessage(hash), 500);
+    window.setTimeout(() => toMessage(hash), 500);
   }
-
-  const onHashChange = (/** @type {Event} */ e) => checkUrlHash(/** @type {Event & { newURL: string }} */ (e));
 
   /** @param {MessageEvent} event */
   function onMessage(event) {
@@ -598,7 +563,7 @@ export function mountRoot(node) {
 
   // if the user fetch hangs, the preloader's height is reported anyway, so the parent page is not
   // left with an unbounded frame
-  const heightFallbackTimeout = window.setTimeout(startHeightReporting, 5000);
+  window.setTimeout(startHeightReporting, 5000);
 
   const userLoading = fetchUser().finally(() => {
     isUserLoading = false;
@@ -606,34 +571,10 @@ export function mountRoot(node) {
     startHeightReporting();
   });
   Promise.all([userLoading, loadComments()]).finally(() => {
-    if (destroyed) {
-      return;
-    }
-    later(() => checkUrlHash());
-    window.addEventListener('hashchange', onHashChange);
+    window.setTimeout(() => checkUrlHash());
+    window.addEventListener('hashchange', (e) => checkUrlHash(/** @type {Event & { newURL: string }} */ (e)));
   });
 
   window.addEventListener('message', onMessage);
-  const stopAnsweringReaderAsks = answerReaderAsks(() => state.user);
-
-  return {
-    destroy() {
-      destroyed = true;
-      setRedraw(() => undefined);
-      window.clearTimeout(heightFallbackTimeout);
-      timers.forEach((id) => window.clearTimeout(id));
-      timers.clear();
-      heightObserver?.disconnect();
-      stopAnsweringReaderAsks();
-      window.removeEventListener('message', onMessage);
-      window.removeEventListener('hashchange', onHashChange);
-      destroyThreads();
-      destroyPinned();
-      authPanel.destroy();
-      settings.destroy();
-      form.destroy();
-      sortPicker.destroy();
-      widget.remove();
-    },
-  };
+  answerReaderAsks(() => state.user);
 }
