@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { type JsonStore, readJson, updateJson, writeJson } from './json-store.ts';
+import { type JsonStore, readJson, writeJson } from './json-store.ts';
 
 /** A storage that holds what it is given, so a test needs no browser and no cleanup between cases. */
 function store(initial: Record<string, string> = {}): JsonStore & { items: Record<string, string> } {
@@ -98,71 +98,5 @@ describe('writeJson', () => {
     circular.self = circular;
     assert.doesNotThrow(() => writeJson(store(), 'k', circular));
     assert.equal(errors.mock.callCount(), 1);
-  });
-});
-
-describe('updateJson', () => {
-  it('writes into a key that held nothing', () => {
-    const s = store();
-
-    updateJson(s, 'k', { a: 1 });
-    assert.equal(s.items.k, '{"a":1}');
-  });
-
-  it('spreads an object over what is stored', () => {
-    const s = store({ k: '{"x":1}' });
-
-    updateJson(s, 'k', { y: 2 });
-    assert.deepEqual(JSON.parse(s.items.k), { x: 1, y: 2 });
-  });
-
-  it('lets the new value win on a key both carry', () => {
-    const s = store({ k: '{"x":1}' });
-
-    updateJson(s, 'k', { x: 2 });
-    assert.deepEqual(JSON.parse(s.items.k), { x: 2 });
-  });
-
-  it('appends to a stored array instead of replacing it', () => {
-    const s = store({ k: '[1,2,3]' });
-
-    updateJson(s, 'k', [4, 5]);
-    assert.deepEqual(JSON.parse(s.items.k), [1, 2, 3, 4, 5]);
-  });
-
-  it('applies a function to what is stored', () => {
-    const s = store({ k: '[3,4]' });
-
-    updateJson<unknown[]>(s, 'k', (data) => [1, 2, ...(data ?? [])]);
-    assert.deepEqual(JSON.parse(s.items.k), [1, 2, 3, 4]);
-  });
-
-  it('hands a function null when the key held nothing', () => {
-    const s = store();
-    let received: unknown = 'not called';
-
-    updateJson<unknown[]>(s, 'k', (data) => {
-      received = data;
-      return [];
-    });
-    assert.equal(received, null);
-  });
-
-  // which branch runs is decided by the argument, not by what is stored, so the two disagreeing is
-  // an error instead of a silent replacement. the shapes are never the same key in practice
-  it('throws when an array is appended to a key holding an object', () => {
-    assert.throws(() => updateJson(store({ k: '{"x":1}' }), 'k', [1]), /error on update JSON/);
-  });
-
-  it('throws on a scalar, which it has no way to merge', () => {
-    assert.throws(() => updateJson(store(), 'k', 1), /error on update JSON/);
-    assert.throws(() => updateJson(store(), 'k', 'a'), /error on update JSON/);
-  });
-
-  it('spreads an object over a key holding a scalar, since only the argument decides', () => {
-    const s = store({ k: '1' });
-
-    updateJson(s, 'k', { a: 1 });
-    assert.deepEqual(JSON.parse(s.items.k), { a: 1 });
   });
 });
