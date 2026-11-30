@@ -110,9 +110,6 @@ func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurD
 			}
 		}
 
-		if !rc.Timestamp.IsZero() && rc.Timestamp.After(rd.tsModified) && !rc.Deleted {
-			rd.tsModified = rc.Timestamp
-		}
 		if !rc.Deleted {
 			rd.visible = true // indicates top-level should be visible
 		}
@@ -130,6 +127,11 @@ func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurD
 
 		if shouldHide || !rd.visible || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
 			node.Replies = node.Replies[:len(node.Replies)-1]
+			continue
+		}
+		// only a reply the reader is shown is activity of the thread
+		if !rc.Timestamp.IsZero() && rc.Timestamp.After(rd.tsModified) && !rc.Deleted {
+			rd.tsModified = rc.Timestamp
 		}
 	}
 	// replies always sorted by time

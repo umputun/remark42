@@ -100,13 +100,13 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 
 		unfilteredComments := slices.Clone(comments)
 		comments = s.premoderator.FilterVisibleTo(unfilteredComments, user)
-		comments = s.applyView(comments, view)
 
 		var commentsInfo store.PostInfo
 		if info, ee := s.dataService.Info(locator, s.readOnlyAge); ee == nil {
 			commentsInfo = info
 		}
 
+		// counted before the view, which keeps only the id and the user and so loses which comments are held
 		if !since.IsZero() { // if since is set, number of comments can be different from total in the DB
 			commentsInfo.Count = 0
 			for _, c := range comments {
@@ -115,6 +115,13 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		comments = s.applyView(comments, view)
+		// the tree of the full comments keeps a held parent of a visible reply, masked, while the tree of the user
+		// view has every comment as a top-level node, as the view clears the parents
+		treeComments := unfilteredComments
+		if strings.EqualFold(view, "user") {
+			treeComments = comments
+		}
 
 		// post might be readonly without any comments, Info call will fail then and ReadOnly flag should be checked separately
 		if !commentsInfo.ReadOnly && locator.URL != "" && s.dataService.IsReadOnly(locator) {
@@ -122,7 +129,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if format == "tree" {
-			withInfo := treeWithInfo{Tree: service.MakeTree(unfilteredComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user), s.premoderator.Active()), Info: commentsInfo}
+			withInfo := treeWithInfo{Tree: service.MakeTree(treeComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user), s.premoderator.Active()), Info: commentsInfo}
 			withInfo.Info.CountLeft = withInfo.CountLeft()
 			withInfo.Info.LastComment = withInfo.LastComment()
 			// a first page with more to come lists the pins of the later pages too; a whole thread holds its pins

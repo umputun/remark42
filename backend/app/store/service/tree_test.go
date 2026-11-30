@@ -540,6 +540,30 @@ func TestMakeTreePremodaration(t *testing.T) {
 	}
 }
 
+// a held reply hidden from the reader is no activity of its thread for that reader, while its author and the
+// admins see it and the thread moves up for them
+func TestMakeTreeActiveOrderIgnoresHiddenReplies(t *testing.T) {
+	loc := store.Locator{URL: "url", SiteID: "site"}
+	ts := func(minute int) time.Time { return time.Date(2017, 12, 25, 19, minute, 0, 0, time.UTC) }
+	author, reader := store.User{ID: "author"}, store.User{ID: "reader"}
+	comments := []store.Comment{
+		{Locator: loc, ID: "older", User: author, Text: "older thread", Timestamp: ts(1)},
+		{Locator: loc, ID: "newer", User: author, Text: "newer thread", Timestamp: ts(2)},
+		{Locator: loc, ID: "held", ParentID: "older", User: author, Text: "held reply", Timestamp: ts(3), PendingApproval: true},
+	}
+	order := func(viewer store.User, isAdmin bool) []string {
+		nodes := MakeTree(comments, "-active", 0, "", viewer, isAdmin, true).Nodes
+		res := make([]string, 0, len(nodes))
+		for _, n := range nodes {
+			res = append(res, n.Comment.ID)
+		}
+		return res
+	}
+	assert.Equal(t, []string{"newer", "older"}, order(reader, false), "the hidden reply does not move its thread up")
+	assert.Equal(t, []string{"older", "newer"}, order(author, false), "the author sees the reply and its activity")
+	assert.Equal(t, []string{"older", "newer"}, order(reader, true), "an admin sees the reply and its activity")
+}
+
 func countNodes(nodes []*Node, count int) int {
 	for _, node := range nodes {
 		if node == nil {

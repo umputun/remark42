@@ -1804,3 +1804,50 @@ func TestRest_PremoderationCountsAndList(t *testing.T) {
 	assert.Equal(t, 0, counts(t), "an un-approved comment is not counted by /counts")
 	assert.Equal(t, 0, list(t), "an un-approved comment is not counted by /list")
 }
+
+// the user view keeps only the id and the user of each comment, so in the tree format every visible comment is a
+// top-level node, and info.count with since counts the comments the reader may count, as without the view
+func TestRest_FindUserViewWithHeldComments(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("links", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+	post := "https://radio-t.com/user-view"
+	q := "site=remark42&url=" + post
+	now := time.Now().Add(-time.Hour)
+	for _, c := range []store.Comment{
+		{ID: "parent", Text: "parent text", User: store.User{ID: "provider1_dev2", Name: "other"}, Timestamp: now},
+		{ID: "reply", ParentID: "parent", Text: "reply text", User: store.User{ID: "provider1_dev2", Name: "other"},
+			Timestamp: now.Add(time.Second)},
+		{ID: "held", ParentID: "parent", Text: "held text", PendingApproval: true,
+			User: store.User{ID: "provider1_dev", Name: "developer one"}, Timestamp: now.Add(2 * time.Second)},
+	} {
+		c.Locator = store.Locator{SiteID: "remark42", URL: post}
+		_, err := srv.DataService.Engine.Create(c)
+		require.NoError(t, err)
+	}
+
+	tree := callJSON[struct {
+		Comments []struct {
+			Comment store.Comment `json:"comment"`
+			Replies []any         `json:"replies"`
+		} `json:"comments"`
+	}](t, http.MethodGet, ts.URL+"/api/v1/find?format=tree&view=user&"+q, "", "")
+	ids := make([]string, 0, len(tree.Comments))
+	for _, n := range tree.Comments {
+		ids = append(ids, n.Comment.ID)
+		assert.Empty(t, n.Comment.Text, "the user view has no text")
+		assert.Empty(t, n.Replies, "every comment of the user view is a top-level node")
+	}
+	assert.ElementsMatch(t, []string{"parent", "reply"}, ids, "a guest's user view has the visible comments only")
+
+	since := fmt.Sprintf("%d", now.Add(-time.Minute).UnixMilli())
+	for _, viewer := range []struct{ name, token string }{{"guest", ""}, {"author", devToken}} {
+		plain := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?since="+since+"&"+q, "", viewer.token)
+		userView := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?view=user&since="+since+"&"+q, "",
+			viewer.token)
+		assert.Equal(t, 2, plain.Info.Count, viewer.name)
+		assert.Equal(t, plain.Info.Count, userView.Info.Count, "%s: the user view counts the comments the same way", viewer.name)
+	}
+}
