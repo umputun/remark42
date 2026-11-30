@@ -21,7 +21,7 @@ Admins and verified users are never held, whatever the value. A comment that is 
 
 An admin approves or rejects a held comment from the actions under it. Approving makes the comment visible to everyone and notifies the authors of the comments above it, as they were not told about it while it was held. Rejecting leaves the comment held, so it stays visible to its author and the admins only.
 
-Under `first`, approving one comment also approves the other held comments of the same author, and each of them is announced to its readers.
+Under `first`, approving a held comment also approves the other held comments of the same author, and each of them is announced to its readers. Approving a comment that is already approved changes nothing, so a comment of the same author rejected afterwards stays held.
 
 The same is available over the API:
 

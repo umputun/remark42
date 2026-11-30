@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1426,6 +1428,60 @@ func TestAdmin_ApproveCommentsNotifications(t *testing.T) {
 
 // under PREMODERATION=first, approving one comment releases the other held comments of its author, and each
 // released comment is announced to its readers alone
+// a release in "first" mode that fails part-way answers with an error, and still announces the comments it
+// released before the failure, as they stay released
+func TestAdmin_ApproveCommentsNotificationsFirstFailed(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	var eng *failUpdateEngine
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("first", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
+		srv.DataService.Engine = eng
+	})
+	defer srv.NotifyService.Close()
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	failingID := addComment(t, store.Comment{Text: "held, its release fails", Locator: locator}, ts)
+	targetID := addComment(t, store.Comment{Text: "held, approved", Locator: locator}, ts)
+	waitForCount(t, 2, func() int { return len(mockDestination.Get()) })
+	eng.fail(failingID)
+
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+targetID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusBadRequest, code, body)
+	waitForCount(t, 3, func() int { return len(mockDestination.Get()) })
+	r := mockDestination.Get()[2]
+	assert.Equal(t, targetID, r.Comment.ID, "the comment released before the failure is announced")
+	assert.Equal(t, notify.AudienceUsers, r.Audience)
+}
+
+// failUpdateEngine fails every Update of the comment set with fail
+type failUpdateEngine struct {
+	engine.Interface
+	mu     sync.Mutex
+	failID string
+}
+
+func (e *failUpdateEngine) fail(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.failID = id
+}
+
+func (e *failUpdateEngine) Update(c store.Comment) error {
+	e.mu.Lock()
+	failID := e.failID
+	e.mu.Unlock()
+	if c.ID == failID {
+		return errors.New("update failed")
+	}
+	return e.Interface.Update(c)
+}
+
 func TestAdmin_ApproveCommentsNotificationsFirst(t *testing.T) {
 	mockDestination := &fakeDestination{}
 	ts, srv := startupT(t, func(srv *Rest) {

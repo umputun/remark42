@@ -823,41 +823,42 @@ func (s *DataStore) SetTitle(locator store.Locator, commentID string) (comment s
 // ApproveComments sets the approved status on comments. The boolean approvePrevious defines
 // whether or not previous message should be approved as well.
 // Returns the approved message and the comments it released from premoderation, the approved one included
-// when it changed; nothing is returned when no comment changed, as for a repeated approval.
+// when it changed; nothing is returned when no comment changed, as for a repeated approval. The other comments
+// are released only by the approval that releases this one, so a repeated approval does not undo a rejection
+// of one of them. On an error the comments released before it are returned with it, as they stay released.
 func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus, approvePrevious bool) (
 	comment store.Comment, released []store.Comment, err error) {
 	comment, changed, err := s.setApproval(locator, commentID, approveStatus)
 	if err != nil {
 		return comment, nil, err
 	}
-	if comment.Deleted {
+	if comment.Deleted || !changed {
 		return comment, nil, nil
 	}
-	if approveStatus && changed {
-		released = append(released, comment)
+	if !approveStatus {
+		return comment, nil, nil
 	}
-
-	if !approvePrevious || !approveStatus {
+	released = append(released, comment)
+	if !approvePrevious {
 		return comment, released, nil
 	}
 
-	// grab the user and all his messages, pending ones included, as they are the ones to release.
-	user := comment.User
-	comments, err := s.Engine.Find(engine.FindRequest{
-		Locator: store.Locator{SiteID: locator.SiteID}, UserID: user.ID, Sort: "-time", AdminRequest: true,
+	// all the author's comments, page by page and held ones included, as the held ones are those to release
+	held := []store.Comment{}
+	err = s.eachUserComment(locator.SiteID, comment.User.ID, func(c store.Comment) {
+		if c.User.ID == comment.User.ID && c.PendingApproval && (c.ID != commentID || c.Locator.URL != comment.Locator.URL) {
+			held = append(held, c)
+		}
 	})
 	if err != nil {
-		return comment, nil, err
+		return comment, released, err
 	}
 
 	// approve the other unapproved ones, each read again under the lock of its own post
-	for _, c := range comments {
-		if c.User.ID != user.ID || !c.PendingApproval || (c.ID == commentID && c.Locator.URL == comment.Locator.URL) {
-			continue
-		}
+	for _, c := range held {
 		rc, rcChanged, e := s.setApproval(c.Locator, c.ID, true)
 		if e != nil {
-			return store.Comment{}, nil, e
+			return comment, released, e
 		}
 		if rcChanged {
 			released = append(released, rc)

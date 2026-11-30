@@ -378,22 +378,25 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	approveStatus := r.URL.Query().Get("approved") == "1"
 
 	comment, released, err := a.premoderator.ApproveComment(locator, id, approveStatus)
-
-	if err != nil {
-		if errors.Is(err, errPremoderationDisabled) {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "premoderation is disabled", rest.ErrActionRejected)
-			return
-		}
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
+	if errors.Is(err, errPremoderationDisabled) {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "premoderation is disabled", rest.ErrActionRejected)
 		return
 	}
 
 	// admins were told when the comments were created, so a release from premoderation goes to the users
-	// the comments belong to, and only for the comments that actually changed
+	// the comments belong to, and only for the comments that actually changed. The comments released before
+	// an error stay released, so they are announced, and the cache flushed, whether the call failed or not
 	if a.notifyService != nil {
 		for _, c := range released {
 			a.notifyService.Submit(notify.Request{Comment: c, Audience: notify.AudienceUsers})
 		}
+	}
+	if err != nil {
+		if len(released) > 0 {
+			a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
+		}
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
+		return
 	}
 
 	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))

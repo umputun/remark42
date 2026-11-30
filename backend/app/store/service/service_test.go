@@ -4646,17 +4646,93 @@ func TestService_ApproveCommentsReleased(t *testing.T) {
 	assert.Equal(t, "id-1", released[0].ID)
 
 	// "first" mode releases every other held comment of the user, so each one is announced
-	stored["id-1"] = store.Comment{ID: "id-1", Locator: locator, User: user}
+	stored["id-1"] = store.Comment{ID: "id-1", Locator: locator, User: user, PendingApproval: true}
 	_, released, err = svc.ApproveComments(locator, "id-1", true, true)
 	require.NoError(t, err)
-	require.Len(t, released, 1)
-	assert.Equal(t, "id-2", released[0].ID, "an approved comment is not released again")
+	require.Len(t, released, 2)
+	assert.Equal(t, []string{"id-1", "id-2"}, []string{released[0].ID, released[1].ID},
+		"an approved comment is not released again")
+
+	// a repeated approval in "first" mode releases nothing, so it does not undo the rejection of another comment
+	stored["id-2"] = store.Comment{ID: "id-2", Locator: locator, User: user, PendingApproval: true}
+	_, released, err = svc.ApproveComments(locator, "id-1", true, true)
+	require.NoError(t, err)
+	assert.Empty(t, released)
+	assert.True(t, stored["id-2"].PendingApproval, "the rejected comment stays held")
 
 	// a rejection releases nothing
 	stored["id-2"] = store.Comment{ID: "id-2", Locator: locator, User: user, PendingApproval: true}
 	_, released, err = svc.ApproveComments(locator, "id-2", false, false)
 	require.NoError(t, err)
 	assert.Empty(t, released)
+}
+
+// a release in "first" mode goes through the author's whole history, past the 500 newest comments a single read
+// of a user's comments returns
+func TestService_ApproveCommentsReleasesWholeHistory(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	svc := DataStore{Engine: eng}
+	locator := store.Locator{URL: "https://radio-t.com/history", SiteID: "radio-t"}
+	user := store.User{ID: "prolific", Name: "prolific user"}
+	start := time.Now().Add(-time.Hour)
+	_, err := eng.Create(store.Comment{ID: "oldest-held", Text: "held long ago", Timestamp: start, Locator: locator,
+		User: user, PendingApproval: true})
+	require.NoError(t, err)
+	for i := 1; i <= 500; i++ {
+		_, err = eng.Create(store.Comment{ID: fmt.Sprintf("approved-%d", i), Text: "approved", Locator: locator, User: user,
+			Timestamp: start.Add(time.Duration(i) * time.Second)})
+		require.NoError(t, err)
+	}
+	_, err = eng.Create(store.Comment{ID: "newest-held", Text: "held now", Timestamp: start.Add(time.Hour), Locator: locator,
+		User: user, PendingApproval: true})
+	require.NoError(t, err)
+
+	_, released, err := svc.ApproveComments(locator, "newest-held", true, true)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(released))
+	for _, c := range released {
+		ids = append(ids, c.ID)
+	}
+	assert.Equal(t, []string{"newest-held", "oldest-held"}, ids, "the held comment older than 500 others is released")
+}
+
+// a release in "first" mode that fails part-way returns the comments it released before the failure, as they stay
+// released and their readers have to be told
+func TestService_ApproveCommentsFailedReleaseReturnsReleased(t *testing.T) {
+	boltEng, teardown := prepStoreEngine(t)
+	defer teardown()
+	eng := &failingUpdateEngine{Interface: boltEng, failID: "held-b"}
+	svc := DataStore{Engine: eng}
+	locator := store.Locator{URL: "https://radio-t.com/partial", SiteID: "radio-t"}
+	user := store.User{ID: "user2", Name: "user two"}
+	now := time.Now()
+	for i, id := range []string{"held-a", "held-b", "target"} { // oldest first, the order the release goes in
+		_, err := boltEng.Create(store.Comment{ID: id, Text: id, Timestamp: now.Add(time.Duration(i) * time.Second),
+			Locator: locator, User: user, PendingApproval: true})
+		require.NoError(t, err)
+	}
+
+	_, released, err := svc.ApproveComments(locator, "target", true, true)
+	require.Error(t, err)
+	ids := make([]string, 0, len(released))
+	for _, c := range released {
+		ids = append(ids, c.ID)
+	}
+	assert.Equal(t, []string{"target", "held-a"}, ids, "the comments released before the failure are returned")
+}
+
+// failingUpdateEngine fails every Update of the comment failID
+type failingUpdateEngine struct {
+	engine.Interface
+	failID string
+}
+
+func (e *failingUpdateEngine) Update(c store.Comment) error {
+	if c.ID == e.failID {
+		return errors.New("update failed")
+	}
+	return e.Interface.Update(c)
 }
 
 // TestService_ApprovalKeepsConcurrentChanges is TestService_PostLockKeepsConcurrentChanges for approvals, which
@@ -4826,15 +4902,16 @@ func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
 
 	// an id is unique within a post only, and an import keeps the ids it is given: a held comment with the id of
 	// the approved one, on another post, is released too
-	sameID := store.Comment{ID: held.ID, Text: "held, same id on another post", Timestamp: now.Add(3 * time.Second),
-		Locator: second, User: user, PendingApproval: true}
-	_, err = eng.Create(sameID)
+	for _, loc := range []store.Locator{first, second} {
+		_, err = eng.Create(store.Comment{ID: "same-id", Text: "held, same id on two posts", Timestamp: now.Add(3 * time.Second),
+			Locator: loc, User: user, PendingApproval: true})
+		require.NoError(t, err)
+	}
+	_, released, err = svc.ApproveComments(first, "same-id", true, true)
 	require.NoError(t, err)
-	_, released, err = svc.ApproveComments(first, held.ID, true, true)
-	require.NoError(t, err)
-	require.Len(t, released, 1)
-	assert.Equal(t, second, released[0].Locator, "the comment with the same id on the other post is released")
-	stored, err := eng.Get(engine.GetRequest{Locator: second, CommentID: held.ID})
+	require.Len(t, released, 2)
+	assert.Equal(t, second, released[1].Locator, "the comment with the same id on the other post is released")
+	stored, err := eng.Get(engine.GetRequest{Locator: second, CommentID: "same-id"})
 	require.NoError(t, err)
 	assert.False(t, stored.PendingApproval, "the comment with the same id on the other post is approved")
 }
