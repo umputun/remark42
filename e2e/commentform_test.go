@@ -256,6 +256,33 @@ func TestCommentForm_EmojiCompletionInsertsWhatIsSent(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "true", selected, "the first name is not selected")
 
+		// what assistive technology reads: a listbox of options, each with an id, and the field
+		// naming the selected one
+		aria, err := field.Evaluate(`field => {
+			const list = document.getElementById(field.getAttribute('aria-controls'));
+			const options = list ? [...list.querySelectorAll('[role="option"]')] : [];
+			const active = field.getAttribute('aria-activedescendant') || '';
+			const named = active ? document.getElementById(active) : null;
+			return JSON.stringify({
+				found: list !== null,
+				role: list ? list.getAttribute('role') : null,
+				ids: options.length > 0 && options.every((o) => o.id !== '') && new Set(options.map((o) => o.id)).size === options.length,
+				active: named !== null && named.getAttribute('aria-selected') === 'true' && options.includes(named),
+			});
+		}`, nil)
+		require.NoError(t, err)
+		var a11y struct {
+			Found  bool
+			Role   string
+			IDs    bool
+			Active bool
+		}
+		require.NoError(t, json.Unmarshal([]byte(aria.(string)), &a11y))
+		require.True(t, a11y.Found, "the field's aria-controls names no list")
+		assert.Equal(t, "listbox", a11y.Role, "the list is not a listbox")
+		assert.True(t, a11y.IDs, "the options have no ids of their own")
+		assert.True(t, a11y.Active, "aria-activedescendant does not name the selected option")
+
 		// the list opens under the second line, at the colon, where it would not be if nothing
 		// placed it: its stylesheet puts it at the field's corner
 		fieldBox, err := field.BoundingBox()

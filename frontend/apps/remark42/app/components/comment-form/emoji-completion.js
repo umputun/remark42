@@ -200,6 +200,7 @@ export function emojiCompletion(textarea, initialDeps) {
     }
     const list = document.createElement('ul');
     list.className = styles.suggester;
+    list.setAttribute('role', 'listbox');
     for (const { key, emoji } of found.slice(0, LIMIT)) {
       const item = document.createElement('li');
       item.setAttribute('role', 'option');
@@ -300,6 +301,10 @@ export function emojiCompletion(textarea, initialDeps) {
     menu = list;
     composing = false;
     list.id = `text-expander-${Math.floor(Math.random() * 100000).toString()}`;
+    // what aria-activedescendant names as the option selected
+    list.querySelectorAll('[role="option"]').forEach((item, i) => {
+      item.id = `${list.id}-${i}`;
+    });
     textarea.after(list);
     textarea.setAttribute('role', 'combobox');
     textarea.setAttribute('aria-controls', list.id);
