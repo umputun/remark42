@@ -1,7 +1,7 @@
 #!/bin/sh
 echo "prepare environment"
-# replace {% REMARK_URL %} by content of REMARK_URL variable
-find . -regex '.*\.\(html\|js\|mjs\)$' -print -exec sed -i "s|{% REMARK_URL %}|${REMARK_URL}|g" {} \;
+# replace {% REMARK_URL %} by content of REMARK_URL variable in the web root the image ships
+find /srv/web -regex '.*\.\(html\|js\|mjs\)$' -print -exec sed -i "s|{% REMARK_URL %}|${REMARK_URL}|g" {} \;
 
 # replace 'site_id: "remark"' by the first SITE from the comma-separated list of IDs, if present
 if [ -n "${SITE}" ]; then
