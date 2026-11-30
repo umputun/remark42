@@ -632,7 +632,6 @@ export function mountComment(root, initial, initialDeps) {
       isUseless && styles.useless,
       props.view === 'main' && isReplying && styles.replying,
       props.view === 'main' && isEditing && styles.editing,
-      props.level === 6 && styles.level6,
       props.collapsed && styles.collapsed,
       props.mix
     );

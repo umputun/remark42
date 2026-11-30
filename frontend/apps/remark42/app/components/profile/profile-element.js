@@ -102,7 +102,7 @@ export function mountProfile(anchor, initialDeps) {
     const avatar = avatarElement(avatarProps());
     avatarBox.append(avatar.img);
     const info = document.createElement('div');
-    info.className = classes('profile-content', styles.info);
+    info.className = styles.info;
     const name = document.createElement('div');
     name.className = classes('profile-title', styles.name);
     const id = document.createElement('div');
@@ -127,7 +127,7 @@ export function mountProfile(anchor, initialDeps) {
     editAvatar.append(editAvatarLink, editAvatarHint);
 
     const content = document.createElement('section');
-    content.className = classes('profile-content', styles.content);
+    content.className = styles.content;
     const errorContent = document.createElement('div');
     errorContent.className = styles.errorContent;
     const errorText = document.createElement('p');
