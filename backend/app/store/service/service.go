@@ -580,12 +580,15 @@ func (s *DataStore) controversy(ups, downs int) float64 {
 
 // EditRequest contains fields needed for comment update
 type EditRequest struct {
-	Text           string
-	Orig           string
-	Summary        string
-	Delete         bool
-	Admin          bool
-	ApprovalStatus bool
+	Text    string
+	Orig    string
+	Summary string
+	Delete  bool
+	Admin   bool
+	// NeedApproval decides whether the edited comment is held for approval, from the comment as stored, read
+	// under the lock of the post, so an approval made after the caller read the comment is not undone. Without
+	// it the comment keeps its approval status
+	NeedApproval func(stored store.Comment) (bool, error)
 }
 
 // EditComment to edit text and update Edit info
@@ -681,11 +684,18 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 		return comment, res, s.Engine.Delete(delReq)
 	}
 
+	if req.NeedApproval != nil {
+		pending, e := req.NeedApproval(comment)
+		if e != nil {
+			return comment, res, fmt.Errorf("can't decide the approval of %s: %w", commentID, e)
+		}
+		comment.PendingApproval = pending
+	}
+
 	res.oldText = comment.Text
 	comment.Text = req.Text
 	comment.Orig = req.Orig
 	comment.Edit = &store.Edit{Timestamp: time.Now(), Summary: req.Summary}
-	comment.PendingApproval = req.ApprovalStatus
 	comment.Sanitize()
 	comment.Locator = locator // the post the comment is stored under, whether sanitizing its url changes it or not
 
@@ -816,22 +826,14 @@ func (s *DataStore) SetTitle(locator store.Locator, commentID string) (comment s
 // when it changed; nothing is returned when no comment changed, as for a repeated approval.
 func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus, approvePrevious bool) (
 	comment store.Comment, released []store.Comment, err error) {
-	comment, err = s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
+	comment, changed, err := s.setApproval(locator, commentID, approveStatus)
 	if err != nil {
 		return comment, nil, err
 	}
-
 	if comment.Deleted {
 		return comment, nil, nil
 	}
-
-	wasPending := comment.PendingApproval
-	comment.PendingApproval = !approveStatus
-	err = s.Engine.Update(comment)
-	if err != nil {
-		return comment, nil, err
-	}
-	if approveStatus && wasPending {
+	if approveStatus && changed {
 		released = append(released, comment)
 	}
 
@@ -848,27 +850,39 @@ func (s *DataStore) ApproveComments(locator store.Locator, commentID string, app
 		return comment, nil, err
 	}
 
-	// approve the unapproved ones including the one this method was called against
+	// approve the other unapproved ones, each read again under the lock of its own post
 	for _, c := range comments {
-		// ignore messages from other users
-		if c.User.ID != user.ID {
+		if c.User.ID != user.ID || !c.PendingApproval || (c.ID == commentID && c.Locator.URL == comment.Locator.URL) {
 			continue
 		}
-		if c.PendingApproval {
-			c.PendingApproval = false
-			err = s.Engine.Update(c)
-			if err != nil {
-				return store.Comment{}, nil, err // perf: we might want to ignore/collect errors?
-			}
-			// send back the new modified comment
-			if c.ID == commentID {
-				comment = c
-			} else {
-				released = append(released, c)
-			}
+		rc, rcChanged, e := s.setApproval(c.Locator, c.ID, true)
+		if e != nil {
+			return store.Comment{}, nil, e
+		}
+		if rcChanged {
+			released = append(released, rc)
 		}
 	}
 	return comment, released, nil
+}
+
+// setApproval approves the comment or holds it again, and reports whether its status changed. It holds the lock
+// of the post that edits, votes and pins take, as the whole comment is written back, see EditComment. A deleted
+// comment is returned as it is
+func (s *DataStore) setApproval(locator store.Locator, commentID string, approve bool) (comment store.Comment, changed bool, err error) {
+	unlock := s.lockScope(locator.URL)
+	defer unlock()
+
+	comment, err = s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
+	if err != nil || comment.Deleted || comment.PendingApproval == !approve {
+		return comment, false, err
+	}
+	comment.PendingApproval = !approve
+	comment.Locator = locator
+	if e := s.Engine.Update(comment); e != nil {
+		return comment, false, e
+	}
+	return comment, true, nil
 }
 
 // Counts returns postID+count list for given comments

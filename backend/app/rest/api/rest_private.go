@@ -312,10 +312,9 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		editReq.ApprovalStatus, err = s.premoderator.UpdateNeedApproval(currComment, edited)
-		if err != nil {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, err.Error(), rest.ErrCommentValidation)
-			return
+		// decided from the comment as stored when the edit is made, as an admin may approve or reject it meanwhile
+		editReq.NeedApproval = func(stored store.Comment) (bool, error) {
+			return s.premoderator.UpdateNeedApproval(stored, edited)
 		}
 	}
 

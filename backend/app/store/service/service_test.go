@@ -4659,6 +4659,113 @@ func TestService_ApproveCommentsReleased(t *testing.T) {
 	assert.Empty(t, released)
 }
 
+// TestService_ApprovalKeepsConcurrentChanges is TestService_PostLockKeepsConcurrentChanges for approvals, which
+// write the whole comment back as well: one change is held between its read and its write, the other is made
+// meanwhile, and both have to be stored. In "first" mode the comments an approval releases on other posts are
+// written under the locks of their own posts
+func TestService_ApprovalKeepsConcurrentChanges(t *testing.T) {
+	first := store.Locator{URL: "https://radio-t.com/approve-a", SiteID: "radio-t"}
+	second := store.Locator{URL: "https://radio-t.com/approve-b", SiteID: "radio-t"}
+
+	vote := func(loc store.Locator, id string) func(b *DataStore) error {
+		return func(b *DataStore) error {
+			_, err := b.Vote(VoteReq{Locator: loc, CommentID: id, UserID: "voter", Val: true})
+			return err
+		}
+	}
+	edit := func(b *DataStore) error {
+		_, err := b.EditComment(first, "held", EditRequest{Text: "edited", Orig: "edited"})
+		return err
+	}
+	pin := func(b *DataStore) error { return b.SetPin(first, "held", true) }
+	approve := func(b *DataStore) error { _, _, err := b.ApproveComments(first, "held", true, false); return err }
+	approveFirst := func(b *DataStore) error { _, _, err := b.ApproveComments(first, "held", true, true); return err }
+	reject := func(b *DataStore) error { _, _, err := b.ApproveComments(first, "approved", false, false); return err }
+
+	approved := func(t *testing.T, c store.Comment) { assert.False(t, c.PendingApproval, "the approval is stored") }
+	rejected := func(t *testing.T, c store.Comment) { assert.True(t, c.PendingApproval, "the rejection is stored") }
+	voted := func(t *testing.T, c store.Comment) {
+		assert.Equal(t, map[string]bool{"voter": true}, c.Votes, "the vote is stored")
+		assert.Equal(t, 1, c.Score)
+	}
+	edited := func(t *testing.T, c store.Comment) { assert.Equal(t, "edited", c.Text, "the edit is stored") }
+	pinned := func(t *testing.T, c store.Comment) { assert.True(t, c.Pin, "the pin is stored") }
+
+	tbl := []struct {
+		name          string
+		first, second func(b *DataStore) error
+		holdCall      int32         // the Get to hold, the first one if not set
+		post          store.Locator // the post of the comment both change
+		id            string
+		checks        []func(t *testing.T, c store.Comment)
+	}{
+		{name: "approval during a vote", first: vote(first, "held"), second: approve, post: first, id: "held",
+			checks: []func(*testing.T, store.Comment){approved, voted}},
+		{name: "approval during an edit", first: edit, second: approve, post: first, id: "held",
+			checks: []func(*testing.T, store.Comment){approved, edited}},
+		{name: "approval during a pin", first: pin, second: approve, post: first, id: "held",
+			checks: []func(*testing.T, store.Comment){approved, pinned}},
+		{name: "rejection during a vote", first: vote(first, "approved"), second: reject, post: first, id: "approved",
+			checks: []func(*testing.T, store.Comment){rejected, voted}},
+		{name: "vote during an approval", first: approve, second: vote(first, "held"), post: first, id: "held",
+			checks: []func(*testing.T, store.Comment){approved, voted}},
+		{name: "release in first mode during a vote on another post", first: vote(second, "held-elsewhere"),
+			second: approveFirst, post: second, id: "held-elsewhere", checks: []func(*testing.T, store.Comment){approved, voted}},
+		{name: "vote on another post during a release in first mode", first: approveFirst, holdCall: 2,
+			second: vote(second, "held-elsewhere"), post: second, id: "held-elsewhere",
+			checks: []func(*testing.T, store.Comment){approved, voted}},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			eng, teardown := prepStoreEngine(t)
+			defer teardown()
+			user := store.User{ID: "user1", Name: "user name"}
+			now := time.Now()
+			for _, c := range []store.Comment{
+				{ID: "held", Text: "held", Timestamp: now, Locator: first, User: user, PendingApproval: true},
+				{ID: "approved", Text: "approved", Timestamp: now.Add(time.Second), Locator: first, User: user},
+				{ID: "held-elsewhere", Text: "held on another post", Timestamp: now.Add(2 * time.Second), Locator: second,
+					User: user, PendingApproval: true},
+			} {
+				_, err := eng.Create(c)
+				require.NoError(t, err)
+			}
+			held := &heldGetEngine{Interface: eng, holdCall: tt.holdCall, reading: make(chan struct{}), release: make(chan struct{})}
+			b := DataStore{Engine: held, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
+			defer b.Close()
+
+			var secondDone atomic.Bool
+			firstErr, secondErr := make(chan error, 1), make(chan error, 1)
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(held.release) }) }
+			defer release() // a failed wait must not leave the first call held
+
+			go func() { firstErr <- tt.first(&b) }()
+			waitHeld(t, held.reading, firstErr, "first change reading the comment")
+			go func() {
+				secondErr <- tt.second(&b)
+				secondDone.Store(true)
+			}()
+
+			// with the lock the second change waits for the first one; without it the second one is stored
+			// right away and the first then writes over it
+			require.Eventually(t, func() bool { return postLockWaited(&b, tt.post.URL) || secondDone.Load() },
+				30*time.Second, time.Millisecond, "second change neither waits for the lock nor completes")
+			release()
+			require.NoError(t, waitReturn(t, firstErr, "first change"))
+			require.NoError(t, waitReturn(t, secondErr, "second change"))
+
+			c, err := eng.Get(getReq(tt.post, tt.id))
+			require.NoError(t, err)
+			for _, check := range tt.checks {
+				check(t, c)
+			}
+			assert.Empty(t, b.scopedLocks.locks, "the locks of the posts are released")
+		})
+	}
+}
+
 // a release in "first" mode lists the held comments of the author on every post, which a plain listing
 // leaves out, and leaves the held comments of other authors as they are
 func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
@@ -4712,4 +4819,18 @@ func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
 	listed, err = svc.User(first.SiteID, user.ID, 10, 0, user)
 	require.NoError(t, err)
 	assert.Len(t, listed, 2, "both released comments are listed")
+
+	// an id is unique within a post only, and an import keeps the ids it is given: a held comment with the id of
+	// the approved one, on another post, is released too
+	sameID := store.Comment{ID: held.ID, Text: "held, same id on another post", Timestamp: now.Add(3 * time.Second),
+		Locator: second, User: user, PendingApproval: true}
+	_, err = eng.Create(sameID)
+	require.NoError(t, err)
+	_, released, err = svc.ApproveComments(first, held.ID, true, true)
+	require.NoError(t, err)
+	require.Len(t, released, 1)
+	assert.Equal(t, second, released[0].Locator, "the comment with the same id on the other post is released")
+	stored, err := eng.Get(engine.GetRequest{Locator: second, CommentID: held.ID})
+	require.NoError(t, err)
+	assert.False(t, stored.PendingApproval, "the comment with the same id on the other post is approved")
 }

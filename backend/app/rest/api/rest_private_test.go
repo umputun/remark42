@@ -903,6 +903,91 @@ func TestRest_UpdateSetPendingApproval(t *testing.T) {
 	})
 }
 
+// an edit decides whether the comment is held from the comment as stored when the edit is written, so an approval
+// or a rejection made after the edit read the comment stays. The approval is made right after that read
+func TestRest_UpdateKeepsApprovalMadeDuringEdit(t *testing.T) {
+	tbl := []struct {
+		name     string
+		approved bool // whether the admin approves or rejects the comment during the edit
+		pending  bool // how the comment is stored after the edit
+	}{
+		{name: "approved during the edit", approved: true, pending: false},
+		{name: "rejected during the edit", approved: false, pending: true},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			var eng *afterGetEngine
+			ts, srv := startupT(t, func(srv *Rest) {
+				p, err := NewPremoderator("links", srv.DataService)
+				require.NoError(t, err)
+				srv.Premoderator = p
+				eng = &afterGetEngine{Interface: srv.DataService.Engine}
+				srv.DataService.Engine = eng
+			})
+
+			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+			id := addComment(t, store.Comment{Text: "check [this](https://example.com) out", Locator: locator}, ts)
+			if !tt.approved { // the admin rejects an approved comment
+				_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
+				require.NoError(t, err)
+			}
+
+			eng.afterGet(id, func() {
+				_, _, err := srv.DataService.ApproveComments(locator, id, tt.approved, false)
+				assert.NoError(t, err)
+			})
+			// the link stays, so the comment keeps the approval status it has when the edit is written
+			body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+				`{"text":"check [this](https://example.com) out, edited", "summary":"edit"}`, devToken)
+			require.Equal(t, http.StatusOK, code, body)
+			require.True(t, eng.called(), "the approval was made during the edit")
+
+			stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+			require.NoError(t, err)
+			assert.Contains(t, stored.Text, "edited", "the edit is stored")
+			assert.Equal(t, tt.pending, stored.PendingApproval, "the approval made during the edit is kept")
+		})
+	}
+}
+
+// afterGetEngine calls fn once, after the first Get of the comment set with afterGet has read it
+type afterGetEngine struct {
+	engine.Interface
+	mu   sync.Mutex
+	id   string
+	fn   func()
+	done bool
+}
+
+func (e *afterGetEngine) afterGet(id string, fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.id, e.fn = id, fn
+}
+
+func (e *afterGetEngine) called() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.done
+}
+
+func (e *afterGetEngine) Get(req engine.GetRequest) (store.Comment, error) {
+	c, err := e.Interface.Get(req)
+	e.mu.Lock()
+	fn := e.fn
+	if fn != nil && req.CommentID == e.id {
+		e.fn, e.done = nil, true
+	} else {
+		fn = nil
+	}
+	e.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	return c, err
+}
+
 func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
 	for _, tc := range []struct {
 		strategy string
