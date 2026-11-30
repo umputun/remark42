@@ -248,9 +248,12 @@ export function mountProfile(anchor, initialDeps) {
     }
     root.classList.remove(styles.rootAppear);
     root.classList.add(styles.rootDisappear);
-    // the page removes the frame on the message, so the listener goes with it
-    root.addEventListener('transitionend', () => {
-      postMessageToParent({ profile: null });
+    // the page removes the frame on the message, so the listener goes with it. transitionend
+    // bubbles, and the close button's own transition ends first
+    root.addEventListener('transitionend', (evt) => {
+      if (evt.target === root) {
+        postMessageToParent({ profile: null });
+      }
     });
   }
 
