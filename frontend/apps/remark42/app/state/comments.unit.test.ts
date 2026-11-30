@@ -105,4 +105,75 @@ describe('approving a comment', () => {
     assert.match(sent?.url ?? '', /[?&]approved=0(&|$)/);
     assert.equal(state.comments.allComments.c2.pendingApproval, true);
   });
+
+  // under PREMODERATION=first the server releases the other held comments of the author too, and the answer
+  // names only the one approved, so the thread is read again to show them released
+  it('reads the thread again when another comment of the author is held', async () => {
+    const user = { id: 'author', name: 'author' } as Comment['user'];
+    const held = (id: string) => ({ id, text: 'held', user, pendingApproval: true }) as Comment;
+    change((s) => {
+      insertComment(s.comments, held('c3'));
+      insertComment(s.comments, held('c4'));
+    });
+    const urls: string[] = [];
+    answer = (url) => {
+      urls.push(url);
+      if (url.includes('/find?')) {
+        const released = (id: string) => ({ comment: { ...held(id), pendingApproval: false }, replies: [] });
+        return json({
+          comments: [released('c3'), released('c4')],
+          info: { url: 'https://example.com/post', count: 2 },
+        })();
+      }
+      return json({ id: 'c3', approved: true })();
+    };
+
+    await approveComment('c3', 'held', true);
+
+    assert.ok(
+      urls.some((u) => u.includes('/find?')),
+      'the thread is read again'
+    );
+    assert.equal(state.comments.allComments.c4.pendingApproval, false);
+  });
+
+  // a release under "first" that fails part-way has released the approved comment before the error
+  it('reads the thread again when the approval fails', async () => {
+    const user = { id: 'failing', name: 'failing' } as Comment['user'];
+    change((s) => insertComment(s.comments, { id: 'c6', text: 'held', user, pendingApproval: true } as Comment));
+    const urls: string[] = [];
+    answer = (url) => {
+      urls.push(url);
+      if (url.includes('/find?')) {
+        const released = { comment: { id: 'c6', text: 'held', user, pendingApproval: false }, replies: [] };
+        return json({ comments: [released], info: { url: 'https://example.com/post', count: 1 } })();
+      }
+      return new Response(JSON.stringify({ code: 0, error: 'update failed', details: "can't approve comment" }), {
+        status: 400,
+        ...jsonInit,
+      });
+    };
+
+    await assert.rejects(approveComment('c6', 'held', true));
+
+    assert.ok(
+      urls.some((u) => u.includes('/find?')),
+      'the thread is read again'
+    );
+    assert.equal(state.comments.allComments.c6.pendingApproval, false);
+  });
+
+  it('reads nothing again when no other comment of the author is held', async () => {
+    const user = { id: 'single', name: 'single' } as Comment['user'];
+    change((s) => insertComment(s.comments, { id: 'c5', text: 'held', user, pendingApproval: true } as Comment));
+    const urls: string[] = [];
+    answer = (url) => {
+      urls.push(url);
+      return json({ id: 'c5', approved: true })();
+    };
+
+    await approveComment('c5', 'held', true);
+
+    assert.equal(urls.length, 1, 'only the approval is asked for');
+  });
 });
