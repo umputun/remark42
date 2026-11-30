@@ -383,6 +383,7 @@ func (s *Rest) routes() http.Handler {
 			r.With(rejectHead("GET")).HandleFunc("GET /deleteme", s.adminRest.deleteMeRequestCtrl)
 			r.HandleFunc("PUT /verify/{userid}", s.adminRest.setVerifyCtrl)
 			r.HandleFunc("PUT /pin/{id}", s.adminRest.setPinCtrl)
+			r.HandleFunc("PUT /comment/{id}/approve", s.adminRest.approveCommentCtrl)
 			r.HandleFunc("GET /blocked", s.adminRest.blockedUsersCtrl)
 			r.HandleFunc("PUT /readonly", s.adminRest.setReadOnlyCtrl)
 			r.HandleFunc("PUT /title/{id}", s.adminRest.setTitleCtrl)
@@ -393,7 +394,6 @@ func (s *Rest) routes() http.Handler {
 		// enforcing timeout buffers the whole response and aborts at the deadline, which would
 		// truncate backups, break waiting, and reject large imports.
 		radmin.HandleFunc("GET /export", s.adminRest.migrator.exportCtrl)
-		radmin.HandleFunc("PUT /comment/{id}/approve", s.adminRest.approveCommentCtrl)
 		radmin.HandleFunc("POST /import", s.adminRest.migrator.importCtrl)
 		radmin.HandleFunc("POST /import/form", s.adminRest.migrator.importFormCtrl)
 		radmin.HandleFunc("POST /remap", s.adminRest.migrator.remapCtrl)
