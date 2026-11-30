@@ -107,7 +107,9 @@ a {
   color: rgb(var(--deactivated-color, 136, 136, 136));
 }
 
-:focus:not(.focus-visible):not(.button) {
+/* a click leaves no outline; the keyboard gets the browser's own, on every control that has no
+   focus style of its own */
+:focus:not(:focus-visible) {
   outline: none;
 }
 

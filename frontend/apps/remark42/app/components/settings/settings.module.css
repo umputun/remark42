@@ -43,7 +43,8 @@
       opacity: 0;
     }
 
-    &:hover {
+    &:hover,
+    &:focus-within {
       & .action {
         opacity: 1;
       }
