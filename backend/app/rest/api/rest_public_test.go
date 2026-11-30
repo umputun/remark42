@@ -1735,8 +1735,71 @@ func TestPremoderation(t *testing.T) {
 			comments = commentsWithInfo{}
 			err = json.Unmarshal([]byte(res), &comments)
 			assert.NoError(t, err)
-			assert.Equal(t, tt.expectedAfterApproval, comments.Info.Count) // FIXME: should we also take care of the count?
+			assert.Equal(t, tt.expectedAfterApproval, comments.Info.Count)
 			require.Equal(t, tt.expectedAfterApproval, len(comments.Comments), fmt.Sprintf("should have %d comments", tt.expectedAfterApproval))
 		})
 	}
+}
+
+// held comments are left out of /count, /counts and /list, and approving or un-approving one changes the
+// count everywhere
+func TestRest_PremoderationCountsAndList(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
+	// PREMODERATION=all holds both comments as they are posted
+	firstID := addComment(t, store.Comment{Text: "first", Locator: locator}, ts)
+	secondID := addComment(t, store.Comment{Text: "second", Locator: locator}, ts)
+	require.NotEqual(t, firstID, secondID)
+
+	count := func(t *testing.T) int {
+		t.Helper()
+		return int(callJSON[R.JSON](t, http.MethodGet,
+			ts.URL+"/api/v1/count?site=remark42&url="+locator.URL, "", "")["count"].(float64))
+	}
+	counts := func(t *testing.T) int {
+		t.Helper()
+		res := callJSON[[]store.PostInfo](t, http.MethodPost, ts.URL+"/api/v1/counts?site=remark42",
+			fmt.Sprintf(`[%q]`, locator.URL), "")
+		require.Len(t, res, 1)
+		require.Equal(t, locator.URL, res[0].URL)
+		return res[0].Count
+	}
+	list := func(t *testing.T) int {
+		t.Helper()
+		posts := callJSON[[]store.PostInfo](t, http.MethodGet, ts.URL+"/api/v1/list?site=remark42", "", "")
+		require.Len(t, posts, 1)
+		require.Equal(t, locator.URL, posts[0].URL)
+		return posts[0].Count
+	}
+
+	assert.Equal(t, 0, count(t), "a held comment is not counted by /count")
+	assert.Equal(t, 0, counts(t), "a held comment is not counted by /counts")
+	assert.Equal(t, 0, list(t), "a held comment is not counted by /list")
+
+	approve := func(t *testing.T, id string, approved bool) {
+		t.Helper()
+		approvedFlag := 0
+		if approved {
+			approvedFlag = 1
+		}
+		body, code := callAdminOnly(t, http.MethodPut,
+			fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=%s&approved=%d",
+				ts.URL, id, locator.URL, approvedFlag), adminUmputunToken)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+
+	approve(t, firstID, true)
+	assert.Equal(t, 1, count(t), "an approved comment is counted by /count")
+	assert.Equal(t, 1, counts(t), "an approved comment is counted by /counts")
+	assert.Equal(t, 1, list(t), "an approved comment is counted by /list")
+
+	approve(t, firstID, false)
+	assert.Equal(t, 0, count(t), "an un-approved comment is not counted by /count")
+	assert.Equal(t, 0, counts(t), "an un-approved comment is not counted by /counts")
+	assert.Equal(t, 0, list(t), "an un-approved comment is not counted by /list")
 }

@@ -63,6 +63,7 @@ func Run(t *testing.T, newEngine func(t *testing.T) engine.Interface) {
 		{"CountUser", s.countUser},
 		{"UserWithoutComments", s.userWithoutComments},
 		{"CountUserWithPending", s.countUserWithPending},
+		{"CountPostWithPending", s.countPostWithPending},
 		{"ExclamationURL", s.exclamationURL},
 		{"InfoPost", s.infoPost},
 		{"InfoPostCreatedOutOfOrder", s.infoPostCreatedOutOfOrder},

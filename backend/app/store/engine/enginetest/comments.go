@@ -340,6 +340,37 @@ func (s suite) countUserWithPending(t *testing.T) {
 	assert.Equal(t, 2, c, "count should exclude pending comments")
 }
 
+// a held comment is kept out of the post's count and info until it is approved, and taken out again when
+// it is un-approved; a post whose comments are all held still has an entry, with a zero count
+func (s suite) countPostWithPending(t *testing.T) {
+	e := s.prep(t)
+	pending := store.Comment{ID: "id-pending", Text: "pending text", Timestamp: ts(24),
+		Locator: loc(postURL), User: store.User{ID: "user2", Name: "user name"}, PendingApproval: true}
+	_, err := e.Create(pending)
+	require.NoError(t, err)
+
+	check := func(want int, msg string) {
+		t.Helper()
+		count, countErr := e.Count(engine.FindRequest{Locator: loc(postURL)})
+		require.NoError(t, countErr, msg)
+		assert.Equal(t, want, count, msg)
+		info, infoErr := e.Info(engine.InfoRequest{Locator: loc(postURL)})
+		require.NoError(t, infoErr, msg)
+		require.Len(t, info, 1, msg)
+		assert.Equal(t, want, info[0].Count, msg)
+	}
+
+	check(2, "a held comment is not counted")
+
+	pending.PendingApproval = false
+	require.NoError(t, e.Update(pending))
+	check(3, "an approved comment is counted")
+
+	pending.PendingApproval = true
+	require.NoError(t, e.Update(pending))
+	check(2, "an un-approved comment is not counted again")
+}
+
 func (s suite) findForUserPagination(t *testing.T) {
 	e := s.newEngine(t)
 	c := store.Comment{Locator: loc(postURL), User: store.User{ID: "user1", Name: "user name"}}
