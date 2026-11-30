@@ -10,8 +10,7 @@ import { classes, placeChildren, svgElement, SVG_NS } from '../../common/dom.js'
 import { element } from '../../common/element.js';
 import { getCookie } from '../../common/cookies.ts';
 import { XSRF_COOKIE } from '../../common/fetcher.ts';
-import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
-import { isObject } from '../../utils/is-object.ts';
+import { RequestError } from '../../utils/errorUtils.ts';
 import { parseMessage, updateIframeHeight } from '../../utils/post-message.ts';
 import { arrowIcon } from '../icons/arrow-icon.js';
 import { crossIcon } from '../icons/cross-icon.js';
@@ -22,7 +21,8 @@ import { textareaElement } from '../textarea-element.js';
 import { buttonClassName, buttonElement, suffixElement } from './components/button-element.js';
 import { oauthList } from './components/oauth-list.js';
 import { messages } from './auth.messages.ts';
-import { POPUP_BLOCKED, prepareHandoff } from './auth.handoff.ts';
+import { signInErrorText } from './sign-in-error.ts';
+import { prepareHandoff } from './auth.handoff.ts';
 import { getProviders, getTokenInvalidReason, isCompleteToken, persistEmail } from './auth.utils.ts';
 import inputStyles from '../input/input.module.css';
 import styles from './auth.module.css';
@@ -73,7 +73,7 @@ export function mountSignIn(root, initialDeps) {
   let formView = formProviders[0];
   let username = '';
   let email = '';
-  /** @type {string | number | null} why the last attempt failed */
+  /** @type {unknown} why the last attempt failed: a token message's name or what it threw, null for none */
   let reason = null;
   let shown = false;
   /** @type {{ bot: string, token: string } | null} */
@@ -114,37 +114,9 @@ export function mountSignIn(root, initialDeps) {
     reason = null;
   }
 
-  /** @param {unknown} err */
-  function setError(err) {
-    if (err === null) {
-      reason = null;
-    } else if (typeof err === 'string') {
-      reason = err;
-    } else if (err instanceof RequestError || isObject(err)) {
-      reason = /** @type {{ error: string }} */ (err).error;
-    } else if (err instanceof Error) {
-      reason = err.message;
-    } else {
-      reason = 0;
-    }
-  }
-
-  /** the text of the error to show, if any */
+  /** the text of the error to show, if any, in the language of the widget as it is now */
   function errorText() {
-    const { intl } = deps;
-    /** @type {string | number | null} */
-    let text = reason;
-    if (typeof reason === 'string' && messages[reason]) {
-      text = intl.formatMessage(messages[reason]);
-    }
-    if (reason !== null && errorMessages[reason]) {
-      text = intl.formatMessage(errorMessages[reason]);
-    }
-    if (typeof text === 'number') {
-      console.error('Wrong error message', text);
-      text = null;
-    }
-    return text;
+    return reason === null ? null : signInErrorText(reason, deps.intl);
   }
 
   /**
@@ -545,7 +517,7 @@ export function mountSignIn(root, initialDeps) {
       try {
         telegramParams = await deps.api.getTelegramSigninParams();
       } catch (e) {
-        setError(e);
+        reason = e;
         render();
         return;
       }
@@ -562,10 +534,7 @@ export function mountSignIn(root, initialDeps) {
       }
       deps.signin(user);
     } catch (e) {
-      // by its code, which has a message of its own in every language, and not by the English text
-      // it was thrown with
-      const code = e instanceof RequestError ? e.code : undefined;
-      setError(code === POPUP_BLOCKED || code === 0 || code === 'fetch-error' ? code : e);
+      reason = e;
       render();
     }
   }
@@ -646,7 +615,7 @@ export function mountSignIn(root, initialDeps) {
     try {
       await verifyToken(value);
     } catch (e) {
-      setError(e);
+      reason = e;
     }
     loading = false;
     render();
@@ -694,7 +663,7 @@ export function mountSignIn(root, initialDeps) {
           break;
       }
     } catch (e) {
-      setError(e);
+      reason = e;
     }
 
     loading = false;
@@ -712,7 +681,7 @@ export function mountSignIn(root, initialDeps) {
       try {
         telegramParams = await deps.api.getTelegramSigninParams();
       } catch (e) {
-        setError(e);
+        reason = e;
         render();
         return;
       }
@@ -722,7 +691,7 @@ export function mountSignIn(root, initialDeps) {
       const user = await deps.api.verifyTelegramSignin(telegramParams.token);
       deps.signin(user);
     } catch (e) {
-      setError(e);
+      reason = e;
     }
     loading = false;
     render();

@@ -1,4 +1,4 @@
-import { defineMessages } from 'common/intl-message';
+import { defineMessages } from '../../common/intl-message.ts';
 
 export const messages = defineMessages<string>({
   signin: {

@@ -233,6 +233,33 @@ func supportedLocales(t *testing.T) []string {
 	return locales
 }
 
+// russianText reads one message of the Russian catalog, so a case under that locale compares what
+// the widget shows against the translation it was given and not a copy of it
+func russianText(t *testing.T, key string) string {
+	t.Helper()
+
+	raw, err := os.ReadFile(filepath.Join(catalogDir, "ru.json"))
+	require.NoError(t, err)
+	var catalog map[string]string
+	require.NoError(t, json.Unmarshal(raw, &catalog))
+	require.NotEmpty(t, catalog[key], "ru.json carries no %s", key)
+	return catalog[key]
+}
+
+// russianWidget embeds a signed-out widget under locale=ru and hands back its frame once the
+// catalog has reached it, which the translated sign-in button shows. widget() cannot be used:
+// it finds the comment form by its aria-label, which is translated
+func russianWidget(t *testing.T, page playwright.Page) playwright.FrameLocator {
+	t.Helper()
+
+	stubSignedOut(t, page)
+	embedConfig(t, page, map[string]any{"locale": "ru"})
+	frame := page.FrameLocator("#remark42 iframe")
+	waitText(t, frame.Locator(".auth-button"), russianText(t, "auth.signin"),
+		"the widget never showed its sign-in button in Russian")
+	return frame
+}
+
 // TestWeb_EveryCatalogServesAsJSON covers the catalogs the widget fetches at runtime: each one the
 // loader may ask for answers under /web with the bytes on disk and a JSON type
 func TestWeb_EveryCatalogServesAsJSON(t *testing.T) {

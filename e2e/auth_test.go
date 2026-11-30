@@ -494,3 +494,32 @@ func TestAuth_TokenStepGoesBackAndCloses(t *testing.T) {
 
 	assert.Equal(t, 2, sent(), "one code mailed for each Confirm")
 }
+
+// TestAuth_SignInErrorIsInTheReadersLanguage covers the message a failed sign-in shows. The
+// server answers with a status the catalog has a message for, and the reader has to get that
+// message in the widget's language, as the subscription forms give it, and not the English text
+// the error was raised with.
+//
+// The answer is a 500 and not the rate limit a reader meets more often: the suite fails any case
+// that receives a 429, and the two take the same path to the message
+func TestAuth_SignInErrorIsInTheReadersLanguage(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.Route("**/auth/anonymous/login**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
+	}))
+	frame := russianWidget(t, page)
+
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-dropdown"))
+	tab := frame.Locator(`label[for="form-provider-anonymous"]`)
+	if n, err := tab.Count(); err == nil && n > 0 {
+		require.NoError(t, tab.Click())
+	}
+	require.NoError(t, frame.Locator(".auth-input-username").Fill(anonName("ruerror")))
+	require.NoError(t, frame.Locator(".auth-submit").Click())
+
+	waitText(t, frame.Locator(".auth-dropdown .auth-error"), russianText(t, "errors.unexpected-error"),
+		"the failed sign-in was not explained in the reader's language")
+}
