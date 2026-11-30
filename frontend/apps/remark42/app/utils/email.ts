@@ -1,6 +1,6 @@
-import { siteId } from 'common/settings';
-import { deleteMe } from 'common/api';
-import { StaticStore } from 'common/static-store';
+import { siteId } from '../common/settings.ts';
+import { deleteMe } from '../common/api.ts';
+import { StaticStore } from '../common/static-store.ts';
 
 /**
  *  The right line breaks code in the body of inline email
@@ -27,7 +27,7 @@ export function getDeleteInformationMessage(
 site: ${siteId}
 user: ${userId}
 link: ${link}
-`).replace('%0A', LINE_BREAK_CODE);
+`).replaceAll('%0A', LINE_BREAK_CODE);
 
   return {
     subject,
