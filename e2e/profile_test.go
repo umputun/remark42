@@ -541,3 +541,27 @@ func number(v any) (float64, bool) {
 		return 0, false
 	}
 }
+
+// TestProfile_CommentsOfferNoActionsThatDoNothing covers the comments listed in a profile, which
+// can be neither replied to nor have their author hidden from there: the profile has no thread to
+// reply in and no list of hidden users to add to, so Reply and Hide user did nothing. The same
+// comment in the thread keeps its actions
+func TestProfile_CommentsOfferNoActionsThatDoNothing(t *testing.T) {
+	t.Parallel()
+
+	page, frame, reader := quietReader(t, threadURL(t), "profileactions")
+	text := "profile quiet " + reader
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Reply")`))
+
+	profile := profileFrame(t, page, frame)
+	listed := profile.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: text})
+	waitVisible(t, listed)
+	for _, label := range []string{"Reply", "Hide user"} {
+		n, err := listed.Locator(`button:has-text("` + label + `")`).Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "a comment in the profile offers %s, which does nothing there", label)
+	}
+	n, err := listed.Locator(".comment-actions").Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "a comment in the profile has an actions row with nothing in it that works")
+}
