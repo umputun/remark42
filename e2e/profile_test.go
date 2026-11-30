@@ -384,9 +384,34 @@ func TestProfile_SlidesInAndClosesOnEscape(t *testing.T) {
 		return box.X >= 0 && box.X+box.Width <= float64(size.Width)+0.5
 	})
 
+	// the host page's own console stays the site's: the overlay listens to every key while the
+	// profile is open, and must not print them
+	var logged []string
+	var loggedMu sync.Mutex
+	page.OnConsole(func(msg playwright.ConsoleMessage) {
+		loggedMu.Lock()
+		defer loggedMu.Unlock()
+		logged = append(logged, msg.Type()+": "+msg.Text())
+	})
+	// keys pressed on the host page itself, where the overlay's own listener hears them: the focus
+	// is taken off the frame it went to, back to the page
+	_, err := page.Evaluate(`() => document.activeElement && document.activeElement.blur()`)
+	require.NoError(t, err)
+	for _, key := range []string{"KeyA", "KeyB"} {
+		require.NoError(t, page.Keyboard().Press(key))
+	}
+	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`))
+
 	require.NoError(t, profile.Locator(".profile-id").Click())
 	require.NoError(t, page.Keyboard().Press("Escape"))
 	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+	// a message logged during the presses reaches this process before the result of an evaluation
+	// that follows them
+	_, err = page.Evaluate("() => true")
+	require.NoError(t, err)
+	loggedMu.Lock()
+	defer loggedMu.Unlock()
+	assert.Empty(t, logged, "the host page's console printed something while keys were pressed")
 }
 
 // TestProfile_FailedDeletionRequestSaysSo covers a refused request to delete the reader's data,
