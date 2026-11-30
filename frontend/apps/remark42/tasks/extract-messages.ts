@@ -9,23 +9,21 @@ export type Extraction = { messages: Record<string, { defaultMessage: string }>;
 const string = (name: string) =>
   String.raw`(?<${name}Q>['"\x60])(?<${name}>(?:\\[\s\S]|(?!\k<${name}Q>)[^\\])*)\k<${name}Q>`;
 
-// a key, bare or quoted, and the separator after it: `:` in an object literal, `=` for a JSX attribute,
-// whose value may be wrapped in braces. The spacing is prettier's, which CI enforces: nothing before `:`,
-// and nothing on either side of a JSX `=`. That is what tells a key from a ternary (`a ? key : 'x'`), an
-// assignment (`key = 'x'`) or a destructuring default (`{ key = 'x' }`), none of which is a message
-const key = (name: string, label: string) =>
-  String.raw`(?<![\w$.])(?<${label}K>['"]?)${name}\k<${label}K>(?<${label}Sep>:|=(?=[^\s=]))\s*(?<${label}Brace>\{?)\s*`;
+// a key, bare or quoted, and the `:` after it in an object literal. The spacing is prettier's, which CI
+// enforces: nothing before `:`. That is what tells a key from a ternary (`a ? key : 'x'`), which is not a
+// message
+const key = (name: string, label: string) => String.raw`(?<![\w$.])(?<${label}K>['"]?)${name}\k<${label}K>:\s*`;
 
 // anything a comment can put between a string and what follows it
 const GAP = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*`;
 
-// a message is an `id` followed by its `defaultMessage`, in an object literal (`id: 'a', defaultMessage: 'b'`)
-// or as JSX attributes (`id="a" defaultMessage="b"`). What is around them does not matter, so a helper
-// renamed or a message moved to another call shape is still found
+// a message is an `id` followed by its `defaultMessage` in an object literal (`id: 'a', defaultMessage: 'b'`).
+// What is around them does not matter, so a helper renamed or a message moved to another call shape is still
+// found
 const PAIR = new RegExp(
   key('id', 'id') +
     string('id') +
-    String.raw`\s*\}?\s*,?\s*` +
+    String.raw`\s*,?\s*` +
     key('defaultMessage', 'msg') +
     string('msg') +
     // a text that goes on past its closing quote (`'a' + b`, `'a'.trim()`) is not a plain string, and reading
@@ -53,7 +51,7 @@ export function readable(text: string): string {
   return text.replace(/\r\n?/g, '\n');
 }
 
-const SKIP = [/\.d\.ts$/, /\.(test|spec)\.[jt]sx?$/, /(^|\/)tests\//, /(^|\/)__mocks__\//, /(^|\/)__stubs__\//];
+const SKIP = [/\.d\.ts$/, /\.(test|spec)\.[jt]s$/, /(^|\/)tests\//, /(^|\/)__mocks__\//, /(^|\/)__stubs__\//];
 
 const SIMPLE_ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', 0: '\0' };
 
@@ -69,13 +67,6 @@ export function unescapeString(body: string): string {
       return SIMPLE_ESCAPES[char] ?? char;
     }
   );
-}
-
-// a JSX attribute written as `attr="..."` takes its text as written, backslashes included, turns `&...;`
-// into characters and folds a line break with the indent after it into one space. That is not reproduced
-// here, so such a text is refused instead of guessed
-function unreadableAttribute(separator: string, brace: string, body: string): boolean {
-  return separator === '=' && !brace && /[&\\\n]/.test(body);
 }
 
 /** Finds every message in the sources, and reports each definition it could not read. */
@@ -97,14 +88,6 @@ export function extractMessages(sources: Source[]): Extraction {
         continue;
       }
 
-      if (unreadableAttribute(g.idSep, g.idBrace, g.id) || unreadableAttribute(g.msgSep, g.msgBrace, g.msg)) {
-        errors.push(
-          `${path}: "${g.id}" is a JSX attribute with a backslash, an entity or a line break; write it as {'...'}`
-        );
-        continue;
-      }
-
-      // an attribute that reached this point has no backslash, so resolving escapes leaves it as written
       const id = unescapeString(g.id);
       const defaultMessage = unescapeString(g.msg);
       const known = messages[id];
@@ -142,7 +125,7 @@ export function droppedKeys(messages: Record<string, unknown>, english: Record<s
 export function sourcesIn(root: string): Source[] {
   return readdirSync(root, { recursive: true, encoding: 'utf8' })
     .map((file) => join(root, file))
-    .filter((file) => /\.(js|tsx?)$/.test(file) && !SKIP.some((re) => re.test(relative(root, file))))
+    .filter((file) => /\.(js|ts)$/.test(file) && !SKIP.some((re) => re.test(relative(root, file))))
     .sort()
     .map((file) => ({ path: relative(root, file), text: readFileSync(file, 'utf8') }));
 }
