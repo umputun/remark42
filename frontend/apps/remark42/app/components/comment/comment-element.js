@@ -89,8 +89,7 @@ export function mountComment(root, initial) {
   const info = element('div', { class: styles.info, 'data-nosnippet': 'true' });
 
   const avatarBox = element('div', { class: styles.avatar });
-  // made when it is first shown: an image loads its source even while it is off the page, and a
-  // comment out of view, collapsed or in a profile shows none
+  // made when it is first shown: a comment out of view, collapsed or in a profile shows none
   /** @type {ReturnType<typeof avatarElement> | undefined} */
   let avatar;
 
@@ -108,7 +107,7 @@ export function mountComment(root, initial) {
     title: say('verifiedUser'),
   });
 
-  // its source is set when it is first shown, for the reason the avatar is made then
+  // its source is set when it is first shown: an image loads its source even while it is off the page
   const patreon = element('img', { width: 12, height: 12 });
 
   const timeText = element('time');
