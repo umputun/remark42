@@ -51,6 +51,11 @@ export const messages = defineMessages<string>({
     id: 'auth.back',
     defaultMessage: 'Back',
   },
+  // the email subscription's own word for its close button, which says what this one does too
+  close: {
+    id: 'subscribeByEmail.close',
+    defaultMessage: 'Close',
+  },
   loading: {
     id: 'auth.loading',
     defaultMessage: 'Loading...',

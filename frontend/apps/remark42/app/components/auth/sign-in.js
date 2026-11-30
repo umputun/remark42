@@ -297,7 +297,7 @@ export function mountSignIn(root, initialDeps) {
       }
       if (backParts) {
         /** @type {Text} */ (backParts.back.lastChild).data = intl.formatMessage(messages.back);
-        backParts.close.title = 'Close sign-in dropdown';
+        backParts.close.title = intl.formatMessage(messages.close);
       }
 
       if (view === 'token' && !token) {
