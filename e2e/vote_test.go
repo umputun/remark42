@@ -389,8 +389,7 @@ func TestVote_ArrowsAreDrawn(t *testing.T) {
 	}
 }
 
-// tallWindow is a window tall enough for a short thread to be in view whole: a comment out of the
-// window is an empty article, with no text or buttons to read
+// tallWindow is a window tall enough for a short thread to be in view whole
 const tallWindow = 2400
 
 // anonVoteLoopback is the instance that takes anonymous votes, at the address every engine reaches:

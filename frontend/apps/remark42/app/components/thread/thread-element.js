@@ -7,7 +7,6 @@ import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
 import { mountConnectedComment } from '../comment/connect.ts';
-import { watchInView } from '../root/in-view/in-view.js';
 import styles from './thread.module.css';
 
 /** the deepest indent. Replies to a comment at this level are drawn at this level too */
@@ -67,14 +66,11 @@ export function getReplies(id, level) {
 
 /**
  * @param {HTMLElement} root  an empty element on the page; its attributes and children are this
- *   thread's
+ *   thread's. It has to be on the page already, since a comment's form measures its field
  * @param {{ id: string, level: number }} props
- * @param {() => ReadonlySet<string>} revealed  ids of comments drawn in full whether or not they
- *   are in view
  */
-export function mountThread(root, props, revealed) {
+export function mountThread(root, props) {
   const { id, level } = props;
-  let inView = false;
 
   const article = element('article');
   root.append(article);
@@ -83,7 +79,7 @@ export function mountThread(root, props, revealed) {
   const replies = keyedParts(
     list,
     'div',
-    (node, replyId) => mountThread(node, { id: replyId, level: level + 1 }, revealed),
+    (node, replyId) => mountThread(node, { id: replyId, level: level + 1 }),
     (reply) => reply.update()
   );
 
@@ -107,14 +103,9 @@ export function mountThread(root, props, revealed) {
     data: state.comments.allComments[id],
     repliesCount: state.comments.childComments[id]?.length ?? 0,
     level,
-    inView: inView || revealed().has(id),
   });
 
   const comment = mountConnectedComment(article, own());
-  const stopWatching = watchInView(article, (now) => {
-    inView = now;
-    comment.update(own());
-  });
 
   function render() {
     const data = state.comments.allComments[id];
@@ -153,7 +144,6 @@ export function mountThread(root, props, revealed) {
     /** draws the thread from the state as it is now */
     update: render,
     destroy() {
-      stopWatching();
       comment.destroy();
       replies.destroy();
     },

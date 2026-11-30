@@ -360,9 +360,7 @@ func TestEmbed_ThreeWidgetsKeepTheirOwnThreads(t *testing.T) {
 	frames = open()
 	for i, frame := range frames {
 		waitVisible(t, frame.Locator(`[title="Sign out"]`))
-		// the widgets sit below the fold of the host page, and a comment out of view is an empty
-		// placeholder until the reader scrolls to it
-		require.NoError(t, page.Locator("#"+ids[i]+" iframe").ScrollIntoViewIfNeeded())
+		// the widgets sit below the fold of the host page
 		waitVisible(t, comment(frame, texts[i]))
 		assert.Equal(t, 1, articleCount(t, frame), "the %s thread holds a comment posted in another widget", ids[i])
 	}

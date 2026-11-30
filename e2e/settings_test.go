@@ -149,8 +149,8 @@ func TestSettings_ClosingAfterAnUnblockLoadsTheThreadAgain(t *testing.T) {
 		return frame.Locator(`button:has-text("Hide settings")`).Click()
 	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
 	require.NoError(t, err, "closing the settings after an unblock did not ask for the thread again")
-	// the newest comment leads the thread; the one from before the block is under it, and out of
-	// the window it is an empty article, so it is counted
+	// the newest comment leads the thread and the one from before the block is under it; both are
+	// counted, so neither is taken for the other
 	waitVisible(t, comment(frame, after))
 	eventually(t, waitTimeout, "the thread loaded again did not hold both comments", func() bool {
 		n, cerr := frame.Locator("article").Count()

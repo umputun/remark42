@@ -730,16 +730,13 @@ func submitForm(t *testing.T, form playwright.Locator, text string) {
 
 // comment locates the comment carrying the text.
 //
-// only sound for asserting that something IS there. comments render through an
-// IntersectionObserver (components/root/in-view), so one below the fold is an empty
-// placeholder article and no text filter matches it: an absence assertion written this way
-// passes whether the comment is gone or merely off screen. use articleCount for absence
+// only sound for asserting that something IS there: an absence assertion written this way also
+// passes before the thread has drawn. use articleCount for absence
 func comment(frame playwright.FrameLocator, text string) playwright.Locator {
 	return frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: text})
 }
 
-// articleCount counts the comments in the thread, including any the viewport has not reached
-// yet, which still occupy an empty article element.
+// articleCount counts the comments in the thread.
 //
 // it is an absence oracle only after a reload. before one the widget keeps a deleted
 // comment's node and only swaps its text, and the backend prunes a deleted comment from the

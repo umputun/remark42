@@ -8,8 +8,8 @@ import { mountComment } from './comment-element.js';
 
 type CommentProps = Parameters<typeof mountComment>[1];
 
-/** what the thread and the pinned block say about a comment */
-export type OwnProps = Pick<CommentProps, 'data' | 'repliesCount' | 'view' | 'disabled' | 'inView' | 'level' | 'mix'>;
+/** what the thread, the pinned block and a profile say about a comment */
+export type OwnProps = Pick<CommentProps, 'data' | 'repliesCount' | 'view' | 'disabled' | 'level' | 'mix'>;
 
 /** what a comment takes from the state */
 function provided(data: Comment) {

@@ -4,9 +4,13 @@ package e2e
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -109,5 +113,77 @@ func TestAvatar_KeepsItsBoxWhileThePictureLoads(t *testing.T) {
 			assert.InDelta(t, before[i][3], after[i][3], 0.5, "an avatar changed height when the picture arrived: %v then %v", before[i], after[i])
 			assert.InDelta(t, before[i][4], after[i][4], 0.5, "what an avatar sits in changed height when the picture arrived: %v then %v", before[i], after[i])
 		}
+	})
+}
+
+// TestAvatar_OneFarBelowTheWindowWaitsForTheReader covers the avatars of a long thread: every
+// comment is drawn when the thread loads, and a picture far below the window is asked for only
+// once the reader scrolls near it, so opening a long thread does not fetch every author's picture
+func TestAvatar_OneFarBelowTheWindowWaitsForTheReader(t *testing.T) {
+	t.Parallel()
+
+	const count = 40
+	var pic bytes.Buffer
+	require.NoError(t, png.Encode(&pic, image.NewGray(image.Rect(0, 0, 24, 24))))
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		stubSignedOut(t, page)
+		require.NoError(t, page.SetViewportSize(800, 400))
+		url := renderURL(t)
+
+		type node struct {
+			Comment map[string]any `json:"comment"`
+		}
+		nodes := make([]node, 0, count)
+		for i := range count {
+			nodes = append(nodes, node{Comment: map[string]any{
+				"id": fmt.Sprintf("lazy-%d", i), "pid": "", "text": fmt.Sprintf("<p>lazy avatar %d</p>", i),
+				"user": map[string]any{"name": fmt.Sprintf("Reader %d", i), "id": fmt.Sprintf("github_lazy%d", i),
+					"picture": fmt.Sprintf("%s/api/v1/avatar/lazy-%d.image", probeURL, i)},
+				"locator": map[string]string{"site": "remark", "url": url},
+				"score":   0, "vote": 0, "time": "2026-01-15T10:00:00Z",
+			}})
+		}
+		tree, err := json.Marshal(map[string]any{"comments": nodes, "info": map[string]any{"url": url, "count": count}})
+		require.NoError(t, err)
+		require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+			fulfillJSON(t, route, http.StatusOK, string(tree))
+		}))
+
+		var mu sync.Mutex
+		asked := map[string]bool{}
+		require.NoError(t, page.Route("**/api/v1/avatar/lazy-*", func(route playwright.Route) {
+			u := route.Request().URL()
+			mu.Lock()
+			asked[u[strings.LastIndex(u, "/")+1:]] = true
+			mu.Unlock()
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Status: new(http.StatusOK), ContentType: new("image/png"), Body: pic.Bytes()})
+		}))
+		wasAsked := func(i int) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return asked[fmt.Sprintf("lazy-%d.image", i)]
+		}
+
+		frame := openURL(t, page, url)
+		eventually(t, waitTimeout, "the thread did not draw its comments", func() bool {
+			n, cerr := frame.Locator("article:has(img.avatar)").Count()
+			return cerr == nil && n == count
+		})
+
+		// the first comment is brought into the window and its picture waited for: by then a picture
+		// asked for as the thread was drawn has been asked for too
+		first := frame.Locator("#remark42__comment-lazy-0")
+		require.NoError(t, first.ScrollIntoViewIfNeeded())
+		eventually(t, waitTimeout, "the avatar of the comment in the window did not load", func() bool {
+			v, eerr := first.Locator("img.avatar").Evaluate(`(img) => img.complete && img.naturalWidth > 0`, nil)
+			return eerr == nil && v == true
+		})
+		assert.False(t, wasAsked(count-1), "the avatar of the last comment, far below the window, was asked for before the reader scrolled to it")
+
+		require.NoError(t, frame.Locator(fmt.Sprintf("#remark42__comment-lazy-%d", count-1)).ScrollIntoViewIfNeeded())
+		eventually(t, waitTimeout, "the avatar of the last comment was not asked for once the reader scrolled to it", func() bool {
+			return wasAsked(count - 1)
+		})
 	})
 }

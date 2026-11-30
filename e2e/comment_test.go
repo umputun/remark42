@@ -93,7 +93,7 @@ func TestComment_EditWithinTheDeadline(t *testing.T) {
 
 	waitVisible(t, comment(frame, edited))
 	// an edit replaces the comment instead of adding one, and counting is the only sound
-	// way to say the old text is gone: a text filter cannot tell absent from off screen
+	// way to say the old text is gone: a text filter cannot tell absent from not drawn yet
 	assert.Equal(t, 1, articleCount(t, frame), "editing should not add a comment")
 	txt, err := frame.Locator("article").First().InnerText()
 	require.NoError(t, err)
@@ -174,8 +174,8 @@ func TestComment_DeleteRemovesTheText(t *testing.T) {
 	require.NoError(t, actions(frame, text).Locator(`button:has-text("Delete")`).Click())
 
 	// the widget does not remove the node, it swaps the text for a tombstone. asserting the
-	// tombstone is present says more than asserting the old text is gone, which a comment
-	// scrolled out of view would also satisfy
+	// tombstone is present says more than asserting the old text is gone, which a thread drawn
+	// again without the comment would also satisfy
 	waitVisible(t, comment(frame, "This comment was deleted"))
 
 	// and it stays gone instead of reappearing from cache on the next load. the survivor is

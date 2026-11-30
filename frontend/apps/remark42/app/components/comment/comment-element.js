@@ -47,7 +47,6 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
  * @property {'main' | 'pinned' | 'user'} view  the thread, the pinned block, or a profile
  * @property {boolean} [disabled]  a copy shown outside the thread, with no id of its own
  * @property {boolean} [collapsed]
- * @property {boolean} [inView]  false draws an empty placeholder, 100 pixels square
  * @property {number} [level]
  * @property {string} [mix]
  */
@@ -63,7 +62,6 @@ export function mountComment(root, initial) {
   let again = false;
 
   // what the preact component kept as its state
-  let renderDummy = typeof props.inView === 'boolean' ? !props.inView : false;
   let isCopied = false;
   /** @type {number | undefined} */
   let editDeadline = deadlineFor(props);
@@ -89,7 +87,7 @@ export function mountComment(root, initial) {
   const info = element('div', { class: styles.info, 'data-nosnippet': 'true' });
 
   const avatarBox = element('div', { class: styles.avatar });
-  // made when it is first shown: a comment out of view, collapsed or in a profile shows none
+  // made when it is first shown: a collapsed comment or one in a profile shows none
   /** @type {ReturnType<typeof avatarElement> | undefined} */
   let avatar;
 
@@ -523,26 +521,8 @@ export function mountComment(root, initial) {
         drawnClass = hiddenClass;
       }
       setId(id);
-      if (root.hasAttribute('style')) {
-        root.style.width = '';
-        root.style.height = '';
-      }
       destroyParts();
       placeChildren(root, [hiddenNote]);
-      return;
-    }
-
-    if (renderDummy && !props.editMode) {
-      // the placeholder has no class, as the preact one had none
-      if (drawnClass !== undefined) {
-        root.removeAttribute('class');
-        drawnClass = undefined;
-      }
-      setId(id);
-      root.style.width = '100px';
-      root.style.height = '100px';
-      destroyParts();
-      placeChildren(root, []);
       return;
     }
 
@@ -579,11 +559,6 @@ export function mountComment(root, initial) {
       drawnClass = rootClass;
     }
     setId(id);
-    // the placeholder's size goes, and the preact component left the attribute empty
-    if (root.hasAttribute('style')) {
-      root.style.width = '';
-      root.style.height = '';
-    }
 
     const link = `${o.locator.url}#${COMMENT_NODE_CLASSNAME_PREFIX}${o.id}`;
     /** @type {Node[]} */
@@ -724,9 +699,6 @@ export function mountComment(root, initial) {
     /** @param {CommentProps} next */
     update(next) {
       props = next;
-      if (props.inView) {
-        renderDummy = false;
-      }
       editDeadline = deadlineFor(props);
       render();
     },
