@@ -6,8 +6,10 @@
 // dimmed, with the action that takes the change back, until the page is opened again.
 
 import { classes, placeChildren } from '../../common/dom.js';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { keyedList } from '../../common/list.js';
+import { blockUser, hideUser, unblockUser, unhideUser } from '../../state/user.ts';
 import styles from './settings.module.css';
 
 /** @typedef {import('../../common/types.ts').User} User */
@@ -15,14 +17,9 @@ import styles from './settings.module.css';
 
 /**
  * @typedef {object} SettingsProps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
  * @property {User | null} user  the reader
  * @property {readonly BlockedUser[]} blockedUsers
  * @property {Record<string, User>} hiddenUsers
- * @property {(id: string, name: string, ttl: import('../../common/types.ts').BlockTTL) => Promise<void>} blockUser
- * @property {(id: string) => Promise<void>} unblockUser
- * @property {(user: User) => void} hideUser
- * @property {(id: string) => void} unhideUser
  * @property {() => void} onUnblockSomeone
  */
 
@@ -64,17 +61,17 @@ export function mountSettings(root, initial) {
 
   /** @param {keyof typeof messages} name @param {Record<string, string>} [values] */
   function say(name, values) {
-    return /** @type {string} */ (props.intl.formatMessage(messages[name], values));
+    return /** @type {string} */ (intl.formatMessage(messages[name], values));
   }
 
   /** @param {User} user */
   function toggleHidden(user) {
     if (unhidden.has(user.id)) {
       unhidden.delete(user.id);
-      props.hideUser(user);
+      hideUser(user);
     } else {
       unhidden.add(user.id);
-      props.unhideUser(user.id);
+      unhideUser(user.id);
       props.onUnblockSomeone();
     }
     render();
@@ -88,14 +85,14 @@ export function mountSettings(root, initial) {
       }
       unblocked.delete(user.id);
       render();
-      props.blockUser(user.id, user.name, 'permanently');
+      blockUser(user.id, user.name, 'permanently');
     } else {
       if (!window.confirm(say('unblockUser', { userName: user.name }))) {
         return;
       }
       unblocked.add(user.id);
       render();
-      props.unblockUser(user.id);
+      unblockUser(user.id);
       props.onUnblockSomeone();
     }
   }
@@ -127,7 +124,7 @@ export function mountSettings(root, initial) {
     if (time.getFullYear() - new Date().getFullYear() >= 50) {
       return say('permanently');
     }
-    return say('blockTime', { day: props.intl.formatDate(time), time: props.intl.formatTime(time) });
+    return say('blockTime', { day: intl.formatDate(time), time: intl.formatTime(time) });
   }
 
   /**

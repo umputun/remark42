@@ -1,4 +1,5 @@
 import { classes } from '../common/dom.js';
+import { intl } from '../common/intl.ts';
 import { messages } from './auth/auth.messages.ts';
 
 /**
@@ -6,10 +7,9 @@ import { messages } from './auth/auth.messages.ts';
  * are an indeterminate progress bar, a role that takes a name and is announced with it; a plain
  * div may not be named, so assistive technology can skip the label.
  *
- * @param {import('../common/intl-message.ts').IntlShape} intl
  * @param {string} [className]
  */
-export function preloaderElement(intl, className) {
+export function preloaderElement(className) {
   const preloader = document.createElement('div');
   preloader.className = classes('preloader', className);
   preloader.setAttribute('role', 'progressbar');

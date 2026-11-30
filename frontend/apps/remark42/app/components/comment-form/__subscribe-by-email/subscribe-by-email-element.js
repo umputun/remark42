@@ -5,9 +5,18 @@
 // form waits for the token, or has just unsubscribed, it asks whether that has happened: each time
 // the page becomes visible again, and every few seconds until the token expires.
 
+import {
+  emailConfirmationForSubscribe,
+  emailVerificationForSubscribe,
+  getEmailSubscription,
+  unsubscribeFromEmailUpdates,
+} from '../../../common/api.ts';
 import { placeChildren } from '../../../common/dom.js';
+import { intl } from '../../../common/intl.ts';
 import { defineMessages } from '../../../common/intl-message.ts';
+import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
+import { isUserAnonymous } from '../../../utils/isUserAnonymous.ts';
 import { isJwtExpired } from '../../../utils/jwt.ts';
 import { getPersistedEmail, isCompleteToken } from '../../auth/auth.utils.ts';
 import { buttonElement } from '../../button/button-element.js';
@@ -30,38 +39,19 @@ function sameAddress(a, b) {
 }
 
 /** @typedef {'email' | 'token' | 'subscribed' | 'unsubscribed'} Step */
-
-/**
- * @typedef {object} EmailSubscriptionProps
- * @property {boolean} subscribed  the reader is subscribed already
- * @property {string | undefined} userId
- * @property {boolean} anonymous  only registered users can subscribe
- */
-
-/**
- * @typedef {object} EmailSubscriptionDeps
- * @property {import('../../../common/intl-message.ts').IntlShape} intl
- * @property {(address: string) => Promise<{ address: string, updated: boolean }>} verify  asks for the email
- * @property {(token: string) => Promise<unknown>} confirm  sends the token from the email
- * @property {() => Promise<unknown>} unsubscribe
- * @property {() => Promise<{ user: { id: string }, address: string } | null | undefined>} subscription
- *   the subscription the server holds for the signed-in reader
- * @property {(on: boolean) => void} setSubscribed  stores whether the reader is subscribed
- */
+/** @typedef {import('../../../common/types.ts').User} User */
 
 /**
  * @param {HTMLElement} root  an empty div; its attributes and children are this component's
- * @param {EmailSubscriptionProps} initial
- * @param {EmailSubscriptionDeps} initialDeps
+ * @param {User | null} initial  the reader; only a registered one can subscribe
  */
-export function mountSubscribeByEmail(root, initial, initialDeps) {
-  let props = initial;
-  let deps = initialDeps;
+export function mountSubscribeByEmail(root, initial) {
+  let user = initial;
   /** @type {ReturnType<typeof emailForm> | null} */
   let form = null;
 
   const dropdown = dropdownElement(root, dropdownProps(), (items, control) => {
-    form = emailForm(items, props, deps, control);
+    form = emailForm(items, user, control);
     return {
       destroy() {
         form?.destroy();
@@ -71,24 +61,20 @@ export function mountSubscribeByEmail(root, initial, initialDeps) {
   });
 
   function dropdownProps() {
-    const { intl } = deps;
+    const anonymous = isUserAnonymous(user);
     return {
       title: intl.formatMessage(messages.email),
-      disabled: props.anonymous,
-      buttonTitle: intl.formatMessage(props.anonymous ? messages.onlyRegisteredUsers : messages.subscribeByEmail),
+      disabled: anonymous,
+      buttonTitle: intl.formatMessage(anonymous ? messages.onlyRegisteredUsers : messages.subscribeByEmail),
     };
   }
 
   return {
-    /**
-     * @param {EmailSubscriptionProps} next
-     * @param {EmailSubscriptionDeps} [nextDeps]
-     */
-    update(next, nextDeps = deps) {
-      props = next;
-      deps = nextDeps;
+    /** @param {User | null} next */
+    update(next) {
+      user = next;
       dropdown.update(dropdownProps());
-      form?.update(props, deps);
+      form?.update(user);
     },
     destroy() {
       dropdown.destroy();
@@ -100,15 +86,13 @@ export function mountSubscribeByEmail(root, initial, initialDeps) {
  * The form inside the open dropdown. It starts on the subscription when the reader has one.
  *
  * @param {HTMLElement} slot  the element whose children the form sets
- * @param {EmailSubscriptionProps} initial
- * @param {EmailSubscriptionDeps} initialDeps
+ * @param {User | null} initial
  * @param {import('../../dropdown/dropdown-element.js').DropdownControl} control
  */
-function emailForm(slot, initial, initialDeps, control) {
-  let props = initial;
-  let deps = initialDeps;
+function emailForm(slot, initial, control) {
+  let user = initial;
   /** @type {Step} */
-  let step = props.subscribed ? 'subscribed' : 'email';
+  let step = user?.email_subscription ? 'subscribed' : 'email';
   let token = '';
   let address = getPersistedEmail();
   let loading = false;
@@ -157,7 +141,7 @@ function emailForm(slot, initial, initialDeps, control) {
   errorBox.className = styles.error;
   errorBox.setAttribute('role', 'alert');
   const submit = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
-  const preloader = preloaderElement(deps.intl, styles.preloader);
+  const preloader = preloaderElement(styles.preloader);
   const submitLabel = document.createTextNode('');
 
   const subscribedBox = document.createElement('div');
@@ -184,7 +168,6 @@ function emailForm(slot, initial, initialDeps, control) {
     if (destroyed) {
       return;
     }
-    const { intl } = deps;
     const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
 
     // a click elsewhere on the page while the reader is in the mailbox would otherwise drop the token step
@@ -262,9 +245,9 @@ function emailForm(slot, initial, initialDeps, control) {
       if (document.hidden) {
         return;
       }
-      const subscription = await deps.subscription().catch(() => null);
+      const subscription = await getEmailSubscription().catch(() => null);
       // another tab may have signed in as someone else since the form opened
-      if (!active || destroyed || !subscription?.address || subscription.user.id !== props.userId) {
+      if (!active || destroyed || !subscription?.address || subscription.user.id !== user?.id) {
         return;
       }
       // the token step waits for one address; a link to an earlier, perhaps mistyped one does not end
@@ -273,7 +256,7 @@ function emailForm(slot, initial, initialDeps, control) {
         return;
       }
       justSubscribed = watching !== 'email';
-      deps.setSubscribed(true);
+      setUserSubscribed(true);
       step = 'subscribed';
       render();
     }
@@ -313,7 +296,7 @@ function emailForm(slot, initial, initialDeps, control) {
       if (sending === 'email') {
         let verification;
         try {
-          verification = await deps.verify(address);
+          verification = await emailVerificationForSubscribe(address);
           justSubscribed = true;
         } catch (err) {
           // the status says the address is subscribed already; the code only picks the message
@@ -323,20 +306,20 @@ function emailForm(slot, initial, initialDeps, control) {
           verification = { address, updated: true };
         }
         if (verification.updated) {
-          deps.setSubscribed(true);
+          setUserSubscribed(true);
           step = 'subscribed';
         } else {
           token = '';
           step = 'token';
         }
       } else if (sending === 'token') {
-        await deps.confirm(currentToken);
-        deps.setSubscribed(true);
+        await emailConfirmationForSubscribe(currentToken);
+        setUserSubscribed(true);
         justSubscribed = true;
         step = 'subscribed';
       }
     } catch (err) {
-      error = extractErrorMessageFromResponse(/** @type {any} */ (err), deps.intl);
+      error = extractErrorMessageFromResponse(/** @type {any} */ (err), intl);
     } finally {
       loading = false;
       render();
@@ -352,7 +335,7 @@ function emailForm(slot, initial, initialDeps, control) {
     const pasted = value.trim();
     try {
       if (pasted.length > 0 && isJwtExpired(pasted)) {
-        error = deps.intl.formatMessage(messages.expiredToken);
+        error = intl.formatMessage(messages.expiredToken);
       } else if (isCompleteToken(pasted)) {
         void send(pasted);
       }
@@ -373,11 +356,11 @@ function emailForm(slot, initial, initialDeps, control) {
     loading = true;
     render();
     try {
-      await deps.unsubscribe();
-      deps.setSubscribed(false);
+      await unsubscribeFromEmailUpdates();
+      setUserSubscribed(false);
       step = 'unsubscribed';
     } catch (err) {
-      error = extractErrorMessageFromResponse(/** @type {any} */ (err), deps.intl);
+      error = extractErrorMessageFromResponse(/** @type {any} */ (err), intl);
     } finally {
       loading = false;
       render();
@@ -385,13 +368,9 @@ function emailForm(slot, initial, initialDeps, control) {
   }
 
   return {
-    /**
-     * @param {EmailSubscriptionProps} next
-     * @param {EmailSubscriptionDeps} [nextDeps]
-     */
-    update(next, nextDeps = deps) {
-      props = next;
-      deps = nextDeps;
+    /** @param {User | null} next */
+    update(next) {
+      user = next;
       render();
     },
     destroy() {

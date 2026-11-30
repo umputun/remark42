@@ -4,37 +4,20 @@
 import '../../styles/global.css';
 import { classes, placeChildren } from '../../common/dom.js';
 import { getDirection } from '../../common/direction.ts';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
 import { maxShownComments, noFooter, url } from '../../common/settings.ts';
-import { getComment, getPreview, uploadImage } from '../../common/api.ts';
+import { getComment } from '../../common/api.ts';
 import { setRedraw, state } from '../../state/state.ts';
-import {
-  blockUser,
-  fetchBlockedUsers,
-  fetchUser,
-  hideUser,
-  signout,
-  unblockUser,
-  unhideUser,
-} from '../../state/user.ts';
-import {
-  addComment,
-  fetchComments,
-  loadMoreComments,
-  setCommentsReadOnlyState,
-  updateSorting,
-} from '../../state/comments.ts';
-import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
+import { fetchBlockedUsers, fetchUser, signout } from '../../state/user.ts';
+import { addComment, fetchComments, loadMoreComments } from '../../state/comments.ts';
 import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { buttonElement } from '../auth/components/button-element.js';
-import { signInDeps } from '../auth/sign-in-deps.ts';
 import { mountAuthPanel } from '../auth-panel/panel.js';
 import { mountCommentForm } from '../comment-form/comment-form-element.js';
-import { subscribeByEmailArgs, subscribeByTelegramArgs } from '../comment-form/form-deps.ts';
-import { loadEmoji } from '../comment-form/emoji-data.ts';
 import { mountConnectedComment } from '../comment/connect.ts';
 import { preloaderElement } from '../preloader-element.js';
 import { mountSettings } from '../settings/user-lists.js';
@@ -157,19 +140,11 @@ function slot(make, mount) {
 const blank = (tag) => () => document.createElement(tag);
 
 /**
- * @typedef {object} RootDeps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
- */
-
-/**
  * Draws the widget into an empty element, and again whenever the state changes, until destroyed.
  *
  * @param {HTMLElement} node  the element the widget is drawn in; it holds the widget alone
- * @param {RootDeps} deps
  */
-export function mountRoot(node, deps) {
-  const { intl } = deps;
-
+export function mountRoot(node) {
   let isUserLoading = true;
   // without max_shown_comments a phone starts with the first MAX_SHOWN_ROOT_COMMENTS and a desktop
   // with every comment loaded, as before the setting applied to desktop
@@ -194,13 +169,11 @@ export function mountRoot(node, deps) {
     timers.add(id);
   };
 
-  const signInFor = () => signInDeps(intl, state.theme);
-
   const widget = document.createElement('div');
   node.append(widget);
 
   const preloader = slot(
-    () => preloaderElement(intl, styles.preloader),
+    () => preloaderElement(styles.preloader),
     () => ({ destroy() {} })
   );
 
@@ -209,54 +182,28 @@ export function mountRoot(node, deps) {
     hiddenUsers: state.hiddenUsers,
     isCommentsDisabled: Boolean(state.info.read_only),
     postInfo: state.info,
-    signout,
     onBlockedUsersShow,
     onBlockedUsersHide,
-    onCommentsChangeReadOnlyMode: setCommentsReadOnlyState,
   });
-  const authPanel = slot(blank('div'), (root) => mountAuthPanel(root, authPanelProps(), signInFor()));
+  const authPanel = slot(blank('div'), (root) => mountAuthPanel(root, authPanelProps()));
 
   const main = document.createElement('div');
 
   const settingsProps = () => ({
-    intl,
     user: state.user,
     hiddenUsers: state.hiddenUsers,
     blockedUsers: state.bannedUsers,
-    blockUser,
-    unblockUser,
-    hideUser,
-    unhideUser,
     onUnblockSomeone: () => {
       wasSomeoneUnblocked = true;
     },
   });
   const settings = slot(blank('div'), (root) => mountSettings(root, settingsProps()));
 
-  const formArgs = () => {
-    const { user } = state;
-    /** @type {Parameters<typeof mountCommentForm>[1]} */
-    const props = {
-      id: encodeURI(url || ''),
-      user,
-      mix: styles.input,
-      mode: 'main',
-    };
-    /** @type {Parameters<typeof mountCommentForm>[2]} */
-    const formDeps = {
-      intl,
-      onSubmit: (text, title) => addComment(text, title),
-      getPreview,
-      uploadImage: isUserAnonymous(user) ? undefined : uploadImage,
-      loadEmoji,
-      signIn: signInFor(),
-      rss: { props: { userId: user?.id ?? null }, intl },
-      email: subscribeByEmailArgs(user, intl),
-      telegram: subscribeByTelegramArgs(user, intl),
-    };
-    return /** @type {const} */ ([props, formDeps]);
-  };
-  const form = slot(blank('div'), (root) => mountCommentForm(root, ...formArgs()));
+  /** @returns {Parameters<typeof mountCommentForm>[1]} */
+  const formProps = () => ({ id: encodeURI(url || ''), user: state.user, mix: styles.input, mode: 'main' });
+  const form = slot(blank('div'), (root) =>
+    mountCommentForm(root, formProps(), { onSubmit: (text, title) => addComment(text, title) })
+  );
 
   const pinnedRegion = document.createElement('div');
   pinnedRegion.className = styles.pinnedComments;
@@ -267,9 +214,8 @@ export function mountRoot(node, deps) {
   const sortPickerBox = document.createElement('div');
   sortPickerBox.className = styles.sortPicker;
   sortPickerBox.setAttribute('data-nosnippet', 'true');
-  const sortProps = () => ({ sort: state.comments.sort, onChange: updateSorting });
   const sortPicker = slot(blank('span'), (root) => {
-    const picker = mountSortPicker(root, sortProps(), intl);
+    const picker = mountSortPicker(root, state.comments.sort);
     // the picker holds nothing to let go of
     return { update: picker.update, destroy() {} };
   });
@@ -282,7 +228,7 @@ export function mountRoot(node, deps) {
   /** @type {Map<string, { item: HTMLElement, part: ReturnType<typeof mountThread> }>} */
   const threads = new Map();
   const commentsPreloader = slot(
-    () => preloaderElement(intl, styles.preloader),
+    () => preloaderElement(styles.preloader),
     () => ({ destroy() {} })
   );
   const showMoreButton = buttonElement({ className: styles.moreComments });
@@ -317,7 +263,7 @@ export function mountRoot(node, deps) {
   });
   footerText.append(...(typeof powered === 'string' ? [powered] : powered));
 
-  const threadDeps = { intl, revealed: () => revealedComments };
+  const revealed = () => revealedComments;
 
   function destroyThreads() {
     for (const { part } of threads.values()) {
@@ -362,7 +308,7 @@ export function mountRoot(node, deps) {
         drawn.part.update(own);
       } else {
         const article = pinnedRegion.appendChild(document.createElement('article'));
-        pinned.set(comment.id, { article, part: mountConnectedComment(article, own, intl) });
+        pinned.set(comment.id, { article, part: mountConnectedComment(article, own) });
       }
     }
     placeChildren(
@@ -424,7 +370,7 @@ export function mountRoot(node, deps) {
       } else {
         // put on the page before it is drawn; placeChildren puts it in its place below
         const item = threadList.appendChild(document.createElement('div'));
-        threads.set(id, { item, part: mountThread(item, { id, level: 0 }, threadDeps) });
+        threads.set(id, { item, part: mountThread(item, { id, level: 0 }, revealed) });
       }
     }
     placeChildren(
@@ -487,10 +433,10 @@ export function mountRoot(node, deps) {
     placeChildren(widget, children);
 
     preloader.settle();
-    authPanel.settle((panel) => panel.update(authPanelProps(), signInFor()));
+    authPanel.settle((panel) => panel.update(authPanelProps()));
     settings.settle((part) => part.update(settingsProps()));
-    form.settle((part) => part.update(...formArgs()));
-    sortPicker.settle((part) => part.update(sortProps(), intl));
+    form.settle((part) => part.update(formProps()));
+    sortPicker.settle((part) => part.update(state.comments.sort));
     if (mainShown) {
       renderPinned(pinnedComments);
       renderThreads();

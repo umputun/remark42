@@ -33,6 +33,7 @@
 // or a click puts the emoji's `:name:` and a space in place of what was typed, and Escape or
 // moving the focus away closes the list.
 
+import { loadEmoji } from './emoji-data.ts';
 import { searchEmoji } from './emoji-search.ts';
 import { insertText } from './insert-text.js';
 import styles from './text-expander.module.css';
@@ -154,20 +155,13 @@ function visible(element) {
 }
 
 /**
- * @typedef {object} EmojiCompletionDeps
- * @property {() => Promise<Record<string, string>>} loadEmoji  the name-to-emoji table
- */
-
-/**
  * Adds the completion to a field. The list is drawn right after the field, in the same parent,
  * and positioned there under the caret; a parent that sets its children again keeps `openList()`
  * among them.
  *
  * @param {HTMLTextAreaElement} textarea
- * @param {EmojiCompletionDeps} initialDeps
  */
-export function emojiCompletion(textarea, initialDeps) {
-  let deps = initialDeps;
+export function emojiCompletion(textarea) {
   // the combobox reads Ctrl+N and Ctrl+P as the arrows on a Mac
   const ctrlBindings = Boolean(navigator.userAgent.match(/Macintosh/));
 
@@ -191,7 +185,7 @@ export function emojiCompletion(textarea, initialDeps) {
   async function suggestions(text) {
     let found;
     try {
-      found = searchEmoji(await deps.loadEmoji(), text);
+      found = searchEmoji(await loadEmoji(), text);
     } catch {
       return null;
     }
@@ -470,10 +464,6 @@ export function emojiCompletion(textarea, initialDeps) {
   return {
     /** the list while it is open */
     openList: () => menu,
-    /** @param {EmojiCompletionDeps} nextDeps */
-    update(nextDeps) {
-      deps = nextDeps;
-    },
     destroy() {
       deactivate();
       match = null;

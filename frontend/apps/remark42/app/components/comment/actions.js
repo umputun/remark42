@@ -4,6 +4,7 @@
 // caller may pass new functions on every update.
 
 import { classes, placeChildren } from '../../common/dom.js';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { buttonElement } from '../auth/components/button-element.js';
 import { countdown } from '../countdown.js';
@@ -41,11 +42,9 @@ import styles from './comment-actions.module.css';
 /**
  * @param {HTMLElement} root  an empty element; its attributes and children are this component's
  * @param {ActionsProps} initial
- * @param {import('../../common/intl-message.ts').IntlShape} initialIntl
  */
-export function mountActions(root, initial, initialIntl) {
+export function mountActions(root, initial) {
   let props = initial;
-  let intl = initialIntl;
 
   root.className = classes('comment-actions', styles.root);
   root.setAttribute('data-nosnippet', 'true');
@@ -70,7 +69,7 @@ export function mountActions(root, initial, initialIntl) {
   const unblock = link();
   const remove = link();
   const blockProps = () => ({
-    items: getBlockingDurations(intl),
+    items: getBlockingDurations(),
     size: /** @type {const} */ ('sm'),
     title: intl.formatMessage(messages.blockingPeriod),
     onChange: (/** @type {string} */ ttl) =>
@@ -170,13 +169,9 @@ export function mountActions(root, initial, initialIntl) {
   }
 
   return {
-    /**
-     * @param {ActionsProps} next
-     * @param {import('../../common/intl-message.ts').IntlShape} [nextIntl]
-     */
-    update(next, nextIntl = intl) {
+    /** @param {ActionsProps} next */
+    update(next) {
       props = next;
-      intl = nextIntl;
       render();
     },
     destroy() {

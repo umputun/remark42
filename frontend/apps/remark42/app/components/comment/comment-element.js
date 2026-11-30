@@ -4,6 +4,7 @@
 // redraws, and destroy() stops the comment's timers and its parts.
 
 import { classes, placeChildren, svgElement, SVG_NS } from '../../common/dom.js';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { webAssetUrl } from '../../common/web-asset.ts';
@@ -11,6 +12,8 @@ import { StaticStore } from '../../common/static-store.ts';
 import { copy } from '../../common/copy.ts';
 import { sizeImages } from '../../common/sized-images.js';
 import { CommentMode } from '../../common/types.ts';
+import * as comments from '../../state/comments.ts';
+import * as users from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
@@ -33,7 +36,6 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
 /** @typedef {import('../../common/types.ts').Comment} CommentData */
 /** @typedef {import('../../common/types.ts').User} User */
 /** @typedef {import('../../common/types.ts').BlockTTL} BlockTTL */
-/** @typedef {import('../../common/intl-message.ts').IntlShape} IntlShape */
 
 /**
  * @typedef {object} CommentProps
@@ -52,47 +54,11 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
  */
 
 /**
- * @typedef {object} CommentActionsDeps  what the reader's actions change; each may be missing
- * @property {(text: string, title: string, pid?: string) => Promise<unknown>} [addComment]
- * @property {(id: string, text: string) => Promise<unknown>} [updateComment]
- * @property {(id: string) => unknown} [removeComment]
- * @property {(state: { id: string, state: CommentMode }) => unknown} [setReplyEditState]
- * @property {(id: string, value: boolean) => unknown} [setPinState]
- * @property {(id: string, name: string, ttl: BlockTTL) => unknown} [blockUser]
- * @property {(id: string) => unknown} [unblockUser]
- * @property {(user: User) => unknown} [hideUser]
- * @property {(id: string, value: boolean) => unknown} [setVerifiedStatus]
- * @property {(id: string, text: string, approved: boolean) => unknown} [approveComment]
- */
-
-/**
- * @typedef {object} CommentFormBase  what every form under a comment shares
- * @property {() => Promise<Record<string, string>>} loadEmoji
- * @property {import('../auth/sign-in.js').SignInDeps} signIn
- * @property {IntlShape} rssIntl
- * @property {import('../comment-form/comment-form-element.js').CommentFormDeps['email']} email
- * @property {import('../comment-form/comment-form-element.js').CommentFormDeps['telegram']} telegram
- */
-
-/**
- * @typedef {object} CommentDeps
- * @property {IntlShape} intl  the comment's own text, its questions and its forms
- * @property {IntlShape} partsIntl  the actions under it, which take the widget's locale
- * @property {import('./votes.js').VotesDeps} votes
- * @property {CommentActionsDeps} actions
- * @property {(text: string) => Promise<string>} [getPreview]
- * @property {(image: File) => Promise<import('../../common/types.ts').Image>} [uploadImage]
- * @property {CommentFormBase} [form]  none means the comment draws no reply or edit form
- */
-
-/**
  * @param {HTMLElement} root  an empty article; its attributes and children are this component's
  * @param {CommentProps} initial
- * @param {CommentDeps} initialDeps
  */
-export function mountComment(root, initial, initialDeps) {
+export function mountComment(root, initial) {
   let props = initial;
-  let deps = initialDeps;
   let destroyed = false;
   let mounted = false;
   let rendering = false;
@@ -232,7 +198,7 @@ export function mountComment(root, initial, initialDeps) {
   const isAnonymous = () => isUserAnonymous(props.user);
   const isCurrentUser = () => !isGuest() && props.data.user.id === props.user?.id;
   const say = (/** @type {keyof typeof messages} */ name, /** @type {Record<string, string>} */ values = {}) =>
-    /** @type {string} */ (deps.intl.formatMessage(messages[name], values));
+    /** @type {string} */ (intl.formatMessage(messages[name], values));
 
   function avatarProps() {
     const { user: author } = props.data;
@@ -251,7 +217,7 @@ export function mountComment(root, initial, initialDeps) {
   }
 
   function setReplyEditState(/** @type {CommentMode} */ state) {
-    deps.actions.setReplyEditState?.({ id: props.data.id, state });
+    comments.setCommentMode({ id: props.data.id, state });
   }
 
   function toggleReplying() {
@@ -273,7 +239,7 @@ export function mountComment(root, initial, initialDeps) {
   function togglePin() {
     const value = !props.data.pin;
     if (window.confirm(say(value ? 'pinComment' : 'unpinComment'))) {
-      deps.actions.setPinState?.(props.data.id, value);
+      comments.setPinState(props.data.id, value);
     }
   }
 
@@ -281,7 +247,7 @@ export function mountComment(root, initial, initialDeps) {
     const value = !props.data.user.verified;
     const { id, name } = props.data.user;
     if (window.confirm(say(value ? 'verifyUser' : 'unverifyUser', { userName: name }))) {
-      deps.actions.setVerifiedStatus?.(id, value);
+      users.setVerifiedStatus(id, value);
     }
   }
 
@@ -291,7 +257,7 @@ export function mountComment(root, initial, initialDeps) {
     clearTimeout(blockTimer);
     blockTimer = setTimeout(() => {
       const { user: author } = props.data;
-      const blockDuration = getBlockingDurations(deps.intl).find((el) => el.value === ttl);
+      const blockDuration = getBlockingDurations().find((el) => el.value === ttl);
       // the placeholder option has no duration
       if (!blockDuration) {
         return;
@@ -304,7 +270,7 @@ export function mountComment(root, initial, initialDeps) {
         duration: duration.charAt(0).toLowerCase() + duration.slice(1),
       });
       if (window.confirm(question)) {
-        deps.actions.blockUser?.(author.id, author.name, ttl);
+        users.blockUser(author.id, author.name, ttl);
       }
     }, BLOCK_WAIT_MS);
   }
@@ -312,27 +278,27 @@ export function mountComment(root, initial, initialDeps) {
   function unblockUser() {
     const { user: author } = props.data;
     if (window.confirm(say('unblockUser', { userName: author.name }))) {
-      deps.actions.unblockUser?.(author.id);
+      users.unblockUser(author.id);
     }
   }
 
   function deleteComment() {
     if (window.confirm(say('deleteMessage'))) {
       setReplyEditState(CommentMode.None);
-      deps.actions.removeComment?.(props.data.id);
+      comments.removeComment(props.data.id);
     }
   }
 
   function toggleApprove() {
     const { data } = props;
-    deps.actions.approveComment?.(data.id, data.text, Boolean(data.pendingApproval));
+    comments.approveComment(data.id, data.text, Boolean(data.pendingApproval));
   }
 
   function hideUser() {
     if (!window.confirm(say('hideUserComments', { userName: props.data.user.name }))) {
       return;
     }
-    deps.actions.hideUser?.(props.data.user);
+    users.hideUser(props.data.user);
   }
 
   /** @param {Event} evt */
@@ -351,7 +317,7 @@ export function mountComment(root, initial, initialDeps) {
 
   async function copyComment() {
     const { name } = props.data.user;
-    const when = localDatetime(deps.intl, new Date(props.data.time));
+    const when = localDatetime(new Date(props.data.time));
     // the text as shown, which a collapsed comment does not show
     const content = text.isConnected ? (text.textContent ?? '') : '';
     try {
@@ -420,48 +386,41 @@ export function mountComment(root, initial, initialDeps) {
   }
 
   /**
+   * What the form does with its text: a reply is added under the comment, an edit replaces its text.
+   *
    * @param {CommentMode} mode
-   * @param {CommentFormBase} base
-   * @returns {import('../comment-form/comment-form-element.js').CommentFormDeps}
    */
-  function formDeps(mode, base) {
-    const uploadImage = isAnonymous() ? undefined : deps.uploadImage;
-    return {
-      intl: deps.intl,
-      onSubmit:
-        mode === CommentMode.Reply
-          ? async (value, pageTitle) => {
-              await deps.actions.addComment?.(value, pageTitle, props.data.id);
-              setReplyEditState(CommentMode.None);
-            }
-          : async (value) => {
-              await deps.actions.updateComment?.(props.data.id, value);
-              setReplyEditState(CommentMode.None);
-            },
-      getPreview: (value) => /** @type {NonNullable<CommentDeps['getPreview']>} */ (deps.getPreview)(value),
-      onCancel: mode === CommentMode.Reply ? toggleReplying : toggleEditing,
-      uploadImage: uploadImage && ((image) => uploadImage(image)),
-      loadEmoji: base.loadEmoji,
-      signIn: base.signIn,
-      rss: { props: { userId: props.user?.id ?? null }, intl: base.rssIntl },
-      email: base.email,
-      telegram: base.telegram,
-    };
+  function formHandlers(mode) {
+    return mode === CommentMode.Reply
+      ? {
+          onSubmit: async (/** @type {string} */ value, /** @type {string} */ pageTitle) => {
+            await comments.addComment(value, pageTitle, props.data.id);
+            setReplyEditState(CommentMode.None);
+          },
+          onCancel: toggleReplying,
+        }
+      : {
+          onSubmit: async (/** @type {string} */ value) => {
+            await comments.updateComment(props.data.id, value);
+            setReplyEditState(CommentMode.None);
+          },
+          onCancel: toggleEditing,
+        };
   }
 
   /** the form under the comment, or none, as the mode and view ask */
   function placeForm() {
     const mode = props.editMode ?? CommentMode.None;
-    const wanted = deps.form && props.view === 'main' && mode !== CommentMode.None ? mode : CommentMode.None;
+    const wanted = props.view === 'main' && mode !== CommentMode.None ? mode : CommentMode.None;
     if (form && form.mode !== wanted) {
       form.form?.destroy();
       form = undefined;
     }
-    if (wanted === CommentMode.None || !deps.form) {
+    if (wanted === CommentMode.None) {
       return;
     }
     if (form) {
-      form.form?.update(formProps(wanted), formDeps(wanted, deps.form));
+      form.form?.update(formProps(wanted));
       return;
     }
     // mounted by mountPlacedForm once its element is on the page: the form sizes its field to the
@@ -471,10 +430,10 @@ export function mountComment(root, initial, initialDeps) {
 
   /** mounts a form placeForm made, now that its element is on the page */
   function mountPlacedForm() {
-    if (!form || form.form || !deps.form) {
+    if (!form || form.form) {
       return;
     }
-    form.form = mountCommentForm(form.root, formProps(form.mode), formDeps(form.mode, deps.form));
+    form.form = mountCommentForm(form.root, formProps(form.mode), formHandlers(form.mode));
   }
 
   function placeVotes() {
@@ -491,16 +450,16 @@ export function mountComment(root, initial, initialDeps) {
       disabled: isVotesDisabled(),
     };
     if (votes) {
-      votes.votes.update(votesProps, deps.votes);
+      votes.votes.update(votesProps);
       return;
     }
     const votesRoot = document.createElement('span');
-    votes = { root: votesRoot, votes: mountVotes(votesRoot, votesProps, deps.votes) };
+    votes = { root: votesRoot, votes: mountVotes(votesRoot, votesProps) };
   }
 
   function placeActions() {
     // only a comment in the thread can be replied to, edited or moderated: a pinned copy and a
-    // comment in a reader's profile have no handlers for any of it
+    // comment in a reader's profile draw no actions row
     if (!((!props.collapsed || !props.data.delete) && props.view === 'main')) {
       actions?.actions.destroy();
       actions = undefined;
@@ -543,11 +502,11 @@ export function mountComment(root, initial, initialDeps) {
       onToggleApprove: toggleApprove,
     };
     if (actions) {
-      actions.actions.update(actionsProps, deps.partsIntl);
+      actions.actions.update(actionsProps);
       return;
     }
     const actionsRoot = document.createElement('div');
-    actions = { root: actionsRoot, actions: mountActions(actionsRoot, actionsProps, deps.partsIntl) };
+    actions = { root: actionsRoot, actions: mountActions(actionsRoot, actionsProps) };
   }
 
   function render() {
@@ -713,7 +672,7 @@ export function mountComment(root, initial, initialDeps) {
     } else {
       timeText.dateTime = when.toISOString();
     }
-    timeText.textContent = localDatetime(deps.intl, when);
+    timeText.textContent = localDatetime(when);
     infoParts.push(time);
 
     if (Boolean(props.level) && /** @type {number} */ (props.level) > 0 && props.view === 'main') {
@@ -800,13 +759,9 @@ export function mountComment(root, initial, initialDeps) {
   render();
 
   return {
-    /**
-     * @param {CommentProps} next
-     * @param {CommentDeps} nextDeps
-     */
-    update(next, nextDeps) {
+    /** @param {CommentProps} next */
+    update(next) {
       props = next;
-      deps = nextDeps;
       if (props.inView) {
         renderDummy = false;
       }
@@ -823,11 +778,8 @@ export function mountComment(root, initial, initialDeps) {
   };
 }
 
-/**
- * @param {IntlShape} intl
- * @param {Date} date
- */
-function localDatetime(intl, date) {
+/** @param {Date} date */
+function localDatetime(date) {
   return /** @type {string} */ (
     intl.formatMessage(messages.commentTime, { day: intl.formatDate(date), time: intl.formatTime(date) })
   );

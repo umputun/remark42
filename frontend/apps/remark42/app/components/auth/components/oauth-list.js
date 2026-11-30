@@ -2,7 +2,9 @@
 
 import { classes } from '../../../common/dom.js';
 import { BASE_URL } from '../../../common/constants.config.ts';
+import { intl } from '../../../common/intl.ts';
 import { siteId } from '../../../common/settings.ts';
+import { state } from '../../../state/state.ts';
 import { messages } from '../auth.messages.ts';
 import { getButtonVariant, getProviderData } from './oauth.utils.ts';
 import styles from './oauth.module.css';
@@ -10,18 +12,10 @@ import styles from './oauth.module.css';
 const location = encodeURIComponent(`${window.location.origin}${window.location.pathname}?selfClose`);
 
 /**
- * @typedef {object} OAuthListDeps
- * @property {import('../../../common/intl-message.ts').IntlShape} intl
- * @property {import('../../../common/types.ts').Theme} theme  which icon a provider with two shows
- * @property {(evt: MouseEvent) => void} onOauthClick  a provider's button was clicked
- */
-
-/**
  * @param {import('../../../common/types.ts').OAuthProvider[]} providers
- * @param {OAuthListDeps} initialDeps
+ * @param {(evt: MouseEvent) => void} onOauthClick  a provider's button was clicked
  */
-export function oauthList(providers, initialDeps) {
-  let deps = initialDeps;
+export function oauthList(providers, onOauthClick) {
   const variant = getButtonVariant(providers.length);
   const root = document.createElement('ul');
   root.className = classes('oauth', styles.root);
@@ -34,7 +28,7 @@ export function oauthList(providers, initialDeps) {
     button.rel = 'noopener noreferrer';
     button.href = `${BASE_URL}/auth/${provider}/login?from=${location}&site=${siteId}`;
     button.className = classes('oauth-button', styles.button, styles[variant], styles[provider]);
-    button.addEventListener('click', (evt) => deps.onOauthClick(evt));
+    button.addEventListener('click', onOauthClick);
     const icon = document.createElement('img');
     icon.className = 'oauth-icon';
     icon.src = '';
@@ -50,9 +44,10 @@ export function oauthList(providers, initialDeps) {
 
   function render() {
     for (const { provider, button, icon } of items) {
-      const { name, icon: src } = getProviderData(provider, deps.theme);
+      // a provider with two icons shows the one of the theme
+      const { name, icon: src } = getProviderData(provider, state.theme);
       button.dataset.providerName = name;
-      button.title = deps.intl.formatMessage(messages.oauthTitle, { provider: name });
+      button.title = intl.formatMessage(messages.oauthTitle, { provider: name });
       // only when it differs: setting a source again restarts the image's load
       if (icon.getAttribute('src') !== src) {
         icon.src = src;
@@ -63,10 +58,7 @@ export function oauthList(providers, initialDeps) {
   render();
   return {
     root,
-    /** @param {OAuthListDeps} next */
-    update(next) {
-      deps = next;
-      render();
-    },
+    /** draws the icons of the theme as it is now */
+    update: render,
   };
 }

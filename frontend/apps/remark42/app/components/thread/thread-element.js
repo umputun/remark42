@@ -3,6 +3,7 @@
 
 import { classes, placeChildren } from '../../common/dom.js';
 import { keyedList } from '../../common/list.js';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
@@ -66,22 +67,15 @@ export function getReplies(id, level) {
 }
 
 /**
- * @typedef {object} ThreadDeps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
- * @property {() => ReadonlySet<string>} revealed  ids of comments drawn in full whether or not
- *   they are in view
- */
-
-/**
  * @param {HTMLElement} root  an empty element on the page; its attributes and children are this
  *   thread's. It has to be on the page already, since a comment out of view measures the
  *   placeholder it draws
  * @param {{ id: string, level: number }} props
- * @param {ThreadDeps} deps
+ * @param {() => ReadonlySet<string>} revealed  ids of comments drawn in full whether or not they
+ *   are in view
  */
-export function mountThread(root, props, deps) {
+export function mountThread(root, props, revealed) {
   const { id, level } = props;
-  const { intl } = deps;
   let inView = false;
 
   const article = document.createElement('article');
@@ -97,7 +91,7 @@ export function mountThread(root, props, deps) {
     (replyId) => {
       // put on the page before it is drawn; the list puts it in its place afterwards
       const node = list.appendChild(document.createElement('div'));
-      replies.set(replyId, mountThread(node, { id: replyId, level: level + 1 }, deps));
+      replies.set(replyId, mountThread(node, { id: replyId, level: level + 1 }, revealed));
       return node;
     },
     (_, replyId) => replies.get(replyId)?.update()
@@ -124,10 +118,10 @@ export function mountThread(root, props, deps) {
     data: state.comments.allComments[id],
     repliesCount: state.comments.childComments[id]?.length ?? 0,
     level,
-    inView: inView || deps.revealed().has(id),
+    inView: inView || revealed().has(id),
   });
 
-  const comment = mountConnectedComment(article, own(), intl);
+  const comment = mountConnectedComment(article, own());
   const stopWatching = watchInView(article, (now) => {
     inView = now;
     comment.update(own());

@@ -4,6 +4,7 @@
 
 import { classes } from '../../common/dom.js';
 import { API_BASE, BASE_URL } from '../../common/constants.config.ts';
+import { intl } from '../../common/intl.ts';
 import { buttonElement } from '../button/button-element.js';
 import { messages } from './telegram.messages.ts';
 import styles from './telegram-link.module.css';
@@ -20,13 +21,9 @@ const SPACELESS_LOCALES = new Set(['ja', 'zh', 'zh-tw']);
  * @property {string | null} [errorMessage]
  */
 
-/**
- * @param {TelegramLinkProps} initial
- * @param {import('../../common/intl-message.ts').IntlShape} initialIntl
- */
-export function telegramLink(initial, initialIntl) {
+/** @param {TelegramLinkProps} initial */
+export function telegramLink(initial) {
   let props = initial;
-  let intl = initialIntl;
 
   const paragraph = document.createElement('p');
   paragraph.className = classes('telegram', styles.telegram);
@@ -99,13 +96,9 @@ export function telegramLink(initial, initialIntl) {
   return {
     /** the nodes to place, in order */
     nodes: () => nodes,
-    /**
-     * @param {TelegramLinkProps} next
-     * @param {import('../../common/intl-message.ts').IntlShape} [nextIntl]
-     */
-    update(next, nextIntl = intl) {
+    /** @param {TelegramLinkProps} next */
+    update(next) {
       props = next;
-      intl = nextIntl;
       render();
     },
   };

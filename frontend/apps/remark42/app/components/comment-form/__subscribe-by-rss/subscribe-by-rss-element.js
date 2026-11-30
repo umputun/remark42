@@ -2,6 +2,7 @@
 // site and of the replies to the reader.
 
 import { API_BASE, BASE_URL } from '../../../common/constants.config.ts';
+import { intl } from '../../../common/intl.ts';
 import { defineMessages } from '../../../common/intl-message.ts';
 import { siteId, url } from '../../../common/settings.ts';
 import { dropdownElement } from '../../dropdown/dropdown-element.js';
@@ -19,18 +20,11 @@ export function createSubscribeUrl(type, urlParams = '') {
 }
 
 /**
- * @typedef {object} RssProps
- * @property {string | null} userId
- */
-
-/**
  * @param {HTMLElement} root  an empty div; its attributes and children are this component's
- * @param {RssProps} initial
- * @param {import('../../../common/intl-message.ts').IntlShape} initialIntl
+ * @param {import('../../../common/types.ts').User | null} initial  the reader, whose replies one feed has
  */
-export function mountSubscribeByRss(root, initial, initialIntl) {
-  let props = initial;
-  let intl = initialIntl;
+export function mountSubscribeByRss(root, initial) {
+  let user = initial;
 
   const dropdown = dropdownElement(root, dropdownProps(), (items) => {
     items.replaceChildren(
@@ -60,18 +54,14 @@ export function mountSubscribeByRss(root, initial, initialIntl) {
     return [
       [createSubscribeUrl('post', `&url=${url}`), intl.formatMessage(messages.thread)],
       [createSubscribeUrl('site'), intl.formatMessage(messages.site)],
-      [createSubscribeUrl('reply', `&user=${props.userId}`), intl.formatMessage(messages.replies)],
+      [createSubscribeUrl('reply', `&user=${user?.id ?? null}`), intl.formatMessage(messages.replies)],
     ];
   }
 
   return {
-    /**
-     * @param {RssProps} next
-     * @param {import('../../../common/intl-message.ts').IntlShape} [nextIntl]
-     */
-    update(next, nextIntl = intl) {
-      props = next;
-      intl = nextIntl;
+    /** @param {import('../../../common/types.ts').User | null} next */
+    update(next) {
+      user = next;
       dropdown.update(dropdownProps());
     },
     destroy() {

@@ -6,10 +6,13 @@
 // closes, and the token and Telegram steps each time they are entered, as the preact component
 // mounted them; within one of them every node stays, so a field keeps its focus and caret.
 
+import { getSignedInUser, getUser } from '../../common/api.ts';
 import { classes, placeChildren, svgElement, SVG_NS } from '../../common/dom.js';
 import { element } from '../../common/element.js';
 import { getCookie } from '../../common/cookies.ts';
 import { XSRF_COOKIE } from '../../common/fetcher.ts';
+import { intl } from '../../common/intl.ts';
+import { signin } from '../../state/user.ts';
 import { RequestError } from '../../utils/errorUtils.ts';
 import { parseMessage, updateIframeHeight } from '../../utils/post-message.ts';
 import { arrowIcon } from '../icons/arrow-icon.js';
@@ -20,6 +23,14 @@ import { telegramLink } from '../telegram/telegram-link-element.js';
 import { textareaElement } from '../textarea-element.js';
 import { buttonClassName, buttonElement, suffixElement } from './components/button-element.js';
 import { oauthList } from './components/oauth-list.js';
+import {
+  anonymousSignin,
+  emailSignin,
+  getTelegramSigninParams,
+  oauthSignin,
+  verifyEmailSignin,
+  verifyTelegramSignin,
+} from './auth.api.ts';
 import { messages } from './auth.messages.ts';
 import { signInErrorText } from './sign-in-error.ts';
 import { prepareHandoff } from './auth.handoff.ts';
@@ -35,33 +46,9 @@ const EMAIL_USERNAME_PATTERN = String.raw`\s*[\p{L}\d_\-][\p{L}\d _\-]{1,62}[\p{
  */
 
 /**
- * The server calls the form makes, passed in so the component carries no fetch of its own.
- *
- * @typedef {object} SignInApi
- * @property {(username: string) => Promise<User>} anonymousSignin
- * @property {(email: string, username: string) => Promise<unknown>} emailSignin
- * @property {(token: string) => Promise<User>} verifyEmailSignin
- * @property {(url: string) => Promise<User | null>} oauthSignin
- * @property {() => Promise<{ bot: string, token: string }>} getTelegramSigninParams
- * @property {(token: string) => Promise<User>} verifyTelegramSignin
- * @property {() => Promise<User>} getSignedInUser  the user the current cookies belong to
- * @property {() => Promise<User | null>} getUser  the session's user, or null
- */
-
-/**
- * @typedef {object} SignInDeps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
- * @property {import('../../common/types.ts').Theme} theme
- * @property {(user: User) => void} signin  stores the user who signed in
- * @property {SignInApi} api
- */
-
-/**
  * @param {HTMLElement} root  an empty element; its class and children are this component's
- * @param {SignInDeps} initialDeps
  */
-export function mountSignIn(root, initialDeps) {
-  let deps = initialDeps;
+export function mountSignIn(root) {
   const [oauthProviders, formProviders] = getProviders();
 
   let loading = false;
@@ -116,7 +103,7 @@ export function mountSignIn(root, initialDeps) {
 
   /** the text of the error to show, if any, in the language of the widget as it is now */
   function errorText() {
-    return reason === null ? null : signInErrorText(reason, deps.intl);
+    return reason === null ? null : signInErrorText(reason, intl);
   }
 
   /**
@@ -125,14 +112,13 @@ export function mountSignIn(root, initialDeps) {
    * @param {Event} [cause]
    */
   function openDropdown(cause) {
-    const { intl } = deps;
     const box = element('div', { class: classes('auth-dropdown', styles.dropdown) });
     const noProviders = element('div', { class: classes('auth-error', styles.error) });
     const form = element('form', { class: classes('auth-form', styles.form) });
     form.addEventListener('submit', handleSubmit);
 
     const oauthTitle = element('h5', { class: classes('auth-form-title', styles.title) });
-    const oauth = oauthList(oauthProviders, { intl, theme: deps.theme, onOauthClick: handleOauthClick });
+    const oauth = oauthList(oauthProviders, handleOauthClick);
     if (oauthProviders.length > 0) {
       // ready before the click, which has to open the sign-in window at once
       prepareHandoff();
@@ -184,7 +170,7 @@ export function mountSignIn(root, initialDeps) {
     const submit = buttonElement({ className: 'auth-submit' });
     submit.type = 'submit';
     const submitLabel = document.createTextNode('');
-    const spinner = spinnerElement(intl);
+    const spinner = spinnerElement();
 
     // only the embedding page may close the dropdown, and only by reporting a click outside the
     // widget. The parent also posts hash, title and theme messages, and extensions post their
@@ -281,7 +267,6 @@ export function mountSignIn(root, initialDeps) {
     let backParts = null;
 
     function draw() {
-      const { intl, theme } = deps;
       const message = errorText();
       const hasOAuth = oauthProviders.length > 0;
       const hasForm = formProviders.length > 0;
@@ -322,9 +307,9 @@ export function mountSignIn(root, initialDeps) {
       if (view === 'telegram' && telegramParams !== null) {
         const props = { ...telegramParams, errorMessage: message, onSubmit: handleTelegramSubmit };
         if (telegram) {
-          telegram.update(props, intl);
+          telegram.update(props);
         } else {
-          telegram = telegramLink(props, intl);
+          telegram = telegramLink(props);
         }
       } else {
         telegram = null;
@@ -349,7 +334,7 @@ export function mountSignIn(root, initialDeps) {
         children = [];
         if (hasOAuth) {
           oauthTitle.textContent = intl.formatMessage(messages.oauthSource);
-          oauth.update({ intl, theme, onOauthClick: handleOauthClick });
+          oauth.update();
           children.push(oauthTitle, oauth.root);
           // with a form below, its footer shows the error
           if (message && !hasForm) {
@@ -436,7 +421,7 @@ export function mountSignIn(root, initialDeps) {
       return;
     }
     toggle.className = buttonClassName({ className: 'auth-button', selected: shown });
-    toggleLabel.data = deps.intl.formatMessage(messages.signin);
+    toggleLabel.data = intl.formatMessage(messages.signin);
 
     if (shown && !dropdown) {
       dropdown = openDropdown(cause);
@@ -483,9 +468,9 @@ export function mountSignIn(root, initialDeps) {
       verifying = true;
 
       try {
-        const user = await deps.api.getSignedInUser();
+        const user = await getSignedInUser();
         signedIn = true;
-        deps.signin(user);
+        signin(user);
       } catch (e) {
         // a refusal is the answer for this cookie, and the token from the email still works. A
         // request that did not get through, on the network or at the rate limit, is made again on
@@ -515,7 +500,7 @@ export function mountSignIn(root, initialDeps) {
 
     if (dataset.providerName?.toLowerCase() === 'telegram') {
       try {
-        telegramParams = await deps.api.getTelegramSigninParams();
+        telegramParams = await getTelegramSigninParams();
       } catch (e) {
         reason = e;
         render();
@@ -528,11 +513,11 @@ export function mountSignIn(root, initialDeps) {
     }
 
     try {
-      const user = await deps.api.oauthSignin(href);
+      const user = await oauthSignin(href);
       if (user === null) {
         return;
       }
-      deps.signin(user);
+      signin(user);
     } catch (e) {
       reason = e;
       render();
@@ -564,20 +549,20 @@ export function mountSignIn(root, initialDeps) {
       /** @type {User | null} */
       let user;
       try {
-        user = await deps.api.verifyEmailSignin(value);
+        user = await verifyEmailSignin(value);
         persistEmail(sentTo);
       } catch (e) {
         // a token refused as used may be the one that signed this browser in: its first request
         // went through and the user was not loaded after it. The session is what tells. It can
         // also belong to another account signed in from another tab, so the address typed here
         // is not kept for it
-        user = await deps.api.getUser();
+        user = await getUser();
         if (user === null) {
           throw e;
         }
       }
       signedIn = true;
-      deps.signin(user);
+      signin(user);
     } finally {
       verifying = false;
     }
@@ -636,15 +621,15 @@ export function mountSignIn(root, initialDeps) {
           // the field is trimmed on blur, which pressing Enter skips, and the server refuses a
           // space at either end
           const name = /** @type {string} */ (data.get('username')).trim();
-          const user = await deps.api.anonymousSignin(name);
-          deps.signin(user);
+          const user = await anonymousSignin(name);
+          signin(user);
           break;
         }
         case 'email': {
           const address = /** @type {string} */ (data.get('email'));
           const name = /** @type {string} */ (data.get('username')).trim();
           sentTo = address;
-          await deps.api.emailSignin(address, name);
+          await emailSignin(address, name);
           view = 'token';
           break;
         }
@@ -679,7 +664,7 @@ export function mountSignIn(root, initialDeps) {
 
     if (telegramParams === null) {
       try {
-        telegramParams = await deps.api.getTelegramSigninParams();
+        telegramParams = await getTelegramSigninParams();
       } catch (e) {
         reason = e;
         render();
@@ -688,8 +673,8 @@ export function mountSignIn(root, initialDeps) {
     }
 
     try {
-      const user = await deps.api.verifyTelegramSignin(telegramParams.token);
-      deps.signin(user);
+      const user = await verifyTelegramSignin(telegramParams.token);
+      signin(user);
     } catch (e) {
       reason = e;
     }
@@ -698,9 +683,8 @@ export function mountSignIn(root, initialDeps) {
   }
 
   return {
-    /** @param {SignInDeps} next */
-    update(next) {
-      deps = next;
+    /** draws the form again, for the OAuth icons of the theme */
+    update() {
       render();
     },
     destroy() {

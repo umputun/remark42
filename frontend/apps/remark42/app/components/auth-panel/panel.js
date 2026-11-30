@@ -5,7 +5,10 @@
 
 import { classes, placeChildren } from '../../common/dom.js';
 import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
+import { setCommentsReadOnlyState } from '../../state/comments.ts';
+import { signout } from '../../state/user.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
@@ -27,8 +30,6 @@ import styles from './auth-panel.module.css';
  * @property {Record<string, unknown>} hiddenUsers  the users this reader hid, by id
  * @property {boolean} isCommentsDisabled
  * @property {import('../../common/types.ts').PostInfo} postInfo
- * @property {(evt?: Event) => unknown} signout
- * @property {(readOnly: boolean) => unknown} onCommentsChangeReadOnlyMode
  * @property {() => void} [onBlockedUsersShow]
  * @property {() => void} [onBlockedUsersHide]
  */
@@ -36,12 +37,9 @@ import styles from './auth-panel.module.css';
 /**
  * @param {HTMLElement} root  an empty element; its attributes and children are this component's
  * @param {AuthPanelProps} initial
- * @param {import('../auth/sign-in.js').SignInDeps} initialDeps  for the sign-in form, and the intl
- *   of the panel itself
  */
-export function mountAuthPanel(root, initial, initialDeps) {
+export function mountAuthPanel(root, initial) {
   let props = initial;
-  let deps = initialDeps;
   let settingsShown = false;
 
   root.className = styles.root;
@@ -71,7 +69,7 @@ export function mountAuthPanel(root, initial, initialDeps) {
   const signOut = iconButtonElement();
   signOut.title = '';
   signOut.append(signOutIcon('14'));
-  signOut.addEventListener('click', (evt) => props.signout(evt));
+  signOut.addEventListener('click', () => signout());
   signOutBox.append(signOut);
   userBox.append(profileButton, document.createTextNode(' '), signOutBox);
 
@@ -104,7 +102,7 @@ export function mountAuthPanel(root, initial, initialDeps) {
   });
   const settingsBox = document.createElement('span');
   settingsBox.append(settings);
-  const readOnly = linkButton(() => props.onCommentsChangeReadOnlyMode(!props.isCommentsDisabled));
+  const readOnly = linkButton(() => setCommentsReadOnlyState(!props.isCommentsDisabled));
   const readOnlyBox = document.createElement('span');
   readOnlyBox.append(readOnly);
   const disabledNote = document.createElement('span');
@@ -113,25 +111,25 @@ export function mountAuthPanel(root, initial, initialDeps) {
 
   function render() {
     const { user, postInfo, hiddenUsers, isCommentsDisabled } = props;
-    const say = (/** @type {keyof typeof messages} */ name) => deps.intl.formatMessage(messages[name]);
+    const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
     const admin = Boolean(user?.admin);
 
     if (user) {
-      profileButton.title = deps.intl.formatMessage(authMessages.openProfile);
+      profileButton.title = intl.formatMessage(authMessages.openProfile);
       avatar.update({ url: user.picture, size: 20, identicon: isUserAnonymous(user) });
       userName.data = user.name;
-      signOut.title = deps.intl.formatMessage(authMessages.signout);
+      signOut.title = intl.formatMessage(authMessages.signout);
     }
 
     const wantsSignIn = !user && Boolean(postInfo.read_only);
     if (wantsSignIn && !signIn) {
       const host = document.createElement('div');
-      signIn = { host, form: mountSignIn(host, deps) };
+      signIn = { host, form: mountSignIn(host) };
     } else if (!wantsSignIn && signIn) {
       signIn.form.destroy();
       signIn = null;
     } else if (signIn) {
-      signIn.form.update(deps);
+      signIn.form.update();
     }
     placeChildren(userColumn, user ? [userBox] : signIn ? [signIn.host] : []);
 
@@ -169,13 +167,9 @@ export function mountAuthPanel(root, initial, initialDeps) {
   }
 
   return {
-    /**
-     * @param {AuthPanelProps} next
-     * @param {import('../auth/sign-in.js').SignInDeps} [nextDeps]
-     */
-    update(next, nextDeps = deps) {
+    /** @param {AuthPanelProps} next */
+    update(next) {
       props = next;
-      deps = nextDeps;
       render();
     },
     destroy() {

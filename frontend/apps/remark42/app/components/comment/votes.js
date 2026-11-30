@@ -2,8 +2,12 @@
 // caller owns and keeps it current: update() changes the nodes in place, so a button keeps its
 // hover state and transition across a vote, and destroy() stops the timers and any late answer.
 
+import { putCommentVote } from '../../common/api.ts';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { classes, placeChildren } from '../../common/dom.js';
+import { StaticStore } from '../../common/static-store.ts';
+import { patchComment } from '../../state/comments.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { arrowIcon } from '../icons/arrow-icon.js';
 import tooltipStyles from '../tooltip/tooltip.module.css';
@@ -25,21 +29,11 @@ const ERROR_MS = 10000;
  */
 
 /**
- * @typedef {object} VotesDeps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
- * @property {(id: string, vote: -1 | 1) => Promise<{ id: string, score: number }>} putVote
- * @property {(patch: { id: string, score: number, vote: 0 | -1 | 1 }) => void} patch  stores the result
- * @property {() => boolean} positiveScore  whether a score may not go below zero
- */
-
-/**
  * @param {HTMLElement} root  an empty element; its class and children are this component's
  * @param {VotesProps} initial
- * @param {VotesDeps} initialDeps
  */
-export function mountVotes(root, initial, initialDeps) {
+export function mountVotes(root, initial) {
   let props = initial;
-  let deps = initialDeps;
   /** @type {{ vote: number, votes: number } | null} */
   let loading = null;
   /** @type {string | undefined} */
@@ -77,8 +71,8 @@ export function mountVotes(root, initial, initialDeps) {
     loading = { vote: was + increment, votes: votes + increment };
     render();
     try {
-      const result = await deps.putVote(id, increment);
-      deps.patch({ ...result, vote: /** @type {0 | -1 | 1} */ (was + increment) });
+      const result = await putCommentVote({ id, vote: increment });
+      patchComment({ ...result, vote: /** @type {0 | -1 | 1} */ (was + increment) });
       if (destroyed) {
         return;
       }
@@ -92,7 +86,7 @@ export function mountVotes(root, initial, initialDeps) {
       if (destroyed) {
         return;
       }
-      error = extractErrorMessageFromResponse(/** @type {any} */ (err), deps.intl);
+      error = extractErrorMessageFromResponse(/** @type {any} */ (err), intl);
       loading = null;
       clearTimeout(errorTimer);
       errorTimer = setTimeout(hideError, ERROR_MS);
@@ -109,7 +103,6 @@ export function mountVotes(root, initial, initialDeps) {
     if (destroyed) {
       return;
     }
-    const { intl } = deps;
     const { vote: own, votes, controversy, disabled } = props;
     const value = loading?.votes ?? votes;
 
@@ -121,7 +114,7 @@ export function mountVotes(root, initial, initialDeps) {
       busy: loading !== null,
       own,
       score: value,
-      positiveScore: deps.positiveScore(),
+      positiveScore: Boolean(StaticStore.config.positive_score),
     });
     up.className = classes(styles.voteButton, styles.upVoteButton, own === 1 && styles.upVoteButtonActive);
     up.title = intl.formatMessage(messages.upvote);
@@ -141,13 +134,9 @@ export function mountVotes(root, initial, initialDeps) {
   }
 
   return {
-    /**
-     * @param {VotesProps} next
-     * @param {VotesDeps} [nextDeps]
-     */
-    update(next, nextDeps = deps) {
+    /** @param {VotesProps} next */
+    update(next) {
       props = next;
-      deps = nextDeps;
       render();
     },
     destroy() {

@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -405,6 +406,91 @@ func TestAuth_HostPageMessageDoesNotCloseTheDropdown(t *testing.T) {
 	// dropdown that never closes
 	require.NoError(t, page.Mouse().Click(5, 5))
 	waitHidden(t, frame.Locator(".auth-dropdown"), "a genuine click outside the widget no longer closes the dropdown")
+}
+
+// TestAuth_OAuthIconsFollowTheTheme switches the theme while a guest's sign-in dropdown is open,
+// in the reply form under a comment and in the form for a new comment. GitHub has an icon for
+// each theme, and the open dropdown has to swap it: the reply form is drawn again only when the
+// comment above it is, and the comment leaves itself alone unless something it draws changed
+func TestAuth_OAuthIconsFollowTheTheme(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		// the fetch is made outside the browser, which is the only place the stack's name resolves
+		resp, err := route.Fetch(playwright.RouteFetchOptions{
+			URL: new(strings.Replace(route.Request().URL(), baseURL, probeURL, 1)),
+		})
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		var cfg map[string]any
+		body, err := resp.Body()
+		if err != nil || json.Unmarshal(body, &cfg) != nil {
+			_ = route.Abort()
+			return
+		}
+		cfg["auth_providers"] = []string{"dev", "github", "anonymous"}
+		patched, err := json.Marshal(cfg)
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		fulfillJSON(t, route, http.StatusOK, string(patched))
+	}))
+	thread := threadURL(t)
+	tree, err := json.Marshal(map[string]any{
+		"comments": []any{map[string]any{"comment": map[string]any{
+			"id": "icons-1", "pid": "", "text": "<p>the comment to reply to</p>", "orig": "the comment to reply to",
+			"user":    map[string]any{"name": "Someone", "id": "dev_someone", "picture": ""},
+			"locator": map[string]any{"site": "remark", "url": thread},
+			"score":   0, "vote": 0, "time": "2026-01-15T10:00:00Z",
+		}}},
+		"info": map[string]any{"url": thread, "count": 1, "read_only": false},
+	})
+	require.NoError(t, err)
+	require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusOK, string(tree))
+	}))
+	embedConfig(t, page, map[string]any{"theme": "light", "url": thread})
+	frame := widget(t, page)
+
+	icon := func(scope playwright.Locator) playwright.Locator {
+		return scope.Locator(`.auth-dropdown .oauth-button[data-provider-name="GitHub"] .oauth-icon`)
+	}
+	iconIs := func(scope playwright.Locator, file, msg string) {
+		t.Helper()
+		eventually(t, waitTimeout, msg, func() bool {
+			src, aerr := pollAttr(icon(scope), "src")
+			return aerr == nil && strings.HasSuffix(src, "/"+file)
+		})
+	}
+	switchTo := func(theme string) {
+		t.Helper()
+		_, serr := page.Evaluate(`(theme) => window.REMARK42.changeTheme(theme)`, theme)
+		require.NoError(t, serr)
+		eventually(t, waitTimeout, "the widget never took the "+theme+" theme", func() bool {
+			return widgetColorScheme(t, page) == theme
+		})
+	}
+
+	// a comment out of view is drawn as an empty placeholder until it is scrolled to
+	article := frame.Locator("#remark42__comment-icons-1")
+	require.NoError(t, article.ScrollIntoViewIfNeeded())
+	require.NoError(t, article.Locator(`button:text-is("Reply")`).Click())
+	reply := article.Locator(commentFormSel)
+	require.NoError(t, reply.Locator(".auth-button").Click())
+	iconIs(reply, "github-light.svg", "the reply form's dropdown did not show the light icon")
+	switchTo("dark")
+	iconIs(reply, "github-dark.svg", "the reply form's open dropdown kept the light icon")
+
+	top := frame.Locator(commentFormSel).First()
+	require.NoError(t, top.Locator(".auth-button").Click())
+	iconIs(top, "github-dark.svg", "the new comment's dropdown did not show the dark icon")
+	switchTo("light")
+	iconIs(top, "github-light.svg", "the new comment's open dropdown kept the dark icon")
 }
 
 // TestAuth_SessionSurvivesATransientStatusFailure covers the probe #1763 introduced. The widget

@@ -107,7 +107,9 @@ The rest of this section is about `last-comments`:
 the theme, the post's info, the folded threads and the comments. There is no store, action, reducer
 or subscription. The parts read `state`; the functions in `state/comments.ts`, `state/user.ts` and
 `state/thread.ts` talk to the server where they have to and change the state through `change(fn)`,
-which runs `fn` on the state and then draws the widget again. The root says how the widget is drawn
+which runs `fn` on the state and then draws the widget again. A part imports the functions it
+calls, from `state/` and `common/api.ts`, and the `intl` it writes its text with; its owner hands
+it only what it says of it and the callbacks that tell the owner something. The root says how the widget is drawn
 with `setRedraw` when it mounts, and one draw covers the whole widget: the root patches itself in
 place and a comment leaves itself alone when nothing it draws has changed (`shallowEqual` in
 `components/comment/connect.ts`).
@@ -221,7 +223,9 @@ When clearing Dependabot/audit alerts, check whether the flagged package is actu
 
 ## i18n is a hand-written binding, and extraction reads `id` and `defaultMessage` pairs
 
-`app/common/intl.ts` provides `createIntl`, `defineMessages` and `IntlShape`. The formatting itself
+`app/common/intl.ts` provides `createIntl`, `defineMessages` and `IntlShape`, and `intl`, the
+widget's one formatter: `remark.ts` sets it with `setIntl` before anything is drawn, the locale stays
+for the life of the page, and the parts import it. The formatting itself
 lives in `app/common/intl-message.ts`, which imports nothing and is where every rule below is
 implemented; `intl.ts` re-exports it unchanged, so no call site can tell the two apart. A message
 with tags is formatted with a handler per tag, and the handler returns the node the tagged text goes

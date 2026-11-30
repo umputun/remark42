@@ -3,7 +3,9 @@
 // the markup the preact class component drew and updates its nodes in place, so the field keeps
 // its focus, caret and undo history while the form redraws.
 
+import { getPreview as fetchPreview, uploadImage as sendImage } from '../../common/api.ts';
 import { classes, placeChildren } from '../../common/dom.js';
+import { intl } from '../../common/intl.ts';
 import { sizeImages } from '../../common/sized-images.js';
 import { isEmailSubscription, isRssSubscription, isTelegramSubscription, pageTitle } from '../../common/settings.ts';
 import { StaticStore } from '../../common/static-store.ts';
@@ -30,7 +32,6 @@ const SETTLE_DELAY = 100;
 
 /** @typedef {import('../../common/types.ts').User} User */
 /** @typedef {import('../../common/types.ts').Image} Image */
-/** @typedef {import('../../common/intl-message.ts').IntlShape} IntlShape */
 
 /**
  * @typedef {object} CommentFormProps
@@ -42,26 +43,6 @@ const SETTLE_DELAY = 100;
  * @property {'main' | 'edit' | 'reply'} [mode]
  * @property {boolean} [isReply]  in an edit, whether the comment is a reply, which sets the placeholder
  * @property {boolean} [autofocus]
- */
-
-/**
- * @typedef {object} CommentFormDeps
- * @property {IntlShape} intl
- * @property {(text: string, pageTitle: string) => Promise<void>} onSubmit
- * @property {(text: string) => Promise<string>} getPreview
- * @property {() => void} [onCancel]
- * @property {(image: File) => Promise<Image>} [uploadImage]
- * @property {() => Promise<Record<string, string>>} loadEmoji
- * @property {import('../auth/sign-in.js').SignInDeps} signIn
- * @property {{ props: import('./__subscribe-by-rss/subscribe-by-rss-element.js').RssProps, intl: IntlShape }} rss
- * @property {{
- *   props: import('./__subscribe-by-email/subscribe-by-email-element.js').EmailSubscriptionProps,
- *   deps: import('./__subscribe-by-email/subscribe-by-email-element.js').EmailSubscriptionDeps,
- * }} email
- * @property {{
- *   props: import('./__subscribe-by-telegram/subscribe-by-telegram-element.js').TelegramSubscriptionProps,
- *   deps: import('./__subscribe-by-telegram/subscribe-by-telegram-element.js').TelegramSubscriptionDeps,
- * }} telegram
  */
 
 /**
@@ -115,11 +96,12 @@ function mounted(mount) {
 /**
  * @param {HTMLElement} root  an empty div; its attributes and children are this component's
  * @param {CommentFormProps} initial
- * @param {CommentFormDeps} initialDeps
+ * @param {object} handlers
+ * @param {(text: string, pageTitle: string) => Promise<void>} handlers.onSubmit  sends the text
+ * @param {() => void} [handlers.onCancel]  closes a reply or an edit
  */
-export function mountCommentForm(root, initial, initialDeps) {
+export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
   let props = initial;
-  let deps = initialDeps;
   let destroyed = false;
   /** @type {Set<ReturnType<typeof setTimeout>>} the waits of an upload in progress, cleared when the form goes */
   const timers = new Set();
@@ -219,12 +201,10 @@ export function mountCommentForm(root, initial, initialDeps) {
   const orBeforeEmail = document.createTextNode('');
   const orBeforeTelegram = document.createTextNode('');
 
-  const signIn = mounted((node) => mountSignIn(node, deps.signIn));
-  const rssSubscription = mounted((node) => mountSubscribeByRss(node, deps.rss.props, deps.rss.intl));
-  const emailSubscription = mounted((node) => mountSubscribeByEmail(node, deps.email.props, deps.email.deps));
-  const telegramSubscription = mounted((node) =>
-    mountSubscribeByTelegram(node, deps.telegram.props, deps.telegram.deps)
-  );
+  const signIn = mounted((node) => mountSignIn(node));
+  const rssSubscription = mounted((node) => mountSubscribeByRss(node, props.user));
+  const emailSubscription = mounted((node) => mountSubscribeByEmail(node, props.user));
+  const telegramSubscription = mounted((node) => mountSubscribeByTelegram(node, props.user));
 
   const previewWrapper = document.createElement('div');
   previewWrapper.className = styles.previewWrapper;
@@ -233,6 +213,9 @@ export function mountCommentForm(root, initial, initialDeps) {
   previewNode.setAttribute('dir', 'auto');
   previewWrapper.append(previewNode);
   let previewHtml = /** @type {string | null} */ (null);
+
+  // only a registered reader may attach an image
+  const canUpload = () => !isUserAnonymous(props.user);
 
   /** @param {KeyboardEvent} evt */
   function onKeyDown(evt) {
@@ -292,14 +275,14 @@ export function mountCommentForm(root, initial, initialDeps) {
     // guest's form too. The widget can show a guest while the browser still holds a session, and
     // the server would then accept the comment
     if (!props.user) {
-      setState({ isErrorShown: true, errorMessage: deps.intl.formatMessage(errorMessages[401]) });
+      setState({ isErrorShown: true, errorMessage: intl.formatMessage(errorMessages[401]) });
       return;
     }
     // nothing changed: the edit closes and nothing is sent. The draft goes as it does after a
     // save, since a reply under the same comment starts from it
     if (text === props.value) {
       removePersistedComment(props.id);
-      deps.onCancel?.();
+      onCancel?.();
       setState({ preview: null });
       return;
     }
@@ -308,12 +291,12 @@ export function mountCommentForm(root, initial, initialDeps) {
     // document with that id, which a comment's markup can carry
     const hostPageTitle = typeof window.remark42HostPageTitle === 'string' ? window.remark42HostPageTitle : '';
     try {
-      await deps.onSubmit(text, pageTitle || hostPageTitle);
+      await onSubmit(text, pageTitle || hostPageTitle);
     } catch (err) {
       setState({
         isDisabled: false,
         isErrorShown: true,
-        errorMessage: extractErrorMessageFromResponse(err, deps.intl),
+        errorMessage: extractErrorMessageFromResponse(err, intl),
       });
       return;
     }
@@ -327,11 +310,10 @@ export function mountCommentForm(root, initial, initialDeps) {
       return;
     }
     setState({ isErrorShown: false, errorMessage: null, text });
-    deps
-      .getPreview(text)
+    fetchPreview(text)
       .then((preview) => setState({ preview }))
       .catch((err) => {
-        setState({ isErrorShown: true, errorMessage: extractErrorMessageFromResponse(err, deps.intl) });
+        setState({ isErrorShown: true, errorMessage: extractErrorMessageFromResponse(err, intl) });
       });
   }
 
@@ -348,7 +330,7 @@ export function mountCommentForm(root, initial, initialDeps) {
     if (!props.user) {
       evt.preventDefault();
     }
-    if (!deps.uploadImage || StaticStore.config.max_image_size === 0 || !evt.dataTransfer) {
+    if (!canUpload() || StaticStore.config.max_image_size === 0 || !evt.dataTransfer) {
       return;
     }
     const items = Array.from(evt.dataTransfer.items);
@@ -364,11 +346,11 @@ export function mountCommentForm(root, initial, initialDeps) {
     const anonymous = props.user && isUserAnonymous(props.user);
     if (!props.user || anonymous) {
       const message = anonymous ? messages.anonymousUploadingDisabled : messages.unauthorizedUploadingDisabled;
-      setState({ isErrorShown: true, errorMessage: deps.intl.formatMessage(message) });
+      setState({ isErrorShown: true, errorMessage: intl.formatMessage(message) });
       evt.preventDefault();
       return;
     }
-    if (!deps.uploadImage || StaticStore.config.max_image_size === 0 || !evt.dataTransfer) {
+    if (!canUpload() || StaticStore.config.max_image_size === 0 || !evt.dataTransfer) {
       return;
     }
     const files = Array.from(evt.dataTransfer.files).filter((file) => IMAGE_MIME.test(file.type));
@@ -384,13 +366,12 @@ export function mountCommentForm(root, initial, initialDeps) {
    * @returns {Promise<Image | Error>}
    */
   function uploadImage(file) {
-    const upload = /** @type {(image: File) => Promise<Image>} */ (deps.uploadImage);
-    return upload(file).catch(
+    return sendImage(file).catch(
       (err) =>
         new Error(
-          deps.intl.formatMessage(messages.uploadFileFail, {
+          intl.formatMessage(messages.uploadFileFail, {
             fileName: file.name,
-            errorMessage: extractErrorMessageFromResponse(err, deps.intl),
+            errorMessage: extractErrorMessageFromResponse(err, intl),
           })
         )
     );
@@ -404,8 +385,7 @@ export function mountCommentForm(root, initial, initialDeps) {
 
   /** @param {File[]} files */
   async function uploadImages(files) {
-    const { intl } = deps;
-    if (!deps.uploadImage) {
+    if (!canUpload()) {
       return;
     }
     // a human-readable size limit, such as 5.00MB
@@ -464,12 +444,12 @@ export function mountCommentForm(root, initial, initialDeps) {
   }
 
   function renderMarkdownTip() {
-    if (markdownTipLocale === deps.intl.locale && markdownTip.childNodes.length > 0) {
+    if (markdownTipLocale === intl.locale && markdownTip.childNodes.length > 0) {
       return;
     }
-    markdownTipLocale = deps.intl.locale;
+    markdownTipLocale = intl.locale;
     const parts = /** @type {unknown} */ (
-      deps.intl.formatMessage(messages.markdownTip, {
+      intl.formatMessage(messages.markdownTip, {
         a: (title) => {
           const link = document.createElement('a');
           link.className = styles.markdownLink;
@@ -493,19 +473,14 @@ export function mountCommentForm(root, initial, initialDeps) {
    */
   function renderSubscriptions(wanted) {
     const { config } = StaticStore;
-    const { intl } = deps;
     const byEmail = Boolean(config.email_notifications && isEmailSubscription);
     const byTelegram = Boolean(config.telegram_notifications && isTelegramSubscription);
     const byRss = isRssSubscription;
     const or = ` ${intl.formatMessage(messages.subscribeOr)} `;
 
-    const rssRoot = rssSubscription.place(wanted && byRss, (part) => part.update(deps.rss.props, deps.rss.intl));
-    const emailRoot = emailSubscription.place(wanted && byEmail, (part) =>
-      part.update(deps.email.props, deps.email.deps)
-    );
-    const telegramRoot = telegramSubscription.place(wanted && byTelegram, (part) =>
-      part.update(deps.telegram.props, deps.telegram.deps)
-    );
+    const rssRoot = rssSubscription.place(wanted && byRss, (part) => part.update(props.user));
+    const emailRoot = emailSubscription.place(wanted && byEmail, (part) => part.update(props.user));
+    const telegramRoot = telegramSubscription.place(wanted && byTelegram, (part) => part.update(props.user));
     if (!wanted) {
       return null;
     }
@@ -528,7 +503,7 @@ export function mountCommentForm(root, initial, initialDeps) {
   function renderErrors() {
     const message = props.errorMessage || state.errorMessage;
     const shown = state.isErrorShown || Boolean(message);
-    const text = shown ? message || deps.intl.formatMessage(messages.unexpectedError) : '';
+    const text = shown ? message || intl.formatMessage(messages.unexpectedError) : '';
     if (text !== errorText) {
       errorText = text;
       errorNodes = text
@@ -546,7 +521,6 @@ export function mountCommentForm(root, initial, initialDeps) {
 
   function render() {
     const { config } = StaticStore;
-    const { intl } = deps;
     const { mode, user } = props;
     const simple = config.simple_view;
 
@@ -561,12 +535,11 @@ export function mountCommentForm(root, initial, initialDeps) {
 
     // the toolbar
     if (!simple) {
-      const toolbarProps = { allowUpload: Boolean(deps.uploadImage) };
-      const toolbarDeps = { intl, field: () => field, uploadImages };
+      const toolbarProps = { allowUpload: canUpload() };
       if (toolbar) {
-        toolbar.update(toolbarProps, toolbarDeps);
+        toolbar.update(toolbarProps);
       } else {
-        toolbar = markdownToolbar(toolbarProps, toolbarDeps);
+        toolbar = markdownToolbar(field, uploadImages, toolbarProps);
         controlPanel.append(toolbar.root);
       }
     } else if (toolbar) {
@@ -585,12 +558,7 @@ export function mountCommentForm(root, initial, initialDeps) {
     }
     field.disabled = state.isDisabled;
     if (config.emoji_enabled) {
-      const completionDeps = { loadEmoji: deps.loadEmoji };
-      if (completion) {
-        completion.update(completionDeps);
-      } else {
-        completion = emojiCompletion(field, completionDeps);
-      }
+      completion ??= emojiCompletion(field);
     } else if (completion) {
       completion.destroy();
       completion = null;
@@ -602,7 +570,7 @@ export function mountCommentForm(root, initial, initialDeps) {
 
     // the buttons, or the sign-in form for a guest
     renderMarkdownTip();
-    const signInRoot = signIn.place(!user, (part) => part.update(deps.signIn));
+    const signInRoot = signIn.place(!user, (part) => part.update());
     if (user) {
       previewButton.textContent = intl.formatMessage(messages.preview);
       previewButton.disabled = state.isDisabled;
@@ -652,12 +620,10 @@ export function mountCommentForm(root, initial, initialDeps) {
      * and a signed-in reader's error goes unless the form edits a comment.
      *
      * @param {CommentFormProps} next
-     * @param {CommentFormDeps} nextDeps
      */
-    update(next, nextDeps) {
+    update(next) {
       const previous = props;
       props = next;
-      deps = nextDeps;
       if (next.value !== previous.value) {
         state.text = next.value || '';
       }
