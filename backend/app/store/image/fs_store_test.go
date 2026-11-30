@@ -1,6 +1,7 @@
 package image
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"io"
@@ -177,6 +178,62 @@ func TestFsStore_LoadDuringCommit(t *testing.T) {
 			require.NoError(t, err, "load of %s while it is committed", id)
 			require.Equal(t, gopherPNGBytes(), data)
 		}
+	}
+}
+
+// a load running alongside a save of the same image gets the whole image or none of it, and the save leaves
+// nothing but the image in staging
+func TestFsStore_LoadDuringSave(t *testing.T) {
+	tmp := t.TempDir()
+	svc := FileSystem{Location: filepath.Join(tmp, "loc"), Staging: filepath.Join(tmp, "staging"), Partitions: 10}
+	img := bytes.Repeat([]byte("x"), 4<<20)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			assert.NoError(t, svc.Save("user1/pic", img))
+		}
+	}()
+	short := 0
+	for loop := true; loop; {
+		select {
+		case <-done:
+			loop = false
+		default:
+		}
+		if data, err := svc.Load("user1/pic"); err == nil && len(data) != len(img) {
+			short++
+		}
+	}
+	assert.Zero(t, short, "loads that returned part of the image")
+
+	files, err := os.ReadDir(path.Dir(svc.location(svc.Staging, "user1/pic")))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, "pic", files[0].Name())
+}
+
+// a staging walk running alongside saves skips a temporary file renamed away after the directory was read
+func TestFsStore_CleanupAndInfoDuringSave(t *testing.T) {
+	tmp := t.TempDir()
+	svc := FileSystem{Location: filepath.Join(tmp, "loc"), Staging: filepath.Join(tmp, "staging"), Partitions: 10}
+	require.NoError(t, svc.Save("user1/pic", []byte("x")))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 2000 {
+			assert.NoError(t, svc.Save("user1/pic", []byte("x")))
+		}
+	}()
+	for loop := true; loop; {
+		select {
+		case <-done:
+			loop = false
+		default:
+		}
+		require.NoError(t, svc.Cleanup(context.Background(), time.Hour))
+		_, err := svc.Info()
+		require.NoError(t, err)
 	}
 }
 

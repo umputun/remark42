@@ -45,7 +45,21 @@ func (f *FileSystem) Save(id string, img []byte) error {
 		return fmt.Errorf("can't make image directory: %w", err)
 	}
 
-	if err := os.WriteFile(dst, img, 0o600); err != nil { //nolint:gosec // same as MkdirAll above
+	// the image is written to a temporary file and renamed into place, so a Load running at the same time reads
+	// the whole image or none of it. A temporary file left by a crash is removed by Cleanup after the ttl.
+	tmp, err := os.CreateTemp(path.Dir(dst), ".save-*")
+	if err != nil {
+		return fmt.Errorf("can't create image file with id %s: %w", id, err)
+	}
+	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after a successful rename
+	_, err = tmp.Write(img)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), dst) //nolint:gosec // same as MkdirAll above
+	}
+	if err != nil {
 		return fmt.Errorf("can't write image file with id %s: %w", id, err)
 	}
 
@@ -155,6 +169,9 @@ func (f *FileSystem) Cleanup(_ context.Context, ttl time.Duration) error {
 
 	// we can ignore context as on local FS remove is relatively fast operation
 	err := filepath.Walk(f.Staging, func(fpath string, info os.FileInfo, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // renamed or removed after the directory was read, as Save does with its temporary file
+		}
 		if err != nil {
 			return err
 		}
@@ -184,6 +201,9 @@ func (f *FileSystem) Info() (StoreInfo, error) {
 
 	var ts time.Time
 	err := filepath.Walk(f.Staging, func(_ string, info os.FileInfo, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // renamed or removed after the directory was read
+		}
 		if err != nil {
 			return err
 		}

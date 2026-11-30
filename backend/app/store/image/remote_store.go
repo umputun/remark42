@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/umputun/remark42/backend/app/store"
 )
+
+// errNoResult is the error of a call that has to return a value and got null or no result from the remote
+var errNoResult = errors.New("remote image store returned no result")
 
 // RPC implements remote engine and delegates all Calls to remote http server
 type RPC struct {
@@ -41,6 +45,9 @@ func (r *RPC) Load(id string) ([]byte, error) {
 	resp, err := r.Call("image.load", id)
 	if err != nil {
 		return nil, err
+	}
+	if resp == nil || resp.Result == nil {
+		return nil, errNoResult
 	}
 	var rawImg string
 	if err := json.Unmarshal(*resp.Result, &rawImg); err != nil {
@@ -72,6 +79,9 @@ func (r *RPC) Info() (StoreInfo, error) {
 	resp, err := r.Call("image.info")
 	if err != nil {
 		return StoreInfo{}, err
+	}
+	if resp == nil || resp.Result == nil {
+		return StoreInfo{}, errNoResult
 	}
 	info := StoreInfo{}
 	if e := json.Unmarshal(*resp.Result, &info); e != nil {

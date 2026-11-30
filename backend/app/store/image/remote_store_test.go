@@ -59,6 +59,26 @@ func TestRemote_Load(t *testing.T) {
 	assert.Equal(t, gopherPNGBytes(), res)
 }
 
+// a remote that answers null or nothing to a call that has to return a value gives an error, not a panic
+func TestRemote_NoResult(t *testing.T) {
+	for _, resp := range []string{`{"result":null,"id":1}`, `{"id":1}`} {
+		t.Run(resp, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, resp)
+			}))
+			defer ts.Close()
+			c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+
+			img, err := c.Load("54321")
+			require.ErrorIs(t, err, errNoResult)
+			assert.Nil(t, img)
+			info, err := c.Info()
+			require.ErrorIs(t, err, errNoResult)
+			assert.Equal(t, StoreInfo{}, info)
+		})
+	}
+}
+
 func TestRemote_Delete(t *testing.T) {
 	ts := testServer(t, `{"method":"image.delete","params":"54321","id":1}`, `{}`)
 	defer ts.Close()
