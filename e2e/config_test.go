@@ -677,9 +677,10 @@ func TestConfig_MaxShownCommentsLimitsTheThread(t *testing.T) {
 }
 
 // TestConfig_LoadingDotsAreLabeledInTheReadersLanguage covers the label of the loading dots, the
-// one thing a screen reader announces while the thread is on its way. The request for the thread
-// is held so the dots can be read; the static dots iframe.html starts with carry no label and no
-// test id, so the locator finds only the widget's own
+// one thing a screen reader announces while the thread is on its way, and the role it is announced
+// under: a label on a div with no role may go unannounced. The request for the thread is held so
+// the dots can be read; the static dots iframe.html starts with carry no label and no test id, so
+// the locator finds only the widget's own
 func TestConfig_LoadingDotsAreLabeledInTheReadersLanguage(t *testing.T) {
 	t.Parallel()
 
@@ -701,5 +702,13 @@ func TestConfig_LoadingDotsAreLabeledInTheReadersLanguage(t *testing.T) {
 		label, err := pollAttr(dots, "aria-label")
 		return err == nil && label == want
 	})
+	// found the way assistive technology finds them, by role and accessible name
+	named := frame.GetByRole(*playwright.AriaRoleProgressbar, playwright.FrameLocatorGetByRoleOptions{
+		Name: want, Exact: new(true),
+	}).First()
+	waitVisible(t, named)
+	testid, err := pollAttr(named, "data-testid")
+	require.NoError(t, err)
+	assert.Equal(t, "preloader", testid, "the element named as loading is not the loading dots")
 	unblock()
 }
