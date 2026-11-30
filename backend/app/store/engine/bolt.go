@@ -512,12 +512,13 @@ func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDelete
 					continue
 				}
 			}
-			if skip > 0 && skipComments < skip {
+			// a reference counts towards skip and limit even if its comment can't be loaded, while a held
+			// comment its reader cannot see is passed over without using up either, so pages don't overlap.
+			// An admin request sees every comment, so it skips before loading one
+			if adminReq && skip > 0 && skipComments < skip {
 				skipComments++
 				continue
 			}
-			// a reference counts towards the limit even if its comment can't be loaded, while a held
-			// comment its reader cannot see is passed over without using the limit up
 			url, commentID, e := b.parseRef(v)
 			if e != nil {
 				return fmt.Errorf("can't parse reference %s: %w", v, e)
@@ -526,6 +527,10 @@ func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDelete
 			postBkt, loadErr := b.getPostBucket(tx, url)
 			loaded := loadErr == nil && b.load(postBkt, commentID, &comment) == nil
 			if loaded && comment.PendingApproval && !adminReq {
+				continue
+			}
+			if skip > 0 && skipComments < skip {
+				skipComments++
 				continue
 			}
 			refs++
