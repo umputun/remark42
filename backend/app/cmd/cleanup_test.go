@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -75,6 +76,36 @@ func TestCleanup_postsInRange(t *testing.T) {
 
 	_, err = cmd.postsInRange(t.Context(), "xxx", "yyy")
 	assert.Error(t, err)
+}
+
+// TestCleanup_listPostsReadsAllPages checks the posts of a site with more posts than one request returns,
+// and more than the 10,000 the command once asked for, are all listed
+func TestCleanup_listPostsReadsAllPages(t *testing.T) {
+	const total = 10_500
+	posts := make([]store.PostInfo, total)
+	for i := range posts {
+		posts[i] = store.PostInfo{URL: fmt.Sprintf("http://test.com/post%05d", i)}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/list", func(w http.ResponseWriter, r *http.Request) { // honors limit and skip as the engines do
+		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		assert.NoError(t, err)
+		skip, _ := strconv.Atoi(r.URL.Query().Get("skip"))
+		page := posts[min(skip, total):]
+		if limit > 0 && limit < len(page) {
+			page = page[:limit]
+		}
+		assert.NoError(t, json.NewEncoder(w).Encode(page))
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	cmd := CleanupCommand{}
+	parseCmd(t, &cmd, ts.URL, "--site=remark", "--admin-passwd=secret")
+	res, err := cmd.listPosts(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, total, len(res), "every post is listed")
+	assert.Equal(t, posts, res, "each post once, in the server's order")
 }
 
 func TestCleanup_listComments(t *testing.T) {
@@ -263,7 +294,7 @@ func TestCleanup_ExecuteClearsSecretsFromEnv(t *testing.T) {
 func cleanupRoutes(t *testing.T, r *http.ServeMux, c *cleanedComments) {
 	r.HandleFunc("/api/v1/list", func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "GET", r.Method)
-		assert.Equal(t, "site=remark&limit=10000", r.URL.RawQuery)
+		assert.Equal(t, "site=remark&limit=1000&skip=0", r.URL.RawQuery)
 		list := []store.PostInfo{
 			{
 				URL:     "http://test.com/post1",

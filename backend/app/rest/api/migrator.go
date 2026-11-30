@@ -218,6 +218,12 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 	// start remap procedure with mapper
 	go func() {
 		defer m.clearBusy(siteID)
+		defer func() {
+			if rec := recover(); rec != nil { // an importer bug must not stop the server
+				log.Printf("[ERROR] remap for site=%s panicked, %v\n%s", siteID, rec, debug.Stack())
+				m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID))
+			}
+		}()
 
 		// do export
 		fh, e := os.CreateTemp("", "remark42_convert")
@@ -226,6 +232,7 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer func() {
+			_ = fh.Close()
 			if e = os.Remove(fh.Name()); e != nil { //nolint:gosec // fh.Name() is from os.CreateTemp, server-controlled
 				log.Printf("[WARN] failed to remove temp file %+v", e)
 			}
@@ -333,6 +340,7 @@ func (m *Migrator) runImport(siteID, provider, tmpfile string) {
 		log.Printf("[WARN] import failed, %v", err)
 		return
 	}
+	defer fh.Close()
 
 	size, err := importer.Import(fh, siteID)
 	m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
