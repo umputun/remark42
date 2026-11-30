@@ -29,6 +29,10 @@ func (m *mockPremoderationStore) IsVerified(siteID, userID string) bool {
 	return m.isVerified
 }
 
+func (m *mockPremoderationStore) AdminForSite(siteID string, user store.User) bool {
+	return user.Admin
+}
+
 func (m *mockPremoderationStore) User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error) {
 	if m.userErr != nil {
 		return nil, m.userErr
@@ -214,31 +218,31 @@ func TestPremoderatorVisibleTo(t *testing.T) {
 	stranger := store.User{ID: "user2"}
 
 	t.Run("approved comment visible to all", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationLinks}
+		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		c := store.Comment{PendingApproval: false, User: author}
 		assert.True(t, p.VisibleTo(c, stranger))
 	})
 
 	t.Run("inactive strategy: pending visible to all", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationNone}
+		p := Premoderator{strategy: PremoderationNone, store: &mockPremoderationStore{}}
 		c := store.Comment{PendingApproval: true, User: author}
 		assert.True(t, p.VisibleTo(c, stranger))
 	})
 
 	t.Run("pending visible to admin", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationLinks}
+		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		c := store.Comment{PendingApproval: true, User: author}
 		assert.True(t, p.VisibleTo(c, admin))
 	})
 
 	t.Run("pending visible to author", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationLinks}
+		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		c := store.Comment{PendingApproval: true, User: author}
 		assert.True(t, p.VisibleTo(c, author))
 	})
 
 	t.Run("pending not visible to stranger", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationLinks}
+		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		c := store.Comment{PendingApproval: true, User: author}
 		assert.False(t, p.VisibleTo(c, stranger))
 	})
@@ -253,32 +257,32 @@ func TestPremoderatorFilterVisibleTo(t *testing.T) {
 	pending := store.Comment{ID: "2", PendingApproval: true, User: author}
 
 	t.Run("inactive returns all", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationNone}
+		p := Premoderator{strategy: PremoderationNone, store: &mockPremoderationStore{}}
 		got := p.FilterVisibleTo([]store.Comment{approved, pending}, stranger)
 		assert.Len(t, got, 2)
 	})
 
 	t.Run("admin sees all", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationLinks}
+		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		got := p.FilterVisibleTo([]store.Comment{approved, pending}, admin)
 		assert.Len(t, got, 2)
 	})
 
 	t.Run("author sees own pending", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationLinks}
+		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		got := p.FilterVisibleTo([]store.Comment{approved, pending}, author)
 		assert.Len(t, got, 2)
 	})
 
 	t.Run("stranger sees only approved", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationLinks}
+		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		got := p.FilterVisibleTo([]store.Comment{approved, pending}, stranger)
 		assert.Len(t, got, 1)
 		assert.Equal(t, "1", got[0].ID)
 	})
 
 	t.Run("does not mutate input", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationLinks}
+		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		original := []store.Comment{approved, pending}
 		_ = p.FilterVisibleTo(original, stranger)
 		assert.Len(t, original, 2)

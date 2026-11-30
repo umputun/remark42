@@ -37,14 +37,14 @@ func TestMakeTree(t *testing.T) {
 		{Locator: loc, ID: "611", ParentID: "61", Deleted: true},
 	}
 
-	res := MakeTree(comments, "time", 0, "", nonAdminUser, true)
+	res := MakeTree(comments, "time", 0, "", nonAdminUser, false, true)
 	resJSON, err := json.Marshal(&res)
 	require.NoError(t, err)
 
 	expJSON := mustLoadJSONFile(t, "testdata/tree.json")
 	assert.Equal(t, expJSON, resJSON)
 
-	res = MakeTree([]store.Comment{}, "time", 0, "", nonAdminUser, true)
+	res = MakeTree([]store.Comment{}, "time", 0, "", nonAdminUser, false, true)
 	assert.Equal(t, &Tree{}, res)
 }
 
@@ -75,7 +75,7 @@ func TestMakeEmptySubtree(t *testing.T) {
 		{Locator: loc, ID: "3", Timestamp: ts(48, 1), Deleted: true}, // deleted top level
 	}
 
-	res := MakeTree(comments, "time", 0, "", nonAdminUser, true)
+	res := MakeTree(comments, "time", 0, "", nonAdminUser, false, true)
 	resJSON, err := json.Marshal(&res)
 	require.NoError(t, err)
 	t.Log(string(resJSON))
@@ -104,50 +104,50 @@ func TestTreeSortNodes(t *testing.T) {
 		{ID: "5", Deleted: true, Timestamp: time.Date(2017, 12, 25, 19, 47, 22, 150, time.UTC)},
 	}
 
-	res := MakeTree(comments, "+active", 0, "", nonAdminUser, true)
+	res := MakeTree(comments, "+active", 0, "", nonAdminUser, false, true)
 	assert.Equal(t, "2", res.Nodes[0].Comment.ID)
 	t.Log(res.Nodes[0].Comment.ID, res.Nodes[0].tsModified)
 
-	res = MakeTree(comments, "-active", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "-active", 0, "", nonAdminUser, false, true)
 	t.Log(res.Nodes[0].Comment.ID, res.Nodes[0].tsModified)
 	assert.Equal(t, "1", res.Nodes[0].Comment.ID)
 
-	res = MakeTree(comments, "+time", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "+time", 0, "", nonAdminUser, false, true)
 	t.Log(res.Nodes[0].Comment.ID, res.Nodes[0].tsModified)
 	assert.Equal(t, "1", res.Nodes[0].Comment.ID)
 
-	res = MakeTree(comments, "-time", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "-time", 0, "", nonAdminUser, false, true)
 	assert.Equal(t, "6", res.Nodes[0].Comment.ID)
 
-	res = MakeTree(comments, "score", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "score", 0, "", nonAdminUser, false, true)
 	assert.Equal(t, "4", res.Nodes[0].Comment.ID)
 	assert.Equal(t, "3", res.Nodes[1].Comment.ID)
 	assert.Equal(t, "6", res.Nodes[2].Comment.ID)
 	assert.Equal(t, "1", res.Nodes[3].Comment.ID)
 
-	res = MakeTree(comments, "+score", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "+score", 0, "", nonAdminUser, false, true)
 	assert.Equal(t, "4", res.Nodes[0].Comment.ID)
 
-	res = MakeTree(comments, "-score", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "-score", 0, "", nonAdminUser, false, true)
 	assert.Equal(t, "2", res.Nodes[0].Comment.ID)
 	assert.Equal(t, "1", res.Nodes[1].Comment.ID)
 	assert.Equal(t, "3", res.Nodes[2].Comment.ID)
 	assert.Equal(t, "6", res.Nodes[3].Comment.ID)
 
-	res = MakeTree(comments, "+controversy", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "+controversy", 0, "", nonAdminUser, false, true)
 	assert.Equal(t, "3", res.Nodes[0].Comment.ID)
 	assert.Equal(t, "6", res.Nodes[1].Comment.ID)
 	assert.Equal(t, "2", res.Nodes[2].Comment.ID)
 	assert.Equal(t, "4", res.Nodes[3].Comment.ID)
 	assert.Equal(t, "1", res.Nodes[4].Comment.ID)
 
-	res = MakeTree(comments, "-controversy", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "-controversy", 0, "", nonAdminUser, false, true)
 	assert.Equal(t, "1", res.Nodes[0].Comment.ID)
 	assert.Equal(t, "4", res.Nodes[1].Comment.ID)
 	assert.Equal(t, "2", res.Nodes[2].Comment.ID)
 	assert.Equal(t, "3", res.Nodes[3].Comment.ID)
 
-	res = MakeTree(comments, "undefined", 0, "", nonAdminUser, true)
+	res = MakeTree(comments, "undefined", 0, "", nonAdminUser, false, true)
 	t.Log(res.Nodes[0].Comment.ID, res.Nodes[0].tsModified)
 	assert.Equal(t, "1", res.Nodes[0].Comment.ID)
 }
@@ -207,7 +207,7 @@ func TestMakeTreeLimit(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			res := MakeTree(comments, "+time", tc.limit, tc.offsetID, nonAdminUser, true)
+			res := MakeTree(comments, "+time", tc.limit, tc.offsetID, nonAdminUser, false, true)
 			assert.Equal(t, tc.wantNodes, nodeIDs(res.Nodes), "top-level nodes")
 			assert.Equal(t, tc.wantLeft, res.CountLeft(), "count left")
 			assert.Equal(t, tc.wantLast, res.LastComment(), "last comment")
@@ -226,7 +226,7 @@ func TestCountReplies(t *testing.T) {
 		{Locator: loc, ID: "c4a", ParentID: "c4", Timestamp: ts(41)},
 		{Locator: loc, ID: "c4a1", ParentID: "c4a", Timestamp: ts(42)},
 	}
-	res := MakeTree(comments, "+time", 0, "", nonAdminUser, true)
+	res := MakeTree(comments, "+time", 0, "", nonAdminUser, false, true)
 
 	byID := map[string]*Node{}
 	for _, n := range res.Nodes {
@@ -259,6 +259,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 		expectedNodes       int
 		author              store.User
 		viewer              store.User
+		isAdmin             bool
 	}{
 		{
 			// root
@@ -528,7 +529,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res := MakeTree(tt.comments, "time", 0, "", viewer, tt.premoderationActive)
+			res := MakeTree(tt.comments, "time", 0, "", tt.viewer, tt.isAdmin, tt.premoderationActive)
 			_, err := json.Marshal(&res)
 			require.NoError(t, err)
 			tot := countNodes(res.Nodes, 0)
@@ -556,7 +557,7 @@ func BenchmarkTree(b *testing.B) {
 	assert.NoError(b, err)
 
 	for i := 0; i < b.N; i++ {
-		res := MakeTree(comments, "time", 0, "", nonAdminUser, true)
+		res := MakeTree(comments, "time", 0, "", nonAdminUser, false, true)
 		assert.NotNil(b, res)
 	}
 }

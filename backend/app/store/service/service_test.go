@@ -2444,6 +2444,51 @@ func TestService_IsAdmin(t *testing.T) {
 	assert.False(t, b.IsAdmin("radio-t-bad", "user1"))
 }
 
+func TestService_AdminForSite(t *testing.T) {
+	// admins differ per site, so the token's site alone does not decide
+	as := &admin.StoreMock{AdminsFunc: func(siteID string) ([]string, error) {
+		if siteID == "site-a" {
+			return []string{"adm-a"}, nil
+		}
+		return []string{"adm-b"}, nil
+	}}
+	b := DataStore{AdminStore: as}
+
+	t.Run("non-admin is never an admin", func(t *testing.T) {
+		assert.False(t, b.AdminForSite("site-a", store.User{ID: "adm-a"}))
+		assert.False(t, b.AdminForSite("site-a", store.User{ID: "adm-a", SiteID: "site-a"}))
+		assert.Empty(t, as.AdminsCalls(), "the token's flag is not widened by the store")
+	})
+
+	t.Run("basic-auth admin is admin of every site", func(t *testing.T) {
+		user := store.User{ID: "admin", Admin: true}
+		assert.True(t, b.AdminForSite("site-a", user))
+		assert.True(t, b.AdminForSite("site-b", user))
+		assert.Empty(t, as.AdminsCalls(), "no lookup for a user without a site")
+	})
+
+	t.Run("admin of the token's site", func(t *testing.T) {
+		user := store.User{ID: "adm-a", Admin: true, SiteID: "site-a"}
+		assert.True(t, b.AdminForSite("site-a", user))
+		assert.Empty(t, as.AdminsCalls(), "the token's own site needs no lookup")
+	})
+
+	t.Run("cross-site admin is decided by the admin store", func(t *testing.T) {
+		user := store.User{ID: "adm-a", Admin: true, SiteID: "site-a"}
+		assert.False(t, b.AdminForSite("site-b", user), "listed for site-a only")
+		assert.True(t, b.AdminForSite("site-a", user))
+		require.Len(t, as.AdminsCalls(), 1)
+		assert.Equal(t, "site-b", as.AdminsCalls()[0].SiteID)
+	})
+
+	t.Run("admin store error is not an admin", func(t *testing.T) {
+		failing := DataStore{AdminStore: &admin.StoreMock{
+			AdminsFunc: func(string) ([]string, error) { return nil, errors.New("rpc failed") },
+		}}
+		assert.False(t, failing.AdminForSite("site-b", store.User{ID: "adm-a", Admin: true, SiteID: "site-a"}))
+	})
+}
+
 func TestService_HasReplies(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
 	eng, teardown := prepStoreEngine(t)

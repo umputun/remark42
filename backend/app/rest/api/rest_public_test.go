@@ -1395,9 +1395,9 @@ func TestRest_CacheKeys(t *testing.T) {
 			"remark42@@provider1_dev!!/api/v1/comments?site=remark42&user=provider1_dev&limit=10@@provider1_dev$$remark42",
 			"remark42@@tHnWa62CsDs9OhoI4Xg28wCdmNM=@@remark42",
 			"remark42@@/api/v1/list?site=remark42&limit=10@@remark42",
-			"remark42@@/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
-			"remark42@@/api/v1/rss/site?site=remark42@@remark42$$last",
-			"remark42@@/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
+			"remark42@@provider1_dev!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
+			"remark42@@provider1_dev!!/api/v1/rss/site?site=remark42@@remark42$$last",
+			"remark42@@provider1_dev!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
 		},
 		"admin token": {
 			"remark42@@admin!!github_ef0f706a7!!/api/v1/find?site=remark42&url=https://radio-t.com/blah1&sort=-time&format=tree@@remark42$$https://radio-t.com/blah1",
@@ -1406,9 +1406,9 @@ func TestRest_CacheKeys(t *testing.T) {
 			"remark42@@admin!!github_ef0f706a7!!/api/v1/comments?site=remark42&user=provider1_dev&limit=10@@provider1_dev$$remark42",
 			"remark42@@-vqJZDV8LFwNY_Y6d_1Ba0Px7sU=@@remark42",
 			"remark42@@admin!!/api/v1/list?site=remark42&limit=10@@remark42",
-			"remark42@@admin!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
-			"remark42@@admin!!/api/v1/rss/site?site=remark42@@remark42$$last",
-			"remark42@@admin!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
+			"remark42@@admin!!github_ef0f706a7!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
+			"remark42@@admin!!github_ef0f706a7!!/api/v1/rss/site?site=remark42@@remark42$$last",
+			"remark42@@admin!!github_ef0f706a7!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
 		},
 		"admin password": {
 			"remark42@@admin!!admin!!/api/v1/find?site=remark42&url=https://radio-t.com/blah1&sort=-time&format=tree@@remark42$$https://radio-t.com/blah1",
@@ -1417,9 +1417,9 @@ func TestRest_CacheKeys(t *testing.T) {
 			"remark42@@admin!!admin!!/api/v1/comments?site=remark42&user=provider1_dev&limit=10@@provider1_dev$$remark42",
 			"remark42@@-vqJZDV8LFwNY_Y6d_1Ba0Px7sU=@@remark42",
 			"remark42@@admin!!/api/v1/list?site=remark42&limit=10@@remark42",
-			"remark42@@admin!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
-			"remark42@@admin!!/api/v1/rss/site?site=remark42@@remark42$$last",
-			"remark42@@admin!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
+			"remark42@@admin!!admin!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
+			"remark42@@admin!!admin!!/api/v1/rss/site?site=remark42@@remark42$$last",
+			"remark42@@admin!!admin!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
 		},
 	}
 
@@ -1539,6 +1539,118 @@ func TestRest_AdminFlagAppliesToOwnSite(t *testing.T) {
 
 	t.Run("anonymous reader", func(t *testing.T) {
 		assert.Equal(t, allRoutes(""), fetch(t, ""))
+	})
+}
+
+// admin status is per site: an admin of one site of the instance must not see the held comments of another,
+// on any open route, and must not have their own comments approved there
+func TestRest_PremoderationAdminAppliesToOwnSite(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		tmp := t.TempDir()
+		require.NoError(t, srv.DataService.Engine.Close())
+		b, err := engine.NewBoltDB(bolt.Options{},
+			engine.BoltSite{FileName: filepath.Join(tmp, "remark42.db"), SiteID: "remark42"},
+			engine.BoltSite{FileName: filepath.Join(tmp, "site2.db"), SiteID: "site2"})
+		require.NoError(t, err)
+		srv.DataService.Engine = b
+		srv.DataService.AdminStore = &adminstore.StoreMock{
+			KeyFunc:     func(string) (string, error) { return "123456", nil },
+			EnabledFunc: func(string) (bool, error) { return true, nil },
+			OnEventFunc: func(string, adminstore.EventType) error { return nil },
+			EmailFunc:   func(string) (string, error) { return "", nil },
+			AdminsFunc: func(siteID string) ([]string, error) {
+				return map[string][]string{"remark42": {"github_one", "github_both"}, "site2": {"github_two", "github_both"}}[siteID], nil
+			},
+		}
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	siteToken := func(site, userID string) string {
+		u := token.User{ID: userID, Name: userID}
+		u.SetAdmin(true) // as the server's ClaimsUpd sets it for the token's site
+		tkn, err := srv.Authenticator.TokenService().Token(token.Claims{Audience: jwt.ClaimStrings{site},
+			Issuer: "remark42", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)), User: &u})
+		require.NoError(t, err)
+		return tkn
+	}
+
+	postURL := "https://site2.example.com/post"
+	locator := store.Locator{SiteID: "site2", URL: postURL}
+	id, err := srv.DataService.Create(store.Comment{Text: "held on site2", User: store.User{ID: "u1", Name: "u1"},
+		Locator: locator, PendingApproval: true})
+	require.NoError(t, err)
+
+	// every open route that returns comments of site2 must hide the held one from an admin of remark42
+	routes := map[string]string{
+		"find":     "/api/v1/find?site=site2&format=plain&url=" + postURL,
+		"tree":     "/api/v1/find?site=site2&format=tree&url=" + postURL,
+		"id":       "/api/v1/id/" + id + "?site=site2&url=" + postURL,
+		"last":     "/api/v1/last/10?site=site2",
+		"comments": "/api/v1/comments?site=site2&user=u1",
+		"rss":      "/api/v1/rss/post?site=site2&url=" + postURL,
+	}
+
+	// a held comment is answered as a missing one: the same status, details and code, and the error naming
+	// the id that was asked for, so the answer does not tell the two apart
+	missingBody, missingCode := call(t, http.MethodGet,
+		ts.URL+"/api/v1/id/00000000-0000-0000-0000-000000000000?site=site2&url="+postURL, "", "")
+	require.Equal(t, http.StatusBadRequest, missingCode)
+
+	t.Run("admin of the other site", func(t *testing.T) {
+		tkn := siteToken("remark42", "github_one")
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", tkn)
+			assert.NotContains(t, body, "held on site2", name)
+			if name == "id" {
+				assert.Equal(t, http.StatusBadRequest, code, name)
+				assert.Equal(t, strings.Replace(missingBody, "00000000-0000-0000-0000-000000000000", id, 1), body,
+					"a held comment is answered as a missing one")
+				continue
+			}
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+
+	t.Run("admin of the site", func(t *testing.T) {
+		tkn := siteToken("site2", "github_two")
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", tkn)
+			assert.Contains(t, body, "held on site2", name)
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+
+	t.Run("admin of both sites, signed in to the other", func(t *testing.T) {
+		tkn := siteToken("remark42", "github_both")
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", tkn)
+			assert.Contains(t, body, "held on site2", name)
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+
+	t.Run("basic-auth admin", func(t *testing.T) {
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", adminPasswd)
+			assert.Contains(t, body, "held on site2", name)
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+
+	t.Run("anonymous reader", func(t *testing.T) {
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", "")
+			assert.NotContains(t, body, "held on site2", name)
+			if name == "id" {
+				assert.Equal(t, http.StatusBadRequest, code, name)
+				assert.Equal(t, strings.Replace(missingBody, "00000000-0000-0000-0000-000000000000", id, 1), body,
+					"a held comment is answered as a missing one")
+				continue
+			}
+			assert.Equal(t, http.StatusOK, code, name)
+		}
 	})
 }
 

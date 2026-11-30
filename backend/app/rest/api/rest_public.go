@@ -122,7 +122,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if format == "tree" {
-			withInfo := treeWithInfo{Tree: service.MakeTree(unfilteredComments, sort, limit, offsetID, user, s.premoderator.Active()), Info: commentsInfo}
+			withInfo := treeWithInfo{Tree: service.MakeTree(unfilteredComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user), s.premoderator.Active()), Info: commentsInfo}
 			withInfo.Info.CountLeft = withInfo.CountLeft()
 			withInfo.Info.LastComment = withInfo.LastComment()
 			// a first page with more to come lists the pins of the later pages too; a whole thread holds its pins
@@ -203,7 +203,9 @@ func (s *public) commentByIDCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !s.premoderator.VisibleTo(comment, user) {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get comment by id", rest.ErrCommentNotFound)
+		// the answer of a comment that does not exist, so a held one is not revealed by a different error
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no value for %s", id),
+			"can't get comment by id", rest.ErrCommentNotFound)
 		return
 	}
 

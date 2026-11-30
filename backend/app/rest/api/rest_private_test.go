@@ -1055,9 +1055,16 @@ func TestRest_UpdatePremoderationLinks(t *testing.T) {
 			srv.Premoderator = p
 		})
 
+		// the admin authors the comment, as the edit route lets a user edit only their own comments
 		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
 		c1 := store.Comment{Text: "check [this](https://example.com) out", Locator: locator}
-		id := addComment(t, c1, ts)
+		b, err := json.Marshal(c1)
+		require.NoError(t, err)
+		respBody, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", string(b), adminUmputunToken)
+		require.Equal(t, http.StatusCreated, code, respBody)
+		created := store.Comment{}
+		require.NoError(t, json.Unmarshal([]byte(respBody), &created))
+		id := created.ID
 
 		// approve it
 		approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)

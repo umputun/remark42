@@ -44,9 +44,10 @@ func newPremoderationStrategy(str string) (Premoderation, error) {
 }
 
 type PremoderationStore interface {
+	ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (store.Comment, []store.Comment, error)
+	AdminForSite(siteID string, user store.User) bool
 	IsVerified(siteID, userID string) bool
 	User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error)
-	ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (store.Comment, []store.Comment, error)
 }
 
 type Premoderator struct {
@@ -63,10 +64,14 @@ func NewPremoderator(strategy string, store PremoderationStore) (Premoderator, e
 	return Premoderator{strategy: strat, store: store}, nil
 }
 
+func (p *Premoderator) IsAdmin(siteID string, user store.User) bool {
+	return p.store.AdminForSite(siteID, user)
+}
+
 // premoderateComment sets PendingApproval on the comment according to the active strategy.
 func (p *Premoderator) premoderateComment(comment store.Comment, user store.User) (store.Comment, error) {
 	// admin messages are approved by default
-	if user.Admin || p.store.IsVerified(comment.Locator.SiteID, comment.User.ID) {
+	if p.IsAdmin(comment.Locator.SiteID, user) || p.store.IsVerified(comment.Locator.SiteID, comment.User.ID) {
 		comment.PendingApproval = false
 		return comment, nil
 	}
@@ -84,7 +89,7 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 		return comment, nil
 
 	case PremoderationFirst:
-		prevComments, err := p.store.User(user.SiteID, user.ID, 100, 0, user) // ! todo: check the usage of limit/skip
+		prevComments, err := p.store.User(user.SiteID, user.ID, 100, 0, user)
 		if err != nil {
 			if errors.Is(err, engine.ErrNoUserComments) { // this is the first message for this user
 				comment.PendingApproval = true
@@ -117,7 +122,7 @@ func (p Premoderator) VisibleTo(c store.Comment, user store.User) bool {
 	if !c.PendingApproval || !p.Active() {
 		return true
 	}
-	return user.Admin || c.User.ID == user.ID
+	return p.IsAdmin(c.Locator.SiteID, user) || c.User.ID == user.ID
 }
 
 // FilterVisibleTo returns only the comments visible to the user.
@@ -145,9 +150,8 @@ func (p Premoderator) ApproveComment(locator store.Locator, id string, approveSt
 
 // UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false
 func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (bool, error) {
-	// TODO do we want to only apply this behavior for the PremoderationLinks?
 	user := currComment.User
-	if user.Admin || p.store.IsVerified(currComment.Locator.SiteID, user.ID) {
+	if p.IsAdmin(currComment.Locator.SiteID, user) || p.store.IsVerified(currComment.Locator.SiteID, user.ID) {
 		return false, nil
 	}
 

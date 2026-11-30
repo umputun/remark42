@@ -991,6 +991,17 @@ func (s *DataStore) IsBlocked(siteID, userID string) bool {
 	return err == nil && ro
 }
 
+func (s *DataStore) AdminForSite(siteID string, user store.User) bool {
+	if !user.Admin {
+		return false
+	}
+	if user.SiteID == "" || user.SiteID == siteID {
+		return true
+	}
+	return s.IsAdmin(siteID, user.ID)
+
+}
+
 // SetBlock set/reset verified status for user
 func (s *DataStore) SetBlock(siteID, userID string, status bool, ttl time.Duration) error {
 	roStatus := engine.FlagFalse
@@ -1356,7 +1367,7 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 // User gets comment for given userID on siteID
 func (s *DataStore) User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error) {
 	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID,
-		Limit: limit, Skip: skip, Sort: "-time", AdminRequest: user.Admin}
+		Limit: limit, Skip: skip, Sort: "-time", AdminRequest: s.AdminForSite(siteID, user)}
 	comments, err := s.Engine.Find(req)
 	if err != nil {
 		return comments, err
@@ -1372,8 +1383,7 @@ func (s *DataStore) UserCount(siteID, userID string) (int, error) {
 
 // Last gets last comments for site, cross-post. Limited by count and optional since ts
 func (s *DataStore) Last(siteID string, limit int, since time.Time, user store.User) ([]store.Comment, error) {
-	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, Limit: limit, Since: since, Sort: "-time"}
-	req.AdminRequest = user.Admin
+	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, Limit: limit, Since: since, Sort: "-time", AdminRequest: s.AdminForSite(siteID, user)}
 	comments, err := s.Engine.Find(req)
 	if err != nil {
 		return comments, err
@@ -1494,16 +1504,10 @@ func (s *DataStore) newUserFlagCache() *userFlagCache {
 // admin store lists the user for that site as well, which with the shared store is always the case.
 // A user with no site is the basic-auth admin, who is admin of every site
 func (f *userFlagCache) admin(siteID string, user store.User) bool {
-	if !user.Admin {
-		return false
-	}
-	if user.SiteID == "" || user.SiteID == siteID {
-		return true
-	}
 	if v, ok := f.adminM[siteID]; ok {
 		return v
 	}
-	v := f.s.IsAdmin(siteID, user.ID)
+	v := f.s.AdminForSite(siteID, user)
 	f.adminM[siteID] = v
 	return v
 }
