@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { createIntl } from './intl-message.ts';
+import { createIntl } from './intl.ts';
 
 const localesDir = join(import.meta.dirname, '..', '..', '..', '..', '..', 'backend', 'app', 'webassets', 'assets');
 const supportedLocales: string[] = JSON.parse(

@@ -4,8 +4,7 @@
 import '../../styles/global.css';
 import { classes, element, placeChildren } from '../../common/dom.js';
 import { getDirection } from '../../common/direction.ts';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
 import { maxShownComments, noFooter, url } from '../../common/settings.ts';
 import { getComment } from '../../common/api.ts';

@@ -6,8 +6,7 @@
 import { getUserComments } from '../../common/api.ts';
 import { classes, element, placeChildren } from '../../common/dom.js';
 import { getDirection } from '../../common/direction.ts';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { requestDeletion } from '../../utils/email.ts';
 import { parseQuery } from '../../utils/parse-query.ts';
 import { setStyles } from '../../utils/set-dom-props.ts';

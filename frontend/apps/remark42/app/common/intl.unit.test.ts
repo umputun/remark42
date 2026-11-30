@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createIntl, defineMessages } from './intl-message.ts';
+import { createIntl, defineMessages } from './intl.ts';
 
 /**
  * The message formatter, tested as a parser over strings.

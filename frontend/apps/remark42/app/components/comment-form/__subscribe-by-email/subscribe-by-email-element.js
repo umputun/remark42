@@ -12,8 +12,7 @@ import {
   unsubscribeFromEmailUpdates,
 } from '../../../common/api.ts';
 import { element, placeChildren } from '../../../common/dom.js';
-import { intl } from '../../../common/intl.ts';
-import { defineMessages } from '../../../common/intl-message.ts';
+import { defineMessages, intl } from '../../../common/intl.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { isUserAnonymous } from '../../../utils/isUserAnonymous.ts';

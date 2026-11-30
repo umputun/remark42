@@ -4,8 +4,7 @@
 // redraws, and destroy() stops the comment's timers and its parts.
 
 import { classes, element, placeChildren, svgElement, SVG_NS } from '../../common/dom.js';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { webAssetUrl } from '../../common/web-asset.ts';
 import { StaticStore } from '../../common/static-store.ts';

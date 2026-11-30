@@ -4,8 +4,7 @@
 // caller may pass new functions on every update.
 
 import { classes, element, placeChildren } from '../../common/dom.js';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { buttonElement } from '../auth/components/button-element.js';
 import { countdown } from '../countdown.js';
 import { selectElement } from '../select/select-element.js';

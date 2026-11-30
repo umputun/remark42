@@ -6,8 +6,7 @@
 // dimmed, with the action that takes the change back, until the page is opened again.
 
 import { classes, element, placeChildren } from '../../common/dom.js';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { keyedList } from '../../common/list.js';
 import { blockUser, hideUser, unblockUser, unhideUser } from '../../state/user.ts';
 import styles from './settings.module.css';

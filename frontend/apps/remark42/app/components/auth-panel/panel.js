@@ -5,8 +5,7 @@
 
 import { classes, element, placeChildren } from '../../common/dom.js';
 import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { setCommentsReadOnlyState } from '../../state/comments.ts';
 import { signout } from '../../state/user.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';

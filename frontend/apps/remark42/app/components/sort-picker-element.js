@@ -1,7 +1,6 @@
 // The "Sort by" control above the comments, in plain JavaScript.
 
-import { intl } from '../common/intl.ts';
-import { defineMessages } from '../common/intl-message.ts';
+import { defineMessages, intl } from '../common/intl.ts';
 import { updateSorting } from '../state/comments.ts';
 import { selectElement } from './select/select-element.js';
 

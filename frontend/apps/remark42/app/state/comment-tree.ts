@@ -1,12 +1,6 @@
 import type { Comment, Node } from '../common/types.ts';
 
-/**
- * Tree operations over a thread, with nothing browser-shaped in them.
- *
- * Kept apart from utils.ts so they can be tested without a bundler: the rest of that module reads
- * localStorage at import time, which is enough to make the whole file unimportable outside a
- * browser however pure they are.
- */
+/** Tree operations over a thread, with nothing browser-shaped in them. */
 
 /**
  * Calls `fn` for every node of the tree, a comment before the replies to it and the replies in

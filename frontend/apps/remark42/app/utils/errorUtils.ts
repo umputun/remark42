@@ -1,5 +1,5 @@
-import type { IntlShape } from '../common/intl-message.ts';
-import { defineMessages } from '../common/intl-message.ts';
+import type { IntlShape } from '../common/intl.ts';
+import { defineMessages } from '../common/intl.ts';
 import type { ApiError } from '../common/types';
 
 export const errorMessages = defineMessages<string | number>({

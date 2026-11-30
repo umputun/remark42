@@ -8,7 +8,7 @@ import { setItem } from '../common/local-storage.ts';
 import type { BlockTTL, BlockedUser, Theme, User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
-import { getHiddenUsers } from '../utils/get-hidden-users.ts';
+import { getHiddenUsers } from '../utils/hidden-users.ts';
 import { ttlToTime } from '../utils/ttl-to-time.ts';
 import { reloadComments } from './comments.ts';
 import { patchComments } from './comments-data.ts';

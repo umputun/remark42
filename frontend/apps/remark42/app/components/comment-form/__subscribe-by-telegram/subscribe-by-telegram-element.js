@@ -7,8 +7,7 @@
 import { readStored, writeStored } from '../../../hooks/session-storage.ts';
 import { telegramCurrentSubscribtion, telegramSubscribe, telegramUnsubcribe } from '../../../common/api.ts';
 import { element, placeChildren } from '../../../common/dom.js';
-import { intl } from '../../../common/intl.ts';
-import { defineMessages } from '../../../common/intl-message.ts';
+import { defineMessages, intl } from '../../../common/intl.ts';
 import { siteId } from '../../../common/settings.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { isUserAnonymous } from '../../../utils/isUserAnonymous.ts';

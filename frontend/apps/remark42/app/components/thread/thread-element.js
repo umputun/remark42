@@ -3,8 +3,7 @@
 
 import { classes, element, placeChildren } from '../../common/dom.js';
 import { keyedList } from '../../common/list.js';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
 import { mountConnectedComment } from '../comment/connect.ts';

@@ -3,8 +3,7 @@
 // hover state and transition across a vote, and destroy() stops the timers and any late answer.
 
 import { putCommentVote } from '../../common/api.ts';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { classes, element, placeChildren } from '../../common/dom.js';
 import { StaticStore } from '../../common/static-store.ts';
 import { patchComment } from '../../state/comments.ts';

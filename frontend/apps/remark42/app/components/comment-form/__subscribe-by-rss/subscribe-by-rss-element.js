@@ -2,8 +2,7 @@
 // site and of the replies to the reader.
 
 import { API_BASE, BASE_URL } from '../../../common/constants.config.ts';
-import { intl } from '../../../common/intl.ts';
-import { defineMessages } from '../../../common/intl-message.ts';
+import { defineMessages, intl } from '../../../common/intl.ts';
 import { element } from '../../../common/dom.js';
 import { siteId, url } from '../../../common/settings.ts';
 import { dropdownElement } from '../../dropdown/dropdown-element.js';
