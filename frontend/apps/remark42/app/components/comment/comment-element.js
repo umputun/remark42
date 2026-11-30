@@ -21,7 +21,6 @@ import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.js';
 import { mountActions } from './actions.js';
 import styles from './comment.module.css';
-import './raw-content.css';
 
 // how long Copy shows that the text was copied, and how long a pick of a blocking period waits
 // for the select to settle before it asks
@@ -236,7 +235,7 @@ export function mountComment(root, initial, initialDeps) {
   const isAnonymous = () => isUserAnonymous(props.user);
   const isCurrentUser = () => !isGuest() && props.data.user.id === props.user?.id;
   const say = (/** @type {keyof typeof messages} */ name, /** @type {Record<string, string>} */ values = {}) =>
-    /** @type {string} */ (deps.intl.formatMessage(messages[name], values));
+    /** @type {string} */(deps.intl.formatMessage(messages[name], values));
 
   function avatarProps() {
     const { user: author } = props.data;
@@ -404,26 +403,26 @@ export function mountComment(root, initial, initialDeps) {
     const p =
       mode === CommentMode.Reply
         ? {
-            id: o.id,
-            textareaId: '',
-            user: props.user,
-            theme: props.theme,
-            mode: 'reply',
-            mix: styles.input,
-            autofocus: true,
-          }
+          id: o.id,
+          textareaId: '',
+          user: props.user,
+          theme: props.theme,
+          mode: 'reply',
+          mix: styles.input,
+          autofocus: true,
+        }
         : {
-            id: o.id,
-            textareaId: '',
-            user: props.user,
-            theme: props.theme,
-            value: o.orig,
-            mode: 'edit',
-            isReply: Boolean(o.pid),
-            mix: styles.input,
-            errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
-            autofocus: true,
-          };
+          id: o.id,
+          textareaId: '',
+          user: props.user,
+          theme: props.theme,
+          value: o.orig,
+          mode: 'edit',
+          isReply: Boolean(o.pid),
+          mix: styles.input,
+          errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
+          autofocus: true,
+        };
     return p;
   }
 
@@ -439,14 +438,14 @@ export function mountComment(root, initial, initialDeps) {
       onSubmit:
         mode === CommentMode.Reply
           ? async (value, pageTitle) => {
-              await deps.actions.addComment?.(value, pageTitle, props.data.id);
-              setReplyEditState(CommentMode.None);
-            }
+            await deps.actions.addComment?.(value, pageTitle, props.data.id);
+            setReplyEditState(CommentMode.None);
+          }
           : async (value) => {
-              await deps.actions.updateComment?.(props.data.id, value);
-              setReplyEditState(CommentMode.None);
-            },
-      getPreview: (value) => /** @type {NonNullable<CommentDeps['getPreview']>} */ (deps.getPreview)(value),
+            await deps.actions.updateComment?.(props.data.id, value);
+            setReplyEditState(CommentMode.None);
+          },
+      getPreview: (value) => /** @type {NonNullable<CommentDeps['getPreview']>} */(deps.getPreview)(value),
       onCancel: mode === CommentMode.Reply ? toggleReplying : toggleEditing,
       uploadImage: uploadImage && ((image) => uploadImage(image)),
       loadEmoji: base.loadEmoji,
