@@ -52,7 +52,7 @@ the browser floor and the CSS handling are all in `build.go`, each with the reas
 build needs go and nothing npm installs: no entry bundles a package. `build_test.go` builds a small fixture app, so the builder's own tests
 need nothing installed.
 
-Four things in `build.go` are easy to undo by accident:
+Five things about the build are easy to undo by accident:
 
 - `engines` is the browser floor for the scripts and the styles alike. There is no browserslist
   query, so the list does not move when a browser database is updated; raising a version is a
@@ -68,6 +68,9 @@ Four things in `build.go` are easy to undo by accident:
   renders into may use for anything. `compile` renames the classes after the build and minifies the
   scripts in a second pass. The names are not an interface: they move whenever a class or a module
   is added.
+- the order of a stylesheet is the order of the `@import` lines in `app/remark.css` and
+  `app/last-comments.css`. No script imports a stylesheet, so nothing else orders them, and a
+  stylesheet on neither list is not shipped; `app/styles/class-names.unit.test.ts` fails for one.
 
 The `data-testid` attributes ship in the bundle as written; nothing strips them.
 

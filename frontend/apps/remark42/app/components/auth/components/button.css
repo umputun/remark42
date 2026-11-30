@@ -1,4 +1,4 @@
-.button {
+.action-button {
   position: relative;
   display: inline-flex;
   box-sizing: border-box;
@@ -34,7 +34,7 @@
   }
 }
 
-.suffix {
+.action-button-suffix {
   position: relative;
   display: flex;
   justify-content: center;
@@ -52,21 +52,21 @@
   }
 }
 
-.selected:hover {
+.action-button_selected:hover {
   background-color: rgb(var(--primary-color));
 }
 
-.xs {
+.action-button_xs {
   height: 28px;
   font-size: 12px;
   text-transform: uppercase;
 }
 
-.sm {
+.action-button_sm {
   font-size: 14px;
 }
 
-.transparent {
+.action-button_transparent {
   background-color: rgb(var(--primary-color), 0.1);
   color: rgb(var(--primary-color));
 
@@ -76,7 +76,7 @@
   }
 }
 
-.hollow {
+.action-button_hollow {
   color: rgb(var(--primary-color));
   background-color: unset;
   text-transform: initial;
@@ -87,8 +87,7 @@
   }
 }
 
-.link {
-  composes: hollow;
+.action-button_link {
   border: 0;
   padding: 2px;
   font-weight: 600;
@@ -99,17 +98,17 @@
   }
 }
 
-.link[disabled] {
+.action-button_link[disabled] {
   background-color: unset;
   color: rgb(var(--primary-color), 0.9);
 }
 
-:global(.dark) {
-  & .button {
+.dark {
+  & .action-button {
     border-color: rgb(var(--white-color), 0.1);
   }
 
-  & .transparent {
+  & .action-button_transparent {
     border-color: transparent;
     color: inherit;
   }

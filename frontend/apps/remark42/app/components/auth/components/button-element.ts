@@ -1,5 +1,4 @@
 import { classes, element } from '../../../common/dom.ts';
-import styles from './button.module.css';
 
 interface ButtonLook {
   kind?: 'transparent' | 'link' | 'hollow';
@@ -8,9 +7,23 @@ interface ButtonLook {
   selected?: boolean;
 }
 
+// a link is a hollow button with rules of its own on top, so it carries both classes
+const KIND = {
+  hollow: 'action-button_hollow',
+  link: 'action-button_hollow action-button_link',
+  transparent: 'action-button_transparent',
+};
+const SIZE = { xs: 'action-button_xs', sm: 'action-button_sm' };
+
 /** The class of a sign-in button: its kind, size, selected state and any extra class. */
 export function buttonClassName({ kind, size, className, selected }: ButtonLook) {
-  return classes(className, styles.button, kind && styles[kind], size && styles[size], selected && styles.selected);
+  return classes(
+    className,
+    'action-button',
+    kind && KIND[kind],
+    size && SIZE[size],
+    selected && 'action-button_selected'
+  );
 }
 
 /**
@@ -24,5 +37,5 @@ export function buttonElement(look: ButtonLook) {
 
 /** The box a button's suffix goes in, after the button's own content. */
 export function suffixElement(content: Node) {
-  return element('div', { class: styles.suffix }, [content]);
+  return element('div', { class: 'action-button-suffix' }, [content]);
 }

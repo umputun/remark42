@@ -1,12 +1,12 @@
-.root {
+.thread {
   position: relative;
 }
 
-.indented {
+.thread_indented {
   margin-inline-start: 17px;
 }
 
-.collapse {
+.thread-collapse {
   height: calc(100% - 50px);
   width: 11px;
   position: absolute;
@@ -31,8 +31,7 @@
   }
 }
 
-.collapsed {
-  composes: collapse;
+.thread-collapse_collapsed {
   width: 18px;
   height: 18px;
   top: 12px;
@@ -80,8 +79,8 @@
   }
 }
 
-:global(.dark) {
-  & .collapse {
+.dark {
+  & .thread-collapse {
     &::after {
       border-color: rgb(var(--line-color));
     }
@@ -95,6 +94,6 @@
 /* the hover thickening above grows the connecting line from its inline-start edge; in rtl that
    edge is the physical right, so the compensating shift has to flip sign to still cancel out
    the border-width change instead of doubling it */
-:global([dir='rtl']) .collapse:hover::after {
+[dir='rtl'] .thread-collapse:hover::after {
   transform: translateX(1px);
 }

@@ -1,4 +1,4 @@
-.root {
+.profile {
   display: flex;
   justify-content: flex-end;
   height: 100%;
@@ -15,9 +15,9 @@
    writing-mode-aware "end", but the off-screen shift above is a transform, which has no logical
    equivalent and always points physically rightward. In rtl the sidebar docks left instead of
    right, so the same rightward shift no longer clears it off-screen; it has to point left instead.
-   :not(.rootAppear) keeps this out of the cascade once .rootAppear's translateX(0) is added to the
+   :not(.profile_appear) keeps this out of the cascade once .profile_appear's translateX(0) is added to the
    same element, rather than relying on which of the two ties in specificity happens to win */
-.root[dir='rtl']:not(.rootAppear) {
+.profile[dir='rtl']:not(.profile_appear) {
   transform: translateX(-100%);
 
   @media (width >= 448px) {
@@ -25,15 +25,15 @@
   }
 }
 
-.rootAppear {
+.profile_appear {
   transform: translateX(0);
 }
 
-.rootDisappear {
+.profile_disappear {
   transition: transform 0.5s ease-in;
 }
 
-.sidebar {
+.profile-sidebar {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -48,7 +48,7 @@
   }
 }
 
-.closeButtonWrapper {
+.profile-close-button-wrapper {
   position: absolute;
   z-index: 1;
   inset-inline-end: 10px;
@@ -66,7 +66,7 @@
   }
 }
 
-.header {
+.profile-header {
   display: flex;
   padding: 16px;
   flex-shrink: 0;
@@ -76,7 +76,7 @@
 /* sits under the name and id, which start past the 16px header padding, the 32px avatar and
    its 8px margin; the negative margin takes back half of the header's bottom padding so the
    line reads as part of the header */
-.editAvatar {
+.profile-edit-avatar {
   flex-shrink: 0;
   margin: -8px 0 16px;
   padding-inline: 56px 16px;
@@ -90,12 +90,12 @@
   }
 }
 
-.editAvatarHint {
+.profile-edit-avatar-hint {
   display: block;
   color: rgb(var(--lighter-text-color));
 }
 
-.content {
+.profile-comments {
   display: flex;
   flex-direction: column;
   flex-grow: 1;
@@ -103,33 +103,33 @@
   padding: 0 16px 16px;
 }
 
-.errorContent {
+.profile-error-content {
   align-self: center;
   text-align: center;
   margin: auto;
 }
 
-.error {
+.profile-error {
   font-size: 14px;
   margin: 0 0 16px;
 }
 
-.content::-webkit-scrollbar {
+.profile-comments::-webkit-scrollbar {
   width: 10px;
 }
 
-.content::-webkit-scrollbar-track {
+.profile-comments::-webkit-scrollbar-track {
   background: unset;
   border-radius: 3px;
 }
 
-.content::-webkit-scrollbar-thumb {
+.profile-comments::-webkit-scrollbar-thumb {
   background-color: rgb(var(--primary-background-color));
   border-radius: 5px;
   border: 2px solid rgb(var(--white-color));
 }
 
-.footer {
+.profile-footer {
   position: sticky;
   inset-inline: 0;
   bottom: 0;
@@ -137,14 +137,14 @@
   text-align: center;
 }
 
-.avatar {
+.profile-avatar {
   flex-shrink: 0;
   height: 32px;
   width: 32px;
   margin-inline-end: 8px;
 }
 
-.info {
+.profile-info {
   max-width: 100%;
   margin: 0;
   padding-inline-end: 8px;
@@ -152,7 +152,7 @@
   line-height: 1;
 }
 
-.name {
+.profile-name {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -161,7 +161,7 @@
   font-weight: 700;
 }
 
-.id {
+.profile-id {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -170,7 +170,7 @@
   color: rgb(var(--lighter-text-color));
 }
 
-.signout {
+.profile-signout {
   margin-inline-start: auto;
   margin-inline-end: 28px;
   color: rgb(var(--secondary-text-color));
@@ -189,11 +189,11 @@
    inline-end edge in rtl, just now the physical left instead of the physical right, so without
    this the same unmirrored glyph would point back in, toward the username, instead of continuing
    to point away from the content */
-:global([dir='rtl']) .signout svg {
+[dir='rtl'] .profile-signout svg {
   transform: scaleX(-1);
 }
 
-.titleWrapper {
+.profile-title-wrapper {
   position: sticky;
   top: 0;
   inset-inline-start: 0;
@@ -216,19 +216,19 @@
   }
 }
 
-.title {
+.profile-comments-title {
   display: inline;
   margin: 0;
   padding-inline-end: 6px;
   vertical-align: middle;
 }
 
-.counterWrapper {
+.profile-counter-wrapper {
   display: inline-block;
   vertical-align: middle;
 }
 
-.counter {
+.comments-counter {
   font-size: 14px;
   line-height: 1;
   background-color: rgb(var(--verified-color));
@@ -238,22 +238,22 @@
   border-radius: 2px;
 }
 
-:global(.dark) .counter {
+.dark .comments-counter {
   background-color: rgb(var(--highlight-color));
   color: rgb(var(--primary-text-color));
 }
 
-.preloader {
+.profile-preloader {
   margin: auto;
   color: rgb(var(--deactivated-color));
 }
 
-.emptyState {
+.profile-emptyState {
   margin: auto;
   color: rgb(var(--deactivated-color));
 }
 
-.loadMoreWrapper {
+.profile-load-more-wrapper {
   display: flex;
   justify-content: center;
   align-items: center;

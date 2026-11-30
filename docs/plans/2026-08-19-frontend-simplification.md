@@ -72,8 +72,8 @@ exactly would freeze an accidental surface as though it had been designed, and r
 every override written against the first set. Public names ship once, and #5 has been open since
 2018 asking for stable ones.
 
-One piece of work in flight collides with this: #2128 rewrites the CSS layer on the assumption that
-hashed names stay. Settling the class-name direction first is what stops that work being redone.
+The direction is settled: the class names are fixed. A component's rules sit on readable class names
+that ship as written, and the build renames none.
 
 ## What replaces each npm gate
 
@@ -102,8 +102,9 @@ runs on go and the installed runtime packages, with no node and no bundler confi
 JavaScript. The list any no-bundler proposal has to answer for:
 
 - transpiles TypeScript and JSX
-- CSS modules, with nesting. The one `composes` that crossed a file boundary is gone: the element
-  carries both classes instead
+- joins plain stylesheets, with nesting, one list per widget (`app/remark.css` and
+  `app/last-comments.css`), in the order the list names them. No class is renamed: the name in a
+  stylesheet is the name in the page
 - writes the scripts and the styles down to a list of browser versions kept in `build.go`. That
   list is the literal browser floor: nothing derives it from a query and nothing adds vendor
   prefixes below it

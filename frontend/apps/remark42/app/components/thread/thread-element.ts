@@ -7,7 +7,6 @@ import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
 import { mountConnectedComment, type OwnProps } from '../comment/connect.ts';
-import styles from './thread.module.css';
 
 /** the deepest indent. Replies to a comment at this level are drawn at this level too */
 export const MAX_LEVEL = 6;
@@ -78,7 +77,7 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
 
   const toggle = element(
     'div',
-    { class: styles.collapse, role: 'button', tabindex: 0, 'aria-label': intl.formatMessage(messages.toggleThread) },
+    { class: 'thread-collapse', role: 'button', tabindex: 0, 'aria-label': intl.formatMessage(messages.toggleThread) },
     [element('div')]
   );
   const collapse = () => setCollapse(id, !isThreadCollapsed(state, state.comments.allComments[id]));
@@ -103,7 +102,7 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     const data = state.comments.allComments[id];
     const collapsed = isThreadCollapsed(state, data);
 
-    root.className = classes(styles.root, level > 0 && styles.indented);
+    root.className = classes('thread', level > 0 && 'thread_indented');
     root.setAttribute('role', 'listitem');
     comment.update(own());
 
@@ -120,7 +119,7 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
       children.push(list);
     }
     if (level < MAX_LEVEL) {
-      toggle.className = collapsed ? styles.collapsed : styles.collapse;
+      toggle.className = collapsed ? 'thread-collapse thread-collapse_collapsed' : 'thread-collapse';
       toggle.setAttribute('aria-expanded', String(!collapsed));
       children.push(toggle);
     }

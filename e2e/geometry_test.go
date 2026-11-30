@@ -120,8 +120,7 @@ func TestGeometry_NoFooterKeepsTheContentInsideTheFrame(t *testing.T) {
 			waitVisible(t, frame.Locator("article").First())
 			waitHeightSettled(t, page)
 
-			// by role: the production build hashes every css-module class name to a short opaque
-			// id, so the footer's own class is not a selector any test can hold
+			// by role, which is what makes the element the footer whatever its class
 			footers, err := frame.Locator(`[role="contentinfo"]`).Count()
 			require.NoError(t, err)
 			if tc.noFooter {

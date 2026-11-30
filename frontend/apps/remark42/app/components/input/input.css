@@ -57,7 +57,7 @@
   }
 }
 
-:global(.dark) {
+.dark {
   & .input {
     background-color: rgb(var(--secondary-background-color));
     color: rgb(var(--primary-text-color), 0.8);

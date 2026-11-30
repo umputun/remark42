@@ -1,9 +1,9 @@
-.root {
+.dropdown {
   display: inline-block;
   position: relative;
 }
 
-.content {
+.dropdown-content {
   position: absolute;
   z-index: 20;
   outline-width: 0;
@@ -18,7 +18,7 @@
   padding: 0 0 5px;
 }
 
-.items {
+.dropdown-items {
   padding: 5px 0;
 
   &:last-child {
@@ -26,23 +26,23 @@
   }
 }
 
-.title {
+.dropdown-title {
   &::after {
     content: '\25BE';
     margin-inline-start: 2px;
   }
 }
 
-.active > .content {
+.dropdown_active > .dropdown-content {
   display: block;
 }
 
-.root > .content {
+.dropdown > .dropdown-content {
   background-color: rgb(var(--primary-background-color));
 }
 
 /* the title of a disabled dropdown in the dark theme; a disabled link button elsewhere keeps its color */
-:global(.dark) .title {
+.dark .dropdown-title {
   &:disabled,
   &:hover:disabled {
     color: rgb(var(--inverse-text-color));
@@ -51,6 +51,6 @@
 
 /* the dropdown nudges itself half an em toward the inline-start edge it's anchored to; in rtl
    that edge is the physical right, so the nudge has to point the other way */
-:global([dir='rtl']) .content {
+[dir='rtl'] .dropdown-content {
   transform: translate(0.5em, 5px);
 }

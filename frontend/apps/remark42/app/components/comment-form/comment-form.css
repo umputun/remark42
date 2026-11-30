@@ -1,4 +1,4 @@
-.root {
+.comment-form {
   position: relative;
   display: block;
   border-style: solid;
@@ -8,11 +8,11 @@
   background: rgb(var(--primary-background-color));
 }
 
-.simple {
+.comment-form_simple {
   border-width: 12px;
 }
 
-.typeReply {
+.comment-form_reply {
   margin-inline-start: 17px;
 
   @media (pointer: coarse) and (width <= 768px) {
@@ -20,7 +20,7 @@
   }
 }
 
-.controlPanel {
+.comment-form-control-panel {
   height: 30px;
   background-color: rgb(var(--secondary-background-color));
   display: flex;
@@ -28,11 +28,11 @@
   justify-content: flex-end;
 }
 
-.fieldWrapper {
+.comment-form-field-wrapper {
   position: relative;
 }
 
-.field {
+.comment-form-field {
   /* font-size * line-height * lines * vertical-padding */
   --height: calc(16px * 1.4 * 4 + 10px * 2);
 
@@ -71,7 +71,7 @@
   }
 }
 
-.counter {
+.comment-form-counter {
   position: absolute;
   inset-inline-end: 4px;
   bottom: 4px;
@@ -80,14 +80,14 @@
   color: rgb(var(--error-color));
 }
 
-.error {
+.comment-form-error {
   margin: 0;
   padding: 10px 12px;
   font-size: 14px;
   line-height: 18px;
 }
 
-.actions {
+.comment-form-actions {
   display: flex;
   align-items: center;
   padding-top: 12px;
@@ -97,7 +97,7 @@
   gap: 12px;
 }
 
-.button {
+.comment-form-button {
   margin-inline-end: 8px;
   align-self: flex-start;
 
@@ -106,16 +106,16 @@
   }
 }
 
-.rss {
+.comment-form-rss {
   font-size: 12px;
   line-height: 1;
 }
 
-.previewWrapper {
+.comment-form-preview-wrapper {
   overflow: hidden;
 }
 
-.preview {
+.comment-form-preview {
   margin-top: 8px;
   padding: 7px 11px;
   overflow: hidden;
@@ -125,48 +125,48 @@
   border-radius: 2px;
 }
 
-.markdown {
+.comment-form-markdown {
   margin-bottom: 5px;
   font-size: 12px;
 }
 
-.markdownLink {
+.comment-form-markdown-link {
   font-weight: 700;
   white-space: nowrap;
 }
 
-.root .actions {
+.comment-form .comment-form-actions {
   background: rgb(var(--secondary-background-color));
   color: rgb(var(--primary-text-color));
 }
 
-.root .error {
+.comment-form .comment-form-error {
   border-top: 8px solid rgb(var(--secondary-background-color));
   background: rgb(var(--error-background));
   color: rgb(var(--error-color));
 }
 
-.root .field {
+.comment-form .comment-form-field {
   background: rgb(var(--primary-background-color));
   color: rgb(var(--primary-text-color));
 }
 
-.root .preview {
+.comment-form .comment-form-preview {
   border-color: rgb(var(--secondary-background-color));
   background: rgb(var(--primary-background-color));
   color: rgb(var(--primary-text-color));
 }
 
-.root .previewWrapper {
+.comment-form .comment-form-preview-wrapper {
   background: rgb(var(--secondary-background-color));
 }
 
-:global(.dark) {
-  & .actions {
+.dark {
+  & .comment-form-actions {
     color: rgb(var(--secondary-text-color));
   }
 
-  & .preview {
+  & .comment-form-preview {
     border-color: rgb(var(--primary-background-color));
   }
 }

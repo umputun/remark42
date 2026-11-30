@@ -1,6 +1,5 @@
 import { classes, element, setAttributes, type AttributeValue } from '../../common/dom.ts';
 import { arrowIcon } from '../icons.ts';
-import styles from './select.module.css';
 
 interface SelectItem {
   label: string | number;
@@ -43,9 +42,9 @@ export function selectElement(initial: SelectProps) {
   const size = props.size ?? 'md';
   const arrow = arrowIcon(ICON_SIZE[size], {
     'data-testid': 'select-arrow',
-    class: classes('select-arrow', styles.arrow),
+    class: 'select-arrow',
   });
-  const select = element('select', { class: classes('select-element', styles.select) });
+  const select = element('select', { class: 'select-element' });
   if (initial.attributes) {
     setAttributes(select, initial.attributes);
   }
@@ -77,14 +76,7 @@ export function selectElement(initial: SelectProps) {
   function render() {
     const selected = props.selected ?? items[0];
 
-    root.className = classes(
-      'select',
-      styles.root,
-      styles[size],
-      focused && styles.rootFocused,
-      focused && 'select_focused',
-      size === 'sm' && 'select_sm'
-    );
+    root.className = classes('select', focused && 'select_focused', size === 'sm' && 'select_sm');
     label.data = String(selected.label);
 
     // the selection moves only when the selected item passed changes, so a pick the reader made stays

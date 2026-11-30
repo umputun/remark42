@@ -366,8 +366,8 @@ func TestVote_BothButtonsAreDisabledWhileTheVoteIsInFlight(t *testing.T) {
 
 // TestVote_ArrowsAreDrawn covers the arrow icons, which no other case looks at: an svg element
 // made outside the SVG namespace is laid out as an unknown element and draws nothing, while every
-// click in the other vote cases still lands on the button around it. It also reads the class the
-// real build gives each arrow, which the unit tests cannot: there a CSS module answers any name
+// click in the other vote cases still lands on the button around it. It also checks that neither
+// arrow carries a class named undefined
 func TestVote_ArrowsAreDrawn(t *testing.T) {
 	t.Parallel()
 
@@ -440,7 +440,7 @@ func TestVote_ScoreThresholdsDimAndCollapseAComment(t *testing.T) {
 	waitText(t, voterFrame.Locator("#"+lowID).Locator(`[title="Score"]`).First(), "-1", "the downvote was not stored")
 
 	// the least opacity between a comment's text and the comment itself: the dimming is on a part
-	// of the comment whose class the build hashes, so it is read as the reader sees it
+	// of the comment, comment-body, so it is read as the reader sees it, whichever part dims
 	const opacityJS = `el => {
 		const text = el.querySelector('.raw-content');
 		if (!text) return -1;

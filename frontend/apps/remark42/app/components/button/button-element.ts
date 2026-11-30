@@ -1,8 +1,7 @@
 import { classes, element } from '../../common/dom.ts';
-import styles from './button.module.css';
 
-const KIND = { primary: styles.kindPrimary, secondary: styles.kindSecondary, link: styles.kindLink };
-const SIZE = { middle: styles.sizeMiddle, large: styles.sizeLarge };
+const KIND = { primary: 'form-button_primary', secondary: 'form-button_secondary', link: 'form-button_link' };
+const SIZE = { middle: 'form-button_middle', large: 'form-button_large' };
 
 interface ButtonLook {
   kind?: 'primary' | 'secondary' | 'link';
@@ -15,7 +14,13 @@ interface ButtonLook {
 
 /** The class of a widget button: its kind, size and any extra classes. */
 export function buttonClassName({ kind, size, mix, className }: ButtonLook) {
-  return classes(styles.root, kind && KIND[kind], size && SIZE[size], ...(Array.isArray(mix) ? mix : [mix]), className);
+  return classes(
+    'form-button',
+    kind && KIND[kind],
+    size && SIZE[size],
+    ...(Array.isArray(mix) ? mix : [mix]),
+    className
+  );
 }
 
 /**

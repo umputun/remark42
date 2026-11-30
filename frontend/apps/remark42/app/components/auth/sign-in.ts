@@ -7,7 +7,7 @@
 // node stays, so a field keeps its focus and caret.
 
 import { getSignedInUser, getUser } from '../../common/api.ts';
-import { classes, element, placeChildren, svgElement, SVG_NS } from '../../common/dom.ts';
+import { element, placeChildren, svgElement, SVG_NS } from '../../common/dom.ts';
 import { getCookie } from '../../common/cookies.ts';
 import { XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';
@@ -33,8 +33,6 @@ import { messages } from './auth.messages.ts';
 import { signInErrorText } from './sign-in-error.ts';
 import { prepareHandoff } from './auth.handoff.ts';
 import { getProviders, getTokenInvalidReason, isCompleteToken, persistEmail } from './auth.utils.ts';
-import inputStyles from '../input/input.module.css';
-import styles from './auth.module.css';
 import type { User } from '../../common/types.ts';
 
 const USERNAME_PATTERN = String.raw`\s*[\p{L}\d_.\-][\p{L}\d _.\-]{1,62}[\p{L}\d_.\-]\s*`;
@@ -61,7 +59,7 @@ export function mountSignIn(root: HTMLElement) {
   let signedIn = false;
   let destroyed = false;
 
-  root.className = classes('auth', styles.root);
+  root.className = 'auth';
   const toggle = buttonElement({ className: 'auth-button' });
   toggle.append(intl.formatMessage(messages.signin), suffixElement(arrowIcon()));
   toggle.addEventListener('click', (evt) => {
@@ -94,30 +92,26 @@ export function mountSignIn(root: HTMLElement) {
 
   /** The dropdown with the parts that stay while it is open; the steps come and go inside it. */
   function openDropdown(cause?: Event) {
-    const box = element('div', { class: classes('auth-dropdown', styles.dropdown) });
-    const noProviders = element('div', { class: classes('auth-error', styles.error) }, [
-      intl.formatMessage(messages.noProviders),
-    ]);
-    const form = element('form', { class: classes('auth-form', styles.form) });
+    const box = element('div', { class: 'auth-dropdown' });
+    const noProviders = element('div', { class: 'auth-error' }, [intl.formatMessage(messages.noProviders)]);
+    const form = element('form', { class: 'auth-form' });
     form.addEventListener('submit', handleSubmit);
 
-    const oauthTitle = element('h5', { class: classes('auth-form-title', styles.title) }, [
-      intl.formatMessage(messages.oauthSource),
-    ]);
+    const oauthTitle = element('h5', { class: 'auth-form-title' }, [intl.formatMessage(messages.oauthSource)]);
     const oauth = oauthList(oauthProviders, handleOauthClick);
     if (oauthProviders.length > 0) {
       // ready before the click, which has to open the sign-in window at once
       prepareHandoff();
     }
     const divider = element('div', {
-      class: classes('auth-divider', styles.divider),
+      class: 'auth-divider',
       title: intl.formatMessage(messages.or),
     });
-    const formTitle = element('h5', { class: classes('auth-form-title', styles.title) }, [formProviders[0] ?? '']);
-    const tabs = element('div', { class: classes('auth-tabs', styles.tabs) });
+    const formTitle = element('h5', { class: 'auth-form-title' }, [formProviders[0] ?? '']);
+    const tabs = element('div', { class: 'auth-tabs' });
     const radios = formProviders.map((provider) => {
       const radio = element('input', {
-        class: styles.radio,
+        class: 'auth-tabs-radio',
         type: 'radio',
         id: `form-provider-${provider}`,
         name: 'form-provider',
@@ -125,7 +119,7 @@ export function mountSignIn(root: HTMLElement) {
       });
       radio.addEventListener('change', handleProviderChange);
       const label = element('label', {
-        class: classes('auth-tabs-item', styles.provider),
+        class: 'auth-tabs-item',
         for: `form-provider-${provider}`,
       });
       label.textContent = provider.slice(0, 6);
@@ -151,7 +145,7 @@ export function mountSignIn(root: HTMLElement) {
       nameField.value = nameField.value.trim();
       username = nameField.value;
     });
-    const nameRow = element('div', { class: classes('auth-row', styles.row) }, [nameField]);
+    const nameRow = element('div', { class: 'auth-row' }, [nameField]);
 
     const emailField = inputElement(
       { className: 'auth-input-email', type: 'email' },
@@ -160,9 +154,9 @@ export function mountSignIn(root: HTMLElement) {
     emailField.addEventListener('input', () => {
       email = emailField.value;
     });
-    const emailRow = element('div', { class: classes('auth-row', styles.row) }, [emailField]);
+    const emailRow = element('div', { class: 'auth-row' }, [emailField]);
 
-    const error = element('div', { class: classes('auth-error', styles.error) });
+    const error = element('div', { class: 'auth-error' });
     const submit = buttonElement({ className: 'auth-submit' });
     submit.type = 'submit';
     const submitLabel = document.createTextNode(intl.formatMessage(messages.submit));
@@ -209,7 +203,7 @@ export function mountSignIn(root: HTMLElement) {
         svgElement(
           'svg',
           {
-            class: styles.backButtonArrow,
+            class: 'auth-back-arrow',
             width: '14',
             height: '14',
             viewBox: '0 0 14 14',
@@ -240,20 +234,15 @@ export function mountSignIn(root: HTMLElement) {
         }
         render();
       });
-      const close = element(
-        'button',
-        { class: classes('auth-close-button', styles.closeButton), title: intl.formatMessage(messages.close) },
-        [crossIcon()]
-      );
+      const close = element('button', { class: 'auth-close-button', title: intl.formatMessage(messages.close) }, [
+        crossIcon(),
+      ]);
       close.addEventListener('click', (evt) => {
         evt.preventDefault();
         resetView();
         setShown(false);
       });
-      const row = element('div', { class: classes('auth-row', styles.row) }, [
-        element('div', { class: styles.backButton }, [back]),
-        close,
-      ]);
+      const row = element('div', { class: 'auth-row' }, [element('div', { class: 'auth-back' }, [back]), close]);
       return { row };
     }
 
@@ -278,14 +267,14 @@ export function mountSignIn(root: HTMLElement) {
         const field = textareaElement(
           {
             name: 'token',
-            class: classes('auth-token-textarea', inputStyles.input, styles.textarea),
+            class: 'auth-token-textarea input',
             placeholder: intl.formatMessage(messages.token),
             disabled: false,
           },
           { onInput: handleTokenInput }
         );
         token = {
-          row: element('div', { class: classes('auth-row', styles.row) }, [field.textarea]),
+          row: element('div', { class: 'auth-row' }, [field.textarea]),
           field,
           measured: false,
         };

@@ -21,7 +21,6 @@ import { crossIcon, signOutIcon } from '../icons.ts';
 import { iconButtonElement } from '../icon-button/icon-button-element.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
 import { messages as authMessages } from '../auth/auth.messages.ts';
-import styles from './profile.module.css';
 import type { Comment as CommentData, Profile as ProfileUser, User } from '../../common/types.ts';
 
 const COMMENTS_LIMIT = 10;
@@ -70,59 +69,56 @@ export function mountProfile(anchor: Node) {
   const close = iconButtonElement();
   close.title = say('close');
   close.append(crossIcon('16'));
-  const closeWrapper = element('div', { class: classes('profile-close-button-wrapper', styles.closeButtonWrapper) }, [
-    close,
-  ]);
+  const closeWrapper = element('div', { class: 'profile-close-button-wrapper' }, [close]);
   closeWrapper.addEventListener('click', () => handleClickClose());
 
   const sidebar = element('aside');
-  const header = element('header', { class: classes('profile-header', styles.header) });
+  const header = element('header', { class: 'profile-header' });
   let avatar: ReturnType<typeof avatarElement> | undefined;
-  const avatarBox = element('div', { class: classes('profile-avatar', styles.avatar) });
-  const name = element('div', { class: classes('profile-title', styles.name) });
-  const id = element('div', { class: classes('profile-id', styles.id) });
-  const info = element('div', { class: styles.info }, [name, id]);
+  const avatarBox = element('div', { class: 'profile-avatar' });
+  const name = element('div', { class: 'profile-title profile-name' });
+  const id = element('div', { class: 'profile-id' });
+  const info = element('div', { class: 'profile-info' }, [name, id]);
   const signoutButton = element('button', {
-    class: classes('profile-signout', styles.signout),
+    class: 'profile-signout',
     title: intl.formatMessage(authMessages.signout),
   });
   signoutButton.addEventListener('click', () => handleClickLogout());
   const signoutIcon = signOutIcon();
   let signoutSpinner: HTMLDivElement | undefined;
 
-  const editAvatar = element('p', { class: classes('profile-edit-avatar', styles.editAvatar) }, [
+  const editAvatar = element('p', { class: 'profile-edit-avatar' }, [
     element('a', { href: GRAVATAR_AVATARS_URL, target: '_blank', rel: 'noopener noreferrer' }, [say('editAvatar')]),
-    element('span', { class: styles.editAvatarHint }, [say('editAvatarHint')]),
+    element('span', { class: 'profile-edit-avatar-hint' }, [say('editAvatarHint')]),
   ]);
 
-  const content = element('section', { class: styles.content });
+  const content = element('section', { class: 'profile-comments' });
   const retry = buttonElement({ kind: 'link', size: 'sm' });
   retry.textContent = say('retry');
   retry.addEventListener('click', () => fetchComments());
-  const errorContent = element('div', { class: styles.errorContent }, [
-    element('p', { class: classes('profile-error', styles.error) }, [say('error')]),
+  const errorContent = element('div', { class: 'profile-error-content' }, [
+    element('p', { class: 'profile-error' }, [say('error')]),
     retry,
   ]);
-  const preloader = preloaderElement(styles.preloader);
+  const preloader = preloaderElement('profile-preloader');
 
-  const titleWrapper = element('div', { class: styles.titleWrapper });
-  const title = element('h3', { class: classes('profile-title', styles.title) });
-  // the class outside the CSS modules is what the browser suite reads the count by: the production
-  // bundle renames the module names
+  const titleWrapper = element('div', { class: 'profile-title-wrapper' });
+  const title = element('h3', { class: 'profile-title profile-comments-title' });
+  // the browser suite reads the count by its class
   const counter = element('div', {
-    class: classes('comments-counter', styles.counter),
+    class: 'comments-counter',
     'data-testid': 'comments-counter',
   });
-  const counterWrapper = element('div', { class: styles.counterWrapper }, [counter]);
-  const loadMoreWrapper = element('div', { class: styles.loadMoreWrapper });
+  const counterWrapper = element('div', { class: 'profile-counter-wrapper' }, [counter]);
+  const loadMoreWrapper = element('div', { class: 'profile-load-more-wrapper' });
   const loadMore = buttonElement({ kind: 'link', size: 'sm' });
   loadMore.textContent = say('loadMore');
   loadMore.addEventListener('click', () => fetchComments());
   let loadMoreSpinner: HTMLDivElement | undefined;
-  const emptyState = element('p', { class: classes('profile-emptyState', styles.emptyState) }, [say('empty')]);
+  const emptyState = element('p', { class: 'profile-emptyState' }, [say('empty')]);
 
-  const footer = element('footer', { class: classes('profile-footer', styles.footer) });
-  const deletionError = element('p', { class: classes('profile-error', styles.error), role: 'alert' }, [say('error')]);
+  const footer = element('footer', { class: 'profile-footer' });
+  const deletionError = element('p', { class: 'profile-error', role: 'alert' }, [say('error')]);
   const removeData = buttonElement({ kind: 'hollow', size: 'sm' });
   removeData.textContent = say('requestDeletion');
   removeData.addEventListener('click', () => handleClickRequestRemoveData());
@@ -162,8 +158,8 @@ export function mountProfile(anchor: Node) {
     if (!root) {
       return;
     }
-    root.classList.remove(styles.rootAppear);
-    root.classList.add(styles.rootDisappear);
+    root.classList.remove('profile_appear');
+    root.classList.add('profile_disappear');
     // the page removes the frame on the message, so the listener goes with it. transitionend
     // bubbles, and the close button's own transition ends first
     root.addEventListener('transitionend', (evt) => {
@@ -214,11 +210,11 @@ export function mountProfile(anchor: Node) {
       return;
     }
     if (!root) {
-      root = element('div', { dir: getDirection(intl.locale), class: classes('profile', styles.root) });
+      root = element('div', { dir: getDirection(intl.locale), class: 'profile' });
       anchor.parentNode?.insertBefore(root, anchor.nextSibling);
     }
 
-    sidebar.className = classes('profile-sidebar', isCurrent && 'profile_current', styles.sidebar);
+    sidebar.className = classes('profile-sidebar', isCurrent && 'profile_current');
     if (avatar) {
       avatar.update(avatarProps());
     } else {
@@ -292,10 +288,10 @@ export function mountProfile(anchor: Node) {
   /** draws the profile for the first time, then lets it fade in */
   function appear() {
     render();
-    if (root && !root.classList.contains(styles.rootAppear) && !root.classList.contains(styles.rootDisappear)) {
+    if (root && !root.classList.contains('profile_appear') && !root.classList.contains('profile_disappear')) {
       // the class starts the transition, so the browser first takes the profile as it is without it
       void root.offsetWidth;
-      root.classList.add(styles.rootAppear);
+      root.classList.add('profile_appear');
     }
   }
 

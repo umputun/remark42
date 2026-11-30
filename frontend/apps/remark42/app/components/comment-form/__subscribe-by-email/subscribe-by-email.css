@@ -1,4 +1,4 @@
-.root {
+.subscribe-by-email {
   display: flex;
   flex-wrap: wrap;
   flex-direction: column;
@@ -9,33 +9,33 @@
   text-align: start;
 }
 
-.subscribed,
-.unsubscribed {
+.subscribe-by-email-subscribed,
+.subscribe-by-email-unsubscribed {
   padding: 8px 12px;
   text-align: start;
   font-size: 14px;
 }
 
-.title {
+.subscribe-by-email-title {
   margin-bottom: 4px;
 }
 
-.description {
+.subscribe-by-email-description {
   margin-bottom: 12px;
   font-size: 0.8em;
   opacity: 0.75;
 }
 
-.button {
+.subscribe-by-email-button {
   margin-top: 10px;
   flex-grow: 1;
 }
 
-.preloader {
+.subscribe-by-email-preloader {
   margin: 0 auto;
 }
 
-.tokenInput {
+.subscribe-by-email-token-input {
   resize: vertical;
   border: 1px solid rgb(var(--line-brighter-color));
   padding: 4px;
@@ -51,18 +51,18 @@
   }
 }
 
-:global(.dark) .tokenInput {
+.dark .subscribe-by-email-token-input {
   background-color: rgb(var(--secondary-background-color));
   color: rgb(var(--white-color), 0.8);
 }
 
-.error {
+.subscribe-by-email-error {
   margin-top: 8px;
   padding: 6px 8px;
   line-height: 1.2;
 }
 
-.root .error {
+.subscribe-by-email .subscribe-by-email-error {
   background: rgb(var(--error-background));
   color: rgb(var(--error-color));
 }

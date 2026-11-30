@@ -28,8 +28,6 @@ import { mountCommentForm, type CommentFormProps } from '../comment-form/comment
 import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.ts';
 import { mountActions, type ActionsProps } from './actions.ts';
-import styles from './comment.module.css';
-import './raw-content.css';
 
 // how long Copy shows that the text was copied, and how long a pick of a blocking period waits
 // for the select to settle before it asks
@@ -78,26 +76,28 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const say = (name: keyof typeof messages, values: Record<string, string> = {}) =>
     intl.formatMessage(messages[name], values) as string;
 
-  const titleLink = element('a', { class: styles.titleLink });
-  const title = element('div', { class: styles.title }, [titleLink]);
+  const titleLink = element('a', { class: 'comment-title-link' });
+  const title = element('div', { class: 'comment-title' }, [titleLink]);
 
-  const info = element('div', { class: styles.info, 'data-nosnippet': 'true' });
+  const info = element('div', { class: 'comment-info', 'data-nosnippet': 'true' });
 
-  const avatarBox = element('div', { class: styles.avatar });
+  const avatarBox = element('div', { class: 'comment-avatar' });
   // made when it is first shown: a collapsed comment or one in a profile shows none
   let avatar: ReturnType<typeof avatarElement> | undefined;
 
-  const user = element('div', { class: styles.user });
-  const username = element('button', { class: styles.username });
+  const user = element('div', { class: 'comment-user' });
+  const username = element('button', { class: 'comment-username' });
   username.addEventListener('click', () => toggleUserInfoVisibility());
 
   const adminBadge = verificationIcon(12, { class: '', title: '' });
-  const verificationButton = element('button', { class: styles.verificationButton, title: say('toggleVerification') }, [
-    adminBadge,
-  ]);
+  const verificationButton = element(
+    'button',
+    { class: 'comment-verification-button', title: say('toggleVerification') },
+    [adminBadge]
+  );
   verificationButton.addEventListener('click', () => toggleVerify());
   const readerBadge = verificationIcon(12, {
-    class: styles.verificationIcon,
+    class: 'comment-verification-icon',
     title: say('verifiedUser'),
   });
 
@@ -105,9 +105,9 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const patreon = element('img', { width: 12, height: 12 });
 
   const timeText = element('time');
-  const time = element('a', { href: '', class: styles.time }, [timeText]);
+  const time = element('a', { href: '', class: 'comment-time' }, [timeText]);
 
-  const parentLink = element('a', { class: styles.threadStarterAnchor, href: '', title: say('goToParent') }, [
+  const parentLink = element('a', { class: 'comment-thread-starter', href: '', title: say('goToParent') }, [
     svgElement('svg', { width: '7', height: '11', xmlns: SVG_NS, viewBox: '0 0 7 11', 'aria-hidden': 'true' }, [
       svgElement('path', {
         fill: 'currentColor',
@@ -117,14 +117,14 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   ]);
   parentLink.addEventListener('click', (evt) => scrollToParent(evt));
 
-  const blocked = element('span', { class: styles.status }, [say('blockedUser')]);
-  const deleted = element('span', { class: styles.status }, [say('deletedBadge')]);
-  const pending = element('span', { class: styles.warning }, [say('pendingApproval')]);
+  const blocked = element('span', { class: 'comment-status' }, [say('blockedUser')]);
+  const deleted = element('span', { class: 'comment-status' }, [say('deletedBadge')]);
+  const pending = element('span', { class: 'comment-warning' }, [say('pendingApproval')]);
 
-  const hiddenNote = element('div', { class: styles.hiddenNote, 'data-nosnippet': 'true' }, [say('hiddenComment')]);
+  const hiddenNote = element('div', { class: 'comment-hidden-note', 'data-nosnippet': 'true' }, [say('hiddenComment')]);
 
-  const body = element('div', { class: styles.body });
-  const text = element('div', { class: classes(styles.text, 'raw-content'), dir: 'auto' });
+  const body = element('div', { class: 'comment-body' });
+  const text = element('div', { class: 'comment-text raw-content', dir: 'auto' });
   let textHtml: string | undefined;
 
   let votes: { root: HTMLSpanElement; votes: ReturnType<typeof mountVotes> } | undefined;
@@ -328,7 +328,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
             id: o.id,
             user: props.user,
             mode: 'reply',
-            mix: styles.input,
+            mix: 'comment-input',
             autofocus: true,
           }
         : {
@@ -337,7 +337,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
             value: o.orig,
             mode: 'edit',
             isReply: Boolean(o.pid),
-            mix: styles.input,
+            mix: 'comment-input',
             errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
             autofocus: true,
           };
@@ -497,7 +497,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     // the replies under it still have a parent to point at. Nothing of the comment itself is on
     // the page: no name, no picture, no text and no actions
     if (o.hidden) {
-      const hiddenClass = classes(styles.root, props.collapsed && styles.collapsed);
+      const hiddenClass = classes('comment', props.collapsed && 'comment_collapsed');
       if (hiddenClass !== drawnClass) {
         root.className = hiddenClass;
         drawnClass = hiddenClass;
@@ -519,18 +519,18 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
     let viewClass;
     if (props.view === 'main' || props.view === 'pinned') {
-      viewClass = o.user.admin ? styles.viewAdmin : undefined;
+      viewClass = o.user.admin ? 'comment_view-admin' : undefined;
     } else if (props.view === 'user') {
-      viewClass = styles.viewUser;
+      viewClass = 'comment_view-user';
     }
 
     const rootClass = classes(
-      styles.root,
+      'comment',
       viewClass,
-      isUseless && styles.useless,
-      props.view === 'main' && isReplying && styles.replying,
-      props.view === 'main' && isEditing && styles.editing,
-      props.collapsed && styles.collapsed,
+      isUseless && 'comment_useless',
+      props.view === 'main' && isReplying && 'comment_replying',
+      props.view === 'main' && isEditing && 'comment_editing',
+      props.collapsed && 'comment_collapsed',
       props.mix
     );
     // only when it differs: the thread adds a class of its own to highlight the
@@ -570,7 +570,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       adminBadge.setAttribute('title', say(o.user.verified ? 'verifiedUser' : 'unverifiedUser'));
       adminBadge.setAttribute(
         'class',
-        classes(styles.verificationIcon, !o.user.verified && styles.verificationIconInactive)
+        classes('comment-verification-icon', !o.user.verified && 'comment-verification-icon_inactive')
       );
       userParts.push(verificationButton);
     }

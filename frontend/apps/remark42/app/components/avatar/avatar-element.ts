@@ -1,6 +1,5 @@
 import { classes, element } from '../../common/dom.ts';
 import { webAssetUrl } from '../../common/web-asset.ts';
-import styles from './avatar.module.css';
 
 interface AvatarProps {
   /** none shows the ghost */
@@ -19,12 +18,7 @@ export function avatarElement(initial: AvatarProps) {
   img.loading = 'lazy';
 
   function update({ url, identicon }: AvatarProps) {
-    img.className = classes(
-      'avatar',
-      styles.avatar,
-      !url && styles.avatarGhost,
-      url && identicon && styles.avatarIdenticon
-    );
+    img.className = classes('avatar', !url && 'avatar_ghost', url && identicon && 'avatar_identicon');
     // only when it differs: setting a source again restarts the image's load
     const src = url || webAssetUrl('ghost.svg');
     if (img.getAttribute('src') !== src) {

@@ -26,9 +26,7 @@ module.exports = {
       'always',
       { except: ['first-nested'], ignore: ['after-comment', 'stylelint-commands'] },
     ],
-    'value-keyword-case': ['lower', { ignoreProperties: ['composes'], camelCaseSvgKeywords: true }],
-    'selector-pseudo-class-no-unknown': [true, { ignorePseudoClasses: ['global'] }],
-    'property-no-unknown': [true, { ignoreProperties: ['composes'] }],
+    'value-keyword-case': ['lower', { camelCaseSvgKeywords: true }],
     'scale-unlimited/declaration-strict-value': [
       ['color'],
       {

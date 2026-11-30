@@ -3,13 +3,12 @@
 // and destroy() stops the countdown. Each button calls the handler of the latest props, so a
 // caller may pass new functions on every update.
 
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import { element, placeChildren } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
 import { countdown } from '../countdown.ts';
 import { selectElement } from '../select/select-element.ts';
 import { getBlockingDurations } from './getBlockingDurations.ts';
-import styles from './comment-actions.module.css';
 import type { BlockTTL } from '../../common/types.ts';
 
 export interface ActionsProps {
@@ -53,7 +52,7 @@ export interface ActionsProps {
 export function mountActions(root: HTMLElement, initial: ActionsProps) {
   let props = initial;
 
-  root.className = classes('comment-actions', styles.root);
+  root.className = 'comment-actions';
   root.setAttribute('data-nosnippet', 'true');
 
   /** @param label  the text, when it does not change */
@@ -72,14 +71,14 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
     {
       role: 'timer',
       title: intl.formatMessage(messages.editCountdown),
-      class: classes('comment-actions-countdown', styles.countdown),
+      class: 'comment-actions-countdown',
     },
     [timeLeft.text]
   );
 
   const additional = element('div', {
     'data-testid': 'comment-actions-additional',
-    class: classes('comment-actions-additional', styles.additionalActions),
+    class: 'comment-actions-additional',
   });
   const hide = link('hide');
   const copy = link();

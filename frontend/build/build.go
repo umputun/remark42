@@ -17,11 +17,12 @@ import (
 )
 
 // entries are the files the widget is loaded as. Each is a list of imports, bundled in order into
-// one script named after the entry, with the styles they reach in a stylesheet of the same name.
-// remark and last-comments start with their custom properties, so those come first in their
-// stylesheets and every rule after them can read one. last-comments renders into the site's own
-// page, so its palette sits on the widget's node instead of :root, where it would replace the
-// page's variables of the same names.
+// one script named after the entry, and for the two widgets with styles a stylesheet of the same
+// name. No script imports a stylesheet: remark.css and last-comments.css in the app directory list
+// theirs with @import, in the order the rules have to come in, and the build joins each list into
+// one file. Both start with their custom properties, so every rule after them can read one.
+// last-comments renders into the site's own page, so its palette sits on the widget's node
+// instead of :root, where it would replace the page's variables of the same names.
 //
 // Every entry is written without packages, and a build in which one of them reaches into
 // node_modules fails.
@@ -31,8 +32,8 @@ var entries = []struct {
 }{
 	{name: "embed", imports: []string{"./app/embed.ts"}},
 	{name: "deleteme", imports: []string{"./app/deleteme.ts"}},
-	{name: "last-comments", imports: []string{"./app/styles/last-comments-properties.css", "./app/last-comments.ts"}},
-	{name: "remark", imports: []string{"./app/styles/custom-properties.css", "./app/remark.ts"}},
+	{name: "last-comments", imports: []string{"./app/last-comments.css", "./app/last-comments.ts"}},
+	{name: "remark", imports: []string{"./app/remark.css", "./app/remark.ts"}},
 }
 
 // engines is the oldest version of each browser the scripts and styles are written down to. It is

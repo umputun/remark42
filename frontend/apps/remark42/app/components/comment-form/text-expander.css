@@ -1,4 +1,4 @@
-.suggester {
+.text-expander {
   position: absolute;
   top: 0;
   inset-inline-start: 0;
@@ -14,11 +14,11 @@
   box-shadow: 0 1px 5px rgb(var(--shadow-color));
 }
 
-:global(.dark) .suggester {
+.dark .text-expander {
   color: rgb(var(--secondary-text-color));
 }
 
-.suggesterItem {
+.text-expander-item {
   display: block;
   padding: 4px 8px;
   font-size: 14px;
@@ -26,25 +26,25 @@
   border-bottom: 1px solid rgb(var(--line-color));
 }
 
-.suggesterItem:hover,
-.suggesterItem[aria-selected='true'] {
+.text-expander-item:hover,
+.text-expander-item[aria-selected='true'] {
   color: rgb(var(--primary-background-color));
   text-decoration: none;
   background-color: rgb(var(--primary-text-color));
 }
 
-.suggesterItem:first-child {
+.text-expander-item:first-child {
   border-start-start-radius: 3px;
   border-start-end-radius: 3px;
 }
 
-.suggesterItem:last-child {
+.text-expander-item:last-child {
   border-end-start-radius: 3px;
   border-end-end-radius: 3px;
   border-bottom: none;
 }
 
-.emojiResult {
+.text-expander-emoji {
   margin-inline-end: 0;
   display: inline-block;
   line-height: 20px;

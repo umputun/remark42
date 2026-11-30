@@ -51,7 +51,7 @@ export function classes(...names: Array<string | false | null | undefined>) {
 
 /**
  * An SVG element with these attributes, holding these children. An attribute whose value is
- * undefined is left out: a class a CSS module does not define comes through as undefined.
+ * undefined is left out.
  */
 export function svgElement(
   name: string,

@@ -3,7 +3,7 @@
 // settings and read-only switches. mountAuthPanel fills an element the caller owns; update()
 // redraws it in place and destroy() takes the sign-in form down with it.
 
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import { element, placeChildren } from '../../common/dom.ts';
 import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { setCommentsReadOnlyState } from '../../state/comments.ts';
@@ -17,7 +17,6 @@ import { iconButtonElement } from '../icon-button/icon-button-element.ts';
 import { signOutIcon } from '../icons.ts';
 import { messages as authMessages } from '../auth/auth.messages.ts';
 import { mountSignIn } from '../auth/sign-in.ts';
-import styles from './auth-panel.module.css';
 import type { PostInfo, User } from '../../common/types.ts';
 
 interface AuthPanelProps {
@@ -35,19 +34,19 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   let props = initial;
   let settingsShown = false;
 
-  root.className = styles.root;
+  root.className = 'auth-panel';
   root.setAttribute('data-nosnippet', 'true');
 
   const say = (name: keyof typeof messages) => intl.formatMessage(messages[name]);
 
-  const userColumn = element('div', { class: styles.column });
+  const userColumn = element('div', { class: 'auth-panel-column' });
 
   const avatar = avatarElement({ size: 20 });
   const userName = document.createTextNode('');
   const profileButton = element(
     'button',
-    { class: styles.userButton, title: intl.formatMessage(authMessages.openProfile) },
-    [element('div', { class: styles.userAvatar }, [avatar.img]), userName]
+    { class: 'auth-panel-user-button', title: intl.formatMessage(authMessages.openProfile) },
+    [element('div', { class: 'auth-panel-user-avatar' }, [avatar.img]), userName]
   );
   profileButton.addEventListener('click', () => {
     // the page embedding the widget receives this message, so it names nobody: the profile frame
@@ -58,10 +57,10 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   signOut.title = intl.formatMessage(authMessages.signout);
   signOut.append(signOutIcon('14'));
   signOut.addEventListener('click', () => signout());
-  const userBox = element('div', { class: styles.user }, [
+  const userBox = element('div', { class: 'auth-panel-user' }, [
     profileButton,
     ' ',
-    element('div', { class: styles.userLogoutButton }, [signOut]),
+    element('div', { class: 'auth-panel-user-button auth-panel-user-logout-button' }, [signOut]),
   ]);
 
   let signIn: { host: HTMLElement; form: ReturnType<typeof mountSignIn> } | null = null;
@@ -69,18 +68,18 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   const newPage = element(
     'a',
     {
-      class: styles.textLink,
+      class: 'auth-panel-text-link',
       href: `${window.location.origin}/web/comments.html${window.location.search}`,
       target: '_blank',
       rel: 'noreferrer',
     },
     [say('newPage')]
   );
-  const thirdParty = element('div', { class: styles.column }, [say('thirdPartyCookies'), ' ', newPage]);
+  const thirdParty = element('div', { class: 'auth-panel-column' }, [say('thirdPartyCookies'), ' ', newPage]);
 
-  const cookies = element('div', { class: styles.column }, [say('enableCookies')]);
+  const cookies = element('div', { class: 'auth-panel-column' }, [say('enableCookies')]);
 
-  const switches = element('div', { class: classes(styles.column, styles.columnSeparated) });
+  const switches = element('div', { class: 'auth-panel-column auth-panel-column_separated' });
   const settings = linkButton(() => {
     if (settingsShown) {
       props.onBlockedUsersHide?.();
@@ -160,7 +159,7 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
  * A button drawn as a link, working from the keyboard as a link does.
  */
 function linkButton(onPress: () => void) {
-  const button = buttonElement({ kind: 'link', className: styles.adminAction });
+  const button = buttonElement({ kind: 'link', className: 'auth-panel-admin-action' });
   button.setAttribute('role', 'link');
   button.tabIndex = 0;
   button.addEventListener('click', () => onPress());

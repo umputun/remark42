@@ -1,14 +1,14 @@
 /* stylelint-disable no-descending-specificity */
-.user {
+.comment-user {
   display: flex;
   align-items: center;
 }
 
-.user > * + * {
+.comment-user > * + * {
   margin-inline-start: 4px;
 }
 
-.verificationButton {
+.comment-verification-button {
   display: flex;
   align-items: center;
   padding: 2px;
@@ -16,11 +16,11 @@
   height: 16px;
 }
 
-.verificationIcon {
+.comment-verification-icon {
   color: rgb(var(--verified-color));
 }
 
-.verificationIconInactive {
+.comment-verification-icon_inactive {
   color: rgb(var(--lighter-text-color));
   transition: opacity 0.15s;
 
@@ -29,7 +29,7 @@
   }
 }
 
-.threadStarterAnchor {
+.comment-thread-starter {
   display: inline-flex;
   height: 1rem;
   width: 1rem;
@@ -42,7 +42,7 @@
   }
 }
 
-:global(.dark) .threadStarterAnchor {
+.dark .comment-thread-starter {
   color: rgb(var(--lighter-text-color));
 
   &:hover {
@@ -50,18 +50,18 @@
   }
 }
 
-.root {
+.comment {
   display: block;
   padding: 12px 0 8px;
   font-size: 16px;
   line-height: 1.4;
   transition: background 0.3s ease-in-out;
 
-  & .status {
+  & .comment-status {
     color: rgb(var(--lighter-text-color));
   }
 
-  & .time {
+  & .comment-time {
     color: rgb(var(--lighter-text-color));
 
     &:hover {
@@ -69,9 +69,9 @@
     }
   }
 
-  &.editing,
-  &.replying {
-    & .input {
+  &.comment_editing,
+  &.comment_replying {
+    & .comment-input {
       border-color: rgb(var(--secondary-background-color));
     }
 
@@ -80,22 +80,22 @@
     }
   }
 
-  &:global(.comment_highlighting) {
+  &.comment_highlighting {
     background: rgb(var(--highlight-color));
   }
 }
 
-.avatar {
+.comment-avatar {
   width: 24px;
   height: 24px;
   margin-inline-end: 8px;
 }
 
-.body {
+.comment-body {
   padding-inline-start: 17px;
 }
 
-.info {
+.comment-info {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -105,28 +105,28 @@
   position: relative;
 }
 
-.input {
+.comment-input {
   margin-top: 8px;
 }
 
-.warning {
+.comment-warning {
   margin-inline-start: 8px;
   vertical-align: middle;
   color: rgb(var(--downvote-color));
 }
 
-.status {
+.comment-status {
   margin-inline-start: 8px;
   vertical-align: middle;
   font-weight: 700;
 }
 
-.text {
+.comment-text {
   margin-bottom: 4px;
   overflow: hidden;
 }
 
-.time {
+.comment-time {
   margin-inline-start: 8px;
   margin-inline-end: 8px;
   vertical-align: middle;
@@ -141,7 +141,7 @@
   }
 }
 
-.username {
+.comment-username {
   vertical-align: middle;
   font-weight: 700;
   text-decoration: none;
@@ -151,42 +151,42 @@
   }
 }
 
-.collapsed {
+.comment_collapsed {
   padding-block: 12px;
   padding-inline: 28px 0;
 
-  & > .body {
-    & .text {
+  & > .comment-body {
+    & .comment-text {
       display: none;
     }
   }
 
-  & .info {
+  & .comment-info {
     margin-bottom: 0;
     opacity: 0.8;
     min-height: 20px;
   }
 
-  & .avatar {
+  & .comment-avatar {
     width: 20px;
     height: 20px;
     opacity: 0.6;
   }
 
-  & .username,
-  & .time {
+  & .comment-username,
+  & .comment-time {
     font-style: italic;
   }
 }
 
-.hiddenNote {
+.comment-hidden-note {
   font-size: 14px;
   font-style: italic;
   color: rgb(var(--secondary-text-color));
 }
 
-.editing {
-  & .text {
+.comment_editing {
+  & .comment-text {
     display: none;
   }
 
@@ -194,11 +194,11 @@
     border: 8px solid;
     padding-bottom: 0;
 
-    & .body {
+    & .comment-body {
       padding: 8px 8px 0;
     }
 
-    & .input {
+    & .comment-input {
       border-inline-start-width: 0;
       border-inline-end-width: 0;
       border-bottom-width: 0;
@@ -207,7 +207,7 @@
   }
 }
 
-.replying {
+.comment_replying {
   padding-bottom: 0;
   position: relative;
   z-index: 1;
@@ -215,15 +215,15 @@
   @media (pointer: coarse) and (width <= 768px) {
     border: 8px solid;
 
-    & .info {
+    & .comment-info {
       padding-inline-start: 8px;
     }
 
-    & .body {
+    & .comment-body {
       padding: 8px 8px 0;
     }
 
-    & .input {
+    & .comment-input {
       border-inline-start-width: 0;
       border-inline-end-width: 0;
       border-bottom-width: 0;
@@ -232,8 +232,8 @@
   }
 }
 
-.useless {
-  & .body {
+.comment_useless {
+  & .comment-body {
     opacity: 0.35;
 
     &:hover {
@@ -242,73 +242,32 @@
   }
 }
 
-/* the widget's comments only: last comments use this module too, with no box around the name */
-.user .username {
+/* every comment's name, in the box that holds it */
+.comment-user .comment-username {
   color: rgb(var(--lighter-text-color));
 }
 
 /* over the color every comment's name has above, and under the dark theme's hover color */
-.root.viewAdmin .username {
+.comment.comment_view-admin .comment-username {
   color: rgb(var(--verified-color));
 }
 
-.viewPreview {
-  font-size: 14px;
-  padding-bottom: 0;
-
-  & .title {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    color: rgb(var(--link-color));
-  }
-
-  & .titleLink {
-    color: rgb(var(--link-color));
-    text-decoration: none;
-
-    &:hover {
-      opacity: 0.75;
-    }
-  }
-
-  & .info {
-    display: inline;
-    padding-inline-end: 0;
-    font-weight: 700;
-    color: rgb(var(--secondary-text-color));
-
-    &::after {
-      content: ' ';
-    }
-  }
-
-  & .username {
-    color: rgb(var(--link-color));
-  }
-
-  & .text {
-    display: inline;
-    vertical-align: bottom;
-  }
-}
-
-.viewUser {
-  &.collapsed {
-    & .text {
+.comment_view-user {
+  &.comment_collapsed {
+    & .comment-text {
       display: block;
     }
   }
 
-  & .title {
+  & .comment-title {
     margin-bottom: 0.2rem;
   }
 
-  & .body {
+  & .comment-body {
     padding-inline-start: 0;
   }
 
-  & .titleLink {
+  & .comment-title-link {
     color: rgb(var(--link-color));
     font-weight: bold;
     text-decoration: none;
@@ -323,13 +282,13 @@
   }
 }
 
-:global(.dark) {
+.dark {
   /* bright enough to stay above 3:1 on a pinned comment that is collapsed */
-  & .verificationIconInactive {
+  & .comment-verification-icon_inactive {
     color: rgb(var(--secondary-text-color));
   }
 
-  & .time {
+  & .comment-time {
     color: rgb(var(--secondary-text-color));
 
     &:hover {
@@ -337,7 +296,7 @@
     }
   }
 
-  & .user .username:hover {
+  & .comment-user .comment-username:hover {
     color: rgb(var(--link-hover-color));
   }
 }

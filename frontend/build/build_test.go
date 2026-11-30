@@ -23,12 +23,15 @@ import (
 // widget and of last comments, a css module written the way the widget's are, and a package the
 // entries must not reach
 var fixture = map[string]string{
-	"tsconfig.json":                             `{"compilerOptions": {"baseUrl": "app", "target": "es6", "strict": true}}`,
-	"app/embed.ts":                              `console.log('embed marker');`,
-	"app/deleteme.ts":                           `console.log('deleteme marker');`,
-	"app/last-comments.ts":                      `import { title } from 'shared'; console.log('last-comments marker', title);`,
-	"app/styles/custom-properties.css":          `:root { --fixture-color: #123456; }`,
-	"app/styles/last-comments-properties.css":   `.remark42__last-comments { --fixture-color: #123456; }`,
+	"tsconfig.json":                           `{"compilerOptions": {"baseUrl": "app", "target": "es6", "strict": true}}`,
+	"app/embed.ts":                            `console.log('embed marker');`,
+	"app/deleteme.ts":                         `console.log('deleteme marker');`,
+	"app/last-comments.ts":                    `import { title } from 'shared'; console.log('last-comments marker', title);`,
+	"app/styles/custom-properties.css":        `:root { --fixture-color: #123456; }`,
+	"app/styles/last-comments-properties.css": `.remark42__last-comments { --fixture-color: #123456; }`,
+	// the stylesheets each widget is joined from, which start with its custom properties
+	"app/remark.css":                            `@import './styles/custom-properties.css';`,
+	"app/last-comments.css":                     `@import './styles/last-comments-properties.css';`,
 	"node_modules/fixture-package/package.json": `{"name": "fixture-package", "main": "index.js"}`,
 	"node_modules/fixture-package/index.js":     `console.log('package marker');`,
 	// imported through baseUrl, as the widget imports its own modules

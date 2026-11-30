@@ -9,11 +9,11 @@
   border-radius: 4px;
 }
 
-.avatarIdenticon {
+.avatar_identicon {
   image-rendering: pixelated;
 }
 
-.avatarGhost {
+.avatar_ghost {
   box-sizing: border-box;
   border: 1px solid rgb(var(--ghost-color));
 }

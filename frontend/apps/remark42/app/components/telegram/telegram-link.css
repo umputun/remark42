@@ -8,7 +8,7 @@
   }
 }
 
-.telegramQR {
+.telegram-qr {
   background-color: rgb(var(--white-color));
   box-sizing: border-box;
   display: block;
@@ -16,6 +16,6 @@
   padding: 10px;
 }
 
-.button {
+.telegram-submit {
   width: 100%;
 }
