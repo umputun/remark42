@@ -13,6 +13,8 @@ import (
 	"github.com/alecthomas/chroma/v3/formatters/html"
 	log "github.com/go-pkgz/lgr"
 	bf "github.com/russross/blackfriday/v2"
+
+	"github.com/umputun/remark42/backend/app/store/internal/markdown"
 )
 
 // CommentFormatter implements all generic formatting ops on comment
@@ -60,7 +62,7 @@ func (f *CommentFormatter) FormatText(txt string, raw bool) (res string) {
 	}()
 	mdExt, rend := GetMdExtensionsAndRenderer(raw)
 	res = string(bf.Run([]byte(txt), bf.WithExtensions(mdExt), bf.WithRenderer(plainCodeOnPanic{rend})))
-	return f.FormatHTML(f.unEscape(res))
+	return f.FormatHTML(strings.ReplaceAll(res, "&amp;mdash;", "—"))
 }
 
 // FormatHTML shortens the links of text that is already HTML, sanitizes it, applies external converters and
@@ -116,19 +118,6 @@ func (f *CommentFormatter) shortenAutoLinks(commentHTML string, maximum int) (re
 	return resHTML
 }
 
-func (f *CommentFormatter) unEscape(txt string) (res string) {
-	elems := []struct {
-		from, to string
-	}{
-		{`&amp;mdash;`, "—"},
-	}
-	res = txt
-	for _, e := range elems {
-		res = strings.ReplaceAll(res, e.from, e.to)
-	}
-	return res
-}
-
 // lazyImage adds loading=“lazy” attribute to all images
 func (f *CommentFormatter) lazyImage(commentHTML string) (resHTML string) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(commentHTML))
@@ -150,10 +139,6 @@ func (f *CommentFormatter) lazyImage(commentHTML string) (resHTML string) {
 //
 // raw=true disables SmartyPants for HTML rendering (replacement of quotes, dashes, fractions, etc).
 func GetMdExtensionsAndRenderer(raw bool) (bf.Extensions, *bfchroma.Renderer) {
-	mdExt := bf.NoIntraEmphasis | bf.Tables | bf.FencedCode |
-		bf.Strikethrough | bf.SpaceHeadings | bf.HardLineBreak |
-		bf.BackslashLineBreak | bf.Autolink
-
 	flags := bf.HTMLFlags(0)
 	if !raw {
 		flags = bf.Smartypants | bf.SmartypantsFractions | bf.SmartypantsDashes | bf.SmartypantsAngledQuotes
@@ -162,7 +147,7 @@ func GetMdExtensionsAndRenderer(raw bool) (bf.Extensions, *bfchroma.Renderer) {
 	rend := bf.NewHTMLRenderer(bf.HTMLRendererParameters{Flags: flags})
 
 	extRend := bfchroma.NewRenderer(bfchroma.Extend(rend), bfchroma.ChromaOptions(html.WithClasses(true)))
-	return mdExt, extRend
+	return markdown.Extensions, extRend
 }
 
 // plainCodeOnPanic renders a code block as plain code when its highlighting fails or panics, and writes

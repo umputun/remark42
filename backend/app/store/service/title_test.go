@@ -28,6 +28,7 @@ func TestTitle_GetTitle(t *testing.T) {
 		{"<html><title>\n\n  blah 123 \n ", true, "blah 123"},
 		{`<html><body> 2222</body></html>`, false, ""},
 		{`<html><head><title></title></head><body> 2222</body></html>`, false, ""},
+		{`<html><head><title></title><title>second</title></head><body> 2222</body></html>`, true, "second"},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("a", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("ы", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("ы", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen-1) + " bbb</title></html>", true, strings.Repeat("a", teMaxTitleLen-1)},
