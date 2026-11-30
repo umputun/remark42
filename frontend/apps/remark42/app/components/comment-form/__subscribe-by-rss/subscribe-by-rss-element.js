@@ -26,8 +26,13 @@ export function createSubscribeUrl(type, urlParams = '') {
  */
 export function mountSubscribeByRss(root, initial) {
   let user = initial;
+  const dropdownProps = {
+    title: intl.formatMessage(messages.title),
+    buttonTitle: intl.formatMessage(messages.buttonTitle),
+    mix: styles.rssDropdown,
+  };
 
-  const dropdown = dropdownElement(root, dropdownProps(), (items) => {
+  const dropdown = dropdownElement(root, dropdownProps, (items) => {
     items.replaceChildren(
       ...feeds().map(([href, label]) =>
         dropdownItemElement([element('a', { href, class: styles.link, target: '_blank', rel: 'noreferrer' }, [label])])
@@ -35,14 +40,6 @@ export function mountSubscribeByRss(root, initial) {
     );
     return { destroy() {} };
   });
-
-  function dropdownProps() {
-    return {
-      title: intl.formatMessage(messages.title),
-      buttonTitle: intl.formatMessage(messages.buttonTitle),
-      mix: styles.rssDropdown,
-    };
-  }
 
   /** @returns {Array<[string, string]>} */
   function feeds() {
@@ -57,7 +54,7 @@ export function mountSubscribeByRss(root, initial) {
     /** @param {import('../../../common/types.ts').User | null} next */
     update(next) {
       user = next;
-      dropdown.update(dropdownProps());
+      dropdown.update(dropdownProps);
     },
     destroy() {
       dropdown.destroy();

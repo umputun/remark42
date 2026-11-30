@@ -49,6 +49,7 @@ export function mountSubscribeByEmail(root, initial) {
   let user = initial;
   /** @type {ReturnType<typeof emailForm> | null} */
   let form = null;
+  const title = intl.formatMessage(messages.email);
 
   const dropdown = dropdownElement(root, dropdownProps(), (items, control) => {
     form = emailForm(items, user, control);
@@ -63,7 +64,7 @@ export function mountSubscribeByEmail(root, initial) {
   function dropdownProps() {
     const anonymous = isUserAnonymous(user);
     return {
-      title: intl.formatMessage(messages.email),
+      title,
       disabled: anonymous,
       buttonTitle: intl.formatMessage(anonymous ? messages.onlyRegisteredUsers : messages.subscribeByEmail),
     };
@@ -109,9 +110,11 @@ function emailForm(slot, initial, control) {
     void send();
   });
 
-  const title = element('div', { class: styles.title });
-  const description = element('div', { class: styles.description });
-  const addressField = inputElement({}, { autofocus: true, placeholder: '' });
+  const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
+
+  const title = element('div', { class: styles.title }, [say('subscribeToReplies')]);
+  const description = element('div', { class: styles.description }, [say('subscribeToRepliesDescription')]);
+  const addressField = inputElement({}, { autofocus: true, placeholder: say('email') });
   addressField.addEventListener('input', (evt) => {
     evt.preventDefault();
     error = null;
@@ -120,6 +123,7 @@ function emailForm(slot, initial, control) {
   });
 
   const back = buttonElement({ kind: 'link' });
+  back.textContent = say('back');
   back.setAttribute('role', 'button');
   back.tabIndex = 0;
   back.addEventListener('click', toEmailStep);
@@ -130,7 +134,7 @@ function emailForm(slot, initial, control) {
     }
   });
   const tokenField = textareaElement(
-    { class: styles.tokenInput, placeholder: '', autofocus: true },
+    { class: styles.tokenInput, placeholder: say('token'), autofocus: true },
     { onInput: onToken, controlled: true }
   );
 
@@ -141,13 +145,14 @@ function emailForm(slot, initial, control) {
 
   const subscribedText = document.createTextNode('');
   const unsubscribe = buttonElement({ kind: 'primary', size: 'middle', className: styles.button });
+  unsubscribe.textContent = say('unsubscribe');
   unsubscribe.addEventListener('click', () => void leave());
   const subscribedBox = element('div', { class: styles.subscribed }, [subscribedText, unsubscribe]);
 
-  const unsubscribedText = document.createTextNode('');
   const close = buttonElement({ kind: 'primary', size: 'middle', className: styles.button });
+  close.textContent = say('close');
   close.addEventListener('click', () => control.close());
-  const unsubscribedBox = element('div', { class: styles.unsubscribed }, [unsubscribedText, close]);
+  const unsubscribedBox = element('div', { class: styles.unsubscribed }, [say('haveUnsubscribed'), close]);
 
   /** @type {Step | undefined} */
   let watchedStep;
@@ -159,7 +164,6 @@ function emailForm(slot, initial, control) {
     if (destroyed) {
       return;
     }
-    const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
 
     // a click elsewhere on the page while the reader is in the mailbox would otherwise drop the token step
     control.keepOpen(step === 'token');
@@ -170,14 +174,11 @@ function emailForm(slot, initial, control) {
 
     if (step === 'subscribed') {
       subscribedText.data = say(justSubscribed ? 'haveSubscribed' : 'subscribed');
-      unsubscribe.textContent = say('unsubscribe');
       placeChildren(slot, [subscribedBox]);
       drawnToken = null;
       return;
     }
     if (step === 'unsubscribed') {
-      unsubscribedText.data = say('haveUnsubscribed');
-      close.textContent = say('close');
       placeChildren(slot, [unsubscribedBox]);
       drawnToken = null;
       return;
@@ -186,17 +187,12 @@ function emailForm(slot, initial, control) {
     /** @type {Node[]} */
     const children = [];
     if (step === 'email') {
-      title.textContent = say('subscribeToReplies');
-      description.textContent = say('subscribeToRepliesDescription');
-      addressField.placeholder = say('email');
       if (addressField.value !== address) {
         addressField.value = address;
       }
       addressField.disabled = loading;
       children.push(title, description, addressField);
     } else {
-      back.textContent = say('back');
-      tokenField.textarea.placeholder = say('token');
       tokenField.textarea.disabled = loading;
       children.push(back, tokenField.textarea);
     }

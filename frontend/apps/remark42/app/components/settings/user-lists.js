@@ -47,13 +47,13 @@ export function mountSettings(root, initial) {
   /** @type {Map<string, RowParts>} */
   const blockedParts = new Map();
 
-  const hiddenSection = section();
-  const hiddenEmpty = dimmed();
+  const hiddenSection = section(say('hiddenUsers'), say('hiddenUsersHeader'));
+  const hiddenEmpty = dimmed(say('noHiddenUsers'));
   const hiddenList = list();
   const hiddenRows = keyedList(hiddenList, (/** @type {Keyed<User>} */ row) => row.key, hiddenRow);
 
-  const blockedSection = section();
-  const blockedEmpty = dimmed();
+  const blockedSection = section(say('blockedUsers'), say('blockedUsersHeader'));
+  const blockedEmpty = dimmed(say('noBlockedUsers'));
   const blockedList = list();
   const blockedRows = keyedList(blockedList, (/** @type {Keyed<BlockedUser>} */ row) => row.key, blockedRow);
 
@@ -152,9 +152,6 @@ export function mountSettings(root, initial) {
     const { user } = props;
     root.className = styles.root;
 
-    hiddenSection.node.setAttribute('aria-label', say('hiddenUsers'));
-    setText(hiddenSection.title, say('hiddenUsersHeader'));
-    setText(hiddenEmpty, say('noHiddenUsers'));
     hiddenRows.update(hiddenUsers);
     for (const { key, user: hidden } of hiddenUsers) {
       const parts = /** @type {RowParts} */ (hiddenParts.get(key));
@@ -168,9 +165,6 @@ export function mountSettings(root, initial) {
     /** @type {Node[]} */
     const sections = [hiddenSection.node];
     if (user && user.admin) {
-      blockedSection.node.setAttribute('aria-label', say('blockedUsers'));
-      setText(blockedSection.title, say('blockedUsersHeader'));
-      setText(blockedEmpty, say('noBlockedUsers'));
       blockedRows.update(blockedUsers);
       for (const { key, user: blocked } of blockedUsers) {
         const parts = /** @type {RowParts} */ (blockedParts.get(key));
@@ -262,14 +256,19 @@ function userRow(user) {
   return { node, username, idLine };
 }
 
-function section() {
-  const node = element('div', { class: styles.section, role: 'region', 'aria-label': '' });
-  const title = element('h3');
+/**
+ * @param {string} label  what the region is called
+ * @param {string} heading
+ */
+function section(label, heading) {
+  const node = element('div', { class: styles.section, role: 'region', 'aria-label': label });
+  const title = element('h3', {}, [heading]);
   return { node, title };
 }
 
-function dimmed() {
-  return element('h4', { class: styles.dimmed });
+/** @param {string} text */
+function dimmed(text) {
+  return element('h4', { class: styles.dimmed }, [text]);
 }
 
 function list() {

@@ -143,7 +143,7 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
   }
 
   root.setAttribute('data-nosnippet', 'true');
-  const form = element('form');
+  const form = element('form', { class: formClass(), 'aria-label': intl.formatMessage(messages.newComment) });
   form.addEventListener('submit', (evt) => send(evt));
   form.addEventListener('dragover', onDragOver);
   form.addEventListener('drop', onDrop);
@@ -181,17 +181,30 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
 
   const actions = element('div', { class: styles.actions });
   const previewButton = buttonElement({ kind: 'secondary', size: 'large', className: styles.button });
+  previewButton.textContent = intl.formatMessage(messages.preview);
   previewButton.addEventListener('click', () => getPreview());
   const submitButton = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
   const buttons = element('div', {}, [submitButton]);
   const rss = element('div', { class: styles.rss });
 
-  const markdownTip = element('div', { class: styles.markdown });
-  let markdownTipLocale = '';
+  const tip = /** @type {unknown} */ (
+    intl.formatMessage(messages.markdownTip, {
+      a: (title) =>
+        /** @type {any} */ (
+          element('a', { class: styles.markdownLink, target: '_blank', href: 'markdown-help.html' }, [String(title)])
+        ),
+    })
+  );
+  const markdownTip = element(
+    'div',
+    { class: styles.markdown },
+    (Array.isArray(tip) ? tip : [tip]).map((part) => (part instanceof Node ? part : String(part)))
+  );
 
-  const subscribeBy = document.createTextNode('');
-  const orBeforeEmail = document.createTextNode('');
-  const orBeforeTelegram = document.createTextNode('');
+  const subscribeBy = document.createTextNode(`${intl.formatMessage(messages.subscribeBy)} `);
+  const or = ` ${intl.formatMessage(messages.subscribeOr)} `;
+  const orBeforeEmail = document.createTextNode(or);
+  const orBeforeTelegram = document.createTextNode(or);
 
   const signIn = mounted((node) => mountSignIn(node));
   const rssSubscription = mounted((node) => mountSubscribeByRss(node, props.user));
@@ -431,24 +444,6 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
     setState({ errorLock: false, isDisabled: false, buttonText: null });
   }
 
-  function renderMarkdownTip() {
-    if (markdownTipLocale === intl.locale && markdownTip.childNodes.length > 0) {
-      return;
-    }
-    markdownTipLocale = intl.locale;
-    const parts = /** @type {unknown} */ (
-      intl.formatMessage(messages.markdownTip, {
-        a: (title) =>
-          /** @type {any} */ (
-            element('a', { class: styles.markdownLink, target: '_blank', href: 'markdown-help.html' }, [String(title)])
-          ),
-      })
-    );
-    markdownTip.replaceChildren(
-      ...(Array.isArray(parts) ? parts : [parts]).map((part) => (part instanceof Node ? part : String(part)))
-    );
-  }
-
   /**
    * The subscriptions after the markdown tip, as text and their dropdowns: none when the page
    * turned them all off, and null when they are not wanted, which takes down any that were shown.
@@ -460,7 +455,6 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
     const byEmail = Boolean(config.email_notifications && isEmailSubscription);
     const byTelegram = Boolean(config.telegram_notifications && isTelegramSubscription);
     const byRss = isRssSubscription;
-    const or = ` ${intl.formatMessage(messages.subscribeOr)} `;
 
     const rssRoot = rssSubscription.place(wanted && byRss, (part) => part.update(props.user));
     const emailRoot = emailSubscription.place(wanted && byEmail, (part) => part.update(props.user));
@@ -471,9 +465,6 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
     if (!byRss && !byEmail && !byTelegram) {
       return [];
     }
-    subscribeBy.data = `${intl.formatMessage(messages.subscribeBy)} `;
-    orBeforeEmail.data = or;
-    orBeforeTelegram.data = or;
     return [
       subscribeBy,
       rssRoot,
@@ -497,18 +488,22 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
     return errorNodes;
   }
 
+  function formClass() {
+    const { mode, mix } = props;
+    return classes(
+      styles.root,
+      (!mode || mode === 'reply') && styles.typeReply,
+      StaticStore.config.simple_view && styles.simple,
+      ...(Array.isArray(mix) ? mix : [mix])
+    );
+  }
+
   function render() {
     const { config } = StaticStore;
     const { mode, user } = props;
     const simple = config.simple_view;
 
-    form.className = classes(
-      styles.root,
-      (!mode || mode === 'reply') && styles.typeReply,
-      simple && styles.simple,
-      ...(Array.isArray(props.mix) ? props.mix : [props.mix])
-    );
-    form.setAttribute('aria-label', intl.formatMessage(messages.newComment));
+    form.className = formClass();
     form.dataset.testid = `commentform_${props.id}`;
 
     // the toolbar
@@ -547,10 +542,8 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
     placeChildren(fieldWrapper, [field, ...(emojiList ? [emojiList] : []), ...(charactersLeft < 100 ? [counter] : [])]);
 
     // the buttons, or the sign-in form for a guest
-    renderMarkdownTip();
     const signInRoot = signIn.place(!user, (part) => part.update());
     if (user) {
-      previewButton.textContent = intl.formatMessage(messages.preview);
       previewButton.disabled = state.isDisabled;
       const labels = { main: messages.send, edit: messages.save, reply: messages.reply };
       submitButton.textContent = state.buttonText || intl.formatMessage(labels[mode || 'main']);

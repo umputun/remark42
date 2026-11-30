@@ -26,14 +26,14 @@ const SORTS = /** @type {const} */ ([
 export function mountSortPicker(root, initial) {
   let sort = initial;
 
+  const items = SORTS.map(([value, name]) => ({ value, label: intl.formatMessage(messages[name]) }));
+  const sortBy = intl.formatMessage(messages.sortBy);
+
   root.className = 'sort-picker';
-  const label = document.createTextNode('');
   const select = selectElement(selectProps());
-  root.append(label, document.createTextNode(' '), select.root);
+  root.append(sortBy, ' ', select.root);
 
   function selectProps() {
-    const items = SORTS.map(([value, name]) => ({ value, label: intl.formatMessage(messages[name]) }));
-    const sortBy = intl.formatMessage(messages.sortBy);
     return {
       items,
       selected: items.find((item) => item.value === sort) ?? items[0],
@@ -47,18 +47,11 @@ export function mountSortPicker(root, initial) {
     };
   }
 
-  function render() {
-    label.data = intl.formatMessage(messages.sortBy);
-    select.update(selectProps());
-  }
-
-  render();
-
   return {
     /** @param {Sorting} next */
     update(next) {
       sort = next;
-      render();
+      select.update(selectProps());
     },
   };
 }

@@ -96,7 +96,11 @@ export function mountThread(root, props, revealed) {
     (_, replyId) => replies.get(replyId)?.update()
   );
 
-  const toggle = element('div', { class: styles.collapse, role: 'button', tabindex: 0 }, [element('div')]);
+  const toggle = element(
+    'div',
+    { class: styles.collapse, role: 'button', tabindex: 0, 'aria-label': intl.formatMessage(messages.toggleThread) },
+    [element('div')]
+  );
   const collapse = () => setCollapse(id, !isThreadCollapsed(state, state.comments.allComments[id]));
   toggle.addEventListener('click', collapse);
   toggle.addEventListener('keypress', (event) => {
@@ -144,7 +148,6 @@ export function mountThread(root, props, revealed) {
     }
     if (level < MAX_LEVEL) {
       toggle.className = collapsed ? styles.collapsed : styles.collapse;
-      toggle.setAttribute('aria-label', intl.formatMessage(messages.toggleThread));
       toggle.setAttribute('aria-expanded', String(!collapsed));
       children.push(toggle);
     }

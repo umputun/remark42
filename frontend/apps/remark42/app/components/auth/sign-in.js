@@ -71,8 +71,7 @@ export function mountSignIn(root) {
 
   root.className = classes('auth', styles.root);
   const toggle = buttonElement({ className: 'auth-button' });
-  const toggleLabel = document.createTextNode('');
-  toggle.append(toggleLabel, suffixElement(arrowIcon()));
+  toggle.append(intl.formatMessage(messages.signin), suffixElement(arrowIcon()));
   toggle.addEventListener('click', (evt) => {
     evt.preventDefault();
     setShown(!shown, evt);
@@ -112,18 +111,25 @@ export function mountSignIn(root) {
    */
   function openDropdown(cause) {
     const box = element('div', { class: classes('auth-dropdown', styles.dropdown) });
-    const noProviders = element('div', { class: classes('auth-error', styles.error) });
+    const noProviders = element('div', { class: classes('auth-error', styles.error) }, [
+      intl.formatMessage(messages.noProviders),
+    ]);
     const form = element('form', { class: classes('auth-form', styles.form) });
     form.addEventListener('submit', handleSubmit);
 
-    const oauthTitle = element('h5', { class: classes('auth-form-title', styles.title) });
+    const oauthTitle = element('h5', { class: classes('auth-form-title', styles.title) }, [
+      intl.formatMessage(messages.oauthSource),
+    ]);
     const oauth = oauthList(oauthProviders, handleOauthClick);
     if (oauthProviders.length > 0) {
       // ready before the click, which has to open the sign-in window at once
       prepareHandoff();
     }
-    const divider = element('div', { class: classes('auth-divider', styles.divider), title: '' });
-    const formTitle = element('h5', { class: classes('auth-form-title', styles.title) });
+    const divider = element('div', {
+      class: classes('auth-divider', styles.divider),
+      title: intl.formatMessage(messages.or),
+    });
+    const formTitle = element('h5', { class: classes('auth-form-title', styles.title) }, [formProviders[0] ?? '']);
     const tabs = element('div', { class: classes('auth-tabs', styles.tabs) });
     const radios = formProviders.map((provider) => {
       const radio = element('input', {
@@ -145,7 +151,14 @@ export function mountSignIn(root) {
 
     const nameField = inputElement(
       { className: 'auth-input-username' },
-      { required: true, name: 'username', pattern: '', title: '', placeholder: '', dir: 'auto' }
+      {
+        required: true,
+        name: 'username',
+        pattern: '',
+        title: '',
+        placeholder: intl.formatMessage(messages.username),
+        dir: 'auto',
+      }
     );
     nameField.addEventListener('input', () => {
       username = nameField.value;
@@ -158,7 +171,7 @@ export function mountSignIn(root) {
 
     const emailField = inputElement(
       { className: 'auth-input-email', type: 'email' },
-      { required: true, name: 'email', placeholder: '', dir: 'auto' }
+      { required: true, name: 'email', placeholder: intl.formatMessage(messages.emailAddress), dir: 'auto' }
     );
     emailField.addEventListener('input', () => {
       email = emailField.value;
@@ -168,7 +181,7 @@ export function mountSignIn(root) {
     const error = element('div', { class: classes('auth-error', styles.error) });
     const submit = buttonElement({ className: 'auth-submit' });
     submit.type = 'submit';
-    const submitLabel = document.createTextNode('');
+    const submitLabel = document.createTextNode(intl.formatMessage(messages.submit));
     const spinner = spinnerElement();
 
     // only the embedding page may close the dropdown, and only by reporting a click outside the
@@ -233,7 +246,7 @@ export function mountSignIn(root) {
             }),
           ]
         ),
-        document.createTextNode('')
+        intl.formatMessage(messages.back)
       );
       back.addEventListener('click', (evt) => {
         evt.preventDefault();
@@ -247,9 +260,11 @@ export function mountSignIn(root) {
         }
         render();
       });
-      const close = element('button', { class: classes('auth-close-button', styles.closeButton), title: '' }, [
-        crossIcon(),
-      ]);
+      const close = element(
+        'button',
+        { class: classes('auth-close-button', styles.closeButton), title: intl.formatMessage(messages.close) },
+        [crossIcon()]
+      );
       close.addEventListener('click', (evt) => {
         evt.preventDefault();
         resetView();
@@ -259,7 +274,7 @@ export function mountSignIn(root) {
         element('div', { class: styles.backButton }, [back]),
         close,
       ]);
-      return { row, back, close };
+      return { row };
     }
 
     /** @type {ReturnType<typeof makeBackRow> | null} the back and close row of the token or Telegram step */
@@ -270,7 +285,6 @@ export function mountSignIn(root) {
       const hasOAuth = oauthProviders.length > 0;
       const hasForm = formProviders.length > 0;
 
-      noProviders.textContent = intl.formatMessage(messages.noProviders);
       placeChildren(box, !hasOAuth && !hasForm ? [noProviders, form] : [form]);
 
       const stepWithBack = (view === 'telegram' && telegramParams !== null) || view === 'token';
@@ -279,17 +293,13 @@ export function mountSignIn(root) {
       } else if (!stepWithBack) {
         backParts = null;
       }
-      if (backParts) {
-        /** @type {Text} */ (backParts.back.lastChild).data = intl.formatMessage(messages.back);
-        backParts.close.title = intl.formatMessage(messages.close);
-      }
 
       if (view === 'token' && !token) {
         const field = textareaElement(
           {
             name: 'token',
             class: classes('auth-token-textarea', inputStyles.input, styles.textarea),
-            placeholder: '',
+            placeholder: intl.formatMessage(messages.token),
             disabled: false,
           },
           { onInput: handleTokenInput }
@@ -316,8 +326,6 @@ export function mountSignIn(root) {
 
       error.textContent = message ?? '';
       submit.disabled = loading;
-      submitLabel.data = intl.formatMessage(messages.submit);
-      spinner.setAttribute('aria-label', intl.formatMessage(messages.loading));
       placeChildren(submit, [loading ? spinner : submitLabel]);
       const footer = message ? [error, submit] : [submit];
 
@@ -326,13 +334,11 @@ export function mountSignIn(root) {
       if (telegram && backParts) {
         children = [backParts.row, ...telegram.nodes()];
       } else if (token && backParts) {
-        token.field.textarea.placeholder = intl.formatMessage(messages.token);
         token.field.textarea.disabled = loading;
         children = [backParts.row, token.row, ...footer];
       } else {
         children = [];
         if (hasOAuth) {
-          oauthTitle.textContent = intl.formatMessage(messages.oauthSource);
           oauth.update();
           children.push(oauthTitle, oauth.root);
           // with a form below, its footer shows the error
@@ -341,12 +347,10 @@ export function mountSignIn(root) {
           }
         }
         if (hasOAuth && hasForm) {
-          divider.title = intl.formatMessage(messages.or);
           children.push(divider);
         }
         if (hasForm) {
           if (formProviders.length === 1) {
-            formTitle.textContent = formProviders[0];
             children.push(formTitle);
           } else {
             for (const { provider, radio } of radios) {
@@ -359,14 +363,12 @@ export function mountSignIn(root) {
           nameField.title = intl.formatMessage(
             emailStep ? messages.emailUsernameRestriction : messages.usernameRestriction
           );
-          nameField.placeholder = intl.formatMessage(messages.username);
           nameField.disabled = loading;
           if (nameField.value !== username) {
             nameField.value = username;
           }
           children.push(nameRow);
           if (emailStep) {
-            emailField.placeholder = intl.formatMessage(messages.emailAddress);
             emailField.disabled = loading;
             if (emailField.value !== email) {
               emailField.value = email;
@@ -420,7 +422,6 @@ export function mountSignIn(root) {
       return;
     }
     toggle.className = buttonClassName({ className: 'auth-button', selected: shown });
-    toggleLabel.data = intl.formatMessage(messages.signin);
 
     if (shown && !dropdown) {
       dropdown = openDropdown(cause);

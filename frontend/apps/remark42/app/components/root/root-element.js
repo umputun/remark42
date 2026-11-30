@@ -205,7 +205,11 @@ export function mountRoot(node) {
     mountCommentForm(root, formProps(), { onSubmit: (text, title) => addComment(text, title) })
   );
 
-  const pinnedRegion = element('div', { class: styles.pinnedComments, role: 'region' });
+  const pinnedRegion = element('div', {
+    class: styles.pinnedComments,
+    role: 'region',
+    'aria-label': intl.formatMessage(messages.pinnedComments),
+  });
   /** @type {Map<string, { article: HTMLElement, part: ReturnType<typeof mountConnectedComment> }>} */
   const pinned = new Map();
 
@@ -226,12 +230,12 @@ export function mountRoot(node) {
     () => ({ destroy() {} })
   );
   const showMoreButton = buttonElement({ className: styles.moreComments });
-  const showMoreText = element('span', { 'data-nosnippet': 'true' });
-  showMoreButton.append(showMoreText);
+  showMoreButton.append(element('span', { 'data-nosnippet': 'true' }, [intl.formatMessage(messages.showMore)]));
   showMoreButton.addEventListener('click', () => showMore());
   // the sign-in form's error box, and a button like Show more
   const loadErrorBox = element('div', { class: classes('auth-error', authStyles.error), role: 'alert' });
   const retryButton = buttonElement({ className: styles.moreComments });
+  retryButton.textContent = intl.formatMessage(messages.retry);
   // the link the page was opened with is followed once the thread is there, as after a first load
   retryButton.addEventListener('click', () => {
     void loadComments().then((loaded) => loaded && later(() => checkUrlHash()));
@@ -281,7 +285,6 @@ export function mountRoot(node) {
         pinned.delete(id);
       }
     }
-    pinnedRegion.setAttribute('aria-label', intl.formatMessage(messages.pinnedComments));
     for (const comment of shown) {
       /** @type {import('../comment/connect.ts').OwnProps} */
       const own = { view: 'pinned', data: comment, level: 0, disabled: true, mix: styles.pinnedComment };
@@ -325,7 +328,6 @@ export function mountRoot(node) {
     const children = [];
     if (loadError !== null) {
       loadErrorBox.textContent = extractErrorMessageFromResponse(/** @type {any} */ (loadError), intl);
-      retryButton.textContent = intl.formatMessage(messages.retry);
       children.push(loadErrorBox, retryButton);
     }
     if (renderComments.length > 0) {
@@ -333,7 +335,6 @@ export function mountRoot(node) {
     }
     if (isShowMoreButtonVisible) {
       showMoreButton.disabled = isLoadingMore;
-      showMoreText.textContent = intl.formatMessage(messages.showMore);
       children.push(showMoreButton);
     }
     placeChildren(threadsBox, children);

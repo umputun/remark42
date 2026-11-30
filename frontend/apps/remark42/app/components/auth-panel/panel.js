@@ -45,21 +45,24 @@ export function mountAuthPanel(root, initial) {
   root.className = styles.root;
   root.setAttribute('data-nosnippet', 'true');
 
+  const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
+
   const userColumn = element('div', { class: styles.column });
 
   const avatar = avatarElement({ size: 20 });
   const userName = document.createTextNode('');
-  const profileButton = element('button', { class: styles.userButton, title: '' }, [
-    element('div', { class: styles.userAvatar }, [avatar.img]),
-    userName,
-  ]);
+  const profileButton = element(
+    'button',
+    { class: styles.userButton, title: intl.formatMessage(authMessages.openProfile) },
+    [element('div', { class: styles.userAvatar }, [avatar.img]), userName]
+  );
   profileButton.addEventListener('click', () => {
     // the page embedding the widget receives this message, so it names nobody: the profile frame
     // asks this frame who the reader is
     postMessageToParent({ profile: { token: issueReaderToken() } });
   });
   const signOut = iconButtonElement();
-  signOut.title = '';
+  signOut.title = intl.formatMessage(authMessages.signout);
   signOut.append(signOutIcon('14'));
   signOut.addEventListener('click', () => signout());
   const userBox = element('div', { class: styles.user }, [
@@ -71,11 +74,19 @@ export function mountAuthPanel(root, initial) {
   /** @type {{ host: HTMLElement, form: ReturnType<typeof mountSignIn> } | null} */
   let signIn = null;
 
-  const thirdPartyText = document.createTextNode('');
-  const newPage = element('a', { class: styles.textLink, href: '', target: '_blank', rel: 'noreferrer' });
-  const thirdParty = element('div', { class: styles.column }, [thirdPartyText, ' ', newPage]);
+  const newPage = element(
+    'a',
+    {
+      class: styles.textLink,
+      href: `${window.location.origin}/web/comments.html${window.location.search}`,
+      target: '_blank',
+      rel: 'noreferrer',
+    },
+    [say('newPage')]
+  );
+  const thirdParty = element('div', { class: styles.column }, [say('thirdPartyCookies'), ' ', newPage]);
 
-  const cookies = element('div', { class: styles.column });
+  const cookies = element('div', { class: styles.column }, [say('enableCookies')]);
 
   const switches = element('div', { class: classes(styles.column, styles.columnSeparated) });
   const settings = linkButton(() => {
@@ -90,20 +101,17 @@ export function mountAuthPanel(root, initial) {
   const settingsBox = element('span', {}, [settings]);
   const readOnly = linkButton(() => setCommentsReadOnlyState(!props.isCommentsDisabled));
   const readOnlyBox = element('span', {}, [readOnly]);
-  const disabledNote = element('span');
+  const disabledNote = element('span', {}, [say('readOnly')]);
 
   render();
 
   function render() {
     const { user, postInfo, hiddenUsers, isCommentsDisabled } = props;
-    const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
     const admin = Boolean(user?.admin);
 
     if (user) {
-      profileButton.title = intl.formatMessage(authMessages.openProfile);
       avatar.update({ url: user.picture, size: 20, identicon: isUserAnonymous(user) });
       userName.data = user.name;
-      signOut.title = intl.formatMessage(authMessages.signout);
     }
 
     const wantsSignIn = !user && Boolean(postInfo.read_only);
@@ -121,13 +129,9 @@ export function mountAuthPanel(root, initial) {
     /** @type {Node[]} */
     const columns = [userColumn];
     if (!IS_STORAGE_AVAILABLE && IS_THIRD_PARTY) {
-      thirdPartyText.data = say('thirdPartyCookies');
-      newPage.href = `${window.location.origin}/web/comments.html${window.location.search}`;
-      newPage.textContent = say('newPage');
       columns.push(thirdParty);
     }
     if (!IS_STORAGE_AVAILABLE && !IS_THIRD_PARTY) {
-      cookies.textContent = say('enableCookies');
       columns.push(cookies);
     }
     columns.push(switches);
@@ -135,7 +139,6 @@ export function mountAuthPanel(root, initial) {
 
     settings.textContent = say(settingsShown ? 'hideSettings' : 'showSettings');
     readOnly.textContent = say(isCommentsDisabled ? 'enableComments' : 'disableComments');
-    disabledNote.textContent = say('readOnly');
 
     /** @type {Node[]} */
     const shown = [];

@@ -28,6 +28,7 @@ export function oauthList(providers, onOauthClick) {
       alt: '',
       'aria-hidden': 'true',
     });
+    const { name } = getProviderData(provider, state.theme);
     const button = element(
       'a',
       {
@@ -35,20 +36,20 @@ export function oauthList(providers, onOauthClick) {
         rel: 'noopener noreferrer',
         href: `${BASE_URL}/auth/${provider}/login?from=${location}&site=${siteId}`,
         class: classes('oauth-button', styles.button, styles[variant], styles[provider]),
+        'data-provider-name': name,
+        title: intl.formatMessage(messages.oauthTitle, { provider: name }),
       },
       [icon]
     );
     button.addEventListener('click', onOauthClick);
     root.append(element('li', { class: classes('oauth-item', styles.item) }, [button]));
-    return { provider, button, icon };
+    return { provider, icon };
   });
 
   function render() {
-    for (const { provider, button, icon } of items) {
+    for (const { provider, icon } of items) {
       // a provider with two icons shows the one of the theme
-      const { name, icon: src } = getProviderData(provider, state.theme);
-      button.dataset.providerName = name;
-      button.title = intl.formatMessage(messages.oauthTitle, { provider: name });
+      const { icon: src } = getProviderData(provider, state.theme);
       // only when it differs: setting a source again restarts the image's load
       if (icon.getAttribute('src') !== src) {
         icon.src = src;

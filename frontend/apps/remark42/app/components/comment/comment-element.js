@@ -82,6 +82,9 @@ export function mountComment(root, initial) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let blockTimer;
 
+  const say = (/** @type {keyof typeof messages} */ name, /** @type {Record<string, string>} */ values = {}) =>
+    /** @type {string} */ (intl.formatMessage(messages[name], values));
+
   const titleLink = element('a', { class: styles.titleLink });
   const title = element('div', { class: styles.title }, [titleLink]);
 
@@ -98,9 +101,14 @@ export function mountComment(root, initial) {
   username.addEventListener('click', () => toggleUserInfoVisibility());
 
   const adminBadge = verificationIcon(12, { class: '', title: '' });
-  const verificationButton = element('button', { class: styles.verificationButton }, [adminBadge]);
+  const verificationButton = element('button', { class: styles.verificationButton, title: say('toggleVerification') }, [
+    adminBadge,
+  ]);
   verificationButton.addEventListener('click', () => toggleVerify());
-  const readerBadge = verificationIcon(12, { class: styles.verificationIcon, title: '' });
+  const readerBadge = verificationIcon(12, {
+    class: styles.verificationIcon,
+    title: say('verifiedUser'),
+  });
 
   // its source is set when it is first shown, for the reason the avatar is made then
   const patreon = element('img', { width: 12, height: 12 });
@@ -108,7 +116,7 @@ export function mountComment(root, initial) {
   const timeText = element('time');
   const time = element('a', { href: '', class: styles.time }, [timeText]);
 
-  const parentLink = element('a', { class: styles.threadStarterAnchor, href: '', title: '' }, [
+  const parentLink = element('a', { class: styles.threadStarterAnchor, href: '', title: say('goToParent') }, [
     svgElement('svg', { width: '7', height: '11', xmlns: SVG_NS, viewBox: '0 0 7 11', 'aria-hidden': 'true' }, [
       svgElement('path', {
         fill: 'currentColor',
@@ -118,11 +126,11 @@ export function mountComment(root, initial) {
   ]);
   parentLink.addEventListener('click', (evt) => scrollToParent(evt));
 
-  const blocked = element('span', { class: styles.status });
-  const deleted = element('span', { class: styles.status });
-  const pending = element('span', { class: styles.warning });
+  const blocked = element('span', { class: styles.status }, [say('blockedUser')]);
+  const deleted = element('span', { class: styles.status }, [say('deletedBadge')]);
+  const pending = element('span', { class: styles.warning }, [say('pendingApproval')]);
 
-  const hiddenNote = element('div', { class: styles.hiddenNote, 'data-nosnippet': 'true' });
+  const hiddenNote = element('div', { class: styles.hiddenNote, 'data-nosnippet': 'true' }, [say('hiddenComment')]);
 
   const body = element('div', { class: styles.body });
   const text = element('div', { class: classes(styles.text, 'raw-content'), dir: 'auto' });
@@ -168,8 +176,6 @@ export function mountComment(root, initial) {
   const isGuest = () => props.user === null;
   const isAnonymous = () => isUserAnonymous(props.user);
   const isCurrentUser = () => !isGuest() && props.data.user.id === props.user?.id;
-  const say = (/** @type {keyof typeof messages} */ name, /** @type {Record<string, string>} */ values = {}) =>
-    /** @type {string} */ (intl.formatMessage(messages[name], values));
 
   function avatarProps() {
     const { user: author } = props.data;
@@ -525,7 +531,6 @@ export function mountComment(root, initial) {
         root.style.height = '';
       }
       destroyParts();
-      hiddenNote.textContent = say('hiddenComment');
       placeChildren(root, [hiddenNote]);
       return;
     }
@@ -613,7 +618,6 @@ export function mountComment(root, initial) {
       userParts.push(username);
     }
     if (admin && props.view !== 'user') {
-      verificationButton.title = say('toggleVerification');
       adminBadge.setAttribute('title', say(o.user.verified ? 'verifiedUser' : 'unverifiedUser'));
       adminBadge.setAttribute(
         'class',
@@ -622,15 +626,14 @@ export function mountComment(root, initial) {
       userParts.push(verificationButton);
     }
     if (!admin && o.user.verified && props.view !== 'user') {
-      readerBadge.setAttribute('title', say('verifiedUser'));
       userParts.push(readerBadge);
     }
     if (o.user.paid_sub) {
       const patreonSrc = webAssetUrl('patreon.svg');
       if (patreon.getAttribute('src') !== patreonSrc) {
         patreon.src = patreonSrc;
+        patreon.alt = say('paidPatreon');
       }
-      patreon.alt = say('paidPatreon');
       userParts.push(patreon);
     }
     placeChildren(user, userParts);
@@ -648,19 +651,15 @@ export function mountComment(root, initial) {
 
     if (Boolean(props.level) && /** @type {number} */ (props.level) > 0 && props.view === 'main') {
       parentLink.href = `${o.locator.url}#${COMMENT_NODE_CLASSNAME_PREFIX}${o.pid}`;
-      parentLink.title = say('goToParent');
       infoParts.push(parentLink);
     }
     if (props.isUserBanned && props.view !== 'user') {
-      blocked.textContent = say('blockedUser');
       infoParts.push(blocked);
     }
     if (admin && !props.isUserBanned && o.delete) {
-      deleted.textContent = say('deletedBadge');
       infoParts.push(deleted);
     }
     if ((admin || isCurrentUser()) && o.pendingApproval && !o.delete && premoderationActive) {
-      pending.textContent = say('pendingApproval');
       infoParts.push(pending);
     }
     placeVotes();

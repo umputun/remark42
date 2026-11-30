@@ -84,8 +84,11 @@ export function markdownToolbar(field, uploadImages, initial) {
 
   const root = element('div', { class: styles.toolbar, role: 'toolbar', tabindex: '0' });
 
-  /** @type {Array<{ node: HTMLElement, label: keyof typeof messages }>} */
-  const labelled = [];
+  /** @param {keyof typeof messages} label */
+  const itemAttributes = (label) => {
+    const text = intl.formatMessage(messages[label]);
+    return { class: styles.item, title: text, 'aria-label': text };
+  };
 
   /**
    * @param {string} style
@@ -102,14 +105,13 @@ export function markdownToolbar(field, uploadImages, initial) {
   const groups = GROUPS.map((buttons) => {
     const group = element('div', { class: styles.group });
     for (const { tag, style, label, icon } of buttons) {
-      const button = element(tag, { class: styles.item }, [toolbarIcons[icon]()]);
+      const button = element(tag, itemAttributes(label), [toolbarIcons[icon]()]);
       button.addEventListener('click', (evt) => apply(style, evt));
       button.addEventListener('keydown', (evt) => {
         if (evt.key === ' ' || evt.key === 'Enter') {
           apply(style, evt);
         }
       });
-      labelled.push({ node: button, label });
       group.append(button);
     }
     root.append(group);
@@ -117,8 +119,7 @@ export function markdownToolbar(field, uploadImages, initial) {
   });
 
   const fileInput = element('input', { multiple: true, class: styles.fileInput, type: 'file' });
-  const upload = element('label', { class: styles.item }, [fileInput, toolbarIcons.image()]);
-  labelled.push({ node: upload, label: 'attachImage' });
+  const upload = element('label', itemAttributes('attachImage'), [fileInput, toolbarIcons.image()]);
   fileInput.addEventListener('change', async () => {
     const files = fileInput.files;
     if (!(props.allowUpload && files && files.length !== 0)) {
@@ -169,11 +170,6 @@ export function markdownToolbar(field, uploadImages, initial) {
   root.addEventListener('focus', onFirstFocus, { once: true });
 
   function render() {
-    for (const { node, label } of labelled) {
-      const text = intl.formatMessage(messages[label]);
-      node.title = text;
-      node.setAttribute('aria-label', text);
-    }
     if (props.allowUpload && upload.parentNode !== groups[1]) {
       groups[1].append(upload);
     } else if (!props.allowUpload) {

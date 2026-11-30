@@ -44,8 +44,8 @@ export function mountVotes(root, initial) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let errorTimer;
 
-  const down = voteButton(-1, styles.downVoteIcon);
-  const up = voteButton(1, styles.upVoteIcon);
+  const down = voteButton(-1, styles.downVoteIcon, intl.formatMessage(messages.downvote));
+  const up = voteButton(1, styles.upVoteIcon, intl.formatMessage(messages.upvote));
   const score = element('div');
   const tooltipRoot = element('div', { class: tooltipStyles.root }, [score]);
 
@@ -110,7 +110,6 @@ export function mountVotes(root, initial) {
     root.className = classes(styles.root, disabled && styles.rootDisabled);
 
     down.className = classes(styles.voteButton, styles.downVoteButton, own === -1 && styles.downVoteButtonActive);
-    down.title = intl.formatMessage(messages.downvote);
     down.disabled = isDownvoteOff({
       busy: loading !== null,
       own,
@@ -118,7 +117,6 @@ export function mountVotes(root, initial) {
       positiveScore: Boolean(StaticStore.config.positive_score),
     });
     up.className = classes(styles.voteButton, styles.upVoteButton, own === 1 && styles.upVoteButtonActive);
-    up.title = intl.formatMessage(messages.upvote);
     up.disabled = loading !== null || own === 1;
 
     score.title = controversy
@@ -151,9 +149,10 @@ export function mountVotes(root, initial) {
 /**
  * @param {-1 | 1} value
  * @param {string} iconClass
+ * @param {string} title
  */
-function voteButton(value, iconClass) {
-  return element('button', { 'data-value': String(value) }, [arrowIcon(14, { class: iconClass })]);
+function voteButton(value, iconClass, title) {
+  return element('button', { 'data-value': String(value), title }, [arrowIcon(14, { class: iconClass })]);
 }
 
 export const messages = defineMessages({

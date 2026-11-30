@@ -39,6 +39,7 @@ export function mountSubscribeByTelegram(root, initial) {
   let user = initial;
   /** @type {ReturnType<typeof telegramForm> | null} */
   let form = null;
+  const title = intl.formatMessage(messages.telegram);
 
   const dropdown = dropdownElement(root, dropdownProps(), (items) => {
     form = telegramForm(items, user?.id ?? '');
@@ -53,7 +54,7 @@ export function mountSubscribeByTelegram(root, initial) {
   function dropdownProps() {
     const anonymous = isUserAnonymous(user);
     return {
-      title: intl.formatMessage(messages.telegram),
+      title,
       disabled: anonymous,
       buttonTitle: intl.formatMessage(anonymous ? messages.onlyRegisteredUsers : messages.subscribeByTelegram),
     };
