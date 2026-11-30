@@ -140,7 +140,7 @@ export function mountProfile(anchor, initialDeps) {
     const retry = buttonElement({ kind: 'link', size: 'sm' });
     retry.addEventListener('click', () => fetchComments());
     errorContent.append(errorText, retry);
-    const preloader = preloaderElement(styles.preloader);
+    const preloader = preloaderElement(deps.intl, styles.preloader);
 
     const titleWrapper = document.createElement('div');
     titleWrapper.className = styles.titleWrapper;

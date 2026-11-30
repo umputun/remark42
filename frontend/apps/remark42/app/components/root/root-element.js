@@ -200,7 +200,7 @@ export function mountRoot(node, deps) {
   node.append(widget);
 
   const preloader = slot(
-    () => preloaderElement(styles.preloader),
+    () => preloaderElement(intl, styles.preloader),
     () => ({ destroy() {} })
   );
 
@@ -296,7 +296,7 @@ export function mountRoot(node, deps) {
   /** @type {Map<string, { item: HTMLElement, part: ReturnType<typeof mountThread> }>} */
   const threads = new Map();
   const commentsPreloader = slot(
-    () => preloaderElement(styles.preloader),
+    () => preloaderElement(intl, styles.preloader),
     () => ({ destroy() {} })
   );
   const showMoreButton = buttonElement({ className: styles.moreComments });

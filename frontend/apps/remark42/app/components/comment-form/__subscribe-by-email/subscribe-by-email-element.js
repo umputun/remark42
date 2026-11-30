@@ -158,7 +158,7 @@ function emailForm(slot, initial, initialDeps, control) {
   errorBox.className = styles.error;
   errorBox.setAttribute('role', 'alert');
   const submit = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
-  const preloader = preloaderElement(styles.preloader);
+  const preloader = preloaderElement(deps.intl, styles.preloader);
   const submitLabel = document.createTextNode('');
 
   const subscribedBox = document.createElement('div');
