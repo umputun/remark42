@@ -1,7 +1,6 @@
 package migrator
 
 import (
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -131,39 +130,16 @@ func lastWait(err error, attempt int) time.Duration {
 // disqusUsernames returns the usernames of the authors of the comments an import of the disqus
 // export in r keeps, in the order they first appear
 func disqusUsernames(r io.Reader) ([]string, error) {
-	decoder := xml.NewDecoder(r)
-	threads := map[string]bool{} // ids of threads that are not deleted
 	seen := map[string]bool{}
 	var res []string
-	for {
-		t, err := decoder.Token()
-		if errors.Is(err, io.EOF) {
-			return res, nil
+	err := readDisqus(r, &disqusStats{}, func(c disqusComment, _ disqusThread) error {
+		if !c.Deleted && !c.IsSpam && c.AuthorUserName != "" && !seen[c.AuthorUserName] {
+			seen[c.AuthorUserName] = true
+			res = append(res, c.AuthorUserName)
 		}
-		if err != nil {
-			return nil, err
-		}
-		se, ok := t.(xml.StartElement)
-		if !ok {
-			continue
-		}
-		switch se.Name.Local {
-		case "thread":
-			thread := disqusThread{}
-			if decoder.DecodeElement(&thread, &se) == nil && !thread.Deleted {
-				threads[thread.UID] = true
-			}
-		case "post":
-			comment := disqusComment{}
-			if decoder.DecodeElement(&comment, &se) != nil || comment.Deleted || comment.IsSpam || !threads[comment.Tid.Val] {
-				continue
-			}
-			if comment.AuthorUserName != "" && !seen[comment.AuthorUserName] {
-				seen[comment.AuthorUserName] = true
-				res = append(res, comment.AuthorUserName)
-			}
-		}
-	}
+		return nil
+	})
+	return res, err
 }
 
 // disqusUserID is the remark42 user id of a disqus user
