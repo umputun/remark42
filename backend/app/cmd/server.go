@@ -28,7 +28,6 @@ import (
 	log "github.com/go-pkgz/lgr"
 	ntf "github.com/go-pkgz/notify"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/kyokomi/emoji/v2"
 	bolt "go.etcd.io/bbolt"
 	"golang.org/x/oauth2"
 
@@ -1049,7 +1048,7 @@ func (s *ServerCommand) makeCommentFormatter(imageService *image.Service) (*prox
 	}
 	emojiFmt := store.CommentConverterFunc(func(text string) string { return text })
 	if s.EnableEmoji {
-		emojiFmt = func(text string) string { return emoji.Sprint(text) }
+		emojiFmt = newEmojiConverter(s.emojiTable())
 	}
 	// sizes go on after the proxy, which turns an external image into one the image store may hold
 	return imgProxy, store.NewCommentFormatter(imgProxy, store.CommentConverterFunc(imageService.SetSizes), emojiFmt)
