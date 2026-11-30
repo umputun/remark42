@@ -3,7 +3,7 @@
 // changes the nodes in place, so an open form keeps its text, focus and caret while the comment
 // redraws, and destroy() stops the comment's timers and its parts.
 
-import { classes, placeChildren, svgElement, SVG_NS } from '../../common/dom.js';
+import { classes, element, placeChildren, svgElement, SVG_NS } from '../../common/dom.js';
 import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
@@ -82,79 +82,50 @@ export function mountComment(root, initial) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let blockTimer;
 
-  const title = document.createElement('div');
-  title.className = styles.title;
-  const titleLink = document.createElement('a');
-  titleLink.className = styles.titleLink;
-  title.append(titleLink);
+  const titleLink = element('a', { class: styles.titleLink });
+  const title = element('div', { class: styles.title }, [titleLink]);
 
-  const info = document.createElement('div');
-  info.className = styles.info;
-  info.setAttribute('data-nosnippet', 'true');
+  const info = element('div', { class: styles.info, 'data-nosnippet': 'true' });
 
-  const avatarBox = document.createElement('div');
-  avatarBox.className = styles.avatar;
+  const avatarBox = element('div', { class: styles.avatar });
   // made when it is first shown: an image loads its source even while it is off the page, and a
   // comment out of view, collapsed or in a profile shows none
   /** @type {ReturnType<typeof avatarElement> | undefined} */
   let avatar;
 
-  const user = document.createElement('div');
-  user.className = styles.user;
-  const username = document.createElement('button');
-  username.className = styles.username;
+  const user = element('div', { class: styles.user });
+  const username = element('button', { class: styles.username });
   username.addEventListener('click', () => toggleUserInfoVisibility());
 
-  const verificationButton = document.createElement('button');
-  verificationButton.className = styles.verificationButton;
+  const adminBadge = verificationIcon(12, { class: '', title: '' });
+  const verificationButton = element('button', { class: styles.verificationButton }, [adminBadge]);
   verificationButton.addEventListener('click', () => toggleVerify());
-  // the admin's badge takes its title before its class, the reader's its class before its title,
-  // as the preact component passed them
-  const adminBadge = verificationIcon(12, { title: '', class: '' });
-  verificationButton.append(adminBadge);
   const readerBadge = verificationIcon(12, { class: styles.verificationIcon, title: '' });
 
   // its source is set when it is first shown, for the reason the avatar is made then
-  const patreon = document.createElement('img');
-  patreon.width = 12;
-  patreon.height = 12;
+  const patreon = element('img', { width: 12, height: 12 });
 
-  const time = document.createElement('a');
-  time.href = '';
-  time.className = styles.time;
-  const timeText = document.createElement('time');
-  time.append(timeText);
+  const timeText = element('time');
+  const time = element('a', { href: '', class: styles.time }, [timeText]);
 
-  const parentLink = document.createElement('a');
-  parentLink.className = styles.threadStarterAnchor;
-  parentLink.href = '';
-  parentLink.title = '';
-  parentLink.addEventListener('click', (evt) => scrollToParent(evt));
-  parentLink.append(
+  const parentLink = element('a', { class: styles.threadStarterAnchor, href: '', title: '' }, [
     svgElement('svg', { width: '7', height: '11', xmlns: SVG_NS, viewBox: '0 0 7 11', 'aria-hidden': 'true' }, [
       svgElement('path', {
         fill: 'currentColor',
         d: 'M.815 5.905L2.915 4v7H4.08V4l2.105 1.905.815-.74-3.5-3.17L0 5.165l.815.74zM0 1.045h7V0H0v1.045z',
       }),
-    ])
-  );
+    ]),
+  ]);
+  parentLink.addEventListener('click', (evt) => scrollToParent(evt));
 
-  const blocked = document.createElement('span');
-  blocked.className = styles.status;
-  const deleted = document.createElement('span');
-  deleted.className = styles.status;
-  const pending = document.createElement('span');
-  pending.className = styles.warning;
+  const blocked = element('span', { class: styles.status });
+  const deleted = element('span', { class: styles.status });
+  const pending = element('span', { class: styles.warning });
 
-  const hiddenNote = document.createElement('div');
-  hiddenNote.className = styles.hiddenNote;
-  hiddenNote.setAttribute('data-nosnippet', 'true');
+  const hiddenNote = element('div', { class: styles.hiddenNote, 'data-nosnippet': 'true' });
 
-  const body = document.createElement('div');
-  body.className = styles.body;
-  const text = document.createElement('div');
-  text.className = classes(styles.text, 'raw-content');
-  text.dir = 'auto';
+  const body = element('div', { class: styles.body });
+  const text = element('div', { class: classes(styles.text, 'raw-content'), dir: 'auto' });
   /** @type {string | undefined} */
   let textHtml;
 
@@ -425,7 +396,7 @@ export function mountComment(root, initial) {
     }
     // mounted by mountPlacedForm once its element is on the page: the form sizes its field to the
     // text when it mounts, and a detached field has no height to measure
-    form = { mode: wanted, root: document.createElement('div') };
+    form = { mode: wanted, root: element('div') };
   }
 
   /** mounts a form placeForm made, now that its element is on the page */
@@ -453,7 +424,7 @@ export function mountComment(root, initial) {
       votes.votes.update(votesProps);
       return;
     }
-    const votesRoot = document.createElement('span');
+    const votesRoot = element('span');
     votes = { root: votesRoot, votes: mountVotes(votesRoot, votesProps) };
   }
 
@@ -505,7 +476,7 @@ export function mountComment(root, initial) {
       actions.actions.update(actionsProps);
       return;
     }
-    const actionsRoot = document.createElement('div');
+    const actionsRoot = element('div');
     actions = { root: actionsRoot, actions: mountActions(actionsRoot, actionsProps) };
   }
 

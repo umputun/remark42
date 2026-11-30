@@ -1,4 +1,4 @@
-import { setAttributes } from '../common/element.js';
+import { element } from '../common/dom.js';
 
 /** @param {HTMLTextAreaElement} textarea */
 function autoResize(textarea) {
@@ -14,17 +14,14 @@ function autoResize(textarea) {
  */
 
 /**
- * A textarea that grows with its text, as the preact TextareaAutosize does: the attributes in the
- * order given, then `dir="auto"`. resize() measures it again; call it once the textarea is on the
- * page, since a detached one has no height to measure.
+ * A textarea that grows with its text, written in the direction of the text. resize() measures it
+ * again; call it once the textarea is on the page, since a detached one has no height to measure.
  *
- * @param {Record<string, import('../common/element.js').AttributeValue>} attributes
+ * @param {Record<string, import('../common/dom.js').AttributeValue>} attributes
  * @param {TextareaOptions} [options]
  */
 export function textareaElement(attributes, { onInput, controlled = false } = {}) {
-  const textarea = document.createElement('textarea');
-  setAttributes(textarea, attributes);
-  textarea.setAttribute('dir', 'auto');
+  const textarea = element('textarea', { ...attributes, dir: 'auto' });
   textarea.addEventListener('input', (evt) => {
     if (!onInput || !controlled) {
       autoResize(textarea);

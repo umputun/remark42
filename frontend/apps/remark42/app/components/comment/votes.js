@@ -5,7 +5,7 @@
 import { putCommentVote } from '../../common/api.ts';
 import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { StaticStore } from '../../common/static-store.ts';
 import { patchComment } from '../../state/comments.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
@@ -46,17 +46,18 @@ export function mountVotes(root, initial) {
 
   const down = voteButton(-1, styles.downVoteIcon);
   const up = voteButton(1, styles.upVoteIcon);
-  const score = document.createElement('div');
-  const tooltipRoot = document.createElement('div');
-  tooltipRoot.className = tooltipStyles.root;
-  tooltipRoot.append(score);
+  const score = element('div');
+  const tooltipRoot = element('div', { class: tooltipStyles.root }, [score]);
 
-  const tooltip = document.createElement('div');
-  tooltip.setAttribute('role', 'tooltip');
-  tooltip.className = classes(tooltipStyles.tooltip, tooltipStyles.tooltipPermanent, tooltipStyles['top-left']);
-  const errorText = document.createElement('div');
-  errorText.className = styles.errorMessage;
-  tooltip.append(errorText);
+  const errorText = element('div', { class: styles.errorMessage });
+  const tooltip = element(
+    'div',
+    {
+      role: 'tooltip',
+      class: classes(tooltipStyles.tooltip, tooltipStyles.tooltipPermanent, tooltipStyles['top-left']),
+    },
+    [errorText]
+  );
   tooltip.addEventListener('mouseleave', hideError);
 
   down.addEventListener('click', () => vote(-1));
@@ -152,13 +153,7 @@ export function mountVotes(root, initial) {
  * @param {string} iconClass
  */
 function voteButton(value, iconClass) {
-  const button = document.createElement('button');
-  // class, value and title first, in the order the preact component wrote them
-  button.className = '';
-  button.dataset.value = String(value);
-  button.title = '';
-  button.append(arrowIcon(14, { class: iconClass }));
-  return button;
+  return element('button', { 'data-value': String(value) }, [arrowIcon(14, { class: iconClass })]);
 }
 
 export const messages = defineMessages({

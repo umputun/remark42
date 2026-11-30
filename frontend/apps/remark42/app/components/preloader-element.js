@@ -1,4 +1,4 @@
-import { classes } from '../common/dom.js';
+import { classes, element } from '../common/dom.js';
 import { intl } from '../common/intl.ts';
 import { messages } from './auth/auth.messages.ts';
 
@@ -10,10 +10,10 @@ import { messages } from './auth/auth.messages.ts';
  * @param {string} [className]
  */
 export function preloaderElement(className) {
-  const preloader = document.createElement('div');
-  preloader.className = classes('preloader', className);
-  preloader.setAttribute('role', 'progressbar');
-  preloader.setAttribute('aria-label', intl.formatMessage(messages.loading));
-  preloader.dataset.testid = 'preloader';
-  return preloader;
+  return element('div', {
+    class: classes('preloader', className),
+    role: 'progressbar',
+    'aria-label': intl.formatMessage(messages.loading),
+    'data-testid': 'preloader',
+  });
 }

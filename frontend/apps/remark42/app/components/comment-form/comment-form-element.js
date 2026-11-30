@@ -4,7 +4,7 @@
 // its focus, caret and undo history while the form redraws.
 
 import { getPreview as fetchPreview, uploadImage as sendImage } from '../../common/api.ts';
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { intl } from '../../common/intl.ts';
 import { sizeImages } from '../../common/sized-images.js';
 import { isEmailSubscription, isRssSubscription, isTelegramSubscription, pageTitle } from '../../common/settings.ts';
@@ -81,7 +81,7 @@ function mounted(mount) {
       if (current) {
         update(current.part);
       } else {
-        const root = document.createElement('div');
+        const root = element('div');
         current = { root, part: mount(root) };
       }
       return current.root;
@@ -143,19 +143,16 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
   }
 
   root.setAttribute('data-nosnippet', 'true');
-  const form = document.createElement('form');
+  const form = element('form');
   form.addEventListener('submit', (evt) => send(evt));
   form.addEventListener('dragover', onDragOver);
   form.addEventListener('drop', onDrop);
 
-  const controlPanel = document.createElement('div');
-  controlPanel.className = styles.controlPanel;
-  controlPanel.dataset.testid = 'markdown-toolbar';
+  const controlPanel = element('div', { class: styles.controlPanel, 'data-testid': 'markdown-toolbar' });
   /** @type {ReturnType<typeof markdownToolbar> | null} */
   let toolbar = null;
 
-  const fieldWrapper = document.createElement('div');
-  fieldWrapper.className = styles.fieldWrapper;
+  const fieldWrapper = element('div', { class: styles.fieldWrapper });
   const area = textareaElement(
     {
       class: styles.field,
@@ -176,25 +173,20 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
 
   /** @type {ReturnType<typeof emojiCompletion> | null} */
   let completion = null;
-  const counter = document.createElement('span');
-  counter.className = styles.counter;
+  const counter = element('span', { class: styles.counter });
 
   /** @type {HTMLParagraphElement[]} */
   let errorNodes = [];
   let errorText = '';
 
-  const actions = document.createElement('div');
-  actions.className = styles.actions;
-  const buttons = document.createElement('div');
+  const actions = element('div', { class: styles.actions });
   const previewButton = buttonElement({ kind: 'secondary', size: 'large', className: styles.button });
   previewButton.addEventListener('click', () => getPreview());
   const submitButton = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
-  buttons.append(submitButton);
-  const rss = document.createElement('div');
-  rss.className = styles.rss;
+  const buttons = element('div', {}, [submitButton]);
+  const rss = element('div', { class: styles.rss });
 
-  const markdownTip = document.createElement('div');
-  markdownTip.className = styles.markdown;
+  const markdownTip = element('div', { class: styles.markdown });
   let markdownTipLocale = '';
 
   const subscribeBy = document.createTextNode('');
@@ -206,12 +198,8 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
   const emailSubscription = mounted((node) => mountSubscribeByEmail(node, props.user));
   const telegramSubscription = mounted((node) => mountSubscribeByTelegram(node, props.user));
 
-  const previewWrapper = document.createElement('div');
-  previewWrapper.className = styles.previewWrapper;
-  const previewNode = document.createElement('div');
-  previewNode.className = classes(styles.preview, 'raw-content');
-  previewNode.setAttribute('dir', 'auto');
-  previewWrapper.append(previewNode);
+  const previewNode = element('div', { class: classes(styles.preview, 'raw-content'), dir: 'auto' });
+  const previewWrapper = element('div', { class: styles.previewWrapper }, [previewNode]);
   let previewHtml = /** @type {string | null} */ (null);
 
   // only a registered reader may attach an image
@@ -450,14 +438,10 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
     markdownTipLocale = intl.locale;
     const parts = /** @type {unknown} */ (
       intl.formatMessage(messages.markdownTip, {
-        a: (title) => {
-          const link = document.createElement('a');
-          link.className = styles.markdownLink;
-          link.target = '_blank';
-          link.href = 'markdown-help.html';
-          link.textContent = String(title);
-          return /** @type {any} */ (link);
-        },
+        a: (title) =>
+          /** @type {any} */ (
+            element('a', { class: styles.markdownLink, target: '_blank', href: 'markdown-help.html' }, [String(title)])
+          ),
       })
     );
     markdownTip.replaceChildren(
@@ -507,13 +491,7 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
     if (text !== errorText) {
       errorText = text;
       errorNodes = text
-        ? text.split('\n').map((line) => {
-            const node = document.createElement('p');
-            node.className = styles.error;
-            node.setAttribute('role', 'alert');
-            node.textContent = line;
-            return node;
-          })
+        ? text.split('\n').map((line) => element('p', { class: styles.error, role: 'alert' }, [line]))
         : [];
     }
     return errorNodes;

@@ -1,4 +1,4 @@
-import { classes } from '../../common/dom.js';
+import { classes, element } from '../../common/dom.js';
 import styles from './icon-button.module.css';
 
 /**
@@ -8,7 +8,5 @@ import styles from './icon-button.module.css';
  * @param {string} [className]
  */
 export function iconButtonElement(className) {
-  const button = document.createElement('button');
-  button.className = classes('icon-button', className, styles.root);
-  return button;
+  return element('button', { class: classes('icon-button', className, styles.root) });
 }

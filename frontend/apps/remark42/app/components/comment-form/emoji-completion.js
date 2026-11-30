@@ -33,6 +33,7 @@
 // or a click puts the emoji's `:name:` and a space in place of what was typed, and Escape or
 // moving the focus away closes the list.
 
+import { element } from '../../common/dom.js';
 import { loadEmoji } from './emoji-data.ts';
 import { searchEmoji } from './emoji-search.ts';
 import { insertText } from './insert-text.js';
@@ -110,8 +111,7 @@ export function findQuery(text, cursor, lookBackIndex) {
  */
 function caretRect(textarea, position) {
   const style = window.getComputedStyle(textarea);
-  const mirror = document.createElement('div');
-  mirror.setAttribute('aria-hidden', 'true');
+  const mirror = element('div', { 'aria-hidden': 'true' });
   for (const property of MIRRORED) {
     mirror.style[property] = style[property];
   }
@@ -192,21 +192,18 @@ export function emojiCompletion(textarea) {
     if (found.length === 0) {
       return null;
     }
-    const list = document.createElement('ul');
-    list.className = styles.suggester;
-    list.setAttribute('role', 'listbox');
-    for (const { key, emoji } of found.slice(0, LIMIT)) {
-      const item = document.createElement('li');
-      item.setAttribute('role', 'option');
-      item.className = styles.suggesterItem;
-      item.dataset.value = key;
-      const glyph = document.createElement('span');
-      glyph.className = styles.emojiResult;
-      glyph.textContent = emoji;
-      item.append(glyph, ` ${key}`);
-      list.append(item);
-    }
-    return list;
+    return element(
+      'ul',
+      { class: styles.suggester, role: 'listbox' },
+      found
+        .slice(0, LIMIT)
+        .map(({ key, emoji }) =>
+          element('li', { role: 'option', class: styles.suggesterItem, 'data-value': key }, [
+            element('span', { class: styles.emojiResult }, [emoji]),
+            ` ${key}`,
+          ])
+        )
+    );
   }
 
   function options() {

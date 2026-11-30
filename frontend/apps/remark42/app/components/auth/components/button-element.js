@@ -1,4 +1,4 @@
-import { classes } from '../../../common/dom.js';
+import { classes, element } from '../../../common/dom.js';
 import styles from './button.module.css';
 
 /**
@@ -26,9 +26,7 @@ export function buttonClassName({ kind, size, className, selected }) {
  * @param {ButtonLook} look
  */
 export function buttonElement(look) {
-  const button = document.createElement('button');
-  button.className = buttonClassName(look);
-  return button;
+  return element('button', { class: buttonClassName(look) });
 }
 
 /**
@@ -37,8 +35,5 @@ export function buttonElement(look) {
  * @param {Node} content
  */
 export function suffixElement(content) {
-  const suffix = document.createElement('div');
-  suffix.className = styles.suffix;
-  suffix.append(content);
-  return suffix;
+  return element('div', { class: styles.suffix }, [content]);
 }

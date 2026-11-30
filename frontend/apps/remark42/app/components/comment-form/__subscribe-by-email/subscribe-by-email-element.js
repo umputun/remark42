@@ -11,7 +11,7 @@ import {
   getEmailSubscription,
   unsubscribeFromEmailUpdates,
 } from '../../../common/api.ts';
-import { placeChildren } from '../../../common/dom.js';
+import { element, placeChildren } from '../../../common/dom.js';
 import { intl } from '../../../common/intl.ts';
 import { defineMessages } from '../../../common/intl-message.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
@@ -103,17 +103,14 @@ function emailForm(slot, initial, control) {
   /** @type {(() => void) | null} */
   let stopWatching = null;
 
-  const form = document.createElement('form');
-  form.className = styles.root;
+  const form = element('form', { class: styles.root });
   form.addEventListener('submit', (evt) => {
     evt.preventDefault();
     void send();
   });
 
-  const title = document.createElement('div');
-  title.className = styles.title;
-  const description = document.createElement('div');
-  description.className = styles.description;
+  const title = element('div', { class: styles.title });
+  const description = element('div', { class: styles.description });
   const addressField = inputElement({}, { autofocus: true, placeholder: '' });
   addressField.addEventListener('input', (evt) => {
     evt.preventDefault();
@@ -137,26 +134,20 @@ function emailForm(slot, initial, control) {
     { onInput: onToken, controlled: true }
   );
 
-  const errorBox = document.createElement('div');
-  errorBox.className = styles.error;
-  errorBox.setAttribute('role', 'alert');
+  const errorBox = element('div', { class: styles.error, role: 'alert' });
   const submit = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
   const preloader = preloaderElement(styles.preloader);
   const submitLabel = document.createTextNode('');
 
-  const subscribedBox = document.createElement('div');
-  subscribedBox.className = styles.subscribed;
   const subscribedText = document.createTextNode('');
   const unsubscribe = buttonElement({ kind: 'primary', size: 'middle', className: styles.button });
   unsubscribe.addEventListener('click', () => void leave());
-  subscribedBox.append(subscribedText, unsubscribe);
+  const subscribedBox = element('div', { class: styles.subscribed }, [subscribedText, unsubscribe]);
 
-  const unsubscribedBox = document.createElement('div');
-  unsubscribedBox.className = styles.unsubscribed;
   const unsubscribedText = document.createTextNode('');
   const close = buttonElement({ kind: 'primary', size: 'middle', className: styles.button });
   close.addEventListener('click', () => control.close());
-  unsubscribedBox.append(unsubscribedText, close);
+  const unsubscribedBox = element('div', { class: styles.unsubscribed }, [unsubscribedText, close]);
 
   /** @type {Step | undefined} */
   let watchedStep;

@@ -1,4 +1,4 @@
-import { classes } from '../../../../common/dom.js';
+import { classes, element } from '../../../../common/dom.js';
 import styles from './counter.module.css';
 
 /**
@@ -9,9 +9,7 @@ import styles from './counter.module.css';
  * @param {number} count
  */
 export function counterElement(count) {
-  const counter = document.createElement('div');
-  counter.className = classes('comments-counter', styles.container);
-  counter.dataset.testid = 'comments-counter';
-  counter.textContent = String(count);
-  return counter;
+  return element('div', { class: classes('comments-counter', styles.container), 'data-testid': 'comments-counter' }, [
+    String(count),
+  ]);
 }

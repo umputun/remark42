@@ -2,7 +2,7 @@
 // comments, the sort picker and the threads, drawn from the state whenever it changes.
 
 import '../../styles/global.css';
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { getDirection } from '../../common/direction.ts';
 import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
@@ -137,7 +137,7 @@ function slot(make, mount) {
 }
 
 /** @param {keyof HTMLElementTagNameMap} tag */
-const blank = (tag) => () => document.createElement(tag);
+const blank = (tag) => () => element(tag);
 
 /**
  * Draws the widget into an empty element, and again whenever the state changes, until destroyed.
@@ -169,7 +169,7 @@ export function mountRoot(node) {
     timers.add(id);
   };
 
-  const widget = document.createElement('div');
+  const widget = element('div');
   node.append(widget);
 
   const preloader = slot(
@@ -187,7 +187,7 @@ export function mountRoot(node) {
   });
   const authPanel = slot(blank('div'), (root) => mountAuthPanel(root, authPanelProps()));
 
-  const main = document.createElement('div');
+  const main = element('div');
 
   const settingsProps = () => ({
     user: state.user,
@@ -205,26 +205,20 @@ export function mountRoot(node) {
     mountCommentForm(root, formProps(), { onSubmit: (text, title) => addComment(text, title) })
   );
 
-  const pinnedRegion = document.createElement('div');
-  pinnedRegion.className = styles.pinnedComments;
-  pinnedRegion.setAttribute('role', 'region');
+  const pinnedRegion = element('div', { class: styles.pinnedComments, role: 'region' });
   /** @type {Map<string, { article: HTMLElement, part: ReturnType<typeof mountConnectedComment> }>} */
   const pinned = new Map();
 
-  const sortPickerBox = document.createElement('div');
-  sortPickerBox.className = styles.sortPicker;
-  sortPickerBox.setAttribute('data-nosnippet', 'true');
+  const sortPickerBox = element('div', { class: styles.sortPicker, 'data-nosnippet': 'true' });
   const sortPicker = slot(blank('span'), (root) => {
     const picker = mountSortPicker(root, state.comments.sort);
     // the picker holds nothing to let go of
     return { update: picker.update, destroy() {} };
   });
 
-  const threadsBox = document.createElement('div');
-  threadsBox.className = styles.threads;
-  const threadList = document.createElement('div');
+  const threadsBox = element('div', { class: styles.threads });
   // the list holds the threads only: the preloader and the button below are not its items
-  threadList.setAttribute('role', 'list');
+  const threadList = element('div', { role: 'list' });
   /** @type {Map<string, { item: HTMLElement, part: ReturnType<typeof mountThread> }>} */
   const threads = new Map();
   const commentsPreloader = slot(
@@ -232,34 +226,22 @@ export function mountRoot(node) {
     () => ({ destroy() {} })
   );
   const showMoreButton = buttonElement({ className: styles.moreComments });
-  const showMoreText = document.createElement('span');
-  showMoreText.setAttribute('data-nosnippet', 'true');
+  const showMoreText = element('span', { 'data-nosnippet': 'true' });
   showMoreButton.append(showMoreText);
   showMoreButton.addEventListener('click', () => showMore());
   // the sign-in form's error box, and a button like Show more
-  const loadErrorBox = document.createElement('div');
-  loadErrorBox.className = classes('auth-error', authStyles.error);
-  loadErrorBox.setAttribute('role', 'alert');
+  const loadErrorBox = element('div', { class: classes('auth-error', authStyles.error), role: 'alert' });
   const retryButton = buttonElement({ className: styles.moreComments });
   // the link the page was opened with is followed once the thread is there, as after a first load
   retryButton.addEventListener('click', () => {
     void loadComments().then((loaded) => loaded && later(() => checkUrlHash()));
   });
 
-  const footer = document.createElement('p');
-  footer.className = styles.copyright;
-  footer.setAttribute('role', 'contentinfo');
-  const footerText = document.createElement('span');
-  footerText.setAttribute('data-nosnippet', 'true');
-  footer.append(footerText);
+  const footerText = element('span', { 'data-nosnippet': 'true' });
+  const footer = element('p', { class: styles.copyright, role: 'contentinfo' }, [footerText]);
   const powered = intl.formatMessage(messages.poweredBy, {
-    a: (/** @type {string} */ title) => {
-      const link = document.createElement('a');
-      link.className = styles.copyrightLink;
-      link.href = 'https://remark42.com/';
-      link.textContent = title;
-      return link;
-    },
+    a: (/** @type {string} */ title) =>
+      element('a', { class: styles.copyrightLink, href: 'https://remark42.com/' }, [title]),
   });
   footerText.append(...(typeof powered === 'string' ? [powered] : powered));
 
@@ -307,7 +289,7 @@ export function mountRoot(node) {
       if (drawn) {
         drawn.part.update(own);
       } else {
-        const article = pinnedRegion.appendChild(document.createElement('article'));
+        const article = pinnedRegion.appendChild(element('article'));
         pinned.set(comment.id, { article, part: mountConnectedComment(article, own) });
       }
     }
@@ -369,7 +351,7 @@ export function mountRoot(node) {
         thread.part.update();
       } else {
         // put on the page before it is drawn; placeChildren puts it in its place below
-        const item = threadList.appendChild(document.createElement('div'));
+        const item = threadList.appendChild(element('div'));
         threads.set(id, { item, part: mountThread(item, { id, level: 0 }, revealed) });
       }
     }

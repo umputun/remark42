@@ -6,7 +6,7 @@
 
 import { readStored, writeStored } from '../../../hooks/session-storage.ts';
 import { telegramCurrentSubscribtion, telegramSubscribe, telegramUnsubcribe } from '../../../common/api.ts';
-import { placeChildren } from '../../../common/dom.js';
+import { element, placeChildren } from '../../../common/dom.js';
 import { intl } from '../../../common/intl.ts';
 import { defineMessages } from '../../../common/intl-message.ts';
 import { siteId } from '../../../common/settings.ts';
@@ -100,14 +100,12 @@ function telegramForm(slot, userId) {
   /** @type {string | undefined} the link the expiry timer watches */
   let watchedToken;
 
-  const root = document.createElement('div');
-  root.className = styles.root;
+  const root = element('div', { class: styles.root });
   const preloader = preloaderElement(styles.preloader);
-  const errorBox = document.createElement('div');
-  errorBox.className = 'auth-error';
+  const errorBox = element('div', { class: 'auth-error' });
   /** @type {ReturnType<typeof telegramLink> | null} */
   let link = null;
-  const note = document.createElement('p');
+  const note = element('p');
   const action = buttonElement({ kind: 'primary', size: 'large' });
   action.addEventListener('click', () => void (step === 'subscribed' ? leave() : rejoin()));
   placeChildren(slot, [root]);

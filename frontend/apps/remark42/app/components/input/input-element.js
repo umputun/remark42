@@ -1,5 +1,4 @@
-import { classes } from '../../common/dom.js';
-import { setAttributes } from '../../common/element.js';
+import { classes, element } from '../../common/dom.js';
 import styles from './input.module.css';
 
 /**
@@ -9,16 +8,12 @@ import styles from './input.module.css';
  */
 
 /**
- * A field drawn as the preact Input draws it: the class and type first, then the attributes in
- * the order given. `value` is set as the property, so it is not written into the markup.
+ * A field with these attributes. `value` is set as the property, so it is not written into the
+ * markup.
  *
  * @param {InputLook} look
- * @param {Record<string, import('../../common/element.js').AttributeValue>} [attributes]
+ * @param {Record<string, import('../../common/dom.js').AttributeValue>} [attributes]
  */
 export function inputElement(look, attributes = {}) {
-  const input = document.createElement('input');
-  input.className = classes(look.className, styles.input);
-  input.type = look.type ?? 'text';
-  setAttributes(input, attributes);
-  return input;
+  return element('input', { class: classes(look.className, styles.input), type: look.type ?? 'text', ...attributes });
 }

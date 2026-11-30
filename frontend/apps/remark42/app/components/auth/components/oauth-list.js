@@ -1,6 +1,6 @@
 // The OAuth sign-in buttons in plain JavaScript, drawn as the preact OAuth component draws them.
 
-import { classes } from '../../../common/dom.js';
+import { classes, element } from '../../../common/dom.js';
 import { BASE_URL } from '../../../common/constants.config.ts';
 import { intl } from '../../../common/intl.ts';
 import { siteId } from '../../../common/settings.ts';
@@ -17,28 +17,29 @@ const location = encodeURIComponent(`${window.location.origin}${window.location.
  */
 export function oauthList(providers, onOauthClick) {
   const variant = getButtonVariant(providers.length);
-  const root = document.createElement('ul');
-  root.className = classes('oauth', styles.root);
+  const root = element('ul', { class: classes('oauth', styles.root) });
 
   const items = providers.map((provider) => {
-    const item = document.createElement('li');
-    item.className = classes('oauth-item', styles.item);
-    const button = document.createElement('a');
-    button.target = '_blank';
-    button.rel = 'noopener noreferrer';
-    button.href = `${BASE_URL}/auth/${provider}/login?from=${location}&site=${siteId}`;
-    button.className = classes('oauth-button', styles.button, styles[variant], styles[provider]);
+    const icon = element('img', {
+      class: 'oauth-icon',
+      src: '',
+      width: 20,
+      height: 20,
+      alt: '',
+      'aria-hidden': 'true',
+    });
+    const button = element(
+      'a',
+      {
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        href: `${BASE_URL}/auth/${provider}/login?from=${location}&site=${siteId}`,
+        class: classes('oauth-button', styles.button, styles[variant], styles[provider]),
+      },
+      [icon]
+    );
     button.addEventListener('click', onOauthClick);
-    const icon = document.createElement('img');
-    icon.className = 'oauth-icon';
-    icon.src = '';
-    icon.width = 20;
-    icon.height = 20;
-    icon.alt = '';
-    icon.setAttribute('aria-hidden', 'true');
-    button.append(icon);
-    item.append(button);
-    root.append(item);
+    root.append(element('li', { class: classes('oauth-item', styles.item) }, [button]));
     return { provider, button, icon };
   });
 

@@ -3,7 +3,7 @@
 // and destroy() stops the countdown. Each button calls the handler of the latest props, so a
 // caller may pass new functions on every update.
 
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { buttonElement } from '../auth/components/button-element.js';
@@ -52,16 +52,17 @@ export function mountActions(root, initial) {
   const link = () => buttonElement({ kind: 'link', size: 'sm' });
   const reply = link();
   const edit = link();
-  const timer = document.createElement('span');
-  timer.setAttribute('role', 'timer');
-  timer.title = '';
-  timer.className = classes('comment-actions-countdown', styles.countdown);
   const timeLeft = countdown(() => props.onDisableEditing());
-  timer.append(timeLeft.text);
+  const timer = element(
+    'span',
+    { role: 'timer', title: '', class: classes('comment-actions-countdown', styles.countdown) },
+    [timeLeft.text]
+  );
 
-  const additional = document.createElement('div');
-  additional.dataset.testid = 'comment-actions-additional';
-  additional.className = classes('comment-actions-additional', styles.additionalActions);
+  const additional = element('div', {
+    'data-testid': 'comment-actions-additional',
+    class: classes('comment-actions-additional', styles.additionalActions),
+  });
   const hide = link();
   const copy = link();
   const pin = link();

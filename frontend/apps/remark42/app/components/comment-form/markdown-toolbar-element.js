@@ -5,6 +5,7 @@
 // buttons are not registered as custom elements, and their tag names stay for the pages that
 // style them.
 
+import { element } from '../../common/dom.js';
 import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { insertText } from './insert-text.js';
@@ -81,10 +82,7 @@ function visibleButtons(toolbar) {
 export function markdownToolbar(field, uploadImages, initial) {
   let props = initial;
 
-  const root = document.createElement('div');
-  root.className = styles.toolbar;
-  root.setAttribute('role', 'toolbar');
-  root.setAttribute('tabindex', '0');
+  const root = element('div', { class: styles.toolbar, role: 'toolbar', tabindex: '0' });
 
   /** @type {Array<{ node: HTMLElement, label: keyof typeof messages }>} */
   const labelled = [];
@@ -102,18 +100,15 @@ export function markdownToolbar(field, uploadImages, initial) {
   }
 
   const groups = GROUPS.map((buttons) => {
-    const group = document.createElement('div');
-    group.className = styles.group;
+    const group = element('div', { class: styles.group });
     for (const { tag, style, label, icon } of buttons) {
-      const button = document.createElement(tag);
-      button.className = styles.item;
+      const button = element(tag, { class: styles.item }, [toolbarIcons[icon]()]);
       button.addEventListener('click', (evt) => apply(style, evt));
       button.addEventListener('keydown', (evt) => {
         if (evt.key === ' ' || evt.key === 'Enter') {
           apply(style, evt);
         }
       });
-      button.append(toolbarIcons[icon]());
       labelled.push({ node: button, label });
       group.append(button);
     }
@@ -121,13 +116,9 @@ export function markdownToolbar(field, uploadImages, initial) {
     return group;
   });
 
-  const upload = document.createElement('label');
-  upload.className = styles.item;
+  const fileInput = element('input', { multiple: true, class: styles.fileInput, type: 'file' });
+  const upload = element('label', { class: styles.item }, [fileInput, toolbarIcons.image()]);
   labelled.push({ node: upload, label: 'attachImage' });
-  const fileInput = document.createElement('input');
-  fileInput.multiple = true;
-  fileInput.className = styles.fileInput;
-  fileInput.type = 'file';
   fileInput.addEventListener('change', async () => {
     const files = fileInput.files;
     if (!(props.allowUpload && files && files.length !== 0)) {
@@ -136,7 +127,6 @@ export function markdownToolbar(field, uploadImages, initial) {
     await uploadImages(Array.from(files));
     fileInput.value = '';
   });
-  upload.append(fileInput, toolbarIcons.image());
 
   /** @param {KeyboardEvent} evt */
   function onKeydown(evt) {

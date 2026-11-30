@@ -1,5 +1,4 @@
-import { classes } from '../../common/dom.js';
-import { setAttributes } from '../../common/element.js';
+import { classes, element, setAttributes } from '../../common/dom.js';
 import { arrowIcon } from '../icons/arrow-icon.js';
 import styles from './select.module.css';
 
@@ -15,8 +14,8 @@ import styles from './select.module.css';
  * @property {'sm' | 'md'} [size]
  * @property {SelectItem} [selected]  the item shown and selected; the first one when not given
  * @property {string} [title]
- * @property {Record<string, import('../../common/element.js').AttributeValue>} [attributes]  set on
- *   the native select before its class, as the preact Select spreads the props it is given
+ * @property {Record<string, import('../../common/dom.js').AttributeValue>} [attributes]  set on
+ *   the native select
  * @property {(value: string) => void} [onChange]  called with the value of the option picked
  */
 
@@ -37,15 +36,14 @@ export function selectElement(initial) {
   /** @type {string | number | undefined} */
   let drawnSelected;
 
-  const root = document.createElement('span');
-  root.dataset.testid = 'select-root';
+  const root = element('span', { 'data-testid': 'select-root' });
   const label = document.createTextNode('');
   const size = props.size ?? 'md';
   const arrow = arrowIcon(ICON_SIZE[size], {
     'data-testid': 'select-arrow',
     class: classes('select-arrow', styles.arrow),
   });
-  const select = document.createElement('select');
+  const select = element('select', { class: classes('select-element', styles.select) });
   select.addEventListener('focus', () => {
     focused = true;
     render();
@@ -79,7 +77,6 @@ export function selectElement(initial) {
     } else {
       select.title = title;
     }
-    select.className = classes('select-element', styles.select);
 
     // the options are built again only when the items change, so a pick the reader made stays
     const key = JSON.stringify(items);
@@ -88,11 +85,10 @@ export function selectElement(initial) {
       drawnSelected = selected.value;
       select.replaceChildren(
         ...items.map((item) => {
-          const option = document.createElement('option');
-          if (item.value !== undefined) {
-            option.value = String(item.value);
-          }
-          option.textContent = String(item.label);
+          // an item with no value takes its label as the value, as an option with no value attribute does
+          const option = element('option', item.value === undefined ? {} : { value: String(item.value) }, [
+            String(item.label),
+          ]);
           option.selected = item.value === selected.value;
           return option;
         })

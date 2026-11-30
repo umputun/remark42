@@ -3,7 +3,7 @@
 // settings and read-only switches. mountAuthPanel fills an element the caller owns; update()
 // redraws it in place and destroy() takes the sign-in form down with it.
 
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts';
 import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
@@ -45,52 +45,39 @@ export function mountAuthPanel(root, initial) {
   root.className = styles.root;
   root.setAttribute('data-nosnippet', 'true');
 
-  const userColumn = document.createElement('div');
-  userColumn.className = styles.column;
+  const userColumn = element('div', { class: styles.column });
 
-  const userBox = document.createElement('div');
-  userBox.className = styles.user;
-  const profileButton = document.createElement('button');
-  profileButton.className = styles.userButton;
-  profileButton.title = '';
-  const avatarBox = document.createElement('div');
-  avatarBox.className = styles.userAvatar;
   const avatar = avatarElement({ size: 20 });
-  avatarBox.append(avatar.img);
   const userName = document.createTextNode('');
-  profileButton.append(avatarBox, userName);
+  const profileButton = element('button', { class: styles.userButton, title: '' }, [
+    element('div', { class: styles.userAvatar }, [avatar.img]),
+    userName,
+  ]);
   profileButton.addEventListener('click', () => {
     // the page embedding the widget receives this message, so it names nobody: the profile frame
     // asks this frame who the reader is
     postMessageToParent({ profile: { token: issueReaderToken() } });
   });
-  const signOutBox = document.createElement('div');
-  signOutBox.className = styles.userLogoutButton;
   const signOut = iconButtonElement();
   signOut.title = '';
   signOut.append(signOutIcon('14'));
   signOut.addEventListener('click', () => signout());
-  signOutBox.append(signOut);
-  userBox.append(profileButton, document.createTextNode(' '), signOutBox);
+  const userBox = element('div', { class: styles.user }, [
+    profileButton,
+    ' ',
+    element('div', { class: styles.userLogoutButton }, [signOut]),
+  ]);
 
   /** @type {{ host: HTMLElement, form: ReturnType<typeof mountSignIn> } | null} */
   let signIn = null;
 
-  const thirdParty = document.createElement('div');
-  thirdParty.className = styles.column;
   const thirdPartyText = document.createTextNode('');
-  const newPage = document.createElement('a');
-  newPage.className = styles.textLink;
-  newPage.href = '';
-  newPage.target = '_blank';
-  newPage.rel = 'noreferrer';
-  thirdParty.append(thirdPartyText, document.createTextNode(' '), newPage);
+  const newPage = element('a', { class: styles.textLink, href: '', target: '_blank', rel: 'noreferrer' });
+  const thirdParty = element('div', { class: styles.column }, [thirdPartyText, ' ', newPage]);
 
-  const cookies = document.createElement('div');
-  cookies.className = styles.column;
+  const cookies = element('div', { class: styles.column });
 
-  const switches = document.createElement('div');
-  switches.className = classes(styles.column, styles.columnSeparated);
+  const switches = element('div', { class: classes(styles.column, styles.columnSeparated) });
   const settings = linkButton(() => {
     if (settingsShown) {
       props.onBlockedUsersHide?.();
@@ -100,12 +87,10 @@ export function mountAuthPanel(root, initial) {
     settingsShown = !settingsShown;
     render();
   });
-  const settingsBox = document.createElement('span');
-  settingsBox.append(settings);
+  const settingsBox = element('span', {}, [settings]);
   const readOnly = linkButton(() => setCommentsReadOnlyState(!props.isCommentsDisabled));
-  const readOnlyBox = document.createElement('span');
-  readOnlyBox.append(readOnly);
-  const disabledNote = document.createElement('span');
+  const readOnlyBox = element('span', {}, [readOnly]);
+  const disabledNote = element('span');
 
   render();
 
@@ -123,7 +108,7 @@ export function mountAuthPanel(root, initial) {
 
     const wantsSignIn = !user && Boolean(postInfo.read_only);
     if (wantsSignIn && !signIn) {
-      const host = document.createElement('div');
+      const host = element('div');
       signIn = { host, form: mountSignIn(host) };
     } else if (!wantsSignIn && signIn) {
       signIn.form.destroy();

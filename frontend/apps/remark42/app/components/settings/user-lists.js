@@ -5,7 +5,7 @@
 // The lists are the ones the page opened with. A user shown again or unblocked stays in the list,
 // dimmed, with the action that takes the change back, until the page is opened again.
 
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { keyedList } from '../../common/list.js';
@@ -100,7 +100,7 @@ export function mountSettings(root, initial) {
   /** @param {Keyed<User>} entry */
   function hiddenRow({ key, user }) {
     const row = userRow(user);
-    const action = actionButton(() => toggleHidden(user), 'action-first');
+    const action = actionButton(() => toggleHidden(user));
     row.node.append(row.username, action, row.idLine);
     hiddenParts.set(key, { username: row.username, action });
     return row.node;
@@ -109,10 +109,9 @@ export function mountSettings(root, initial) {
   /** @param {Keyed<BlockedUser>} entry */
   function blockedRow({ key, user }) {
     const row = userRow(user);
-    const period = document.createElement('span');
     const periodText = document.createTextNode('');
-    period.append(' ', periodText);
-    const action = actionButton(() => toggleBlocked(user), 'role-first');
+    const period = element('span', {}, [' ', periodText]);
+    const action = actionButton(() => toggleBlocked(user));
     row.node.append(row.username, period, action, row.idLine);
     blockedParts.set(key, { username: row.username, action, periodText });
     return row.node;
@@ -128,22 +127,12 @@ export function mountSettings(root, initial) {
   }
 
   /**
-   * A clickable span that works from the keyboard as well. Its attributes come in the order the
-   * preact component wrote them, which differed between the two lists.
+   * A clickable span that works from the keyboard as well.
    *
    * @param {() => void} onPress
-   * @param {'action-first' | 'role-first'} order
    */
-  function actionButton(onPress, order) {
-    const button = document.createElement('span');
-    if (order === 'action-first') {
-      button.className = styles.action;
-    }
-    button.setAttribute('role', 'button');
-    button.tabIndex = 0;
-    if (order === 'role-first') {
-      button.className = styles.action;
-    }
+  function actionButton(onPress) {
+    const button = element('span', { class: styles.action, role: 'button', tabindex: 0 });
     const press = () => {
       if (!destroyed) {
         onPress();
@@ -265,42 +254,26 @@ function setText(element, text) {
  * @param {{ id: string }} user
  */
 function userRow(user) {
-  const node = document.createElement('li');
-  node.className = styles.listItem;
-  const username = document.createElement('span');
-  username.className = styles.username;
-  if (user.id !== undefined) {
-    username.title = user.id;
-  }
-  const idLine = document.createElement('div');
-  const label = document.createElement('span');
-  label.className = styles.userId;
-  const value = document.createElement('span');
-  value.textContent = user.id;
-  label.append('id: ', value);
-  idLine.append(label);
+  const node = element('li', { class: styles.listItem });
+  const username = element('span', { class: styles.username, title: user.id });
+  // a record written by something else may lack the id
+  const id = element('span', {}, [user.id ?? '']);
+  const idLine = element('div', {}, [element('span', { class: styles.userId }, ['id: ', id])]);
   return { node, username, idLine };
 }
 
 function section() {
-  const node = document.createElement('div');
-  node.className = styles.section;
-  node.setAttribute('role', 'region');
-  node.setAttribute('aria-label', '');
-  const title = document.createElement('h3');
+  const node = element('div', { class: styles.section, role: 'region', 'aria-label': '' });
+  const title = element('h3');
   return { node, title };
 }
 
 function dimmed() {
-  const element = document.createElement('h4');
-  element.className = styles.dimmed;
-  return element;
+  return element('h4', { class: styles.dimmed });
 }
 
 function list() {
-  const element = document.createElement('ul');
-  element.className = styles.list;
-  return element;
+  return element('ul', { class: styles.list });
 }
 
 const messages = defineMessages({

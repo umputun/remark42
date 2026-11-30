@@ -7,8 +7,7 @@
 // mounted them; within one of them every node stays, so a field keeps its focus and caret.
 
 import { getSignedInUser, getUser } from '../../common/api.ts';
-import { classes, placeChildren, svgElement, SVG_NS } from '../../common/dom.js';
-import { element } from '../../common/element.js';
+import { classes, element, placeChildren, svgElement, SVG_NS } from '../../common/dom.js';
 import { getCookie } from '../../common/cookies.ts';
 import { XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';

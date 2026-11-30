@@ -6,7 +6,7 @@
 // the content keeps it open (a step that waits for something from outside the widget). Opening a
 // top-level dropdown closes the others. While one is open, the page is kept tall enough to show it.
 
-import { classes } from '../../common/dom.js';
+import { classes, element } from '../../common/dom.js';
 import { isFromParent, parseMessage } from '../../utils/post-message.ts';
 import { sleep } from '../../utils/sleep.ts';
 import { buttonClassName, buttonElement } from '../button/button-element.js';
@@ -57,13 +57,8 @@ export function dropdownElement(root, initial, openContent) {
   const title = buttonElement({ kind: 'link', mix: styles.title });
   title.setAttribute('aria-haspopup', 'listbox');
   title.setAttribute('aria-expanded', 'false');
-  const panel = document.createElement('div');
-  panel.className = styles.content;
-  panel.tabIndex = -1;
-  panel.setAttribute('role', 'listbox');
-  const items = document.createElement('div');
-  items.className = styles.items;
-  panel.append(items);
+  const items = element('div', { class: styles.items });
+  const panel = element('div', { class: styles.content, tabindex: -1, role: 'listbox' }, [items]);
   root.append(title);
 
   const self = { close };
@@ -84,7 +79,6 @@ export function dropdownElement(root, initial, openContent) {
 
   function render() {
     root.className = classes(styles.root, active && styles.active, props.mix);
-    // the data attribute after the class, as the preact component wrote them
     root.dataset.dropdown = 'true';
     title.className = buttonClassName({ kind: 'link', mix: styles.title });
     // written out as false while closed, as preact writes an aria attribute given false

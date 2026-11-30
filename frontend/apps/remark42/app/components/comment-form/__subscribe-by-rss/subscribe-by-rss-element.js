@@ -4,6 +4,7 @@
 import { API_BASE, BASE_URL } from '../../../common/constants.config.ts';
 import { intl } from '../../../common/intl.ts';
 import { defineMessages } from '../../../common/intl-message.ts';
+import { element } from '../../../common/dom.js';
 import { siteId, url } from '../../../common/settings.ts';
 import { dropdownElement } from '../../dropdown/dropdown-element.js';
 import { dropdownItemElement } from '../../dropdown/dropdown-item-element.js';
@@ -28,15 +29,9 @@ export function mountSubscribeByRss(root, initial) {
 
   const dropdown = dropdownElement(root, dropdownProps(), (items) => {
     items.replaceChildren(
-      ...feeds().map(([href, label]) => {
-        const link = document.createElement('a');
-        link.href = href;
-        link.className = styles.link;
-        link.target = '_blank';
-        link.rel = 'noreferrer';
-        link.textContent = label;
-        return dropdownItemElement([link]);
-      })
+      ...feeds().map(([href, label]) =>
+        dropdownItemElement([element('a', { href, class: styles.link, target: '_blank', rel: 'noreferrer' }, [label])])
+      )
     );
     return { destroy() {} };
   });

@@ -1,4 +1,4 @@
-import { classes } from '../../common/dom.js';
+import { classes, element } from '../../common/dom.js';
 import styles from './button.module.css';
 
 const KIND = { primary: styles.kindPrimary, secondary: styles.kindSecondary, link: styles.kindLink };
@@ -23,14 +23,11 @@ export function buttonClassName({ kind, size, mix, className }) {
 }
 
 /**
- * A button drawn as the preact Button in this directory draws it: the class, then the type. The
- * caller sets the text, handlers and any further attributes.
+ * A button drawn as the preact Button in this directory draws it. The caller sets the text,
+ * handlers and any further attributes.
  *
  * @param {ButtonLook} look
  */
 export function buttonElement(look) {
-  const button = document.createElement('button');
-  button.className = buttonClassName(look);
-  button.type = look.type ?? 'button';
-  return button;
+  return element('button', { class: buttonClassName(look), type: look.type ?? 'button' });
 }

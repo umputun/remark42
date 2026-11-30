@@ -2,7 +2,7 @@
 // screen, the error and the Check button. The nodes sit side by side in the caller's element,
 // as the preact TelegramLink's fragment did; nodes() lists them in order after each update.
 
-import { classes } from '../../common/dom.js';
+import { classes, element } from '../../common/dom.js';
 import { API_BASE, BASE_URL } from '../../common/constants.config.ts';
 import { intl } from '../../common/intl.ts';
 import { buttonElement } from '../button/button-element.js';
@@ -25,29 +25,33 @@ const SPACELESS_LOCALES = new Set(['ja', 'zh', 'zh-tw']);
 export function telegramLink(initial) {
   let props = initial;
 
-  const paragraph = document.createElement('p');
-  paragraph.className = classes('telegram', styles.telegram);
   const first = document.createTextNode('');
   const gapBefore = document.createTextNode('');
-  const link = document.createElement('a');
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  link.href = '';
+  const link = element('a', { target: '_blank', rel: 'noopener noreferrer', href: '' });
   const qrNote = document.createTextNode('');
   const gapAfter = document.createTextNode('');
   const second = document.createTextNode('');
   const third = document.createTextNode('');
-  paragraph.append(first, gapBefore, link, qrNote, gapAfter, second, document.createElement('br'), third);
+  const paragraph = element('p', { class: classes('telegram', styles.telegram) }, [
+    first,
+    gapBefore,
+    link,
+    qrNote,
+    gapAfter,
+    second,
+    element('br'),
+    third,
+  ]);
 
-  const qr = document.createElement('img');
-  qr.src = '';
-  qr.height = 200;
-  qr.width = 200;
-  qr.className = classes('telegram-qr', styles.telegramQR);
-  qr.alt = '';
+  const qr = element('img', {
+    src: '',
+    height: 200,
+    width: 200,
+    class: classes('telegram-qr', styles.telegramQR),
+    alt: '',
+  });
 
-  const error = document.createElement('div');
-  error.className = classes('auth-error', styles.error);
+  const error = element('div', { class: classes('auth-error', styles.error) });
 
   const check = buttonElement({
     kind: 'primary',
