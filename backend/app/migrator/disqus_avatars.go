@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	log "github.com/go-pkgz/lgr"
-
 	"github.com/umputun/remark42/backend/app/store"
 )
 
@@ -27,32 +25,23 @@ const (
 	disqusAvatarPause        = 100 * time.Millisecond                  // between requests to disqus
 	disqusAvatarRetries      = 3                                       // for a request disqus throttled or failed to answer
 	disqusAvatarMaxRetryWait = time.Minute                             // longest Retry-After honored
-	disqusAvatarMaxFailures  = 5                                       // users in a row disqus could not answer for, then the rest go without
 	disqusAvatarMaxSize      = 10 << 20
 )
 
 // disqusAvatars fetches avatars of disqus users and stores them with an AvatarSaver
 type disqusAvatars struct {
-	saver   AvatarSaver
+	avatarFetcher
 	client  *http.Client
 	baseURL string
-	pause   time.Duration
-	sleep   func(time.Duration)
 }
-
-// errDisqusUnavailable is a failure to get an answer from disqus, as opposed to an answer that the
-// user has no avatar
-var errDisqusUnavailable = errors.New("disqus avatar service unavailable")
 
 // errRedirectRefused is a redirect away from disqus, or a chain of them, which is not followed
 var errRedirectRefused = errors.New("redirect refused")
 
 func newDisqusAvatars(saver AvatarSaver) *disqusAvatars {
 	return &disqusAvatars{
-		saver:   saver,
+		source: "disqus", saver: saver, pause: disqusAvatarPause, sleep: time.Sleep,
 		baseURL: disqusAvatarsURL,
-		pause:   disqusAvatarPause,
-		sleep:   time.Sleep,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 			// the avatar endpoint redirects to an image on the disqus CDN, or to its generic "noavatar" image
@@ -69,51 +58,13 @@ func newDisqusAvatars(saver AvatarSaver) *disqusAvatars {
 	}
 }
 
-// fetch stores the avatars of the given disqus usernames and returns their remark42 avatar URLs.
-// A user without an avatar, or whose avatar could not be stored, is left out of the result.
+// fetch stores the avatars of the given disqus usernames and returns their remark42 avatar URLs by user id
 func (a *disqusAvatars) fetch(usernames []string) map[string]string {
-	res := map[string]string{}
-	failures, stored := 0, 0
-	for i, username := range usernames {
-		if failures >= disqusAvatarMaxFailures {
-			log.Printf("[WARN] disqus avatars unavailable, %d stored, %d users imported without avatars",
-				stored, len(usernames)-i)
-			break
-		}
-		if i > 0 {
-			a.sleep(a.pause)
-		}
-		avatarURL, err := a.put(username)
-		switch {
-		case errors.Is(err, errDisqusUnavailable):
-			failures++
-			log.Printf("[WARN] can't get disqus avatar of %s, %v", username, err)
-			continue
-		case err != nil:
-			failures = 0
-			log.Printf("[DEBUG] no disqus avatar for %s, %v", username, err)
-			continue
-		}
-		failures = 0
-		if avatarURL != "" {
-			res[username] = avatarURL
-			stored++
-		}
-		if (i+1)%100 == 0 {
-			log.Printf("[INFO] processed disqus avatars of %d of %d users", i+1, len(usernames))
-		}
+	jobs := make([]avatarJob, 0, len(usernames))
+	for _, username := range usernames {
+		jobs = append(jobs, avatarJob{userID: disqusUserID(username), url: a.baseURL + url.PathEscape(username) + ".jpg", name: username})
 	}
-	log.Printf("[INFO] stored disqus avatars of %d of %d users", stored, len(usernames))
-	return res
-}
-
-// put fetches the avatar of a disqus user and stores it, returning an empty URL when the user has none
-func (a *disqusAvatars) put(username string) (string, error) {
-	body, err := a.load(a.baseURL + url.PathEscape(username) + ".jpg")
-	if err != nil || body == nil {
-		return "", err
-	}
-	return a.saver.PutContent(disqusUserID(username), strings.NewReader(string(body)))
+	return a.avatarFetcher.fetch(jobs, a.load)
 }
 
 // load gets the avatar image, retrying what disqus throttled or failed to answer.
@@ -150,7 +101,7 @@ func (a *disqusAvatars) load(avatarURL string) ([]byte, error) {
 		}
 		return body, nil
 	}
-	return nil, fmt.Errorf("%w: %w", errDisqusUnavailable, lastErr)
+	return nil, fmt.Errorf("%w: %w", errAvatarUnanswered, lastErr)
 }
 
 // retryAfter is a failed attempt, with the Retry-After header disqus sent along, if any

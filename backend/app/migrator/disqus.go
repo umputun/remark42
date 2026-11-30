@@ -70,7 +70,7 @@ func (d *Disqus) Import(r io.Reader, siteID string) (size int, err error) {
 	})
 }
 
-// fetchAvatars stores the avatars of the commenters in the export and returns their URLs by username.
+// fetchAvatars stores the avatars of the commenters in the export and returns their URLs by user id.
 // An export that can't be read gets no avatars, and the import itself reports what is wrong with it.
 func (d *Disqus) fetchAvatars(r io.Reader) map[string]string {
 	usernames, err := disqusUsernames(r)
@@ -90,7 +90,7 @@ func (d *Disqus) convert(r io.Reader, siteID string, emit func(store.Comment) er
 	return d.convertWithAvatars(r, siteID, nil, emit)
 }
 
-// convertWithAvatars is convert that sets the avatar URLs of disqus users from pictures, by username
+// convertWithAvatars is convert that sets the avatar URLs of disqus users from pictures, by user id
 func (d *Disqus) convertWithAvatars(r io.Reader, siteID string, pictures map[string]string, emit func(store.Comment) error) error {
 	postsMap := map[string]disqusThread{} // tid:thread
 	decoder := xml.NewDecoder(r)
@@ -167,8 +167,8 @@ func (d *Disqus) convertWithAvatars(r io.Reader, siteID string, pictures map[str
 					c.User.ID = "disqus_" + store.EncodeID(c.User.Name)
 				} else {
 					// a guest without a disqus account may share the user id of an account named like them,
-					// so the avatar goes by username
-					c.User.Picture = pictures[comment.AuthorUserName]
+					// so only a comment with a disqus username gets the avatar
+					c.User.Picture = pictures[c.User.ID]
 				}
 				if c.ID == "" { // no comment.UID
 					c.ID = comment.ID

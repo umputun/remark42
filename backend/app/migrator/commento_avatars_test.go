@@ -121,7 +121,7 @@ func TestCommentoAvatars_Fetch(t *testing.T) {
 	})
 
 	a, proxy, waits := testCommentoAvatars(t)
-	res := a.fetch([]commentoPhoto{
+	res := a.fetch([]avatarJob{
 		{userID: "commento_alice", url: "http://203.0.113.1/alice.png"},
 		{userID: "commento_bob", url: "http://203.0.113.1/moved.png"},
 		{userID: "commento_page", url: "http://203.0.113.1/page.html"},
@@ -166,7 +166,7 @@ func TestCommentoAvatars_FailuresStopFetching(t *testing.T) {
 	}
 	// a missing photo and a redirect to a file are answers about one photo, each starts the count again
 	names := []string{"u1", "u2", "u3", "u4", "gone", "u5", "u6", "u7", "u8", "file", "u9", "u10", "u11", "u12", "u13", "u14"}
-	photos := make([]commentoPhoto, 0, len(names))
+	photos := make([]avatarJob, 0, len(names))
 	want := make([]string, 0, len(names))
 	for _, name := range names {
 		photoURL := "http://203.0.113.1/" + name + ".png"
@@ -177,7 +177,7 @@ func TestCommentoAvatars_FailuresStopFetching(t *testing.T) {
 		default:
 			hosts.handle(photoURL, unavailable)
 		}
-		photos = append(photos, commentoPhoto{userID: "commento_" + name, url: photoURL})
+		photos = append(photos, avatarJob{userID: "commento_" + name, url: photoURL})
 		if name != "u14" {
 			want = append(want, photoURL)
 		}
@@ -203,7 +203,7 @@ func TestCommentoAvatars_StatusBeforeBody(t *testing.T) {
 	a.timeout = time.Hour // only the status can end the request in time
 	done := make(chan map[string]string, 1)
 	go func() {
-		done <- a.fetch([]commentoPhoto{{userID: "commento_gone", url: "http://203.0.113.1/gone.png"}})
+		done <- a.fetch([]avatarJob{{userID: "commento_gone", url: "http://203.0.113.1/gone.png"}})
 	}()
 	select {
 	case res := <-done:
@@ -247,7 +247,7 @@ func TestCommentoAvatars_Timeout(t *testing.T) {
 	assert.Equal(t, commentoPhotoTimeout, a.timeout, "an import has a deadline for each photo")
 	a.timeout = 100 * time.Millisecond // the handler never answers, so the timeout always runs out
 	start := time.Now()
-	assert.Empty(t, a.fetch([]commentoPhoto{{userID: "commento_slow", url: "http://203.0.113.1/slow.png"}}))
+	assert.Empty(t, a.fetch([]avatarJob{{userID: "commento_slow", url: "http://203.0.113.1/slow.png"}}))
 	assert.Less(t, time.Since(start), 30*time.Second, "the request is cut off by its timeout")
 }
 
