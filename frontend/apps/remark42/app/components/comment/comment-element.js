@@ -17,7 +17,7 @@ import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.js';
-import { verificationIcon } from '../icons/verification-icon.js';
+import { verificationIcon } from '../icons.js';
 import { mountCommentForm } from '../comment-form/comment-form-element.js';
 import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.js';

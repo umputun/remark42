@@ -5,7 +5,7 @@ import styles from './avatar.module.css';
 /**
  * @typedef {object} AvatarProps
  * @property {string} [url]  none shows the ghost
- * @property {number} size  the side of the square, in CSS pixels
+ * @property {number} size  the side of the square, in CSS pixels; fixed for the life of the image
  * @property {boolean} [identicon]  the picture is a generated identicon, scaled pixelated
  */
 
@@ -18,7 +18,7 @@ export function avatarElement(initial) {
   const img = element('img', { alt: '', decoding: 'async', 'aria-hidden': 'true' });
 
   /** @param {AvatarProps} props */
-  function update({ url, size, identicon }) {
+  function update({ url, identicon }) {
     img.className = classes(
       'avatar',
       styles.avatar,
@@ -30,10 +30,10 @@ export function avatarElement(initial) {
     if (img.getAttribute('src') !== src) {
       img.src = src;
     }
-    img.width = size;
-    img.height = size;
   }
 
   update(initial);
+  img.width = initial.size;
+  img.height = initial.size;
   return { img, update };
 }

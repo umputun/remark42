@@ -8,7 +8,7 @@ import { classes, element, placeChildren } from '../../common/dom.js';
 import { StaticStore } from '../../common/static-store.ts';
 import { patchComment } from '../../state/comments.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
-import { arrowIcon } from '../icons/arrow-icon.js';
+import { arrowIcon } from '../icons.js';
 import tooltipStyles from '../tooltip/tooltip.module.css';
 import styles from './comment-votes.module.css';
 import { isDownvoteOff } from './vote-rules.ts';

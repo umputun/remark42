@@ -14,7 +14,7 @@ import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { avatarElement } from '../avatar/avatar-element.js';
 import { buttonElement } from '../button/button-element.js';
 import { iconButtonElement } from '../icon-button/icon-button-element.js';
-import { signOutIcon } from '../icons/signout-icon.js';
+import { signOutIcon } from '../icons.js';
 import { messages as authMessages } from '../auth/auth.messages.ts';
 import { mountSignIn } from '../auth/sign-in.js';
 import styles from './auth-panel.module.css';

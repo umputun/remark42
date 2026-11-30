@@ -4,15 +4,15 @@
 //
 // A click outside closes the panel, and so does the embedding page's clickOutside message, unless
 // the content keeps it open (a step that waits for something from outside the widget). Opening a
-// top-level dropdown closes the others. While one is open, the page is kept tall enough to show it.
+// dropdown closes the others. While one is open, the page is kept tall enough to show it.
 
 import { classes, element } from '../../common/dom.js';
 import { isFromParent, parseMessage } from '../../utils/post-message.ts';
 import { buttonClassName, buttonElement } from '../button/button-element.js';
 import styles from './dropdown.module.css';
 
-/** @type {Set<{ close(): void }>} the top-level dropdowns that are open or opening */
-const openTopLevel = new Set();
+/** @type {Set<{ close(): void }>} the dropdowns that are open or opening */
+const openDropdowns = new Set();
 
 /**
  * @typedef {object} DropdownProps
@@ -94,26 +94,13 @@ export function dropdownElement(root, initial, openContent) {
     panel.style.transform = `translateX(${translateX}px)`;
   }
 
-  function isNested() {
-    let parent = root.parentElement;
-    while (parent && parent !== document.body) {
-      if (parent.hasAttribute('data-dropdown')) {
-        return true;
-      }
-      parent = parent.parentElement;
-    }
-    return false;
-  }
-
   async function toggle() {
     if (active) {
       close();
       return;
     }
-    if (!isNested()) {
-      openTopLevel.forEach((other) => other !== self && other.close());
-      openTopLevel.add(self);
-    }
+    openDropdowns.forEach((other) => other !== self && other.close());
+    openDropdowns.add(self);
     active = true;
     render();
     root.append(panel);
@@ -144,9 +131,6 @@ export function dropdownElement(root, initial, openContent) {
 
   // keeps the page tall enough for the open panel, which the iframe height follows
   function watchHeight() {
-    if (isNested()) {
-      return;
-    }
     storedHeight = document.body.style.minHeight;
     heightStored = true;
     /** @type {number | null} */
@@ -183,7 +167,7 @@ export function dropdownElement(root, initial, openContent) {
   }
 
   function stopWatching() {
-    openTopLevel.delete(self);
+    openDropdowns.delete(self);
     clearInterval(heightTimer);
     heightTimer = undefined;
     if (heightStored) {
