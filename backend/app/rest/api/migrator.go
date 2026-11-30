@@ -215,50 +215,29 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// start remap procedure with mapper
-	go func() {
-		defer m.clearBusy(siteID)
-		defer func() {
-			if rec := recover(); rec != nil { // an importer bug must not stop the server
-				log.Printf("[ERROR] remap for site=%s panicked, %v\n%s", siteID, rec, debug.Stack())
-				m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID))
-			}
-		}()
-
-		// do export
-		fh, e := os.CreateTemp("", "remark42_convert")
-		if e != nil {
-			log.Printf("[WARN] failed to make temp file %+v", e)
-			return
+	go m.runInBackground("remap for site="+siteID, siteID, func() (int, error) {
+		fh, err := os.CreateTemp("", "remark42_convert")
+		if err != nil {
+			return 0, fmt.Errorf("can't make temp file: %w", err)
 		}
 		defer func() {
 			_ = fh.Close()
-			if e = os.Remove(fh.Name()); e != nil { //nolint:gosec // fh.Name() is from os.CreateTemp, server-controlled
+			if e := os.Remove(fh.Name()); e != nil { //nolint:gosec // fh.Name() is from os.CreateTemp, server-controlled
 				log.Printf("[WARN] failed to remove temp file %+v", e)
 			}
 		}()
 		log.Printf("[DEBUG] start export for site=%s", siteID)
-		if _, e = m.NativeExporter.Export(fh, siteID); e != nil {
-			log.Printf("[WARN] export failed with %+v", e)
-			return
+		if _, err = m.NativeExporter.Export(fh, siteID); err != nil {
+			return 0, fmt.Errorf("export failed: %w", err)
 		}
-
-		if _, e = fh.Seek(0, 0); e != nil {
-			log.Printf("[WARN] failed to seek file %+v", e)
-			return
+		if _, err = fh.Seek(0, io.SeekStart); err != nil {
+			return 0, fmt.Errorf("can't seek temp file: %w", err)
 		}
-
 		log.Printf("[DEBUG] start import for site=%s", siteID)
-		mappedReader := migrator.WithMapper(fh, mapper)
-		size, e := m.NativeImporter.Import(mappedReader, siteID)
+		size, err := m.NativeImporter.Import(migrator.WithMapper(fh, mapper), siteID)
 		m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
-		if e != nil {
-			log.Printf("[WARN] import failed with %+v", e)
-			return
-		}
-
-		log.Printf("[DEBUG] convert request completed. site=%s, comments=%d", siteID, size)
-	}()
+		return size, err
+	})
 
 	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "convert request accepted"})
 }
@@ -319,36 +298,43 @@ func (m *Migrator) knownProvider(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// runImport reads from tmpfile and import for given siteID and provider
+// runImport imports tmpfile into the site with the provider's importer and removes the file
 func (m *Migrator) runImport(siteID, provider, tmpfile string) {
+	m.runInBackground(fmt.Sprintf("import for site=%s, provider=%s", siteID, provider), siteID, func() (int, error) {
+		defer func() {
+			if err := os.Remove(tmpfile); err != nil {
+				log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, err)
+			}
+		}()
+		importer, _ := m.importer(provider) // the handlers accept known providers only
+		fh, err := os.Open(tmpfile)         // nolint
+		if err != nil {
+			return 0, err
+		}
+		defer fh.Close()
+		size, err := importer.Import(fh, siteID)
+		m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
+		return size, err
+	})
+}
+
+// runInBackground runs an import or a remap that holds the site's migration slot, releases the slot when it ends and logs
+// how it went. A panic is logged and flushes the site's cache, so an importer bug does not stop the server.
+func (m *Migrator) runInBackground(what, siteID string, work func() (int, error)) {
+	defer m.clearBusy(siteID)
 	defer func() {
-		if rec := recover(); rec != nil { // an importer bug must not stop the server
-			log.Printf("[ERROR] import for site=%s, provider=%s panicked, %v\n%s", siteID, provider, rec, debug.Stack())
+		if rec := recover(); rec != nil {
+			log.Printf("[ERROR] %s panicked, %v\n%s", what, rec, debug.Stack())
 			m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID))
 		}
-		m.clearBusy(siteID)
-		if err := os.Remove(tmpfile); err != nil {
-			log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, err)
-		}
 	}()
-
-	importer, _ := m.importer(provider) // the handlers accept known providers only
-	log.Printf("[DEBUG] import request for site=%s, provider=%s", siteID, provider)
-
-	fh, err := os.Open(tmpfile) // nolint
+	log.Printf("[DEBUG] %s started", what)
+	size, err := work()
 	if err != nil {
-		log.Printf("[WARN] import failed, %v", err)
+		log.Printf("[WARN] %s failed, %v", what, err)
 		return
 	}
-	defer fh.Close()
-
-	size, err := importer.Import(fh, siteID)
-	m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
-	if err != nil {
-		log.Printf("[WARN] import failed, %v", err)
-		return
-	}
-	log.Printf("[INFO] import request completed. site=%s, provider=%s, comments=%d", siteID, provider, size)
+	log.Printf("[INFO] %s completed, comments=%d", what, size)
 }
 
 // saveTemp reads from reader and saves to temp file
