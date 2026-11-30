@@ -62,12 +62,10 @@ Five things about the build are easy to undo by accident:
   starts beating rules it used to lose to.
 - nothing adds vendor prefixes or font fallbacks for browsers below the floor. A property that
   needs a prefix in a supported browser has to be written with it.
-- CSS module classes ship as `<module>_<class>` in letters, such as `c_b`, and esbuild's own short
-  names are switched off for it. Its names start at one letter, and `p` or `w` is what the backend's
-  code highlighter marks tokens with inside a comment, and what the host page that last-comments
-  renders into may use for anything. `compile` renames the classes after the build and minifies the
-  scripts in a second pass. The names are not an interface: they move whenever a class or a module
-  is added.
+- class and animation names ship as written. The stylesheets are plain CSS and the build renames
+  nothing in them: `MinifyIdentifiers` shortens the scripts' own names only, and a file named
+  `.module.css` is still read as plain CSS. A script holds a class name as a string, so a renamed
+  class would be a class no element has.
 - the order of a stylesheet is the order of the `@import` lines in `app/remark.css` and
   `app/last-comments.css`. No script imports a stylesheet, so nothing else orders them, and a
   stylesheet on neither list is not shipped; `app/styles/class-names.unit.test.ts` fails for one.
@@ -224,7 +222,7 @@ by `prettierRecommended`) switches several of them off and later entries win.
 ## Verifying a build didn't regress
 
 There's no automated build-output diff in CI. Before merging a dependency PR that touches the bundler/build tooling, manually diff the build output against a clean `master` checkout:
-- `apps/remark42`: expect minified identifiers and css-module class names (e.g. `.c_b` → `.c_c`) to differ — that's normal churn from an esbuild bump or an added class. CSS values and the order of the rules should be identical.
+- `apps/remark42`: expect minified identifiers to differ — that's normal churn from an esbuild bump. The stylesheets should be identical: class names, values and the order of the rules.
 - `site`: asset URLs carry a content hash, so a stylesheet or script change moves the filename on every page referencing it. Anything else differing is a real regression.
 
 ## Where the alerts actually were
