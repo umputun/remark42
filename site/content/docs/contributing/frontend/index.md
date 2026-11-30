@@ -42,7 +42,7 @@ go -C ../../build run . -serve -api-base=http://127.0.0.1:8081
 
 The `REMARK_API_BASE_URL` environment variable sets the same address.
 
-> ℹ️ If you want to redefine env variables such as `PORT` on your local instance, you can add the `.env` file to the `./frontend/apps/remark42` folder and rewrite variables as you wish. A variable already set in the environment takes precedence over the file.
+> ℹ️ To serve on another port, pass the address, for example `go -C ../../build run . -serve -addr=127.0.0.1:9001`, or set the `PORT` environment variable. A flag takes precedence over its variable.
 
 ### Run frontend with backend locally
 
