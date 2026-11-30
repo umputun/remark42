@@ -156,11 +156,13 @@ func (p Premoderator) ApproveComment(locator store.Locator, id string, approveSt
 	}
 }
 
-// UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false
+// UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false.
+// An edit can hold a comment again but never releases a held one, as only an admin's approval does, and a
+// comment an admin rejected stays held whatever its new text is
 func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (bool, error) {
 	user := currComment.User
 	if p.IsAdmin(currComment.Locator.SiteID, user) || p.store.IsVerified(currComment.Locator.SiteID, user.ID) {
-		return false, nil
+		return currComment.PendingApproval, nil
 	}
 
 	switch p.strategy {
@@ -181,9 +183,9 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 			return true, err
 		}
 
-		// removing links is fine
+		// removing links is fine, and keeps the comment as it is
 		if len(newLinks) == 0 {
-			return false, nil
+			return currComment.PendingApproval, nil
 		}
 
 		oldLinks, err := currComment.Hrefs(false)

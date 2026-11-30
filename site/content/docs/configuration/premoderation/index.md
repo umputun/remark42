@@ -15,7 +15,7 @@ The parameter takes one of four values:
 | `first` | every comment of a user until one of their comments is approved, after which their comments are approved on arrival |
 | `all`   | every comment                                                                                       |
 
-Admins and verified users are never held, whatever the value. A comment that is edited is checked again: under `all` a changed text is held again, and under `links` a comment that gains a link is held again, while removing a link or leaving the text as it was keeps the comment as it is.
+Admins and verified users are never held, whatever the value. A comment that is edited is checked again: under `all` a changed text is held again, and under `links` a comment that gains a link is held again, while removing a link or leaving the text as it was keeps the comment as it is. An edit never releases a held comment, whatever the value: only an admin's approval does.
 
 ## Approving and rejecting
 

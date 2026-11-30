@@ -1047,6 +1047,33 @@ func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
 // TestRest_UpdatePremoderationLinks verifies the PremoderationLinks strategy on edit:
 // removing links auto-approves, verified/admin bypass link changes, and unchanged links keep status.
 func TestRest_UpdatePremoderationLinks(t *testing.T) {
+	// a rejection keeps the comment held whatever the author does to the text, and so does an edit of a comment
+	// that waits for its first approval
+	t.Run("held comments stay held after an edit without links", func(t *testing.T) {
+		ts, srv := startupT(t, func(srv *Rest) {
+			p, err := NewPremoderator("links", srv.DataService)
+			require.NoError(t, err)
+			srv.Premoderator = p
+		})
+		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+		edit := func(id, text string) store.Comment {
+			body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+				`{"text":"`+text+`", "summary":"edit"}`, devToken)
+			require.Equal(t, http.StatusOK, code, body)
+			stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+			require.NoError(t, err)
+			return stored
+		}
+
+		held := addComment(t, store.Comment{Text: "check [this](https://example.com) out", Locator: locator}, ts)
+		assert.True(t, edit(held, "check this out").PendingApproval, "a held comment losing its link stays held")
+
+		rejected := addComment(t, store.Comment{Text: "no links here", Locator: locator}, ts)
+		_, _, err := srv.DataService.ApproveComments(locator, rejected, false, false)
+		require.NoError(t, err)
+		assert.True(t, edit(rejected, "still no links").PendingApproval, "a rejected comment stays held")
+	})
+
 	t.Run("remove links from approved stays approved", func(t *testing.T) {
 		ts, _ := startupT(t, func(srv *Rest) {
 			p, err := NewPremoderator("links", srv.DataService)

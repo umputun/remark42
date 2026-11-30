@@ -294,6 +294,7 @@ func TestPremoderatorUpdateNeedApproval(t *testing.T) {
 		strategy Premoderation
 		curr     store.Comment
 		edited   store.Comment
+		verified bool
 		want     bool
 	}{
 		{name: "none strategy: no check", strategy: PremoderationNone,
@@ -326,10 +327,29 @@ func TestPremoderatorUpdateNeedApproval(t *testing.T) {
 		{name: "all strategy: link changed", strategy: PremoderationAll,
 			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
 			edited: store.Comment{Text: `<a href="https://b.com">x</a>`}, want: true},
+		// an edit never releases a held comment, one an admin rejected included
+		{name: "held, link removed", strategy: PremoderationLinks,
+			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`, PendingApproval: true},
+			edited: store.Comment{Text: "text"}, want: true},
+		{name: "rejected, no links before or after", strategy: PremoderationLinks,
+			curr:   store.Comment{Text: "text", PendingApproval: true},
+			edited: store.Comment{Text: "other text"}, want: true},
+		{name: "rejected, verified author", strategy: PremoderationLinks, verified: true,
+			curr:   store.Comment{Text: "text", PendingApproval: true},
+			edited: store.Comment{Text: "other text"}, want: true},
+		{name: "rejected, admin author", strategy: PremoderationAll,
+			curr:   store.Comment{Text: "text", PendingApproval: true, User: store.User{ID: "admin", Admin: true}},
+			edited: store.Comment{Text: "other text"}, want: true},
+		{name: "verified author adds a link", strategy: PremoderationLinks, verified: true,
+			curr:   store.Comment{Text: "text"},
+			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: false},
+		{name: "admin author changes the text", strategy: PremoderationAll,
+			curr:   store.Comment{Text: "text", User: store.User{ID: "admin", Admin: true}},
+			edited: store.Comment{Text: "other text"}, want: false},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			p := Premoderator{strategy: tt.strategy, store: &mockPremoderationStore{}}
+			p := Premoderator{strategy: tt.strategy, store: &mockPremoderationStore{isVerified: tt.verified}}
 			got, err := p.UpdateNeedApproval(tt.curr, tt.edited)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
