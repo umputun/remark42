@@ -21,6 +21,7 @@ import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.js';
 import { mountActions } from './actions.js';
 import styles from './comment.module.css';
+import './raw-content.css';
 
 // how long Copy shows that the text was copied, and how long a pick of a blocking period waits
 // for the select to settle before it asks
