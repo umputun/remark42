@@ -1295,7 +1295,8 @@ func TestRest_UpdatePremoderationLinks(t *testing.T) {
 // TestRest_UpdatePremoderationAll verifies the PremoderationAll strategy on edit:
 // casing-only changes keep status, any actual change puts the comment back to pending.
 func TestRest_UpdatePremoderationAll(t *testing.T) {
-	t.Run("casing-only change on approved stays approved", func(t *testing.T) {
+	// a change of case is a change of the text, which "all" holds again
+	t.Run("casing-only change on approved is held again", func(t *testing.T) {
 		ts, _ := startupT(t, func(srv *Rest) {
 			p, err := NewPremoderator("all", srv.DataService)
 			require.NoError(t, err)
@@ -1332,7 +1333,28 @@ func TestRest_UpdatePremoderationAll(t *testing.T) {
 
 		updated := store.Comment{}
 		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.False(t, updated.PendingApproval, "casing-only change on approved should stay approved")
+		assert.True(t, updated.PendingApproval, "casing-only change on approved is held again")
+	})
+
+	// the stored text of a link carries rel="nofollow ugc", the text of the edit only rel="nofollow", so the
+	// text as written is what is compared
+	t.Run("unchanged save of an approved comment with a link stays approved", func(t *testing.T) {
+		ts, srv := startupT(t, func(srv *Rest) {
+			p, err := NewPremoderator("all", srv.DataService)
+			require.NoError(t, err)
+			srv.Premoderator = p
+		})
+		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+		id := addComment(t, store.Comment{Text: "see [this](https://example.com)", Locator: locator}, ts)
+		_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
+		require.NoError(t, err)
+
+		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+			`{"text":"see [this](https://example.com)", "summary":"edit"}`, devToken)
+		require.Equal(t, http.StatusOK, code, body)
+		stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+		require.NoError(t, err)
+		assert.False(t, stored.PendingApproval, "an unchanged save stays approved")
 	})
 
 	t.Run("casing-only change on pending stays pending", func(t *testing.T) {

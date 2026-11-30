@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -159,19 +158,19 @@ func (p Premoderator) ApproveComment(locator store.Locator, id string, approveSt
 
 // UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false.
 // An edit can hold a comment again but never releases a held one, as only an admin's approval does, and a
-// comment an admin rejected stays held whatever its new text is
+// comment an admin rejected stays held whatever its new text is. currComment is the comment as stored, edited
+// the comment as the edit leaves it, with the signed-in editor as its user, whose admin status counts now
 func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (bool, error) {
-	user := currComment.User
-	if p.IsAdmin(currComment.Locator.SiteID, user) || p.store.IsVerified(currComment.Locator.SiteID, user.ID) {
+	siteID := currComment.Locator.SiteID
+	if p.IsAdmin(siteID, edited.User) || p.store.IsVerified(siteID, edited.User.ID) {
 		return currComment.PendingApproval, nil
 	}
 
 	switch p.strategy {
 	case PremoderationAll:
-		// we always want to check what is being posted
-		// unless the user missclicked and the text is identical
-		textIsIdentical := strings.EqualFold(currComment.Text, edited.Text)
-		if textIsIdentical { // keep the status as is
+		// we always want to check what is being posted, unless the user saved the text they wrote unchanged,
+		// compared as written, as a change of case is a change too
+		if currComment.Orig == edited.Orig { // keep the status as is
 			return currComment.PendingApproval, nil
 		}
 		// else put it in pendingApproval
@@ -184,21 +183,18 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 			return true, err
 		}
 
-		// removing links is fine, and keeps the comment as it is
-		if len(newLinks) == 0 {
-			return currComment.PendingApproval, nil
-		}
-
 		oldLinks, err := currComment.Hrefs(false)
 		if err != nil {
 			return true, err
 		}
 
-		if maps.Equal(oldLinks, newLinks) {
-			return currComment.PendingApproval, nil
+		// a link the comment did not have holds it again, while removing links, some or all, keeps it as it is
+		for link := range newLinks {
+			if !oldLinks[link] {
+				return true, nil
+			}
 		}
-
-		return true, nil
+		return currComment.PendingApproval, nil
 	default:
 		return currComment.PendingApproval, nil
 	}

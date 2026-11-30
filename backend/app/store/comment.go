@@ -433,7 +433,7 @@ func (c *Comment) Hrefs(first bool) (map[string]bool, error) {
 		if n.Type == nethtml.ElementNode && (n.Data == "a" || n.Data == "area") {
 			for _, attr := range n.Attr {
 				if attr.Key == "href" {
-					hrefs[strings.ToLower(attr.Val)] = true
+					hrefs[attr.Val] = true // as written: the path and the query of a link can depend on case
 					break
 				}
 			}
