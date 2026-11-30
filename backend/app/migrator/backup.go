@@ -34,14 +34,14 @@ func (ab AutoBackup) Do(ctx context.Context) {
 	// the ticker alone never fires on an instance restarted more often than every Duration; the check
 	// for the file of the day keeps the second and later starts of a day from writing it again
 	if now := time.Now(); ctx.Err() == nil && !ab.hasBackup(now) {
-		ab.startBackup(ctx, now)
+		ab.backup(ctx, now, true)
 	}
 	log.Printf("[DEBUG] next backup for %s at %s", ab.SiteID, time.Now().Add(ab.Duration))
 
 	for {
 		select {
 		case <-tick.C:
-			ab.backup(ctx, time.Now())
+			ab.backup(ctx, time.Now(), false)
 			log.Printf("[DEBUG] next backup for %s at %s", ab.SiteID, time.Now().Add(ab.Duration))
 		case <-ctx.Done():
 			log.Printf("[WARN] terminated autobackup for %s", ab.SiteID)
@@ -51,35 +51,33 @@ func (ab AutoBackup) Do(ctx context.Context) {
 }
 
 // backup writes the backup of the day of now and, if it succeeds, removes the backups over KeepMax
-func (ab AutoBackup) backup(ctx context.Context, now time.Time) {
-	if _, err := ab.makeBackup(ctx, now); err != nil {
+func (ab AutoBackup) backup(ctx context.Context, now time.Time, atStart bool) {
+	if _, err := ab.makeBackup(ctx, now, atStart); err != nil {
 		log.Printf("[WARN] auto-backup for %s failed, %s", ab.SiteID, err)
-		return
 	}
-	ab.removeOldBackupFiles()
 }
 
-// startBackup is the backup written at start. An export with no comments is thrown away when keeping it
-// would push an existing backup out: a server started on an empty store, as it is before a restore, must
-// not replace its recovery points with empty archives
-func (ab AutoBackup) startBackup(ctx context.Context, now time.Time) {
+// makeBackup writes the backup of the day of now, removes the backups over KeepMax and returns the backup's name.
+// At start, an export with no comments is thrown away when keeping it would push an existing backup out: a server
+// started on an empty store, as it is before a restore, must not replace its recovery points with empty archives
+func (ab AutoBackup) makeBackup(ctx context.Context, now time.Time, atStart bool) (string, error) {
 	tmpFile, comments, err := ab.exportToTemp(ctx, now)
 	if err != nil {
-		log.Printf("[WARN] auto-backup for %s failed, %s", ab.SiteID, err)
-		return
+		return "", err
 	}
-	if comments == 0 && len(ab.backupFiles()) >= ab.KeepMax {
+	if atStart && comments == 0 && len(ab.backupFiles()) >= ab.KeepMax {
 		log.Printf("[WARN] backup of %s at start has no comments and would replace an existing backup, skipped", ab.SiteID)
 		if e := os.Remove(tmpFile); e != nil {
 			log.Printf("[WARN] can't remove %s, %s", tmpFile, e)
 		}
-		return
+		return "", nil
 	}
-	if err := ab.publish(tmpFile, ab.backupFile(now)); err != nil {
-		log.Printf("[WARN] auto-backup for %s failed, %s", ab.SiteID, err)
-		return
+	backupFile := ab.backupFile(now)
+	if err := ab.publish(tmpFile, backupFile); err != nil {
+		return "", err
 	}
 	ab.removeOldBackupFiles()
+	return backupFile, nil
 }
 
 // hasBackup reports whether the backup of the site for the day of now exists
@@ -91,18 +89,6 @@ func (ab AutoBackup) hasBackup(now time.Time) bool {
 // backupFile is the name of the backup of the site for the day of now in the local time zone
 func (ab AutoBackup) backupFile(now time.Time) string {
 	return fmt.Sprintf("%s/backup-%s-%s.gz", ab.BackupLocation, ab.SiteID, now.Format("20060102"))
-}
-
-func (ab AutoBackup) makeBackup(ctx context.Context, now time.Time) (string, error) {
-	tmpFile, _, err := ab.exportToTemp(ctx, now)
-	if err != nil {
-		return "", err
-	}
-	backupFile := ab.backupFile(now)
-	if err := ab.publish(tmpFile, backupFile); err != nil {
-		return "", err
-	}
-	return backupFile, nil
 }
 
 // exportToTemp writes the export of the site to the temporary file of the backup of the day of now and
