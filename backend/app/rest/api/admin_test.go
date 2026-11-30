@@ -958,8 +958,9 @@ func TestAdmin_DeleteMeRequest(t *testing.T) {
 	_, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
 	assert.Equal(t, http.StatusOK, code)
 
-	_, err = srv.DataService.User("remark42", "user1", 0, 0, store.User{})
-	assert.EqualError(t, err, "no comments for user user1 in store")
+	comments, err = srv.DataService.User("remark42", "user1", 0, 0, store.User{})
+	require.NoError(t, err)
+	assert.Empty(t, comments, "user1 comments were deleted")
 
 	email, err = srv.DataService.GetUserEmail("remark42", "user1")
 	assert.NoError(t, err)
@@ -1025,8 +1026,9 @@ func TestAdmin_DeleteMeRequestRejectsOtherSite(t *testing.T) {
 	// the basic-auth admin administers every site and processes it when naming that site
 	_, code = call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?site=other&token=%s", ts.URL, tkn), "", adminPasswd)
 	assert.Equal(t, http.StatusOK, code)
-	_, err = srv.DataService.User("other", "user1", 0, 0, store.User{})
-	assert.EqualError(t, err, "no comments for user user1 in store")
+	comments, err = srv.DataService.User("other", "user1", 0, 0, store.User{})
+	require.NoError(t, err)
+	assert.Empty(t, comments, "the named site's comments are deleted")
 }
 
 // a delete_me request whose token carries a picture must still succeed when the avatar is
@@ -1044,8 +1046,9 @@ func TestAdmin_DeleteMeRequestMissingAvatar(t *testing.T) {
 	_, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
 	assert.Equal(t, http.StatusOK, code, "a missing avatar must not fail the deletion")
 
-	_, err = srv.DataService.User("remark42", "user3", 0, 0, store.User{})
-	assert.EqualError(t, err, "no comments for user user3 in store", "user3 comments should be deleted")
+	comments, err := srv.DataService.User("remark42", "user3", 0, 0, store.User{})
+	require.NoError(t, err)
+	assert.Empty(t, comments, "user3 comments should be deleted")
 }
 
 // a genuine (non not-found) avatar-store failure must now surface, not be silently swallowed:
@@ -1208,28 +1211,6 @@ func TestAdmin_DeleteMeRequestTokenWithoutUser(t *testing.T) {
 
 	body, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
 	assert.Equal(t, http.StatusForbidden, code, body)
-}
-
-// emptyUserFinder answers a user's comments with an empty list and no error, as a remote engine such as
-// the memory_store example does for a user it has never seen
-type emptyUserFinder struct{ engine.Interface }
-
-func (e emptyUserFinder) Find(req engine.FindRequest) ([]store.Comment, error) {
-	if req.UserID != "" {
-		return []store.Comment{}, nil
-	}
-	return e.Interface.Find(req)
-}
-
-// an empty user list without an error is reported as a client error, not passed on as a nil error
-func TestAdmin_GetUserInfoEmptyWithoutError(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) {
-		srv.DataService.Engine = emptyUserFinder{Interface: srv.DataService.Engine}
-	})
-
-	body, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/user/nobody?site=remark42", "", adminPasswd)
-	assert.Equal(t, http.StatusBadRequest, code, body)
-	assert.Contains(t, body, "no comments for user nobody")
 }
 
 func TestAdmin_ApproveComments(t *testing.T) {

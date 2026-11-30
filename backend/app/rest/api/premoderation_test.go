@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/umputun/remark42/backend/app/store"
-	"github.com/umputun/remark42/backend/app/store/engine"
 )
 
 // mockPremoderationStore implements PremoderationStore for testing.
@@ -140,7 +139,7 @@ func TestPremoderateComment(t *testing.T) {
 	})
 
 	t.Run("first strategy: no previous comments", func(t *testing.T) {
-		p := Premoderator{strategy: PremoderationFirst, store: &mockPremoderationStore{userErr: engine.ErrNoUserComments}}
+		p := Premoderator{strategy: PremoderationFirst, store: &mockPremoderationStore{}}
 		c := store.Comment{User: regularUser, Locator: store.Locator{SiteID: "site1"}}
 		got, err := p.premoderateComment(c, regularUser)
 		require.NoError(t, err)

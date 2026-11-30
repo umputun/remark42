@@ -47,7 +47,10 @@
   --font-family: system-ui, -apple-system, 'Segoe UI', roboto, ubuntu, cantarell, 'Noto Sans', sans-serif;
 }
 
-:root .dark {
+/* on the root element, as :root.light in global.css is: a value a site passes in custom_properties
+   is an inline style on that element and wins over these, while a rule on an element below it
+   would replace the value the site set */
+:root.dark {
   --line-color: 87, 87, 87;
   --primary-color: 0, 153, 153;
   --primary-brighter-color: 0, 170, 170;

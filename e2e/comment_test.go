@@ -4,7 +4,9 @@ package e2e
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	neturl "net/url"
 	"os"
@@ -270,6 +272,81 @@ func TestComment_PostFailureKeepsTheText(t *testing.T) {
 
 	require.NoError(t, page.Unroute("**/api/v1/comment?**"))
 	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, text))
+}
+
+// zeroEditWindow serves the page the instance's config with a zero edit window, which is what the
+// widget reads the window from, and reports whether it did. No instance runs with EDIT_TIME=0
+func zeroEditWindow(t *testing.T, page playwright.Page, instance, probe string) *atomic.Bool {
+	t.Helper()
+	return configWith(t, page, instance, probe, map[string]any{"edit_duration": 0})
+}
+
+// configWith serves the page the instance's own config with the given fields changed, and reports
+// whether it did. The widget reads its server-side settings from that answer alone, so a setting
+// no instance of the stack runs with is reached this way. instance is the address the page asks,
+// probe the one this process reaches the same instance at
+func configWith(t *testing.T, page playwright.Page, instance, probe string, fields map[string]any) *atomic.Bool {
+	t.Helper()
+	var rewritten atomic.Bool
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		// the fetch is made outside the browser, which is the only place the stack's name resolves
+		resp, err := route.Fetch(playwright.RouteFetchOptions{
+			URL: new(strings.Replace(route.Request().URL(), instance, probe, 1)),
+		})
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		var config map[string]any
+		body, err := resp.Body()
+		if err != nil || json.Unmarshal(body, &config) != nil {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+			return
+		}
+		maps.Copy(config, fields)
+		changed, _ := json.Marshal(config)
+		rewritten.Store(true)
+		_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp, Body: string(changed)})
+	}))
+	return &rewritten
+}
+
+// TestComment_ZeroEditWindowOffersNoEdit covers EDIT_TIME=0, which disables editing: the reader's
+// own comment, posted a moment ago, offers neither Edit nor Delete, since the server refuses both
+func TestComment_ZeroEditWindowOffersNoEdit(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	rewritten := zeroEditWindow(t, page, baseURL, probeURL)
+	frame := openThread(t, page)
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	signInAnon(t, page, frame, anonName("zeroedit"))
+	text := "zero edit window " + runID
+	postComment(t, frame, text)
+
+	// the actions are drawn, Reply among them, so the two missing are missing from a drawn row
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Reply")`))
+	for _, name := range []string{"Edit", "Delete"} {
+		n, err := actions(frame, text).Locator(`button:has-text("` + name + `")`).Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "a comment under a zero edit window offers %s", name)
+	}
+}
+
+// TestComment_ShortcutSendsForASignedInReader is the half of the shortcut a reader uses: Ctrl+Enter
+// in the field sends the comment, without the Send button
+func TestComment_ShortcutSendsForASignedInReader(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("shortcut"))
+
+	text := "sent with the shortcut " + runID
+	field := frame.Locator(commentFormSel).First().Locator("textarea")
+	require.NoError(t, field.Fill(text))
+	require.NoError(t, field.Press("Control+Enter"))
 	waitVisible(t, comment(frame, text))
 }
 
@@ -602,7 +679,9 @@ func TestComment_ReadOnlyThreadTakesTheFormAway(t *testing.T) {
 //
 // The order is what a moderator's hand learns, and Delete sits at the end of it deliberately. A
 // reshuffle that moved Delete next to Hide would pass every other case in this file while making
-// the destructive action the neighbor of a routine one.
+// the destructive action the neighbor of a routine one. Approve follows Pin: both change the
+// comment rather than act on its author, and it reads Disapprove here because this post keeps no
+// premoderation, so the comment is approved from the start
 func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 	t.Parallel()
 
@@ -622,9 +701,9 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 
 	labels, err := additional.Locator("> *").AllTextContents()
 	require.NoError(t, err)
-	require.Len(t, labels, 5, "the moderation menu no longer holds five actions: %v", labels)
+	require.Len(t, labels, 6, "the moderation menu no longer holds six actions: %v", labels)
 
-	want := []string{"Hide user", "Copy", "Pin", "Block", "Delete"}
+	want := []string{"Hide user", "Copy", "Pin", "Disapprove", "Block", "Delete"}
 	for i, expected := range want {
 		assert.Contains(t, labels[i], expected,
 			"the moderation actions are out of order, wanted %v, got %v", want, labels)
@@ -695,9 +774,10 @@ func TestComment_EditCountdownCountsDown(t *testing.T) {
 }
 
 // TestComment_ActionsDependOnWhoseCommentItIs covers which moderation actions an ordinary reader is
-// offered, which the rest of the suite only ever exercises as an admin: TestThread_HideUserRemovesTheirCommentsOnly
-// clicks Hide from a reader signed in with signInDev, and the stack gives that user ADMIN_SHARED_ID,
-// so making either action admin-only would pass every other case here.
+// offered, which the rest of the suite only ever exercises as an admin:
+// TestThread_HideUserLeavesALineAndTheReplies clicks Hide from a reader signed in with signInDev, and
+// the stack gives that user ADMIN_SHARED_ID, so making either action admin-only would pass every
+// other case here.
 //
 // One reader, two comments, so each half is the other's positive control: a rule that dropped both
 // actions everywhere would satisfy an absence assertion on its own.

@@ -14,8 +14,9 @@ import (
 )
 
 // What the engine does is checked by the shared set in enginetest, run by TestBoltDB_Engine.
-// The tests here cover what is particular to bolt: its error texts, its errors for an unknown site
-// or user where the memory engine returns nothing, and its storage format.
+// The tests here cover what is particular to bolt: its error texts, its errors for an unknown site,
+// which the memory engine serves like any other site, the non-nil empty list for a user with no
+// comments, and its storage format.
 
 func TestBoltDB_ErrorTexts(t *testing.T) {
 	b, teardown := prep(t)
@@ -101,21 +102,28 @@ func TestBoltDB_UnknownSite(t *testing.T) {
 	assert.Equal(t, []UserDetailEntry{{UserID: "user1", Email: "value1"}}, val, "the known site's detail is kept")
 }
 
-// TestBoltDB_UnknownUser checks that a user with no comment reference in the site fails a user's find and count
+// TestBoltDB_UnknownUser checks that a user with no comment reference in the site gets an empty list and zero
+// from a user's find and count; TestBoltDB_UnknownSite has the same requests failing for an unknown site
 func TestBoltDB_UnknownUser(t *testing.T) {
 	b, teardown := prep(t)
 	defer teardown()
 
-	_, err := b.Find(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, Sort: "-time", UserID: "userZ", Limit: 1, Skip: 1})
-	assert.EqualError(t, err, `no comments for user userZ in store`)
+	comments, err := b.Find(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, Sort: "-time", UserID: "userZ", Limit: 1, Skip: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []store.Comment{}, comments, "an empty list, not nil")
 
-	_, err = b.Count(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "userZ"})
-	assert.EqualError(t, err, `no comments for user userZ in store for radio-t site`)
+	count, err := b.Count(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "userZ"})
+	require.NoError(t, err)
+	assert.Zero(t, count)
 
 	// a hard delete drops the user's references
 	require.NoError(t, b.Delete(DeleteRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1", DeleteMode: store.HardDelete}))
-	_, err = b.Find(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1", Limit: 5})
-	assert.EqualError(t, err, "no comments for user user1 in store")
+	comments, err = b.Find(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1", Limit: 5})
+	require.NoError(t, err)
+	assert.Equal(t, []store.Comment{}, comments)
+	count, err = b.Count(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1"})
+	require.NoError(t, err)
+	assert.Zero(t, count)
 }
 
 func TestBoltDB_CountUserUnparsableRef(t *testing.T) {

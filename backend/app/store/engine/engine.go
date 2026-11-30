@@ -16,14 +16,11 @@ import (
 // Its message is "not found" so wrapping it as `site %q %w` reads "site \"x\" not found".
 var ErrSiteNotFound = errors.New("not found")
 
-// ErrNoUserComments is returned by engines when a user has no comments on the site.
-// Its message is "no comments for user", so wrapping it as `%w %s in store` keeps the established error text.
-var ErrNoUserComments = errors.New("no comments for user")
-
 // NOTE: matryer/moq should be installed globally and works with `go generate ./...`
 //go:generate moq --out engine_mock.go . Interface
 
-// Interface defines methods provided by low-level storage engine
+// Interface defines methods provided by low-level storage engine.
+// A user with no comments on an existing site is not an error: Find returns an empty list and Count returns zero.
 type Interface interface {
 	Create(comment store.Comment) (commentID string, err error) // create new comment, avoid dups by id
 	Update(comment store.Comment) error                         // update comment, mutable parts only; fails for a deleted comment

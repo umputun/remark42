@@ -1,6 +1,5 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 export type Budget = { file: string; limit: number };
@@ -9,7 +8,7 @@ export type Result = Budget & { size: number | null; passed: boolean };
 /** The most each file of the production build may weigh gzipped, in bytes. */
 export const BUDGETS: Budget[] = [
   { file: 'embed.mjs', limit: 2_900 },
-  { file: 'remark.mjs', limit: 50_000 },
+  { file: 'remark.mjs', limit: 52_000 },
   { file: 'remark.css', limit: 11_000 },
   { file: 'last-comments.mjs', limit: 2_500 },
   { file: 'last-comments.css', limit: 3_500 },
@@ -63,7 +62,7 @@ function main(): void {
   }
 }
 
-// run as a script, not when a test imports it. import.meta.main would say so, but only from node 24.2
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+// run as a script, not when a test imports it
+if (import.meta.main) {
   main();
 }

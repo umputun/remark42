@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <title>How to use Markdown in Remark42</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="robots" content="noindex" />
     <style>
       html {
@@ -16,8 +17,19 @@
         color: #4183c4;
       }
 
+      /* neither the picture nor an example wider than the screen widens the page: the picture
+         shrinks to the column and the example scrolls by itself. On paper nothing scrolls, so
+         there an example keeps running past its box */
       img {
         vertical-align: middle;
+        max-width: 100%;
+        height: auto;
+      }
+
+      @media screen {
+        pre {
+          overflow-x: auto;
+        }
       }
 
       body {
@@ -51,6 +63,25 @@
 
       .main aside p:last-child {
         margin-bottom: 0;
+      }
+
+      /* the widget's dark theme: its background and text colors, and this page's link color made
+         lighter to stay readable on them. The page opens in a tab of its own and cannot see the
+         theme of the widget it was opened from, so it follows the reader's system setting */
+      @media (prefers-color-scheme: dark) {
+        html {
+          background: #262626;
+        }
+
+        html,
+        .title,
+        .main aside {
+          color: #f1f5f9;
+        }
+
+        a {
+          color: #6ea8dc;
+        }
       }
 
       @media only screen and (min-width: 768px) {
@@ -241,6 +272,27 @@ func main() {}
 |Content from cell 1 | Content from cell 2|
 |Content in the first column | Content in the second column|
                 </pre>
+
+          <h2 id="Collapsed-sections">Collapsed sections</h2>
+
+          <p>
+            To keep a part of a comment folded until the reader opens it, such as a spoiler or a long log, put it
+            between <code>&lt;details&gt;</code> and <code>&lt;/details&gt;</code>, and give it a title in
+            <code>&lt;summary&gt;</code>. Leave an empty line after the title and before the closing tag, and the
+            text between them takes Markdown as the rest of the comment does:
+          </p>
+          <pre id="details-example">
+&lt;details&gt;&lt;summary&gt;Spoiler&lt;/summary&gt;
+
+The folded text, with **Markdown** in it.
+
+&lt;/details&gt;</pre>
+
+          <p>This is how it looks:</p>
+          <details>
+            <summary>Spoiler</summary>
+            <p>The folded text, with <strong>Markdown</strong> in it.</p>
+          </details>
         </article>
 
         <aside>
@@ -264,6 +316,9 @@ func main() {}
           </p>
           <p>
             <a href="#Tables">Tables</a>
+          </p>
+          <p>
+            <a href="#Collapsed-sections">Collapsed sections</a>
           </p>
         </aside>
       </div>

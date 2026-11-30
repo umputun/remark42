@@ -257,7 +257,7 @@ func (b *BoltDB) Update(comment store.Comment) error {
 	})
 }
 
-// Count returns number of comments for post or user
+// Count returns number of comments for post or user, zero for a user with no comments on the site
 func (b *BoltDB) Count(req FindRequest) (count int, err error) {
 	if _, err = b.db(req.Locator.SiteID); err != nil {
 		return 0, err
@@ -276,8 +276,8 @@ func (b *BoltDB) Count(req FindRequest) (count int, err error) {
 		err = b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
 			usersBkt := tx.Bucket([]byte(userBucketName))
 			userIDBkt := usersBkt.Bucket([]byte(req.UserID))
-			if userIDBkt == nil {
-				return fmt.Errorf("no comments for user %s in store for %s site", req.UserID, req.Locator.SiteID)
+			if userIDBkt == nil { // no references, the user has no comments on the site
+				return nil
 			}
 			var e error
 			count, e = b.countUserComments(tx, userIDBkt)
@@ -478,7 +478,7 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time, admin
 // userComments extracts comments for given site and given userID, newest first.
 // "users" bucket has sub-bucket for each userID, and keeps it as ts:ref.
 // Deleted comments keep their reference there; unless withDeleted is set they are passed over
-// and do not count towards limit or skip.
+// and do not count towards limit or skip. A user with no comments on the site gets an empty list.
 func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDeleted bool, adminReq bool) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
 
@@ -489,8 +489,8 @@ func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDelete
 	err = b.view(siteID, func(tx *bolt.Tx) error {
 		usersBkt := tx.Bucket([]byte(userBucketName))
 		userIDBkt := usersBkt.Bucket([]byte(userID))
-		if userIDBkt == nil {
-			return fmt.Errorf("%w %s in store", ErrNoUserComments, userID)
+		if userIDBkt == nil { // no references, the user has no comments on the site
+			return nil
 		}
 
 		postsBkt := tx.Bucket([]byte(postsBucketName))

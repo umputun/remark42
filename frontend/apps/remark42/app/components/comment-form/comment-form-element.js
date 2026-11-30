@@ -312,8 +312,11 @@ export function mountCommentForm(root, initial, initialDeps) {
       setState({ preview: null });
     }
     setState({ isDisabled: true, isErrorShown: false, text });
+    // a string only: until iframe.html sets the global, the name resolves to an element of the
+    // document with that id, which a comment's markup can carry
+    const hostPageTitle = typeof window.remark42HostPageTitle === 'string' ? window.remark42HostPageTitle : '';
     try {
-      await deps.onSubmit(text, pageTitle || window.remark_config?.host_page_title || '');
+      await deps.onSubmit(text, pageTitle || hostPageTitle);
     } catch (err) {
       setState({
         isDisabled: false,

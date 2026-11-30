@@ -156,12 +156,18 @@
   }
 }
 
+.hiddenNote {
+  font-size: 14px;
+  font-style: italic;
+  color: rgb(var(--secondary-text-color));
+}
+
 .editing {
   & .text {
     display: none;
   }
 
-  @media (pointer: coarse) and (width <=768px) {
+  @media (pointer: coarse) and (width <= 768px) {
     border: 8px solid;
     padding-bottom: 0;
 
@@ -183,7 +189,7 @@
   position: relative;
   z-index: 1;
 
-  @media (pointer: coarse) and (width <=768px) {
+  @media (pointer: coarse) and (width <= 768px) {
     border: 8px solid;
 
     & .info {

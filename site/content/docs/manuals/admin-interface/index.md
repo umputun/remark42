@@ -8,7 +8,7 @@ Administrators are defined by `admin.shared.id` / `$ADMIN_SHARED_ID` and get the
 
 ![Admin interface](images/admin-primary.png)
 
-1. **Show settings: lists of hidden and blocked users.** A blocked user can be unblocked from the list. Hidden users are every reader's own: any reader can hide a user with **Hide user** under a comment, and the list is kept in that reader's browser.
+1. **Show settings: lists of hidden and blocked users.** A blocked user can be unblocked from the list. Hidden users are every reader's own: any reader can hide a user with **Hide user** under a comment, and the list is kept in that reader's browser. Each comment of a hidden user is shown to that reader as the line "Comment by a user you have hidden", and the replies to it stay in the thread.
    ![Hidden and blocked users](images/admin-settings.png)
 
 2. **Disable comments for the post.** Nobody can comment or vote on a disabled post, administrators included. **Enable comments** turns them back on, unless `READONLY_AGE` is set and the post's first comment is older than that many days.
@@ -24,5 +24,7 @@ Administrators are defined by `admin.shared.id` / `$ADMIN_SHARED_ID` and get the
 6. **Copy a comment.** Copies the author's name, the time and the text of the comment.
 
 7. **Verify a user.** Administrators see a grey mark next to the name of every user who is not verified; clicking it verifies the user, and clicking the blue mark of a verified user removes the verification.
+
+With [premoderation](https://remark42.com/docs/configuration/premoderation/) on, the same menu holds **Approve** / **Disapprove**, which releases a comment held for approval or takes its approval back. A comment that is waiting carries **Comment pending approval** next to its time.
 
 Blocking, unblocking, deleting, pinning, unpinning and verifying ask for confirmation first. **Disable comments** and **Enable comments** do not ask for confirmation.

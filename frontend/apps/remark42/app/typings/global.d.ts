@@ -1,4 +1,3 @@
-import 'jest-fetch-mock';
 import type { Sorting, ThemeSetting } from 'common/types';
 
 type RemarkConfig = {
@@ -33,9 +32,6 @@ type RemarkConfig = {
   theme?: ThemeSetting;
   // Optional, 'document.title' by default. Title for current comments page.
   page_title?: string;
-  // Not for the host page to set. The host page's title as the embed script last posted it,
-  // kept by iframe.html inside the widget document.
-  host_page_title?: string;
   // Optional, 'en' by default. Interface localization.
   locale?: string;
   // Optional, 'true' by default. Shows the email subscription control when email notifications for users are
@@ -57,6 +53,10 @@ type RemarkConfig = {
   // `window.name`), so it is not a runtime API - changing it after the widget has mounted has no
   // effect without a reload. See the frontend configuration docs.
   custom_properties?: Record<string, string>;
+  // Optional. CSS custom properties for the dark theme only, e.g. { '--primary-color': '0, 150, 255' }.
+  // A key set here wins over the same key in `custom_properties` while the widget is dark; in the
+  // light theme `custom_properties` alone applies. Read once at load time, like `custom_properties`.
+  custom_properties_dark?: Record<string, string>;
   // @deprecated use `custom_properties` instead. The historical name from when this was
   // presumed colors-only; it never actually was, and is merged with `custom_properties` if both
   // are set (which wins on a key they share).
@@ -65,9 +65,10 @@ type RemarkConfig = {
 
 declare global {
   interface Window {
-    /** only for dev env */
-    ReduxStore: typeof store;
     remark_config: RemarkConfig;
+    // the host page's title as the embed script last posted it, kept by iframe.html in the
+    // widget document and out of remark_config, which the iframe URL fills
+    remark42HostPageTitle?: string;
     REMARK42: {
       changeTheme?: (theme: ThemeSetting) => void;
       destroy?: () => void;

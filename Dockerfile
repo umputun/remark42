@@ -1,7 +1,8 @@
-FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-deps
+FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend-deps
 
 ARG SKIP_FRONTEND_TEST
-# CI=true puts jest in the mode it runs in on GitHub Actions; the test stage sets it too
+# CI=true is set as GitHub Actions sets it, so the tools here run as they do in CI; the test stage
+# sets it too
 ENV CI=true
 
 WORKDIR /srv/frontend/apps/remark42/
@@ -25,12 +26,12 @@ WORKDIR /srv/frontend/apps/remark42/
 
 COPY ./frontend/apps/remark42/ /srv/frontend/apps/remark42/
 # the message catalogs live with the assets embedded in the backend; the translation check and the
-# tests below read them from there
+# unit tests below read them from there
 COPY ./backend/app/webassets/assets/*.json /srv/backend/app/webassets/assets/
 
 RUN \
   if [ -z "$SKIP_FRONTEND_TEST" ]; then \
-    npm run lint && npm run type-check && npm run translation-check && npm test; \
+    npm run lint && npm run type-check && npm run translation-check && npm run test:unit; \
   else \
     echo 'Skip frontend test'; \
   fi

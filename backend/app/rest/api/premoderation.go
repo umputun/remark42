@@ -1,14 +1,12 @@
 package api
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/umputun/remark42/backend/app/store"
-	"github.com/umputun/remark42/backend/app/store/engine"
 )
 
 // Premoderation strategy defined in the system as part of the initialization.
@@ -89,12 +87,9 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 		return comment, nil
 
 	case PremoderationFirst:
+		comment.PendingApproval = true
 		prevComments, err := p.store.User(user.SiteID, user.ID, 100, 0, user)
 		if err != nil {
-			if errors.Is(err, engine.ErrNoUserComments) { // this is the first message for this user
-				comment.PendingApproval = true
-				return comment, nil
-			}
 			return store.Comment{}, fmt.Errorf("error accessing user's comments: %s", err.Error())
 		}
 		// if there is a previously approved comment then approve the new comment

@@ -66,21 +66,20 @@ func TestConfig_CustomPropertiesReachTheWidget(t *testing.T) {
 	assert.Equal(t, "Georgia", value, "custom_properties never reached the widget document")
 }
 
-// TestConfig_ThemeDecidesTheTextColors covers the colors text is rendered in. The light theme has
-// its own, dark enough to read on white, keyed on a class of the widget document's root element;
-// the dark theme has the ones custom-properties.css sets on .dark. A color an integrator passes in
-// custom_properties is an inline style on the root element, so it wins over the light theme's. It
-// does not reach the dark theme for a property .dark sets again, --primary-color among them: .dark
-// is on the body, below the root. Links read --link-color, which .dark leaves alone, so an
-// integrator's link color applies in both themes. Nothing but a browser can check this: the unit
-// tests never load a stylesheet
+// TestConfig_ThemeDecidesTheTextColors covers the colors text is rendered in. Each theme has its
+// own, the light one dark enough to read on white, keyed on a class of the widget document's root
+// element. A color an integrator passes in custom_properties is an inline style on that element,
+// so it wins over both themes' own, also after a switch at runtime. Nothing but a browser can
+// check this: the unit tests never load a stylesheet
 func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 	t.Parallel()
 
 	tbl := []struct {
 		name                string
 		config              map[string]any
+		switchTo            string // a theme the page switches to once the widget is up
 		link, button, label string
+		text                string // the widget's text color, checked where set
 	}{
 		{name: "light", config: map[string]any{"theme": "light"},
 			link: "rgb(0, 117, 117)", button: "rgb(0, 117, 117)", label: "rgb(255, 255, 255)"},
@@ -95,12 +94,34 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 		{name: "an integrator's primary color in light",
 			config: map[string]any{"theme": "light", "custom_properties": map[string]any{"--primary-color": "1, 2, 3"}},
 			link:   "rgb(0, 117, 117)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)"},
-		// --inverse-text-color is not among the properties .dark sets again, so it shows that the
-		// dark theme still takes an integrator's value where it has none of its own
+		// --primary-color has a value of the dark theme's own, --inverse-text-color has none
 		{name: "an integrator's primary color in dark",
 			config: map[string]any{"theme": "dark", "custom_properties": map[string]any{
 				"--primary-color": "1, 2, 3", "--inverse-text-color": "4, 5, 6"}},
-			link: "rgb(0, 170, 170)", button: "rgb(0, 153, 153)", label: "rgb(4, 5, 6)"},
+			link: "rgb(0, 170, 170)", button: "rgb(1, 2, 3)", label: "rgb(4, 5, 6)"},
+		{name: "an integrator's primary color after a switch to dark",
+			config:   map[string]any{"theme": "light", "custom_properties": map[string]any{"--primary-color": "1, 2, 3"}},
+			switchTo: "dark",
+			link:     "rgb(0, 170, 170)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)",
+			// a color the dark theme sets on the root element and the light one does not
+			text: "rgb(241, 245, 249)"},
+		{name: "an integrator's dark primary color in light",
+			config: map[string]any{"theme": "light",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			link: "rgb(0, 117, 117)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)"},
+		{name: "an integrator's dark primary color in dark",
+			config: map[string]any{"theme": "dark",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			link: "rgb(0, 170, 170)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)"},
+		{name: "an integrator's dark primary color after a switch to dark",
+			config: map[string]any{"theme": "light",
+				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
+				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
+			switchTo: "dark",
+			link:     "rgb(0, 170, 170)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)",
+			text: "rgb(241, 245, 249)"},
 	}
 
 	for _, tt := range tbl {
@@ -109,11 +130,22 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 			stubSignedOut(t, page)
 			embedConfig(t, page, tt.config)
 			frame := widget(t, page)
+			if tt.switchTo != "" {
+				_, err := page.Evaluate(`(theme) => window.REMARK42.changeTheme(theme)`, tt.switchTo)
+				require.NoError(t, err)
+				// the class remark.ts sets on the body once the widget has taken the theme
+				waitVisible(t, frame.Locator("body."+tt.switchTo))
+			}
 
 			color := func(selector, property string) string {
 				loc := frame.Locator(selector).First()
 				waitVisible(t, loc)
-				v, err := loc.Evaluate(`(el, property) => getComputedStyle(el)[property]`, property,
+				// after the colors finish the transition global.css gives them, which a theme switch
+				// starts: read during it, a color is still the one before the switch
+				v, err := loc.Evaluate(`async (el, property) => {
+					await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})));
+					return getComputedStyle(el)[property];
+				}`, property,
 					playwright.LocatorEvaluateOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
 				require.NoError(t, err)
 				res, ok := v.(string)
@@ -124,6 +156,9 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 			assert.Equal(t, tt.link, color(`a[href="markdown-help.html"]`, "color"), "the link under the comment form")
 			assert.Equal(t, tt.button, color(".auth-button", "backgroundColor"), "the fill of the sign-in button")
 			assert.Equal(t, tt.label, color(".auth-button", "color"), "the label of the sign-in button")
+			if tt.text != "" {
+				assert.Equal(t, tt.text, color("#remark42 ."+tt.switchTo, "color"), "the text of the widget")
+			}
 		})
 	}
 }
@@ -439,37 +474,24 @@ func TestConfig_PageTitleReachesTheStoredComment(t *testing.T) {
 		"the host page's title never reached the stored comment")
 }
 
-// TestConfig_StandaloneWidgetSendsNoPlaceholderTitle covers the widget document opened on its own,
-// with no host page to post a title into it. Its own title is the placeholder in iframe.html, and
-// sent with a comment it was stored as the thread's title "Comments", because the backend reads
-// the page's title only when the widget sends none. Spam gets posted this way, from the widget's
-// own address
-func TestConfig_StandaloneWidgetSendsNoPlaceholderTitle(t *testing.T) {
+// TestConfig_ClearedPageTitleIsNotSent covers a host page that empties its title after the widget
+// is up. The widget used to keep the title it had before, and a comment then carried a title the
+// page no longer had, where an empty one lets the backend read the page
+func TestConfig_ClearedPageTitleIsNotSent(t *testing.T) {
 	t.Parallel()
 
 	page := newPage(t)
-	_, err := page.Goto(fmt.Sprintf("%s/web/iframe.html?site_id=remark&url=%s",
-		baseURL, neturl.QueryEscape(threadURL(t))))
-	require.NoError(t, err)
-	waitVisible(t, page.Locator(commentFormSel).First())
+	embedConfig(t, page, map[string]any{})
+	frame := widget(t, page)
 
-	// signInAnon drives a widget inside a host page; this one is the page itself
-	pauseForAuthLimit()
-	require.NoError(t, page.Locator(".auth-button").Click())
-	waitVisible(t, page.Locator(".auth-dropdown"))
-	tab := page.Locator(`label[for="form-provider-anonymous"]`)
-	if n, cerr := tab.Count(); cerr == nil && n > 0 {
-		require.NoError(t, tab.Click())
-	}
-	require.NoError(t, page.Locator(".auth-input-username").Fill(anonName("standalone")))
-	_, err = page.ExpectResponse("**/auth/anonymous/login**", func() error {
-		return page.Locator(".auth-submit").Click()
-	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	_, err := page.Evaluate(`(t) => { document.title = t; }`, "A title the page drops "+runID)
 	require.NoError(t, err)
-	waitVisible(t, page.Locator(`[title="Sign out"]`))
+	_, err = page.Evaluate(`() => { document.title = ''; }`)
+	require.NoError(t, err)
 
+	signInAnon(t, page, frame, anonName("cleared"))
 	req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
-		submitForm(t, page.Locator(commentFormSel).First(), "standalone "+runID)
+		submitForm(t, frame.Locator(commentFormSel).First(), "cleared "+runID)
 		return nil
 	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
 	require.NoError(t, err)
@@ -481,7 +503,143 @@ func TestConfig_StandaloneWidgetSendsNoPlaceholderTitle(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
 	require.NotNil(t, sent.Title, "the request carried no title field: %s", raw)
-	assert.Empty(t, *sent.Title, "the widget sent its own placeholder title instead of leaving it to the backend")
+	assert.Empty(t, *sent.Title, "the widget sent the title the host page had before it cleared it")
+}
+
+// TestConfig_TitleOfSeveralTextNodesIsSentWhole covers a host page whose title is more than one
+// text node, such as a name and a counter of new messages. Every change posts the whole title:
+// posting the node that changed would send an empty title once the counter empties, and a comment
+// would go out without the page's title
+func TestConfig_TitleOfSeveralTextNodesIsSentWhole(t *testing.T) {
+	t.Parallel()
+
+	title := "A title in parts " + runID
+
+	page := newPage(t)
+	embedConfig(t, page, map[string]any{})
+	frame := widget(t, page)
+
+	// two parts that stay and a counter that empties, so the whole title is more than any one node
+	_, err := page.Evaluate(`(t) => document.querySelector('title').replaceChildren('A title ', t.slice(8), ' (3)')`, title)
+	require.NoError(t, err)
+	_, err = page.Evaluate(`() => { document.querySelector('title').lastChild.data = ''; }`)
+	require.NoError(t, err)
+
+	signInAnon(t, page, frame, anonName("twoparts"))
+	req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
+		submitForm(t, frame.Locator(commentFormSel).First(), "two parts "+runID)
+		return nil
+	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	raw, err := req.PostData()
+	require.NoError(t, err)
+
+	var sent struct {
+		Title *string `json:"title"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
+	require.NotNil(t, sent.Title, "the request carried no title field: %s", raw)
+	assert.Equal(t, title, *sent.Title, "the widget did not send the page's whole title")
+}
+
+// TestConfig_ElementCannotStandInForThePageTitle covers a comment whose markup carries an element
+// with the id of the global the widget keeps the posted title in. Until a title arrives, as in a
+// widget opened on its own, that name resolves to the element, so the form reads the global only
+// when it is a string; otherwise every new comment would carry the element and the server would
+// refuse it
+func TestConfig_ElementCannotStandInForThePageTitle(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	_, err := page.Goto(fmt.Sprintf("%s/web/iframe.html?site_id=remark&url=%s",
+		baseURL, neturl.QueryEscape(threadURL(t))))
+	require.NoError(t, err)
+	waitVisible(t, page.Locator(commentFormSel).First())
+
+	pauseForAuthLimit()
+	require.NoError(t, page.Locator(".auth-button").Click())
+	waitVisible(t, page.Locator(".auth-dropdown"))
+	tab := page.Locator(`label[for="form-provider-anonymous"]`)
+	if n, cerr := tab.Count(); cerr == nil && n > 0 {
+		require.NoError(t, tab.Click())
+	}
+	require.NoError(t, page.Locator(".auth-input-username").Fill(anonName("elementtitle")))
+	_, err = page.ExpectResponse("**/auth/anonymous/login**", func() error {
+		return page.Locator(".auth-submit").Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	waitVisible(t, page.Locator(`[title="Sign out"]`))
+
+	submitForm(t, page.Locator(commentFormSel).First(),
+		`<a id="remark42HostPageTitle" href="https://example.com/">an anchor `+runID+`</a>`)
+	waitVisible(t, page.Locator("article #remark42HostPageTitle"))
+
+	req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
+		submitForm(t, page.Locator(commentFormSel).First(), "after the anchor "+runID)
+		return nil
+	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	raw, err := req.PostData()
+	require.NoError(t, err)
+
+	var sent struct {
+		Title any `json:"title"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
+	assert.Equal(t, "", sent.Title, "the widget sent something other than an empty title: %s", raw)
+}
+
+// TestConfig_StandaloneWidgetSendsNoPlaceholderTitle covers the widget document opened on its own,
+// with no host page to post a title into it. Its own title is the placeholder in iframe.html, and
+// sent with a comment it was stored as the thread's title "Comments", because the backend reads
+// the page's title only when the widget sends none. Spam gets posted this way, from the widget's
+// own address. A host_page_title in the document's query must not stand in for a posted title
+// either: the widget used to keep the posted title in remark_config, which the query fills
+func TestConfig_StandaloneWidgetSendsNoPlaceholderTitle(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ name, query string }{
+		{name: "placeholder"},
+		{name: "query", query: "&host_page_title=" + neturl.PathEscape("A title from the query "+runID)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			page := newPage(t)
+			_, err := page.Goto(fmt.Sprintf("%s/web/iframe.html?site_id=remark&url=%s%s",
+				baseURL, neturl.QueryEscape(threadURL(t)), tt.query))
+			require.NoError(t, err)
+			waitVisible(t, page.Locator(commentFormSel).First())
+
+			// signInAnon drives a widget inside a host page; this one is the page itself
+			pauseForAuthLimit()
+			require.NoError(t, page.Locator(".auth-button").Click())
+			waitVisible(t, page.Locator(".auth-dropdown"))
+			tab := page.Locator(`label[for="form-provider-anonymous"]`)
+			if n, cerr := tab.Count(); cerr == nil && n > 0 {
+				require.NoError(t, tab.Click())
+			}
+			require.NoError(t, page.Locator(".auth-input-username").Fill(anonName("standalone"+tt.name)))
+			_, err = page.ExpectResponse("**/auth/anonymous/login**", func() error {
+				return page.Locator(".auth-submit").Click()
+			}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err)
+			waitVisible(t, page.Locator(`[title="Sign out"]`))
+
+			req, err := page.ExpectRequest("**/api/v1/comment?**", func() error {
+				submitForm(t, page.Locator(commentFormSel).First(), "standalone "+runID)
+				return nil
+			}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err)
+			raw, err := req.PostData()
+			require.NoError(t, err)
+
+			var sent struct {
+				Title *string `json:"title"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(raw), &sent), "unexpected request body: %s", raw)
+			require.NotNil(t, sent.Title, "the request carried no title field: %s", raw)
+			assert.Empty(t, *sent.Title, "the widget sent a title of its own instead of leaving it to the backend")
+		})
+	}
 }
 
 // TestConfig_MaxShownCommentsLimitsTheThread covers max_shown_comments, which used to take effect

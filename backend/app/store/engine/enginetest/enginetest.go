@@ -10,8 +10,8 @@
 //	}
 //
 // The cases check what the rest of remark42 relies on. Where engines may differ, in how they report an unknown
-// site or user and in the wording of most errors, the cases only check that an error is returned and leave the
-// rest to each engine's own tests.
+// site and in the wording of most errors, the cases only check that an error is returned and leave the rest to
+// each engine's own tests.
 package enginetest
 
 import (
@@ -61,6 +61,7 @@ func Run(t *testing.T, newEngine func(t *testing.T) engine.Interface) {
 		{"FindForUserPendingDoesNotConsumeLimit", s.findForUserPendingDoesNotConsumeLimit},
 		{"CountPost", s.countPost},
 		{"CountUser", s.countUser},
+		{"UserWithoutComments", s.userWithoutComments},
 		{"CountUserWithPending", s.countUserWithPending},
 		{"ExclamationURL", s.exclamationURL},
 		{"InfoPost", s.infoPost},

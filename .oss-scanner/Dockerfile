@@ -5,10 +5,10 @@
 # a test needs must be fetched here.
 FROM golang:1.27.2-bookworm AS go-toolchain
 
-FROM node:24-bookworm
+FROM node:26-bookworm
 COPY --from=go-toolchain /usr/local/go /usr/local/go
 
-# CI=true puts jest and the e2e suite in the mode they run in on GitHub Actions
+# CI=true is set as GitHub Actions sets it, so the tools here run as they do in CI
 ENV PATH="/usr/local/go/bin:/root/go/bin:${PATH}" \
     DEBIAN_FRONTEND=noninteractive \
     CI=true \
@@ -33,7 +33,8 @@ ENV TZ=America/Chicago
 
 RUN cd backend/app && (go test -short -count=1 -timeout=300s ./... \
     || echo 'WARNING: backend baseline tests failed')
-RUN cd frontend/apps/remark42 && (npm test || echo 'WARNING: frontend baseline tests failed')
+RUN cd frontend/apps/remark42 && (node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts" \
+    || echo 'WARNING: frontend baseline tests failed')
 
 # go builds and tests run offline: the backend from its committed vendor directory, which go uses
 # on its own, and the widget's builder in frontend/build from the module cache the widget build filled

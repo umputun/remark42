@@ -38,8 +38,9 @@
           }
 
           document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-          // remark.css keys the colors of the light theme on this class, the preloader's included
+          // remark.css keys the colors of each theme on these classes, the preloader's included
           document.documentElement.classList.toggle('light', theme !== 'dark');
+          document.documentElement.classList.toggle('dark', theme === 'dark');
         } catch (e) {}
       })();
       (function () {
@@ -62,6 +63,21 @@
                   continue;
                 }
                 root.style.setProperty(color, colors[color]);
+              }
+            }
+            // the values a site gives the dark theme alone: a rule for the root in that theme,
+            // important so it wins over the inline values above, which apply in both themes.
+            // Built through the CSS object model, so a value cannot add rules of its own
+            var darkColors = name.__dark_colors__;
+            if (darkColors) {
+              var sheet = document.head.appendChild(document.createElement('style')).sheet;
+              var rule = sheet.cssRules[sheet.insertRule(':root.dark {}', 0)];
+              for (var darkColor in darkColors) {
+                if (!darkColor.startsWith('--')) {
+                  console.info('Key ' + darkColor + ' must start with `--`');
+                  continue;
+                }
+                rule.style.setProperty(darkColor, darkColors[darkColor], 'important');
               }
             }
           } catch (e) {}
@@ -92,10 +108,15 @@
 
           // the title of the page the comments are on, which a new comment carries. kept apart
           // from document.title, whose placeholder above names no page: a document opened on its
-          // own never receives a title, and then the backend reads it from the page instead
-          if (data.title) {
-            document.title = data.title;
-            remark_config.host_page_title = data.title;
+          // own never receives a title, and then the backend reads it from the page instead. Kept
+          // out of remark_config: this document's query fills that, and whoever opens or frames
+          // this document writes the query. An empty one is kept too: a host page that clears its
+          // title leaves the backend to read the page again, instead of the title it had before
+          if (typeof data.title === 'string') {
+            window.remark42HostPageTitle = data.title;
+            if (data.title) {
+              document.title = data.title;
+            }
           }
 
           // the bundle has not registered its own listener yet: it runs only once this document
@@ -106,6 +127,7 @@
             remark_config.theme = data.theme;
             document.documentElement.style.colorScheme = data.theme;
             document.documentElement.classList.toggle('light', data.theme === 'light');
+            document.documentElement.classList.toggle('dark', data.theme === 'dark');
           }
         } catch (e) {}
       });

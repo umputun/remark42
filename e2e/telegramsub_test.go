@@ -42,6 +42,27 @@ func TestTelegramSub_NotOfferedToAReaderWithoutAnAccount(t *testing.T) {
 	waitVisible(t, control)
 }
 
+// TestTelegramSub_ButtonDrawsWhereTheFrameHasNoStorage covers a browser that refuses the widget
+// frame its storage, where reading sessionStorage throws. The Telegram subscription keeps its step
+// there, and the form has to draw with the button closed; reading the storage before the panel opens
+// would take the whole form down for those readers
+func TestTelegramSub_ButtonDrawsWhereTheFrameHasNoStorage(t *testing.T) {
+	page := newPage(t)
+	frame := openURL(t, page, threadURLOn(t, telegramURL))
+	tgSignIn(t, page, frame, tgReaderID(t), "No Storage Reader")
+
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		if (location.pathname.startsWith('/web/') && window !== window.top) {
+			Object.defineProperty(window, 'sessionStorage', {
+				get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+			});
+		}
+	`)}))
+	frame = reload(t, page)
+	waitVisible(t, frame.Locator(commentFormSel).First())
+	waitVisible(t, frame.Locator(`[title="Subscribe by Telegram"]`))
+}
+
 // TestTelegramSub_RoundTrip drives the complete subscription lifecycle: the backend mints a
 // one-time token, the reader sends it to the bot, the notify poll confirms it, and the widget
 // persists and removes the subscription. It then starts again with a new token, since reusing the

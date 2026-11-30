@@ -26,10 +26,10 @@ import (
 // cookies it wrote with __Host- on https pages, and that survived for exactly this reason.
 //
 // These run against the TLS pair in compose-e2e-test.yml, which carries a self-signed certificate
-// every context here accepts. That instance also runs with AUTH_SEND_JWT_HEADER, which is what
-// gives a widget framed by another site cookies it can keep: the backend repeats its own pair in
-// the partitioned form for it. Without the setting that does not happen on any https page in the
-// stack, and every assertion about those cookies is vacuous.
+// every context here accepts. On https the backend gives a widget framed by another site that does
+// not see remark42's own session the embedded pair, partitioned cookies of its own, with
+// AUTH_SEND_JWT_HEADER on or off; remark42-https runs with the flag on and remark42-https-cookie
+// with it off, and cookiemode_test.go covers the two side by side.
 
 // An unpartitioned third-party cookie is refused only when storage partitioning is enforced, and
 // playwright's own default arguments disable it. Dropping that default and re-supplying it without
@@ -61,12 +61,12 @@ func withPartitioningEnabled(t *testing.T) string {
 	return out
 }
 
-// The flows worth measuring in a third-party frame. OAuth is absent on purpose: the provider
-// callback lands in a popup, which is a top-level context of its own, so the cookie set there is
-// keyed to the auth host and never reaches the frame. Telegram is absent because the stack cannot
+// The flows worth measuring in a third-party frame that sign in from inside the frame. OAuth signs in
+// in a popup, a top-level page of its own, and reaches the frame through the handoff instead, which
+// handoff_test.go covers on an instance of its own. Telegram is absent because the stack cannot
 // answer as Telegram, see #2208.
 //
-// Email as well as anonymous because the partitioned pair is added to whichever response sets the
+// Email as well as anonymous because the embedded pair is added to whichever sign-in sets the
 // cookies, whatever provider produced it, so the two are expected to behave alike. Expected is not
 // measured, and email is the flow an operator running off-domain actually reaches for
 var httpsFlows = []struct {
@@ -124,18 +124,42 @@ func TestHTTPS_CrossOriginSignInSurvivesAReload(t *testing.T) {
 			frame = widget(t, page)
 			assertSignedIn(t, page, frame)
 			waitVisible(t, comment(frame, text))
+
+			// signing out where the server refuses the logout. The JWT cookie is HttpOnly and stays,
+			// so the widget can end the session only by clearing XSRF-TOKEN, which a cookie session
+			// cannot authenticate without. The frame holds that cookie in the form for a third-party
+			// context, and clearing it under the other form, or under one form of the two, leaves the
+			// session alive. A working logout would expire the cookies itself and hide that
+			require.NoError(t, page.Route("**/auth/logout**", func(r playwright.Route) {
+				fulfillJSON(t, r, http.StatusForbidden, `{"error":"refused for the test"}`)
+			}))
+			pauseForAuthLimit()
+			require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+			waitVisible(t, frame.Locator(".auth-button"))
+
+			pauseForAuthLimit()
+			_, err = page.Reload()
+			require.NoError(t, err)
+			frame = widget(t, page)
+			waitVisible(t, frame.Locator(".auth-button"))
+			waitHidden(t, frame.Locator(`[title="Sign out"]`),
+				"the session survived a sign-out the server refused, so the widget cleared the wrong XSRF-TOKEN cookie")
 		})
 	}
 }
 
 // TestHTTPS_AuthCookiesCarryTheThirdPartyForm reads the cookies the browser actually stored for
-// the widget's origin while it is embedded elsewhere. A cookie the browser refused is not in this
-// list at all, and one the browser kept but will not send from a frame is worse than useless, so
-// the attributes are the assertion and not the sign-in they enable.
+// the widget's origin while it is embedded elsewhere, in a browser that still sends the frame
+// remark42's own cookies. A cookie the browser refused is not in this list at all, and one the
+// browser kept but will not send from a frame is worse than useless, so the attributes are the
+// assertion and not the sign-in they enable.
 //
 // Both cookies are checked and not the JWT alone: the fetcher reads XSRF-TOKEN and returns its
 // value as a header, and go-pkgz/auth refuses a cookie-borne token whose header does not match, so
 // a JWT arriving beside an XSRF cookie the frame cannot receive authenticates nobody.
+//
+// The frame sees the site's session here, so after the next request it holds no embedded pair:
+// the backend serves it from the site's session and expires the frame's own.
 func TestHTTPS_AuthCookiesCarryTheThirdPartyForm(t *testing.T) {
 	t.Parallel()
 
@@ -146,16 +170,14 @@ func TestHTTPS_AuthCookiesCarryTheThirdPartyForm(t *testing.T) {
 
 	frame := widget(t, page)
 	signInAnon(t, page, frame, anonName("httpscookies"))
+	pauseForAuthLimit()
+	frame = reload(t, page)
+	assertSignedIn(t, page, frame)
 
 	cookies, err := page.Context().Cookies()
 	require.NoError(t, err)
 
-	// two pairs are in play here: the one the backend has always set, and the partitioned copy it
-	// adds for a widget that says it is framed by another host. Every copy has to be usable from a
-	// third-party frame, and the partitioned one has to exist, or the assertions below would be
-	// reading the ordinary pair and saying nothing about the one a blocking browser keeps
 	for _, name := range []string{"JWT", "XSRF-TOKEN"} {
-		var partitioned int
 		var seen int
 		for _, c := range cookies {
 			if c.Name != name {
@@ -167,50 +189,37 @@ func TestHTTPS_AuthCookiesCarryTheThirdPartyForm(t *testing.T) {
 			assert.Equal(t, *playwright.SameSiteAttributeNone, *c.SameSite,
 				"a %s cookie is not SameSite=None, and SameSite is judged against the top-level site, so "+
 					"anything stricter is never sent from an embedded widget", name)
-			if c.PartitionKey != nil {
-				partitioned++
-			}
 		}
 		require.NotZero(t, seen, "no %s cookie was stored at all, so the browser refused what was sent: %v",
 			name, cookieNames(cookies))
-		assert.NotZero(t, partitioned,
-			"no partitioned %s cookie was stored, so the backend did not repeat its cookie for the framed "+
-				"widget, or chose attributes a blocking browser will drop", name)
 	}
 
-	// the partitioned JWT is the backend's and not one written by script. A script-written one is
-	// what WebKit refuses to store once an HttpOnly JWT exists for this host outside the frame, see
+	// the JWT is the backend's and not one written by script. A script-written one is what WebKit
+	// refuses to store once an HttpOnly JWT exists for this host outside the frame, see
 	// TestHTTPS_WebKitFrameSessionSurvivesAFirstPartyCookie, and it is readable by anything running
 	// in the frame. HttpOnly tells the two apart: script cannot set it
 	for _, c := range cookies {
-		if c.Name == "JWT" && c.PartitionKey != nil {
-			assert.True(t, c.HttpOnly, "the partitioned JWT is not HttpOnly, so it was written by the widget's "+
-				"script and the backend added no copy of its own")
+		if c.Name == "JWT" {
+			assert.True(t, c.HttpOnly, "the JWT is not HttpOnly, so it was written by the widget's script")
 		}
-	}
-
-	// the XSRF value has to be readable by the widget's own script, which is what puts it in the
-	// header the backend matches the token against
-	for _, c := range cookies {
+		// the XSRF value has to be readable by the widget's own script, which is what puts it in the
+		// header the backend matches the token against
 		if c.Name == "XSRF-TOKEN" {
 			assert.False(t, c.HttpOnly, "the XSRF cookie has to be readable by the widget's own script")
 		}
 	}
 
-	// no name the server does not read. A __Host- prefixed cookie is a perfectly valid cookie the
-	// browser stores happily, which is why writing one is a defect nothing rejects: the backend
-	// looks for JWT and the fetcher reads XSRF-TOKEN, and neither finds a decorated name. The
-	// widget writes no auth cookie any more, so this holds a later change to that
+	// the frame is on the session it sees, so its own pair is gone. Left beside the site's, it would
+	// be filed in the site's own partition, or as an ordinary cookie where partitioning is off
 	for _, c := range cookies {
-		assert.NotContains(t, c.Name, "__Host-",
-			"a __Host- prefixed cookie was stored, and nothing on either side reads that name")
+		assert.NotContains(t, c.Name, "-EMBEDDED", "the embedded pair outlived a request from a frame on the site's session")
 	}
 }
 
 // TestHTTPS_SessionSurvivesThirdPartyCookieBlocking is the reload question under the policy that
 // makes it hard. With storage partitioning enforced an ordinary third-party cookie is dropped, so
-// the session survives only because of the partitioned pair the backend adds for a framed widget;
-// the pair it has always set is not partitioned, and vanishes.
+// the session survives only because of the embedded pair the backend adds for a framed widget,
+// which is partitioned; the pair it has always set is not, and vanishes.
 //
 // The control comes first and is not decoration: playwright's default arguments disable the policy
 // outright, so a run configured wrongly keeps every third-party cookie and this case would pass
@@ -244,17 +253,16 @@ func TestHTTPS_SessionSurvivesThirdPartyCookieBlocking(t *testing.T) {
 			flow.signIn(t, page, frame)
 
 			// the chain this case rests on, asserted before the reload can fail on the end of it:
-			// the widget says it is framed by another host, and the backend answers that with a
-			// partitioned copy of its cookies only under AUTH_SEND_JWT_HEADER. drop the flag from
-			// the service and the reload below signs nobody in, which reads as a defect in cookie
-			// handling instead of a stack that cannot test it
+			// the widget says it is framed by another host, and the backend answers that with the
+			// embedded pair. Without it the reload below signs nobody in, which would read as a
+			// defect in cookie handling instead of a missing link in the chain
 			written, err := page.Context().Cookies()
 			require.NoError(t, err)
 			require.True(t, slices.ContainsFunc(written, func(c playwright.Cookie) bool {
-				return c.Name == "JWT" && c.PartitionKey != nil && c.HttpOnly
-			}), "the backend set no partitioned JWT cookie before the reload: remark42-https is most likely no "+
-				"longer configured with AUTH_SEND_JWT_HEADER, or the widget no longer sends "+
-				"X-Remark42-Partitioned-Cookie. stored: %v", cookieNames(written))
+				return c.Name == embeddedJWT && c.PartitionKey != nil && c.HttpOnly
+			}), "the backend set no embedded JWT cookie before the reload: the widget most likely no longer sends "+
+				"X-Remark42-Partitioned-Cookie, or remark42-https no longer serves over https. stored: %v",
+				cookieNames(written))
 
 			pauseForAuthLimit()
 			_, err = page.Reload()
@@ -267,7 +275,7 @@ func TestHTTPS_SessionSurvivesThirdPartyCookieBlocking(t *testing.T) {
 			// blocking browser keeps
 			cookies, err := page.Context().Cookies()
 			require.NoError(t, err)
-			for _, name := range []string{"JWT", "XSRF-TOKEN"} {
+			for _, name := range []string{embeddedJWT, embeddedXSRF} {
 				var stored *playwright.Cookie
 				for i, c := range cookies {
 					if c.Name == name {

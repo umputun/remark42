@@ -361,6 +361,53 @@ func TestMigrator_ImportProvider(t *testing.T) {
 	assert.Equal(t, 1, comments.Info.Count)
 }
 
+func TestMigrator_ImportRefusesBackupOfAnotherSite(t *testing.T) {
+	ts, srv := startupT(t)
+	const postURL = "https://radio-t.com/blah-before-import"
+	addComment(t, store.Comment{Text: "existing comment", Locator: store.Locator{SiteID: "remark42", URL: postURL}}, ts)
+	backup := `{"version":1,"site":"other","users":[],"posts":[]}` + "\n" +
+		`{"id":"c1","text":"<p>test</p>","user":{"name":"dev","id":"dev"},` +
+		`"locator":{"site":"other","url":"https://radio-t.com/blah1"},"time":"2018-04-30T01:37:00Z"}`
+	const refused = `the backup is of site \"other\", not \"remark42\"`
+
+	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42&provider=native", backup, adminPasswd)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, body, refused)
+	assert.False(t, srv.Migrator.isBusy("remark42"), "a refused import frees the site")
+
+	bodyBuf, contentType := multipartFile(t, "import.json", strings.NewReader(backup))
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/import/form?site=remark42", bodyBuf)
+	require.NoError(t, err)
+	req.SetBasicAuth("admin", "password")
+	req.Header.Set("Content-Type", contentType)
+	client := &http.Client{Timeout: waitTimeout}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	formBody, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, string(formBody), refused)
+
+	unknown := `{"version":1,"users":[],"posts":[]}` + "\n" + `{"id":"c1","text":"cut of`
+	body, code = call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42", unknown, adminPasswd)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, body, "unknown backup site", "an older backup whose first comment can't be read for its site is refused too")
+
+	res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url="+postURL)
+	require.Equal(t, http.StatusOK, code)
+	assert.Contains(t, res, "existing comment", "the site keeps its comments")
+
+	own := strings.ReplaceAll(backup, `"other"`, `"remark42"`)
+	_, code = call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42&provider=native", own, adminPasswd)
+	require.Equal(t, http.StatusAccepted, code, "the backup of the site itself is accepted")
+	waitForMigrationCompletion(t, ts)
+	comments := callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah1", "", "")
+	assert.Equal(t, 1, comments.Info.Count)
+}
+
 // panickingImporter clears the site, as an import does before it writes, then panics
 type panickingImporter struct{ ds *service.DataStore }
 

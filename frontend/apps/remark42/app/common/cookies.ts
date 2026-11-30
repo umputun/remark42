@@ -1,5 +1,5 @@
-import { IS_THIRD_PARTY } from './constants';
-import { authCookieOptions as optionsFor, readCookie, serializeCookie, type CookieOptions } from './cookie-format';
+import { IS_THIRD_PARTY } from './constants.ts';
+import { authCookieOptions as optionsFor, readCookie, serializeCookie, type CookieOptions } from './cookie-format.ts';
 
 /**
  * Where cookie strings meet `document`. The strings themselves, and the attributes that decide

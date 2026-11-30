@@ -92,26 +92,7 @@ The read has to run from `backend/`. `covdata` writes file names as full import 
 `atomic` is also the only mode `-race` accepts, so the instrumented build stays compatible if the
 binary is ever built with it.
 
-Three things the widget half has to get right, and each bites silently when it is wrong:
-
-- **Both the page and its iframe carry counters.** The embed script runs in the page the test
-  navigated, the widget runs in the frame below it, and a test may open more frames still, so
-  every frame is asked and one with no bundle in it is not an error.
-- **They belong to the document, so anything that replaces it throws them away.** A snapshot is
-  taken before every navigation, every reload and the widget's own `destroy`, as well as at
-  cleanup, because a test that acts and then reloads would otherwise report only what its last
-  document ran, and the total would look reasonable while missing the steps the test exists for.
-  Reading only at the end cost six points, and nothing about the figure said so.
-- **The paths are the paths the bundle was built at.** The image builds under
-  `/srv/frontend/apps/remark42`, which resolves nowhere on the host, so the prefix is stripped as
-  the counters are read and the report runs from the package the remaining paths are relative to.
-
-The one configuration that is not optional is `coverageGlobalScopeFunc: false` in `.babelrc.js`.
-The default preamble reaches the global object through `new Function`, and the widget document is
-served with `script-src 'self' 'unsafe-inline'`; the browser refuses it and the bundle throws
-before rendering anything, so the widget never appears at all.
-
-The instrumentation is a build argument on both halves and never what a published image ships.
+The instrumentation is a build argument and never what a published image ships.
 
 ## When something fails
 
@@ -127,13 +108,13 @@ A failing test also logs whatever the browser wrote to its console, which is whe
 
 The suite refuses a running stack that was not brought up from the sources under test. Every checkout builds the image tag the compose file names, so a stack from another worktree, or from this one before an edit, answers on these ports and passes every readiness probe while serving code nobody is looking at.
 
-`e2e/stamp.sh` digests the content of `backend`, `frontend`, `Dockerfile`, `docker-init.sh`, `.dockerignore`, the two e2e compose files and `e2e/telegramstub`, which is the second image compose builds from sources here; compose puts it in the container's environment and the suite reads it back. It digests content and not `HEAD`, so a commit touching only the suite does not invalidate a stack. `make e2e-up` stamps the same way, so a stack started by hand is accepted. On a mismatch the failure says to run `make e2e-down`.
+`e2e/stamp.sh` digests the content of `backend`, `frontend`, `Dockerfile`, `docker-init.sh`, `.dockerignore`, the two e2e compose files, `e2e/telegramstub` and `e2e/oauthstub`, which are the other two images compose builds from sources here; compose puts it in the container's environment and the suite reads it back. It digests content and not `HEAD`, so a commit touching only the suite does not invalidate a stack. `make e2e-up` stamps the same way, so a stack started by hand is accepted. On a mismatch the failure says to run `make e2e-down`.
 
 Before pushing, `cd e2e && go vet -tags=e2e ./...` and `golangci-lint run --build-tags=e2e --config ../backend/.golangci.yml`. CI runs both, and neither is covered by a plain `go vet ./...` because of the build tag.
 
 ## The stack
 
-`compose-e2e-test.yml` at the repository root runs twelve services, each bound to the loopback interface since it holds a known secret and an admin shared id:
+`compose-e2e-test.yml` at the repository root runs fourteen services, each bound to the loopback interface since it holds a known secret and an admin shared id:
 
 - **remark42** on `:8080`, with the dev oauth2 provider on `:8084`, anonymous and email sign-in
 - **remark42-shortedit** on `:8081`, with `EDIT_TIME=15s` and anonymous sign-in only, since the dev oauth2 provider's port is fixed at 8084 and cannot be published twice. It exists so the expired-edit path is observable without holding a test open for the default five minutes
@@ -142,13 +123,17 @@ Before pushing, `cd e2e && go vet -tags=e2e ./...` and `golangci-lint run --buil
 - **remark42-noauth** on `:8085`, with no auth provider at all, which the widget has to say something about, and with `ALLOWED_HOSTS` set to its own address so it doubles as the instance that refuses to be framed elsewhere
 - **remark42-anonvote** on `:8086`, with `ANON_VOTE` and the `VOTES_IP` it depends on, since the default configuration turns an anonymous vote down
 - **host-site** on `:8090`, an nginx serving `e2e/hostsite/`, which is a page on an origin the widget is not served from. Every other host page here is served by remark42 itself, so without it the separate-domain setup the manuals describe is never exercised. `post.html` embeds the main instance; `restricted.html` embeds the one whose `ALLOWED_HOSTS` names only itself, which is the refusal case; `last-comments.html` renders the last comments widget, and `last-comments-palette.html` renders it on a page that declares its own variables under the names the widget reads
-- **remark42-https** on `:8443`, the widget over TLS with `AUTH_SAME_SITE=none` and `AUTH_SEND_JWT_HEADER=true`. The header mode is what makes the backend repeat its cookies in the partitioned form for a widget framed by another host, so those cookies are observable at all. Anonymous and email sign-in are both enabled, since the third-party cases run each flow: the partitioned pair is added to whichever response sets the cookies, whatever the provider, and that is an assumption worth measuring rather than asserting
-- **host-site-https** on `:8444`, an nginx serving the same `e2e/hostsite/` over TLS, so the embed is cross-site *and* secure. `post-https.html` is its page
+- **remark42-https** on `:8443`, the widget over TLS with `AUTH_SAME_SITE=none` and `AUTH_SEND_JWT_HEADER=true`. On an https address the backend gives a widget framed by another host the embedded pair, partitioned cookies of its own, in either header mode, so those cookies are observable here. Anonymous and email sign-in are both enabled, since the third-party cases run each flow: the embedded pair is added to whichever sign-in sets the cookies, whatever the provider, and that is an assumption worth measuring instead of asserting
+- **remark42-https-cookie** on `:8447`, the same TLS instance with `AUTH_SEND_JWT_HEADER` and `AUTH_SAME_SITE` at their defaults, and `AUTH_TTL_JWT=15s`, so a framed session can be seen renewed in its embedded pair
+- **remark42-https-shared** on `:8446`, the TLS instance with `AUTH_SAME_SITE=none`, header delivery off and `AUTH_TTL_JWT=15s`, where a frame on another site sees the shared pair, so a sign-out elsewhere can be checked against a reload of that frame after the token expired
+- **host-site-https** on `:8444`, an nginx serving the same `e2e/hostsite/` over TLS, so the embed is cross-site *and* secure. `post-https.html` embeds remark42-https, `post-https-cookie.html` embeds remark42-https-cookie and `post-https-shared.html` embeds remark42-https-shared
 - **remark42-telegram** on `:8087`, telegram auth pointed at the stub below through `TELEGRAM_API_URL`. It has its own instance because telegram is an auth provider, and adding it to the main one would change the provider list every other case reads out of the auth panel
-- **telegram-stub** on `:8091`, which answers as the Telegram bot API for the four calls the auth flow makes, takes an injected update through `/control/send`, and exposes the bot's replies through `/control/sent`. Those endpoints represent the exchange inside Telegram that a browser cannot perform. Its source is `e2e/telegramstub/main.go`, the one Go file in this module without the `e2e` build tag, and compose builds it as its own image from a throwaway module so the suite's browser tooling stays out of it
+- **telegram-stub** on `:8091`, which answers as the Telegram bot API for the four calls the auth flow makes, takes an injected update through `/control/send`, and exposes the bot's replies through `/control/sent`. Those endpoints represent the exchange inside Telegram that a browser cannot perform. Its source is `e2e/telegramstub/main.go`, which with `e2e/oauthstub/main.go` are the Go files in this module without the `e2e` build tag, and compose builds it as its own image from a throwaway module so the suite's browser tooling stays out of it
+- **remark42-oauth** on `:8445`, OAuth over TLS through the custom OAuth2 provider, pointed at the stub below, with the settings a new installation has: `AUTH_SAME_SITE` and `AUTH_SEND_JWT_HEADER` left alone. `post-oauth.html` on host-site-https embeds it, so the sign-in popup runs for a widget framed by another site, and nothing but the handoff from the popup to the frame gives that frame a session
+- **oauth-stub** on `:8493` over TLS for the browser and `:8092` over http for remark42's own calls, an OAuth2 provider on a name of its own, so the popup leaves for a third site as it does with a real provider. Its authorize page shows a sign-in link to click and says whether it still has an opener. Two cookies on its origin, which a test sets on its browser context, shape a run: `as` names the account, and `coop=1` makes the page send `Cross-Origin-Opener-Policy: same-origin`, which cuts the popup off from the frame that opened it, as some providers do. A browser applies that header only on a secure origin, which is why the page is served over TLS. Its source is `e2e/oauthstub/main.go`, built like the Telegram stub
 - **mailpit** on `:8025`, which catches the email-auth verification message and the subscription token for the suite to read back
 
-Both TLS services read a self-signed certificate from `e2e/tls/`, which `e2e/tls/generate.sh` writes and `.gitignore` keeps out of the tree. `make e2e-up`, the workflow and `ensureStack` all run it before compose, so bringing the stack up by hand with a bare `docker compose up` is the one path that needs it run first. Every browser context and the readiness client accept that certificate, and they talk to nothing else.
+The TLS services read a self-signed certificate from `e2e/tls/`, which `e2e/tls/generate.sh` writes and `.gitignore` keeps out of the tree. `make e2e-up`, the workflow and `ensureStack` all run it before compose, so bringing the stack up by hand with a bare `docker compose up` is the one path that needs it run first. Every browser context and the readiness client accept that certificate, and they talk to nothing else.
 
 The main instance enables the notify module (`NOTIFY_USERS=email`). Without it `email_notifications` is false in the config, the widget never renders the subscribe control, and the whole subscribe, confirm and unsubscribe flow is unreachable from a browser.
 
@@ -184,7 +169,7 @@ That control has to read the cookie back through `document.cookie` in the same f
 
 None of that reaches the widget's own storage fallback, which the auth panel offers as `comments.html` when `IS_THIRD_PARTY && !IS_STORAGE_AVAILABLE`. `IS_STORAGE_AVAILABLE` stays true even with partitioning properly enforced, because Chromium partitions `localStorage` instead of denying it, so the probe behind that constant never throws and the condition cannot fire. That case needs WebKit, not a Chromium flag.
 
-Partitioned cookies do not make cross-domain OAuth work, whatever the plan once implied. The partition key is the top-level site at the moment the cookie is set, and `oauthSignin` opens a popup, which is its own top-level context: the callback cookie is keyed to the auth host while the frame is keyed to the embedder, and the two never match. The forms `Partitioned` does help are the ones whose cookie is written inside the frame, which is anonymous, email and telegram. OAuth on a cross-site embed works only where the browser still sends the popup's unpartitioned cookie from the frame, which the separate-domain manual measured only in Chrome's default policy with `AUTH_SAME_SITE=none`. A case asserting cross-site OAuth works under a blocking policy, or because of `Partitioned`, would be asserting something untrue.
+OAuth on a cross-site embed is in `handoff_test.go`. The callback lands in a popup, a top-level page of remark42's own site, so the session cookie it sets is that site's and a frame on another site never sees it; a `Partitioned` cookie does not help, since its partition is the popup's own site. The popup hands the sign-in over to the frame instead (`backend/app/rest/api/handoff.go`), and the frame is given a partitioned session of its own. The cases run it under the default policy and with third-party cookies blocked, with and without the provider cutting the popup off, and assert the embedded pair is partitioned, survives a reload and carries a comment. No engine Playwright ships blocks a popup, Chromium and Firefox open one without a user gesture whatever their flags, so the blocked-popup case stands the refusal in for by having `window.open` answer null, which is what a blocking browser returns
 
 ## Isolation
 

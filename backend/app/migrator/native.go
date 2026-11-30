@@ -39,9 +39,17 @@ type nativeStore interface {
 
 type meta struct {
 	Version int                    `json:"version"`
+	Site    string                 `json:"site,omitempty"` // the site the backup was made from
 	Users   []service.UserMetaData `json:"users"`
 	Posts   []service.PostMetaData `json:"posts"`
 }
+
+// ErrSiteMismatch is returned for a backup restored into a site other than the one it was made from
+var ErrSiteMismatch = errors.New("site mismatch")
+
+// ErrSiteUnknown is returned for a backup whose header names no site and whose first comment can't be read
+// for one, so the site it was made from can't be checked
+var ErrSiteUnknown = errors.New("unknown backup site")
 
 // Export all comments to writer as json strings. Each comment is one string, separated by "\n"
 // The final file is a valid json
@@ -88,7 +96,7 @@ func (n *Native) Export(w io.Writer, siteID string) (size int, err error) {
 
 // exportMeta appends user and post metas to exported stream
 func (n *Native) exportMeta(siteID string, w io.Writer) (err error) {
-	m := meta{Version: nativeVersion}
+	m := meta{Version: nativeVersion, Site: siteID}
 	m.Users, m.Posts, err = n.DataStore.Metas(siteID)
 	if err != nil {
 		return fmt.Errorf("can't get meta: %w", err)
@@ -146,17 +154,76 @@ func WithMapper(reader io.Reader, mapper Mapper) io.Reader {
 	return r
 }
 
-// Import comments from json strings produced by Remark.Export
-func (n *Native) Import(reader io.Reader, siteID string) (size int, err error) {
-	m := meta{}
-	dec := json.NewDecoder(reader)
-	if err = dec.Decode(&m); err != nil {
-		return 0, fmt.Errorf("failed to import meta for site %s: %w", siteID, err)
-	}
+// nativeHead is the start of a native backup: its header and the record after it
+type nativeHead struct {
+	meta     meta
+	first    json.RawMessage // the first record after the header
+	firstErr error           // the error reading the first record, io.EOF for a backup without comments
+}
 
-	if m.Version != nativeVersion && m.Version != 0 { // this version allows back compatibility with 0 version
-		return 0, fmt.Errorf("unexpected import file version %d", m.Version)
+// readNativeHead reads the header of a native backup and the first record after it from dec, and checks
+// the backup can be restored into siteID. It returns an error wrapping ErrSiteMismatch for a backup made
+// from another site, and one wrapping ErrSiteUnknown for a backup whose header names no site and whose first
+// comment can't be read for one.
+func readNativeHead(dec *json.Decoder, siteID string) (h nativeHead, err error) {
+	if err = dec.Decode(&h.meta); err != nil {
+		return h, fmt.Errorf("failed to import meta for site %s: %w", siteID, err)
 	}
+	if h.meta.Version != nativeVersion && h.meta.Version != 0 { // this version allows back compatibility with 0 version
+		return h, fmt.Errorf("unexpected import file version %d", h.meta.Version)
+	}
+	h.firstErr = dec.Decode(&h.first)
+	source, err := h.source()
+	if err != nil {
+		return h, err
+	}
+	if source != "" && source != siteID {
+		return h, fmt.Errorf("%w: the backup is of site %q, not %q", ErrSiteMismatch, source, siteID)
+	}
+	return h, nil
+}
+
+// source returns the site the backup was made from: the one named in the header or, where the header names
+// none, the site of the first comment. It is empty for a backup with neither, one without comments whose
+// header names no site. A first comment that can't be read for its site gives an error wrapping ErrSiteUnknown.
+func (h nativeHead) source() (string, error) {
+	if h.meta.Site != "" {
+		return h.meta.Site, nil
+	}
+	if h.firstErr == io.EOF {
+		return "", nil
+	}
+	if h.firstErr != nil {
+		return "", fmt.Errorf("%w: the header names no site and the first comment can't be read, %w", ErrSiteUnknown, h.firstErr)
+	}
+	var rec struct {
+		Locator struct {
+			SiteID string `json:"site"`
+		} `json:"locator"`
+	}
+	if err := json.Unmarshal(h.first, &rec); err != nil || rec.Locator.SiteID == "" {
+		return "", fmt.Errorf("%w: neither the header nor the first comment names a site", ErrSiteUnknown)
+	}
+	return rec.Locator.SiteID, nil
+}
+
+// CheckNativeSite reads the start of a native backup from r and makes the checks Import makes before it
+// changes anything. Its error wraps ErrSiteMismatch for a backup made from a site other than siteID,
+// and ErrSiteUnknown for one whose header names no site and whose first comment can't be read for one.
+func CheckNativeSite(r io.Reader, siteID string) error {
+	_, err := readNativeHead(json.NewDecoder(r), siteID)
+	return err
+}
+
+// Import comments from json strings produced by Remark.Export. A backup made from another site, or one whose
+// header names no site and whose first comment can't be read for one, is refused before anything is written.
+func (n *Native) Import(reader io.Reader, siteID string) (size int, err error) {
+	dec := json.NewDecoder(reader)
+	head, err := readNativeHead(dec, siteID)
+	if err != nil {
+		return 0, err
+	}
+	m := head.meta
 
 	if e := n.DataStore.DeleteAll(siteID); e != nil {
 		return 0, e
@@ -173,11 +240,22 @@ func (n *Native) Import(reader io.Reader, siteID string) (size int, err error) {
 	slots := make(chan struct{}, concurrent)
 	var wg sync.WaitGroup
 
+	// next returns the record readNativeHead read first, then the ones after it
+	pending := true
+	next := func() (rec json.RawMessage, err error) {
+		if pending {
+			pending = false
+			return head.first, head.firstErr
+		}
+		err = dec.Decode(&rec)
+		return rec, err
+	}
+
 	for {
 		// read each record as raw JSON first: the decoder can't move past a syntax error or a truncated record
 		// and returns it again on every call, while a well-formed record with a wrong value is skipped below
 		var rec json.RawMessage
-		if err = dec.Decode(&rec); err != nil {
+		if rec, err = next(); err != nil {
 			if err != io.EOF {
 				decodeErr = fmt.Errorf("can't decode comment after %d records: %w", total, err)
 			}
@@ -190,8 +268,8 @@ func (n *Native) Import(reader io.Reader, siteID string) (size int, err error) {
 			log.Printf("[WARN] can't decode comment record %d, %s", total, err)
 			continue
 		}
-		// the site was cleared for siteID only, so a comment recorded for another site, as in a backup
-		// restored under the wrong site ID, would land in a site nobody cleared and whose cache nobody flushes
+		// the site was cleared for siteID only, so a comment recorded for another site, in a backup whose
+		// header or first comment names siteID, would land in a site nobody cleared and whose cache nobody flushes
 		if comment.Locator.SiteID != siteID {
 			atomic.AddInt64(&failed, 1)
 			log.Printf("[WARN] comment %s belongs to site %q, not %q, skipped", comment.ID, comment.Locator.SiteID, siteID)

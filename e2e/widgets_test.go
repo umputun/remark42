@@ -508,6 +508,13 @@ func TestWidgets_SimpleViewHidesTheEditingFurniture(t *testing.T) {
 			}
 			waitVisible(t, toolbar)
 			waitVisible(t, preview)
+
+			// the preview is the server's rendering of what was typed, shown in place of the field
+			form := frame.Locator(commentFormSel).First()
+			require.NoError(t, form.Locator("textarea").Fill("**previewed "+runID+"**"))
+			require.NoError(t, preview.Click())
+			waitText(t, form.Locator(".raw-content strong"), "previewed "+runID,
+				"the preview did not show the rendered markdown")
 		})
 	}
 }

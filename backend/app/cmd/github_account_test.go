@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -63,15 +62,12 @@ func (m *githubAccountsMock) IsBlocked(siteID, userID string) bool {
 	return m.blocked[siteID+"/"+userID]
 }
 
-// UserCount answers as the bolt engine does for a user without comments: with an error
+// UserCount answers as the engines do for a user without comments: with zero
 func (m *githubAccountsMock) UserCount(siteID, userID string) (int, error) {
 	if m.countErr != nil {
 		return 0, m.countErr
 	}
-	if n := m.comments[siteID+"/"+userID]; n > 0 {
-		return n, nil
-	}
-	return 0, fmt.Errorf("no comments for user %s in store for %s site", userID, siteID)
+	return m.comments[siteID+"/"+userID], nil
 }
 
 func TestGithubLoginID(t *testing.T) {

@@ -11,7 +11,7 @@
 # The repository is mounted read-only at /repo. The checks run on a copy of the widget and its
 # message catalogues, so a node_modules left on the host is never read. Only `fix` writes back, to
 # the widget directory mounted separately at /out.
-FROM node:24-alpine
+FROM node:26-alpine
 
 WORKDIR /srv
 

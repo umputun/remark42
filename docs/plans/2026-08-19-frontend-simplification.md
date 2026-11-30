@@ -80,7 +80,7 @@ hashed names stay. Settling the class-name direction first is what stops that wo
 | gate | replacement | state |
 |---|---|---|
 | dependency-free unit tests | none needed | in place |
-| jest | extract logic into the node layer, cover the rest in the e2e suite, accept the remainder | in progress |
+| jest | extract logic into the node layer, cover the rest in the e2e suite, accept the remainder | done: jest and babel are gone |
 | type checking | undecided | open |
 | lint and style lint | undecided, and an accepted loss is a real option | open |
 | size budgets | a Go test over the embedded filesystem | designed |
@@ -139,7 +139,8 @@ Worth stating because the widget build is now the last npm consumer in the repos
   `/web/<locale>.json`, so no locale chunk and no dynamic import is left in the bundle
 - webpack, its loaders and plugins, postcss and the babel loader went when the build moved to
   esbuild's Go API. Node is still needed to install the six runtime packages and to run the type
-  check, the linters and jest; babel stays for jest alone
+  check, the linters and jest. jest and babel went later, once the e2e suite and the dependency-free
+  layer covered what they asserted
 - the development server is the same go program: `-serve` rebuilds on change and serves the result
   with the API proxied to a backend
 

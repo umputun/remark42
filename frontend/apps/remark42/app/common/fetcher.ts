@@ -1,9 +1,9 @@
-import { asApiError, backendErrorCode, errorMessages, RequestError } from 'utils/errorUtils';
+import { asApiError, backendErrorCode, errorMessages, RequestError } from '../utils/errorUtils.ts';
 
-import { siteId } from './settings';
-import { getCookie, clearAuthCookie } from './cookies';
-import { StaticStore } from './static-store';
-import { BASE_URL, API_BASE, IS_THIRD_PARTY, MAX_CLOCK_SKEW_MS } from './constants';
+import { siteId } from './settings.ts';
+import { getCookie, clearAuthCookie } from './cookies.ts';
+import { StaticStore } from './static-store.ts';
+import { BASE_URL, API_BASE, IS_THIRD_PARTY, MAX_CLOCK_SKEW_MS } from './constants.ts';
 import {
   authHeaders,
   clockSkewMs,
@@ -17,7 +17,7 @@ import {
   requestURL,
   type Payload,
   type QueryParams,
-} from './fetcher-core';
+} from './fetcher-core.ts';
 
 export { JWT_HEADER, XSRF_HEADER };
 
@@ -28,6 +28,48 @@ export { JWT_HEADER, XSRF_HEADER };
 export const JWT_COOKIE_NAME = 'JWT';
 /** Cookie field with XSRF token */
 export const XSRF_COOKIE = 'XSRF-TOKEN';
+/**
+ * The XSRF cookie of an embedded session: the session the backend gives a frame on another site
+ * that does not see remark42's own, kept apart from the pair above. Its JWT is HttpOnly, like the
+ * ordinary one
+ */
+export const EMBEDDED_XSRF_COOKIE = '__Host-XSRF-TOKEN-EMBEDDED';
+
+/**
+ * Whether this widget is framed by another host over https and calls its own origin: such a frame
+ * says so to the backend, which gives it the embedded session
+ */
+function isFramed(): boolean {
+  return Object.keys(framedHeaders()).length > 0;
+}
+
+/**
+ * Whether this frame is on its embedded session. The backend serves a framed request from it unless
+ * the request carries remark42's own session for the same account, and then expires it, so while its
+ * XSRF cookie is here the frame is on it. Right after a sign-in in a frame that sees both, the two
+ * XSRF cookies carry the same value, so either one matches the session the backend picks. A page that
+ * is not framed is never served from it, though a browser may send it that cookie as well
+ */
+export function isEmbeddedSession(): boolean {
+  return isFramed() && Boolean(getCookie(EMBEDDED_XSRF_COOKIE));
+}
+
+/** Which session a request goes out on, or both of them for a sign-out */
+export type SessionKind = 'embedded' | 'ordinary' | 'both';
+
+/** The session the next request goes out on. Read it before the request: its response may expire it */
+export function currentSession(): SessionKind {
+  return isEmbeddedSession() ? 'embedded' : 'ordinary';
+}
+
+/** The header a framed widget sends with every request, see isFramed */
+export function framedHeaders(): Record<string, string> {
+  return frameHeaders(
+    IS_THIRD_PARTY,
+    window.location.protocol === 'https:',
+    sameOrigin(BASE_URL, window.location.origin)
+  );
+}
 
 type BodylessMethod = <T>(url: string, query?: QueryParams) => Promise<T>;
 type BodyMethod = <T>(url: string, query?: QueryParams, body?: Payload) => Promise<T>;
@@ -67,14 +109,13 @@ const createFetcher = (baseUrl: string = ''): Methods => {
     // aside before it expires and the request reaches the backend on the cookie alone. The xsrf
     // cookie is the sign that there is a cookie session to step aside for: without one the copy
     // in memory is all the request has, and it is sent for as long as it lasts
-    const xsrf = getCookie(XSRF_COOKIE);
-    const jwt = xsrf && Date.now() >= activeJwtStaleAt ? undefined : activeJwtToken;
+    // an embedded session has its own XSRF cookie, and no token in memory: the backend sends none
+    // for it and would not read one
+    const embedded = isEmbeddedSession();
+    const xsrf = getCookie(embedded ? EMBEDDED_XSRF_COOKIE : XSRF_COOKIE);
+    const jwt = embedded || (xsrf && Date.now() >= activeJwtStaleAt) ? undefined : activeJwtToken;
     const headers = {
-      ...frameHeaders(
-        IS_THIRD_PARTY,
-        window.location.protocol === 'https:',
-        sameOrigin(BASE_URL, window.location.origin)
-      ),
+      ...framedHeaders(),
       ...authHeaders(jwt, xsrf),
       ...sending.headers,
     };
@@ -96,8 +137,8 @@ const createFetcher = (baseUrl: string = ''): Methods => {
         activeJwtToken = res.headers.get(JWT_HEADER) as string;
 
         // nothing is written to a cookie here: the cookies that carry the session across a reload
-        // are the backend's own, set with this same response, partitioned as well for a frame
-        // that asked. The copy kept here only serves a browser that stores no cookie
+        // are the backend's own, set with this same response, the frame's own pair for a framed
+        // widget. The copy kept here only serves a browser that stores no cookie
         const lifetime = jwtLifetimeMs(jwtPayload(activeJwtToken));
         activeJwtStaleAt = lifetime === null ? Infinity : sentAt + lifetime - JWT_HEADER_MARGIN_MS;
       }
@@ -106,7 +147,7 @@ const createFetcher = (baseUrl: string = ''): Methods => {
       // this, such as one belonging to another site served from the same remark42 host, and
       // clearing on it signs the reader out of every site sharing these cookies
       if (res.status === 401) {
-        dropSession();
+        dropSession(false, embedded ? 'embedded' : 'ordinary');
       }
 
       if (res.status >= 400) {
@@ -180,11 +221,56 @@ async function responseError(res: Response): Promise<unknown> {
  * @param bothForms Clear the cookies in the form this context does not address as well, see
  * `clearAuthCookie`. For a sign-out, which has to hold whatever the backend answered
  */
-export function dropSession(bothForms = false): void {
+export function dropSession(bothForms = false, session: SessionKind = 'both'): void {
+  forgetToken();
+  clearSessionCookies(bothForms, session);
+}
+
+/**
+ * Forgets the JWT kept in memory, and nothing else. For the moment a frame moves to its embedded
+ * session, when the token it holds is the other session's
+ */
+export function forgetToken(): void {
   activeJwtToken = undefined;
   activeJwtStaleAt = Infinity;
+}
+
+/**
+ * Clears the auth cookies script can reach of the session that is gone, or of both a framed widget
+ * may be on for a sign-out, which the backend answers by expiring both. A refusal names one session:
+ * clearing the other would take the XSRF cookie of a session that is still live, in a browser that
+ * files the frame's cookies as ordinary ones of the host. A page that is not framed leaves the
+ * embedded one alone: it never reads it, and would otherwise take it from every frame on another site
+ */
+export function clearSessionCookies(bothForms = false, session: SessionKind = 'both'): void {
+  if (isFramed() && session !== 'ordinary') {
+    clearAuthCookie(EMBEDDED_XSRF_COOKIE, bothForms);
+  }
+  if (session === 'embedded') {
+    return;
+  }
   clearAuthCookie(JWT_COOKIE_NAME, bothForms);
   clearAuthCookie(XSRF_COOKIE, bothForms);
+}
+
+/**
+ * Asks the API who is signed in, and leaves the session alone whatever the answer: no token from
+ * memory is sent, and a refusal clears nothing. For a sign-in that is still settling, where a 401
+ * that comes back late would clear the XSRF cookie the sign-in has just set, and a token in memory
+ * may be another session's. The status says how it went; the user comes with a 2xx
+ */
+export async function probeSignedInUser<T>(): Promise<{ status: number; user?: T }> {
+  const embedded = isEmbeddedSession();
+  const xsrf = getCookie(embedded ? EMBEDDED_XSRF_COOKIE : XSRF_COOKIE);
+  const headers = {
+    ...framedHeaders(),
+    ...authHeaders(undefined, xsrf),
+  };
+  const res = await fetch(requestURL(`${BASE_URL}${API_BASE}`, '/user', {}, siteId), { headers });
+  if (!res.ok) {
+    return { status: res.status };
+  }
+  return { status: res.status, user: (await res.json()) as T };
 }
 
 export const apiFetcher = createFetcher(`${BASE_URL}${API_BASE}`);

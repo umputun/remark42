@@ -259,7 +259,7 @@ The easiest way to test it is to mount `error_response.html.tmpl`, and then head
 
 ![Error_template](images/error_template.png)
 
-If the file is mounted correctly, the page will render the new file content immediately after hitting the refresh button in your browser once you change the file. This holds for `error_response.html.tmpl` and `email_unsubscribe.html.tmpl`, which are read on every request. The three email templates are read once at start, so restart Remark42 after changing them.
+If the file is mounted correctly, the page will render the new file content immediately after hitting the refresh button in your browser once you change the file. This holds for the four page templates, `email_login.html.tmpl`, `email_subscribe.html.tmpl`, `email_unsubscribe.html.tmpl` and `error_response.html.tmpl`, which are read on every request. The three email templates are read once at start, so restart Remark42 after changing them.
 
 ### Template variables
 
@@ -301,13 +301,15 @@ Sent when a user subscribes to email notifications about replies to their commen
 
 #### `email_subscribe.html.tmpl` — subscription confirmation page
 
-Shown at `/email/subscribe.html` when the link from the subscription confirmation email is opened. Without `{{.Confirmed}}` the page must offer a form posting back to itself (`<form method="post">`), as opening the link alone does not subscribe: mail scanners open links in incoming messages on their own.
+Shown at `/email/subscribe.html` when the link from the subscription confirmation email is opened. Without `{{.Confirmed}}` the page must offer a form posting back to itself, `<form method="post">` with no `action`, as opening the link alone does not subscribe: mail scanners open links in incoming messages on their own. The token is in the page's address, so a form whose `action` leaves out the query gets an error page.
+
+The page's Content Security Policy allows inline styles, a `<script>` carrying `nonce="{{.Nonce}}"`, and requests and forms to Remark42 itself; images, fonts, external stylesheets and scripts without the nonce do not load. A copy needs no script: the default one uses it to send the form in place and close the tab afterwards.
 
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{.Site}}` | string | Site name |
 | `{{.Confirmed}}` | bool | True once the form was submitted and the subscription is stored |
-| `{{.Nonce}}` | string | Value for the `nonce` attribute of an inline `<script>`; the page's Content Security Policy runs no other script |
+| `{{.Nonce}}` | string | Value for the `nonce` attribute of a `<script>`; the page's Content Security Policy runs no script without it |
 
 #### `email_confirmation_login.html.tmpl` — login confirmation
 
@@ -324,14 +326,14 @@ Sent when a user logs in via email authentication.
 
 #### `email_login.html.tmpl` — sign-in link page
 
-Shown at `/email/login.html` when the sign-in link from the login confirmation email is opened. It signs in the browser that opens it. Without `{{.SignedIn}}` the page must offer a form posting back to itself (`<form method="post">`), as opening the link alone does not sign in: mail scanners open links in incoming messages on their own.
+Shown at `/email/login.html` when the sign-in link from the login confirmation email is opened. It signs in the browser that opens it. Without `{{.SignedIn}}` the page must offer a form posting back to itself, `<form method="post">` with no `action`, as opening the link alone does not sign in: mail scanners open links in incoming messages on their own. The rest of what the subscription confirmation page needs applies here too: the token is in the address, and the Content Security Policy is the same.
 
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{.User}}` | string | Username |
 | `{{.Site}}` | string | Site name |
 | `{{.SignedIn}}` | bool | True once the form was submitted and this browser is signed in, or when it already was |
-| `{{.Nonce}}` | string | Value for the `nonce` attribute of an inline `<script>`; the page's Content Security Policy runs no other script |
+| `{{.Nonce}}` | string | Value for the `nonce` attribute of a `<script>`; the page's Content Security Policy runs no script without it |
 
 #### `error_response.html.tmpl`
 

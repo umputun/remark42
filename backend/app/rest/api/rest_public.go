@@ -241,9 +241,6 @@ func (s *public) findUserCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		user := rest.GetUserOrEmpty(r)
 		comments, e := s.dataService.User(siteID, userID, limit, skip, user)
 		if e != nil {
-			if strings.Contains(e.Error(), "no comments for user") { // store returns this error when no comments found
-				return userComments{Comments: []store.Comment{}}, nil
-			}
 			return nil, e
 		}
 

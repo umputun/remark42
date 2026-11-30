@@ -129,44 +129,135 @@ func TestThread_CollapsePersistsAcrossReload(t *testing.T) {
 	assert.Equal(t, 1, articleCount(t, frame), "a collapsed thread should not render its replies after reload")
 }
 
-// TestThread_HideUserRemovesTheirCommentsOnly covers hiding an author, which is a reader-side
-// setting and not a moderator action: it patches every comment already on screen, persists in the
-// browser and not on the server, and has to be undone from the settings panel. The second author
-// is what makes it a test of hiding one person and not of emptying the thread
-func TestThread_HideUserRemovesTheirCommentsOnly(t *testing.T) {
+// TestThread_HideUserLeavesALineAndTheReplies covers hiding an author, which is a reader-side
+// setting and not a moderator action. Each comment of theirs becomes one line saying so, with
+// nothing of the comment in it, and a reply someone else wrote under it stays where it was. That
+// has to hold twice: right after the click, which patches the comments already on screen, and
+// after a reload, where the comments are marked as they load. It persists in the browser and not
+// on the server, and has to be undone from the settings panel, which brings the comments back as
+// it closes. One of the hidden author's comments is pinned, since a hidden comment now stays in
+// the loaded thread and the pinned block must still leave it out. Another sits seven comments
+// deep with a reply under it: below the sixth indent a thread draws its replies as one flat list,
+// by code of its own. The second author is what makes it a test of hiding one person and not of
+// emptying the thread
+func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 	t.Parallel()
 
-	hidden := "hidden author " + runID
+	first := "hidden first " + runID
+	second := "hidden second " + runID
 	kept := "kept author " + runID
+	reply := "reply to hidden " + runID
+	deepHidden := "hidden deep " + runID
+	deepReply := "reply to deep " + runID
+	const line = "Comment by a user you have hidden"
+	// the comments the thread holds once it is seeded: the hidden author's three, the other
+	// author's top-level one with five replies one under another, and the two replies to the
+	// hidden author
+	const seeded = 11
+
+	// a comment the viewport has not reached is an empty article: it has no actions to click, and
+	// it would pass for a comment with nothing of its author in it. So every article is brought
+	// into view before it is used or looked at. The thread is drawn anew after a reload and after
+	// the settings close, so the articles are counted first: want is how many there have to be
+	reveal := func(frame playwright.FrameLocator, want int, when string) {
+		t.Helper()
+		eventually(t, waitTimeout, fmt.Sprintf("%s: the thread does not hold %d articles", when, want), func() bool {
+			n, err := frame.Locator("article").Count()
+			return err == nil && n == want
+		})
+		for i := range want {
+			require.NoError(t, frame.Locator("article").Nth(i).ScrollIntoViewIfNeeded())
+		}
+	}
 
 	author := newPage(t)
 	authorFrame := openThread(t, author)
 	signInAnon(t, author, authorFrame, "hidetarget")
-	postComment(t, authorFrame, hidden)
-	postComment(t, authorFrame, hidden+" second")
+	postComment(t, authorFrame, first)
+	postComment(t, authorFrame, second)
 
 	other := newPage(t)
 	otherFrame := openURL(t, other, threadURL(t))
 	signInAnon(t, other, otherFrame, "hidekeeper")
 	postComment(t, otherFrame, kept)
+	// posts text as a reply to the comment carrying parent, in a thread of count articles
+	replyTo := func(frame playwright.FrameLocator, parent, text string, count int) {
+		t.Helper()
+		reveal(frame, count, "before the reply to "+parent)
+		require.NoError(t, actions(frame, parent).Locator(`button:has-text("Reply")`).Click())
+		submitForm(t, replyForm(t, frame), text)
+		waitVisible(t, comment(frame, text))
+	}
+	replyTo(otherFrame, first, reply, 3)
+	// five replies one under another take the thread to the sixth indent
+	parent := kept
+	for i := range 5 {
+		text := fmt.Sprintf("deep %d %s", i+1, runID)
+		replyTo(otherFrame, parent, text, 4+i)
+		parent = text
+	}
+	authorFrame = reload(t, author)
+	replyTo(authorFrame, parent, deepHidden, 9)
+	otherFrame = reload(t, other)
+	replyTo(otherFrame, deepHidden, deepReply, 10)
 
 	reader := newPage(t)
 	frame := openURL(t, reader, threadURL(t))
 	signInDev(t, reader, frame)
-	before := articleCount(t, frame)
-	require.Equal(t, 3, before, "the three seeded comments have to be on screen before hiding one author")
+	reveal(frame, seeded, "before hiding")
 
+	// pinning and hiding both ask for confirmation
 	reader.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
-	require.NoError(t, actions(frame, hidden).Locator(`button:has-text("Hide")`).Click())
+	require.NoError(t, actions(frame, second).Locator(`button:has-text("Pin")`).Click())
+	pinned := func(frame playwright.FrameLocator) playwright.Locator {
+		return frame.Locator(`[role="region"][aria-label="Pinned comments"]`)
+	}
+	waitVisible(t, pinned(frame).Locator("article", playwright.LocatorLocatorOptions{HasText: second}))
 
-	eventually(t, waitTimeout, "hiding the author did not remove both of their comments", func() bool {
-		return articleCount(t, frame) == before-2
-	})
-	waitVisible(t, comment(frame, kept))
+	// what the thread has to look like while the author is hidden
+	hiddenAuthorIsALine := func(frame playwright.FrameLocator, when string) {
+		t.Helper()
+		// a line is drawn whether or not the viewport has reached it. The text is what is looked
+		// for and not the article around it, which has a size of its own with nothing in it
+		lines := frame.Locator(`[role="list"] article`).GetByText(line, playwright.LocatorGetByTextOptions{
+			Exact: new(true),
+		})
+		eventually(t, waitTimeout, when+": the three comments of the hidden author are not three lines", func() bool {
+			n, err := lines.Count()
+			return err == nil && n == 3
+		})
+		for i := range 3 {
+			shown, err := lines.Nth(i).IsVisible()
+			require.NoError(t, err)
+			assert.True(t, shown, when+": a line for a hidden comment is on the page but cannot be seen")
+		}
+		waitHidden(t, pinned(frame), when+": the pinned comment of the hidden author is still in the pinned block")
+		// every comment keeps its place in the thread, and the pinned copy is gone
+		reveal(frame, seeded, when)
+		waitVisible(t, comment(frame, kept))
+		waitHidden(t, comment(frame, first), when+": the first comment of the hidden author is still shown")
+		waitHidden(t, comment(frame, second), when+": the second comment of the hidden author is still shown")
+		waitHidden(t, comment(frame, deepHidden), when+": the deep comment of the hidden author is still shown")
+		waitHidden(t, frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "hidetarget"}),
+			when+": the name of the hidden author is still shown")
 
+		// the reply is in the list of replies of a thread whose own comment is such a line
+		underLine := frame.Locator(`[role="listitem"]:has(> article:has-text("`+line+`")) > [role="list"] article`,
+			playwright.FrameLocatorLocatorOptions{HasText: reply})
+		eventually(t, waitTimeout, when+": the reply to the hidden author's comment is not under its line", func() bool {
+			visible, err := underLine.IsVisible()
+			return err == nil && visible
+		})
+		// the reply below the sixth indent, where the replies are one flat list, is drawn too
+		waitVisible(t, comment(frame, deepReply))
+	}
+
+	require.NoError(t, actions(frame, first).Locator(`button:has-text("Hide")`).Click())
+	hiddenAuthorIsALine(frame, "after the click")
+
+	// hiding is stored in the browser, so it survives a reload
 	frame = reload(t, reader)
-	assert.Equal(t, before-2, articleCount(t, frame), "hiding has to survive a reload, it is stored in the browser")
-	waitVisible(t, comment(frame, kept))
+	hiddenAuthorIsALine(frame, "after a reload")
 
 	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Click())
 	// the restore control is a span and not a button, and "show" appears in the settings
@@ -177,8 +268,26 @@ func TestThread_HideUserRemovesTheirCommentsOnly(t *testing.T) {
 		Exact: new(true),
 	}).Click())
 
+	// restoring the author brings their comments back as the settings close, pinned one included,
+	// and they stay after a reload
+	authorIsBack := func(frame playwright.FrameLocator, when string) {
+		t.Helper()
+		// every comment and the pinned copy of one
+		reveal(frame, seeded+1, when)
+		waitVisible(t, comment(frame, kept))
+		waitVisible(t, comment(frame, first))
+		waitVisible(t, comment(frame, deepHidden))
+		waitVisible(t, pinned(frame).Locator("article", playwright.LocatorLocatorOptions{HasText: second}))
+		inThread := frame.Locator(`[role="list"] article`, playwright.FrameLocatorLocatorOptions{HasText: second})
+		waitVisible(t, inThread)
+		waitHidden(t, frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: line}),
+			when+": a line for a hidden comment is left after the author was restored")
+	}
+	require.NoError(t, frame.Locator(`button:has-text("Hide settings")`).Click())
+	authorIsBack(frame, "after the settings closed")
+
 	frame = reload(t, reader)
-	assert.Equal(t, before, articleCount(t, frame), "restoring the author has to bring their comments back")
+	authorIsBack(frame, "after a reload")
 }
 
 // TestThread_WidgetDocumentServesItsOwnChunks covers the widget document loaded directly on the
@@ -327,5 +436,75 @@ func TestThread_LinkToACommentScrollsToItAndHighlightsIt(t *testing.T) {
 	eventually(t, waitTimeout, "the highlight stayed on the linked comment", func() bool {
 		class, cerr := target.GetAttribute("class")
 		return cerr == nil && !strings.Contains(class, "comment_highlighting")
+	})
+}
+
+// TestThread_HashSetAfterLoadScrollsToTheCommentAndHighlightsIt is the same link followed on a page
+// that is already open, which is what a link to a comment in the page's own text does: the address
+// gains the comment's hash and nothing loads again. The host script hears the change and passes it
+// to the frame, the frame's document takes it for its own address, and the widget answers as it
+// does for a page opened on the link. It runs in every engine, since the chain is the browsers' own
+// hashchange and message events; the thread is on the loopback address, which all of them reach.
+//
+// The engines differ in who moves the page. Chromium and WebKit bring the target of a frame's own
+// address into the window by themselves, across the frame's edge; Firefox leaves the page where it
+// is, and there it moves only on the position the widget sends. With that position sent as zero the
+// scroll assertion fails in Firefox alone
+func TestThread_HashSetAfterLoadScrollsToTheCommentAndHighlightsIt(t *testing.T) {
+	t.Parallel()
+
+	thread := renderURL(t)
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("hashlink"))
+	text := func(i int) string { return fmt.Sprintf("hash target %d %s", i, runID) }
+	for i := range 4 {
+		postComment(t, authorFrame, text(i))
+	}
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		stubSignedOut(t, page)
+		// a short window, so the comment is out of sight until the page scrolls to it
+		require.NoError(t, page.SetViewportSize(800, 300))
+		frame := openURL(t, page, thread)
+		eventually(t, waitTimeout, "the thread did not load its four comments", func() bool {
+			n, err := frame.Locator("article").Count()
+			return err == nil && n == 4
+		})
+
+		// the lowest comment, whichever the sort made it; one out of view is still an article with
+		// its id on it
+		target := frame.Locator("article").Last()
+		id, err := target.GetAttribute("id")
+		require.NoError(t, err)
+		require.True(t, strings.HasPrefix(id, "remark42__comment-"), "unexpected comment id %q", id)
+		target = frame.Locator("#" + id)
+		box, err := target.BoundingBox()
+		require.NoError(t, err)
+		require.NotNil(t, box)
+		require.GreaterOrEqual(t, box.Y, 300.0, "the comment is in the window before the link is followed, so a scroll would not show")
+		n, err := frame.Locator("article.comment_highlighting").Count()
+		require.NoError(t, err)
+		require.Zero(t, n, "a comment is highlighted before any link is followed")
+
+		_, err = page.Evaluate(`id => { window.location.hash = '#' + id; }`, id)
+		require.NoError(t, err)
+
+		eventually(t, waitTimeout, "the linked comment was not highlighted", func() bool {
+			class, cerr := pollAttr(target, "class")
+			return cerr == nil && strings.Contains(class, "comment_highlighting")
+		})
+		n, err = frame.Locator("article.comment_highlighting").Count()
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "more than the linked comment was highlighted")
+		// the box is measured in the page's own window, so the comment has to be scrolled into it
+		eventually(t, waitTimeout, "the page did not scroll to the linked comment", func() bool {
+			box, berr := target.BoundingBox()
+			return berr == nil && box != nil && box.Y >= 0 && box.Y < 300
+		})
+		eventually(t, waitTimeout, "the highlight stayed on the linked comment", func() bool {
+			class, cerr := pollAttr(target, "class")
+			return cerr == nil && !strings.Contains(class, "comment_highlighting")
+		})
 	})
 }

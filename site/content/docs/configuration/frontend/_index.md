@@ -28,6 +28,7 @@ aliases:
 - **`simple_view`**`: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
 - **`no_footer`**`: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
 - **`custom_properties`**`: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font) and [Changing the widget's colors](#changing-the-widgets-colors)
+- **`custom_properties_dark`**`: object` (optional) – CSS custom properties for the dark theme only, see [Changing the widget's colors](#changing-the-widgets-colors)
 
 Configuration example:
 
@@ -122,16 +123,21 @@ effect until the page is reloaded.
 
 **Note:** `custom_properties` technically accepts any CSS custom property the widget's stylesheets
 define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)).
-The supported ones are `--font-family` and the color variables listed in
+The supported ones are `--font-family` and the four color variables in
 [Changing the widget's colors](#changing-the-widgets-colors). Anything else is best-effort: `--font-size`,
-for example, isn't wired to anything, because most components set their own font size, and a property
-outside those two groups can change or stop working in a future version.
+for example, isn't wired to anything, because most components set their own font size, and any other
+property can be renamed, change what it colors or stop working in a future version.
 
 #### Changing the widget's colors
 
-`custom_properties` also takes the color variables the widget's stylesheets read. Each value is a
-comma-separated `r, g, b` triplet without `rgb()` around it; `--shadow-color` takes a fourth
-component, the opacity:
+`custom_properties` also takes four color variables:
+
+- `--primary-color`: the fill of buttons, and accents such as the outline of a focused text field;
+- `--primary-brighter-color`: the fill of a button under the pointer;
+- `--link-color`: links;
+- `--link-hover-color`: a link under the pointer.
+
+Each value is a comma-separated `r, g, b` triplet without `rgb()` around it:
 
 ```js
 var remark_config = {
@@ -140,40 +146,37 @@ var remark_config = {
 	custom_properties: {
 		"--primary-color": "0, 100, 200",
 		"--primary-brighter-color": "0, 120, 230",
-		"--shadow-color": "0, 0, 0, 0.2",
 	},
 }
 ```
 
-The variables are `--primary-color`, `--primary-brighter-color`, `--link-color`,
-`--link-hover-color`, `--primary-text-color`, `--secondary-text-color`, `--inverse-text-color`,
-`--lighter-text-color`, `--deactivated-color`, `--primary-background-color`,
-`--secondary-background-color`, `--highlight-color`, `--selection-color`, `--shadow-color`,
-`--line-color`, `--line-brighter-color`, `--upvote-color`, `--downvote-color`, `--verified-color`,
-`--ghost-color`, `--error-color`, `--error-background` and `--white-color`. Their default values are
-in
-[`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css).
-A variable left out keeps its default. In the light theme six of them start from darker values, set
-on `:root.light` in
-[`global.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/global.css)
-so text reads on white: `--primary-color`, `--primary-brighter-color`, `--link-color`,
-`--link-hover-color`, `--lighter-text-color` and `--deactivated-color`. A value passed here replaces
-those too, so check its contrast on white.
+A variable left out keeps its default, which differs between the light and the dark theme. A value
+passed in `custom_properties` applies in both themes. To give the dark theme values of its own, pass
+them in `custom_properties_dark` as well; while the widget is dark they win over the same names in
+`custom_properties`:
 
-`custom_properties` reaches the comments widget only. The last comments widget renders into your
-page and keeps the defaults, and the counter takes its styling from your page.
+```js
+var remark_config = {
+	host: "REMARK_URL",
+	site_id: "YOUR_SITE_ID",
+	custom_properties: {
+		"--primary-color": "0, 100, 200",
+	},
+	custom_properties_dark: {
+		"--primary-color": "90, 160, 255",
+	},
+}
+```
 
-The dark theme sets eleven of them again: `--primary-color`, `--primary-brighter-color`,
-`--primary-text-color`, `--secondary-text-color`, `--primary-background-color`,
-`--secondary-background-color`, `--highlight-color`, `--line-color`, `--line-brighter-color`,
-`--error-color` and `--error-background`. A value passed for one of these applies in the light theme
-only; the other variables apply in both themes. Links read `--link-color` and `--link-hover-color`,
-which the dark theme does not set again, so a link color applies in both themes. Button fills read
-`--primary-color`.
+`custom_properties_dark` takes any variable `custom_properties` does, `--font-family` included, and
+follows the theme as it switches, through `changeTheme` or `'auto'`. Check a value passed only in `custom_properties`
+on white and on the dark theme's dark grey.
 
-The note above covers the colors too: which element reads which variable can change between
-versions. The numbered variables, `--color0` to `--color48`, were replaced by the named ones and
-have no effect.
+`custom_properties` and `custom_properties_dark` reach the comments widget only. The last comments
+widget renders into your page and keeps the defaults, and the counter takes its styling from your
+page.
+
+The numbered variables, `--color0` to `--color48`, were replaced by named ones and have no effect.
 
 
 ### Locales

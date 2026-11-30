@@ -1649,6 +1649,44 @@ func TestService_VoteSameIPRecordBelongsToVoter(t *testing.T) {
 		assert.EqualError(t, err, sameIP, "the record there holds a vote the other way, it is not the one of user2")
 	})
 
+	t.Run("restriction off, the record names no voter", func(t *testing.T) {
+		b := prep(t)
+		b.RestrictSameIPVotes.Enabled = false
+		_, err := vote(b, "user2", "123", true)
+		require.NoError(t, err)
+		c, err := b.Engine.Get(getReq(locator, "id-2"))
+		require.NoError(t, err)
+		require.Len(t, c.VotedIPs, 1, "the address is recorded as before")
+		for _, rec := range c.VotedIPs {
+			assert.Empty(t, rec.UserID, "no voter next to the address hash")
+			assert.True(t, rec.Value)
+			assert.False(t, rec.Timestamp.IsZero())
+		}
+
+		c, err = vote(b, "user2", "123", false)
+		require.NoError(t, err, "the user takes the vote back")
+		assert.Equal(t, 0, c.Score)
+		c, err = b.Engine.Get(getReq(locator, "id-2"))
+		require.NoError(t, err)
+		assert.Empty(t, c.VotedIPs, "the record of the vote taken back is gone")
+	})
+
+	t.Run("vote cast with the restriction off, taken back from another address after it is on", func(t *testing.T) {
+		b := prep(t)
+		b.RestrictSameIPVotes.Enabled = false
+		_, err := vote(b, "user2", "123", true)
+		require.NoError(t, err)
+		b.RestrictSameIPVotes.Enabled = true
+
+		_, err = vote(b, "user3", "123", true)
+		assert.EqualError(t, err, sameIP, "the earlier vote counts for its address")
+		c, err := vote(b, "user2", "456", false)
+		require.NoError(t, err, "user2 takes the vote back from another address")
+		assert.Equal(t, 0, c.Score)
+		_, err = vote(b, "user3", "123", true)
+		assert.EqualError(t, err, sameIP, "a record naming no voter keeps its address until the window ends")
+	})
+
 	t.Run("window ended for the first vote", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			b := prep(t)
@@ -3351,7 +3389,7 @@ func TestService_DeletePicturesEngineError(t *testing.T) {
 				},
 				FindFunc: func(req engine.FindRequest) ([]store.Comment, error) {
 					if req.UserID != "" { // the author has no other comments on the site
-						return nil, engine.ErrNoUserComments
+						return []store.Comment{}, nil
 					}
 					return nil, tt.findErr
 				},
@@ -3387,8 +3425,6 @@ func TestService_EditCommentPicturesEngineError(t *testing.T) {
 		{name: "delete fails", req: EditRequest{Delete: true}, deleteErr: errors.New("delete failed"), wantErr: true},
 		{name: "page lookup fails", req: EditRequest{Text: "no picture"}, findErr: errors.New("find failed")},
 		{name: "author's comments lookup fails", req: EditRequest{Text: "no picture"}, userFindErr: errors.New("find failed")},
-		{name: "author has no other comments", req: EditRequest{Delete: true}, userFindErr: engine.ErrNoUserComments,
-			deleted: []string{"user1/own.png"}},
 		{name: "stored text shows the picture again", req: EditRequest{Text: "no picture"},
 			found: []store.Comment{{ID: "c1", Text: `<img src="/images/user1/own.png"/>`}}},
 	}
@@ -3816,8 +3852,9 @@ func TestService_UserCount(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 1, c)
 
-	_, err = b.UserCount("radio-t", "userBad")
-	assert.EqualError(t, err, "no comments for user userBad in store for radio-t site")
+	c, err = b.UserCount("radio-t", "userBad")
+	assert.NoError(t, err)
+	assert.Zero(t, c, "a user with no comments")
 }
 
 func TestService_DeleteAll(t *testing.T) {

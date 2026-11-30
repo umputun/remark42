@@ -24,13 +24,13 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
   - Source checks (type check, eslint, stylelint, prettier): `make frontend-checks`, in an image
     built on the spot from `frontend/apps/remark42/Dockerfile.checks`. `CHECKS="types lint"` picks some;
     `make frontend-format` applies what prettier, eslint and stylelint can fix.
-  - Jest tests run in CI's `Tests & Coverage` job until jest is removed.
-  - Dependency-free tests: `cd frontend/apps/remark42 && node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"`.
-    `*.unit.test.ts` files run straight from source with no `node_modules`, and the `unit` CI job
-    installs nothing so a test that needs `node_modules` goes red. Their **value** imports write the
-    extension in full (`./types.ts`) and use a relative path, never the `common/…` alias, because
-    node resolves neither; a type-only import erases and keeps the ordinary style. See
-    `frontend/AGENTS.md`.
+  - Tests: `cd frontend/apps/remark42 && node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"`.
+    The widget's tests are these and the e2e suite; there is no jest. `*.unit.test.ts` files run
+    straight from source with no `node_modules`, and the `unit` CI job installs nothing so a test
+    that needs `node_modules` goes red. Their **value** imports write the extension in full
+    (`./types.ts`) and use a relative path, never the `common/…` alias, because node resolves
+    neither; a type-only import erases and keeps the ordinary style. A test of a module that reads
+    the browser as it loads imports `app/tests/browser-globals.ts` first. See `frontend/AGENTS.md`.
 - **End-to-end**: `make e2e` drives the widget in a real browser; see `e2e/README.md`. Build-tagged, so `go test ./...` never runs it.
 - **Lint**:
   - Backend: `cd backend && golangci-lint run`
@@ -113,7 +113,7 @@ For local artifact runs, install GoReleaser and Go 1.27, then use `make release`
 
 ## Repository Structure
 - Backend: Go server using BoltDB for storage
-- Frontend: a plain JavaScript UI with its own store (`app/store/create-store.js`) and iframe embedding
+- Frontend: a plain JavaScript and TypeScript UI with its state in one plain object (`app/state/state.ts`) and iframe embedding
 - `/web` is served from two sources, in lookup order: the frontend build output
   (`frontend/apps/remark42/public`, embedded at `backend/app/cmd/web` or read from `--web-root`),
   then `backend/app/webassets/assets`, embedded in the binary. Every HTML page is a plain file in

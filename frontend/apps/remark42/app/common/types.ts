@@ -71,11 +71,11 @@ export interface Comment {
   /** post title */
   title?: string;
   /**
-   * @ClientOnly defines whether comments was hidden (deleted)
+   * @ClientOnly whether the reader hid the comment's author
    *
-   * Situation may occur for example if user decided to hide someone,
-   * in this case we don't use `delete` field because comment with `delete`
-   * still renders, and comment with `hidden` flag completely removed from DOM
+   * Set on this reader's copy only, as the comments load and when the reader hides someone. Such
+   * a comment is drawn as one line in its place, with nothing of the comment in it, and the
+   * replies to it are drawn under that line
    */
   hidden?: boolean;
   pendingApproval?: boolean;
@@ -150,11 +150,10 @@ export type ThemeSetting = Theme | 'auto';
  * Comment component's edit mode:
  * whether it should have reply or edit Input shown
  */
-export enum CommentMode {
-  None,
-  Reply,
-  Edit,
-}
+export const CommentMode = { None: 0, Reply: 1, Edit: 2 } as const;
+// the value and its type share a name, as they did when this was an enum, which node cannot load
+// eslint-disable-next-line @typescript-eslint/no-redeclare
+export type CommentMode = (typeof CommentMode)[keyof typeof CommentMode];
 
 /**
  * Used as api.uploadImage response type

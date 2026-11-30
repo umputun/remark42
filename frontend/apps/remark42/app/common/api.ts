@@ -1,5 +1,5 @@
-import { siteId, url } from './settings';
-import { BASE_URL, API_BASE } from './constants';
+import { siteId, url } from './settings.ts';
+import { BASE_URL, API_BASE } from './constants.ts';
 import type {
   Config,
   Comment,
@@ -11,8 +11,7 @@ import type {
   Image,
   EmailSubVerificationStatus,
 } from './types';
-import { apiFetcher, adminFetcher, authFetcher, JWT_COOKIE_NAME, XSRF_COOKIE } from './fetcher';
-import { clearAuthCookie } from './cookies';
+import { apiFetcher, adminFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher.ts';
 
 /* API methods */
 
@@ -78,6 +77,7 @@ export const getPreview = (text: string): Promise<string> => apiFetcher.post('/p
 
 export async function getUser(): Promise<User | null> {
   // probe auth state via /auth/status (always 200, no console 401)
+  const session = currentSession();
   const status = await authFetcher.get<{ status: string }>('/status').catch(() => null);
   if (status === null) {
     // probe failed (network blip, transient 5xx) - leave cookies alone, treat as unknown
@@ -85,8 +85,7 @@ export async function getUser(): Promise<User | null> {
   }
   if (status.status !== 'logged in') {
     // explicit "not logged in" - clear stale cookies, preserving cleanup-on-probe behaviour previously triggered by /user 401
-    clearAuthCookie(JWT_COOKIE_NAME);
-    clearAuthCookie(XSRF_COOKIE);
+    clearSessionCookies(false, session);
     return null;
   }
   return getSignedInUser().catch(() => null);

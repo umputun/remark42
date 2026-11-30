@@ -250,8 +250,6 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	_ = R.EncodeJSON(w, http.StatusCreated, &finalComment)
 }
 
-// todo should this be part of the admin routes??
-
 // PUT /comment/{id}?site=siteID&url=post-url - update comment
 func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	edit := struct {
@@ -1091,14 +1089,12 @@ func (s *private) userAllDataCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// the first page is read before anything is written, so a store error still gets a normal JSON error
+	// the first page is read before anything is written, so a store error still gets a normal JSON error.
+	// It is empty for a user without comments, who still gets an export with their info
 	page, err := s.dataService.User(siteID, user.ID, userDataPageSize, 0, rest.GetUserOrEmpty(r))
 	if err != nil {
-		if !isNoUserComments(err) {
-			rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't get user comments", rest.ErrInternal)
-			return
-		}
-		page = nil // a user without comments still gets an export with their info
+		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't get user comments", rest.ErrInternal)
+		return
 	}
 
 	// details are read before anything is written as well, for the same reason
@@ -1182,12 +1178,6 @@ func (s *private) userDetailsJSON(siteID, userID string) ([]byte, error) {
 		return nil, nil
 	}
 	return json.Marshal(details)
-}
-
-// isNoUserComments reports whether err means the user has no comments. The bolt store returns the
-// engine.ErrNoUserComments sentinel; the rpc store loses typed errors over jrpc, so its message is matched too.
-func isNoUserComments(err error) bool {
-	return errors.Is(err, engine.ErrNoUserComments) || strings.Contains(err.Error(), engine.ErrNoUserComments.Error())
 }
 
 // POST /deleteme?site=siteID - deletes nothing itself: makes a deletion request token for the user, valid for

@@ -557,8 +557,8 @@ func wpAutop(text string) string {
 	text = wpNewline.ReplaceAllString(text, "<br />\n")
 	text = wpBrAfterBlock.ReplaceAllString(text, "$1")
 	text = wpBrBeforeBlock.ReplaceAllString(text, "$1")
-	if strings.HasSuffix(text, "\n</p>") {
-		text = strings.TrimSuffix(text, "\n</p>") + "</p>"
+	if before, ok := strings.CutSuffix(text, "\n</p>"); ok {
+		text = before + "</p>"
 	}
 	restore := []string{" <!-- wpnl --> ", "\n", "<!-- wpnl -->", "\n"}
 	for name, content := range pre {
