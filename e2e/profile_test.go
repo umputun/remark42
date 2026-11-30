@@ -387,3 +387,46 @@ func TestProfile_SlidesInAndClosesOnEscape(t *testing.T) {
 	require.NoError(t, page.Keyboard().Press("Escape"))
 	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
 }
+
+// TestProfile_FailedDeletionRequestSaysSo covers a refused request to delete the reader's data,
+// which used to leave the button doing nothing at all. The profile has to say it failed and keep
+// the reader signed in: signing out is what follows a request that went through.
+//
+// Escape closes the profile through the same channel a sign-out would take, after it, so by the
+// time the profile is gone a sign-out sent with the failure would have reached the widget
+func TestProfile_FailedDeletionRequestSaysSo(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	var mu sync.Mutex
+	logouts := 0
+	page.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/auth/logout") {
+			mu.Lock()
+			logouts++
+			mu.Unlock()
+		}
+	})
+	require.NoError(t, page.Route("**/api/v1/deleteme**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
+	}))
+
+	overlay := profileFrame(t, page, frame)
+	removal := overlay.Locator(`button:has-text("Request deletion of my data")`)
+	waitVisible(t, removal)
+	require.NoError(t, removal.Click())
+
+	waitText(t, overlay.Locator(".profile-footer .profile-error"), "Something went wrong. Please try again a bit later.",
+		"the profile did not say the deletion request failed")
+
+	require.NoError(t, overlay.Locator(".profile-id").Click())
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+	waitVisible(t, frame.Locator(`[title="Sign out"]`))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Zero(t, logouts, "a failed deletion request signed the reader out")
+}

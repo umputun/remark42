@@ -78,6 +78,9 @@ export function mountProfile(anchor, initialDeps) {
   let commentsAmount = 0;
   let skip = 0;
   let isSigningOut = false;
+  // the request to delete the reader's data failed; its own flag, since the list's error comes
+  // with a Retry that loads comments
+  let deletionFailed = false;
 
   /** @type {HTMLDivElement | undefined} */
   let root;
@@ -158,9 +161,11 @@ export function mountProfile(anchor, initialDeps) {
 
     const footer = document.createElement('footer');
     footer.className = classes('profile-footer', styles.footer);
+    const deletionError = document.createElement('p');
+    deletionError.className = classes('profile-error', styles.error);
+    deletionError.setAttribute('role', 'alert');
     const removeData = buttonElement({ kind: 'hollow', size: 'sm' });
     removeData.addEventListener('click', () => handleClickRequestRemoveData());
-    footer.append(removeData);
 
     return {
       closeWrapper,
@@ -200,6 +205,7 @@ export function mountProfile(anchor, initialDeps) {
       loadMoreSpinner: () => (loadMoreSpinner ??= spinnerElement(deps.intl, 'gray')),
       emptyState,
       footer,
+      deletionError,
       removeData,
     };
   }
@@ -255,7 +261,16 @@ export function mountProfile(anchor, initialDeps) {
   }
 
   async function handleClickRequestRemoveData() {
-    await deps.requestDeletion();
+    deletionFailed = false;
+    render();
+    try {
+      await deps.requestDeletion();
+    } catch {
+      // the reader stays signed in, so the request can be made again
+      deletionFailed = true;
+      render();
+      return;
+    }
     if (!destroyed) {
       signout();
     }
@@ -371,6 +386,10 @@ export function mountProfile(anchor, initialDeps) {
 
     if (isCurrent && !isUserAnonymous(/** @type {User} */ (/** @type {unknown} */ (user)))) {
       p.removeData.textContent = say('requestDeletion');
+      if (deletionFailed) {
+        p.deletionError.textContent = say('error');
+      }
+      placeChildren(p.footer, deletionFailed ? [p.deletionError, p.removeData] : [p.removeData]);
       sidebarParts.push(p.footer);
     }
     placeChildren(p.sidebar, sidebarParts);
