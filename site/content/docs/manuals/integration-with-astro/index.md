@@ -18,7 +18,7 @@ Astro supports numerous front-end framework [integrations](https://docs.astro.bu
 
 #### remark42-embed.svelte
 
-```js
+```svelte
 <svelte:head>
   <script async lang="javascript">
     var remark_config = {
@@ -26,7 +26,7 @@ Astro supports numerous front-end framework [integrations](https://docs.astro.bu
       site_id: "yourwebsite",
       components: ["embed"],
       show_rss_subscription: false,
-      theme: localStorage.getItem("color-theme") ?? "light",
+      theme: localStorage.getItem("color-theme") === "dark" ? "dark" : "light",
     };
     !(function (e, n) {
       for (var o = 0; o < e.length; o++) {
@@ -49,7 +49,7 @@ Astro supports numerous front-end framework [integrations](https://docs.astro.bu
 
 #### blogpageLayout.astro (partial Astro layout)
 
-```js
+```astro
 ---
 ...
 import Remark42Embed from "../components/remark42-embed.svelte";
@@ -76,7 +76,7 @@ Note the use of the `client:visible` directive which will hydrate the component 
 
 #### remark42-counter.svelte
 
-```js
+```svelte
 <script>
   export let url;
 </script>
@@ -88,7 +88,7 @@ Note the use of the `client:visible` directive which will hydrate the component 
       site_id: "yourwebsite",
       components: ["counter"],
       show_rss_subscription: false,
-      theme: localStorage.getItem("color-theme") ?? "light",
+      theme: localStorage.getItem("color-theme") === "dark" ? "dark" : "light",
     };
     !(function (e, n) {
       for (var o = 0; o < e.length; o++) {
@@ -111,7 +111,7 @@ Note the use of the `client:visible` directive which will hydrate the component 
 
 #### blogCard.astro (partial Astro component)
 
-```js
+```astro
 ---
 const { post } = Astro.props;
 
@@ -141,7 +141,7 @@ This example demonstrates how to integrate the Remark42 commenting system using 
 
 ### Comment.tsx
 
-```ts
+```tsx
 import { useEffect, useState } from "preact/hooks"
 
 declare global {
@@ -249,7 +249,7 @@ export function Comments() {
 
 ### Using it in an Astro component
 
-```js
+```astro
 ---
 import { Comments } from "@components/Comment";
 ---

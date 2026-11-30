@@ -32,6 +32,7 @@ services:
 
 ## Complete parameters list
 
+<!-- deno-fmt-ignore -->
 | Command line                   | Environment                    | Default                 | Description                                              |
 |--------------------------------|--------------------------------|-------------------------|----------------------------------------------------------|
 | url                            | REMARK_URL                     |                         | URL to Remark42 server, _required_. Comments keep the image proxy addresses they were posted with, so after a change of its host the images proxied in earlier comments are no longer served |
@@ -236,6 +237,7 @@ Two conditions must **both** hold to be safe:
 
 **Recommended `--trusted-proxy` per deployment:**
 
+<!-- deno-fmt-ignore -->
 | Deployment | Direct peer Remark42 sees | `--trusted-proxy` |
 | --- | --- | --- |
 | nginx in the **same Docker Compose** (the [nginx manual](../../manuals/nginx/)) | the proxy container's Docker IP | the Docker network, e.g. `172.16.0.0/12` (covers Docker's default bridge pool) — or pin your compose network's subnet |
@@ -275,6 +277,7 @@ The following list of command-line options is deprecated and might be removed in
 <details>
 <summary>Deprecated options</summary>
 
+<!-- deno-fmt-ignore -->
 | Command line       | Replacement  | Environment         | Replacement   | Default | Description    | Deprecation version |
 | ------------------ | ------------ | ------------------- | ------------- | ------- | -------------- | ------------------- |
 | auth.email.template| none         | AUTH_EMAIL_TEMPLATE | none          | `email_confirmation_login.html.tmpl` | custom email message template file | 1.5.0 |

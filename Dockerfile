@@ -9,9 +9,12 @@ ENV DENO_NO_PROMPT=1 NO_COLOR=1
 WORKDIR /srv/frontend/apps/remark42/
 
 COPY ./frontend/apps/remark42/ /srv/frontend/apps/remark42/
+# the type check and lint settings, and the format settings outside the widget, which the widget's
+# deno.json takes as a workspace member
+COPY ./deno.json /srv/deno.json
 # what the checks read of the assets embedded in the backend: the message catalogs, for the
 # translation check and the unit tests, and counter.mjs, which is type checked and linted with
-# the widget's sources
+# the widget's sources. The format check covers what is copied here, not the whole repository
 COPY ./backend/app/webassets/assets/*.json ./backend/app/webassets/assets/counter.mjs /srv/backend/app/webassets/assets/
 
 RUN \

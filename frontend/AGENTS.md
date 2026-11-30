@@ -6,28 +6,33 @@ Non-obvious constraints in the frontend toolchain and widget. Read before changi
 
 The widget has no `package.json` and no lockfile, and nothing installs packages: not a developer's
 machine, not a CI runner, not an image. Go builds the widget and serves it in development
-(`frontend/build`). Everything else is one deno binary, set up in `apps/remark42/deno.json`, whose
-`tasks` are the commands:
+(`frontend/build`). Everything else is one deno binary. `apps/remark42/deno.json` holds the
+`tasks`, which are the commands, and the widget's format settings; the type check and lint
+settings, and the format settings for the rest of the repository, are in the `deno.json` at
+the repository root, which makes `apps/remark42` its one workspace member:
 
+<!-- deno-fmt-ignore -->
 | task | what it runs |
 | --- | --- |
 | `check` | `types`, `lint` and `format` below, in that order |
 | `types` | `deno check` over `app`, `tasks` and `counter.mjs` |
 | `lint` | `deno lint` over the same |
-| `format` | `deno fmt --check` over `app`, `tasks` and `deno.json` |
-| `fix` | `deno fmt` and `deno lint --fix`, writing the files |
+| `format` | `deno fmt --check` over the whole repository |
+| `fix` | `deno fmt` over the repository and `deno lint --fix` over the widget, writing the files |
 | `test` | `deno test` over the `*.unit.test.ts` files |
 | `translation:extract`, `translation:generate`, `translation:check` | the scripts in `tasks/` |
+| `snippets:check` | `tasks/check-config-snippets.ts`: every `remark_config` object literal in the docs, the demo pages and `e2e/hostsite` against `RemarkConfig` |
 | `size` | `tasks/check-size.ts`, after a build |
 
-Node is not used anywhere in the widget. `make frontend-checks` runs `check`, `translation:check`
-and `test`, which is everything that needs no build, in the image built from
+Node is not used anywhere in the widget. `make frontend-checks` runs `check`, `translation:check`,
+`test` and `snippets:check`, which is everything that needs no build, in the image built from
 `apps/remark42/Dockerfile.checks`, which holds the deno binary, with the repository mounted
 read-only; `CHECKS="lint size"` picks tasks, `make frontend-format` runs `fix` and
 `make frontend-translations` runs the two translation tasks that write, both as the user who
 runs make, so that no file in the checkout ends up owned by root. CI runs the same
 image, and the production `Dockerfile` runs `check`, `translation:check` and `test` in its
-`test-frontend` stage. With deno installed, `deno task <name>` in `apps/remark42` does the same
+`test-frontend` stage, which copies the root `deno.json` beside the widget, so its format check
+covers only what that stage copies. With deno installed, `deno task <name>` in `apps/remark42` does the same
 without Docker.
 
 The scripts and the tests keep node's module names (`node:test`, `node:fs`, `node:path`), which
@@ -52,13 +57,19 @@ change and run `make frontend-format` in it.
 
 ## What replaced eslint, prettier and stylelint
 
-- **Lint**: deno's recommended rules plus the ones listed under `lint.rules.include` in
+- **Lint**: deno's recommended rules plus the ones listed under `lint.rules.include` in the root
   `deno.json`. `no-window` and `no-window-prefix` are off, since they are about code that runs in
   deno; `no-undef` stays off because it does not know the DOM globals, and the type check finds
   an undeclared name anyway. A rule is silenced for one line with
   `// deno-lint-ignore <rule> -- reason`.
-- **Format**: `deno fmt` with 120 columns and single quotes. It formats the stylesheets and JSON
-  under `app` and `tasks` as well.
+- **Format**: `deno fmt` with 120 columns over the whole repository: the widget, with single quotes
+  set in its own `deno.json`, and the Markdown, YAML, JSON, HTML, CSS and XML elsewhere, with double
+  quotes set in the root one. `fmt.exclude` in the root
+  `deno.json` lists what it leaves out and why: `site/layouts/`, for one, since the formatter rewrites
+  `{{- end }}` as `{{ -end }}`, which Hugo cannot parse, and `apps/remark42/README.md`, a link the
+  image's test stage copies without its target. Go templates are not a type it knows. A `// deno-fmt-ignore` line keeps `site_id:"remark"` in the demo pages as the server's
+  substitution needs it, and a `<!-- deno-fmt-ignore -->` line directly above a Markdown table that
+  would be wider than 120 columns once padded keeps it as written; a narrower table is formatted. The root `.editorconfig` gives editors the same indentation.
 - **Stylesheets**: stylelint's rules that guarded behaviour are unit tests in `app/styles/`:
   `colours.unit.test.ts` (a colour is given through a variable), `declared-properties.unit.test.ts`
   (every `var(--x)` is declared in its own stylesheet or in `custom-properties.css`; the two a
@@ -71,8 +82,12 @@ change and run `make frontend-format` in it.
   `stylelint-config-standard` did: an unknown property that resembles no real one, an unknown
   pseudo-class or unit, a duplicate selector, descending specificity.
 - **`counter.mjs`** in `backend/app/webassets/assets` is type checked and linted with the widget:
-  the `types` and `lint` tasks name it, and its types are JSDoc comments. It is not formatted and
-  not built, since it is served as written.
+  the `types` and `lint` tasks name it, and its types are JSDoc comments. It lies outside the
+  workspace member, so it is checked by the root settings, which is why they live at the root. It
+  is formatted with the rest of the repository and not built, since it is served as written.
+- **Compiler options** beyond `strict`: `noUnusedLocals`, `noUnusedParameters`,
+  `noFallthroughCasesInSwitch`, `noImplicitReturns`, and unreachable code and unused labels as
+  errors.
 
 ## The bundle is compiled by `frontend/build`
 
@@ -107,7 +122,7 @@ The `data-testid` attributes ship in the bundle as written; nothing strips them.
 `tsconfig.json` is there for esbuild, which reads three options from it: `verbatimModuleSyntax`,
 `strict`, which puts `"use strict"` into every bundle, and from `target` that class fields are
 assigned in the constructor. `target` does not choose the output syntax, which is `engines`' job.
-The build does not type check: deno does, from `deno.json` (`make frontend-checks CHECKS=types`), in
+The build does not type check: deno does, from the root `deno.json` (`make frontend-checks CHECKS=types`), in
 the Dockerfile's test stage and in `release.yml`.
 
 A property esbuild takes for a misspelled one fails the build and a rebuild of the development
@@ -198,7 +213,7 @@ statement, `import { a, type B }`.
 
 esbuild drops the types one file at a time, so the sources use only TypeScript that disappears
 with them: no `enum`, no `namespace` that holds values, no parameter
-property and no `import x = require()`. `erasableSyntaxOnly` in `deno.json` fails the type check
+property and no `import x = require()`. `erasableSyntaxOnly` in the root `deno.json` fails the type check
 on any of them. A set of named values is a `const`
 object with `as const` and a type of its values, as `CommentMode` in `common/types.ts` is.
 
@@ -230,7 +245,8 @@ screen, and `extract-messages.unit.test.ts` fails until the two agree again. The
 for any name present in both, which is what
 lets an operator override one by dropping a file next to the frontend files in `--web-root`. That
 directory replaces the embedded frontend outright when it exists, so an override belongs in a
-populated one. These files are not built or formatted, and they are served unminified. Three kinds
+populated one. These files are not built, and they are served unminified; deno formats them with the
+rest of the repository, apart from `emoji.json` and the SVG icons. Three kinds
 are checked all the same: `counter.mjs` by the type check and the linter, the catalogues by
 `translation:check` and the unit tests, and `emoji.json` by a unit test. `devServer.static` lists the build output first and that
 directory second, matching the backend's order, so links to them resolve on the dev port too.

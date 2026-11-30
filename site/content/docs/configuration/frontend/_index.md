@@ -62,11 +62,11 @@ Configuration example:
 Place configuration on a page of your site.
 Add following **initialization** script after it.
 
-<!-- prettier-ignore-start -->
+<!-- deno-fmt-ignore-start -->
 ```html
 <script>!function(e,n){for(var o=0;o<e.length;o++){var r=n.createElement("script"),d=n.head||n.body;r.type="module",r.async=!0,r.defer=!0,r.src=remark_config.host+"/web/"+e[o]+".mjs",d.appendChild(r)}}(remark_config.components||["embed"],document);</script>
 ```
-<!-- prettier-ignore-end -->
+<!-- deno-fmt-ignore-end -->
 
 Snippets written for older versions that load `embed.js`, `counter.js` or `last-comments.js` keep working: the server answers those names with the `.mjs` files.
 

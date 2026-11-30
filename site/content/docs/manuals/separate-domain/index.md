@@ -40,6 +40,7 @@ A browser that refuses a cross-site `Set-Cookie` lacking `SameSite=None` refuses
 
 Measured with Remark42 served over https on one registrable domain and the host page on another, signing in anonymously inside the widget, posting a comment, and reloading. Both hosts were local names under `localtest.me` and `nip.io` with a self-signed certificate the browsers were told to accept. Chrome 158 is the release build with its stock flags, "third-party cookies blocked" set in its settings; Firefox 161 is the release build, "block all third-party cookies" set through its cookie preference; WebKit is the build Playwright ships, which is not Safari. A cell works when the reader is still signed in after the reload and the comment is there. Email and Telegram sign-in are answered by the same server code as anonymous sign-in.
 
+<!-- deno-fmt-ignore -->
 | configuration | Chrome, default | Chrome, third-party cookies blocked | Firefox, default | Firefox, "block all third-party" | WebKit build | Safari |
 | --- | --- | --- | --- | --- | --- | --- |
 | neither set | works | works | works | fails | works | not measured |
@@ -57,6 +58,7 @@ it on cannot stay signed in on an embedded widget, and nothing in Remark42 can c
 
 **OAuth has a table of its own.** OAuth was measured in the same arrangement, with a test provider on a third registrable domain behind the custom OAuth2 provider. A cell works when, after the popup sign-in, the widget shows the account that signed in, a comment posted through it appears, and both are still there after a reload. Chrome 158 also ran in an Incognito window, and Firefox 161 in a private window and with strict tracking protection. Safari 27.2, driven through its own automation, was measured on real domains with an earlier build of the handoff, with neither variable set.
 
+<!-- deno-fmt-ignore -->
 | configuration | Chrome, default | Chrome, third-party cookies blocked or Incognito | Firefox, default, private or strict | Firefox, "block all third-party" | WebKit build | Safari |
 | --- | --- | --- | --- | --- | --- | --- |
 | neither set | works | works | works | fails | works | works |

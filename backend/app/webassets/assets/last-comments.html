@@ -25,6 +25,7 @@
       var remark_config = {
         // written exactly like this, with no space and in double quotes: the server replaces this
         // text with the first site it is configured for
+        // deno-fmt-ignore
         site_id:"remark",
         host: location.origin + location.pathname.replace(/\/[^/]*$/, '').replace(/\/web$/, ''),
         components: ['last-comments'],

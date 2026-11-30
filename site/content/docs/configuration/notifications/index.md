@@ -58,6 +58,7 @@ Remark42 sends the rendered template as the body of a `POST` request to `NOTIFY_
 
 Here are some additional common variables that you can use with your template:
 
+<!-- deno-fmt-ignore -->
 | Variable      | Type        | Description                                                                                           |
 |---------------|-------------|-------------------------------------------------------------------------------------------------------|
 | `ID`          | `string`    |                                                                                                       |

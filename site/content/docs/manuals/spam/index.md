@@ -25,6 +25,7 @@ docker exec -it remark42 remark42 cleanup -s {your site ID} --bword=casino --bwo
 
 In `docker exec -it remark42 remark42 ...`, the first `remark42` is the container name and the second is the Remark42 binary inside it. Inside the container the command takes `REMARK_URL`, `SECRET` and `ADMIN_PASSWD` from the environment. Anywhere else, add `--url` with the address of the server, `--admin-passwd` and `--secret`: the binary requires a secret for every command, and `cleanup` does not use its value.
 
+<!-- deno-fmt-ignore -->
 | Flag             | Description                                                                                                    |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
 | `-s`, `--site`   | site ID, `remark` by default                                                                                   |

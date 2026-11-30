@@ -16,6 +16,9 @@
 # installed as /srv/init.sh in the final image
 !docker-init.sh
 
+# the type check, lint and format settings the widget's checks read in the test stage
+!deno.json
+
 # dependencies and build output are produced inside the image, so a local copy is dead
 # weight that also invalidates the layer it lands in
 **/node_modules

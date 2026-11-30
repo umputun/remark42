@@ -8,6 +8,8 @@ on:
       - ".github/workflows/ci-frontend.yml"
       - ".github/actions/setup-go/**"
       - "frontend/**"
+      # the type check and lint settings, at the repository root
+      - "deno.json"
       # what the checks read of the backend's assets: the message catalogs, for the translation
       # check and the tests, and counter.mjs, which is type checked and linted with the widget
       - "backend/app/webassets/assets/*.json"
@@ -22,6 +24,8 @@ on:
       - ".github/workflows/ci-frontend.yml"
       - ".github/actions/setup-go/**"
       - "frontend/**"
+      # the type check and lint settings, at the repository root
+      - "deno.json"
       # what the checks read of the backend's assets: the message catalogs, for the translation
       # check and the tests, and counter.mjs, which is type checked and linted with the widget
       - "backend/app/webassets/assets/*.json"
@@ -53,8 +57,9 @@ jobs:
       - name: Translations check
         run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks translation:check
 
+  # the format check covers the whole repository and runs in ci-checks.yml, on every change
   source-checks:
-    name: Type check, lint and format
+    name: Type check and lint
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -72,9 +77,6 @@ jobs:
 
       - name: Lint
         run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks lint
-
-      - name: Format
-        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks format
 
   size-limit:
     name: Size limit

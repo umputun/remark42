@@ -1,0 +1,50 @@
+name: checks
+
+# what deno checks across the whole repository, so a change to any file can break it: the format
+# of every file deno formats, and the remark_config snippets of the docs and the example pages
+# against the widget's own type. Both run in the image `make frontend-checks` uses, with the
+# repository mounted read-only
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the checks image
+        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+
+      - name: Format check
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks format
+
+  snippets:
+    name: Configuration snippets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the checks image
+        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+
+      - name: Check the remark_config snippets
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks snippets:check

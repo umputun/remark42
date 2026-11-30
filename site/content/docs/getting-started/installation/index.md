@@ -113,11 +113,11 @@ For example:
 
 After that place the code snippet right after config.
 
-<!-- prettier-ignore-start -->
+<!-- deno-fmt-ignore-start -->
 ```html
 <script>!function(e,n){for(var o=0;o<e.length;o++){var r=n.createElement("script"),d=n.head||n.body;r.type="module",r.async=!0,r.defer=!0,r.src=remark_config.host+"/web/"+e[o]+".mjs",d.appendChild(r)}}(remark_config.components||["embed"],document);</script>
 ```
-<!-- prettier-ignore-end -->
+<!-- deno-fmt-ignore-end -->
 
 {{< note "💡" >}}
 **Note:** You can place the config with the snippet in any place of the HTML code of your site. If it is closer to start of the HTML (for example in `<head>`) it will start loading sooner and show comments faster.

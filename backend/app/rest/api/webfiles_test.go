@@ -294,7 +294,8 @@ func TestTemplatedFS_FillsTheEmbeddedPages(t *testing.T) {
 
 	t.Run("comments.html gets the instance url", func(t *testing.T) {
 		body := read(t, "comments.html")
-		assert.Contains(t, body, `var host = 'https://remark.example.com';`)
+		// either quote: the page is formatted with deno fmt, whose quote style is not this test's concern
+		assert.Regexp(t, `var host = ["']https://remark\.example\.com["'];`, body)
 		assert.NotContains(t, body, remarkURLPlaceholder)
 	})
 }

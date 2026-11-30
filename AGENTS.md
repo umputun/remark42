@@ -23,9 +23,16 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
   - Build: `cd frontend/apps/remark42 && go -C ../../build run .`, the go program in `frontend/build`
     (esbuild through its go API). Its own tests: `cd frontend/build && go test ./...`
   - Checks: `make frontend-checks` runs the type check, the linter, the format check, the translation
-    check and the unit tests, in an image built on the spot from `frontend/apps/remark42/Dockerfile.checks`,
-    which holds the deno binary. `CHECKS="types lint"` picks some, or any other task; `make frontend-format`
-    applies what the formatter and the linter can fix.
+    check, the unit tests and the snippet check, in an image built on the spot from
+    `frontend/apps/remark42/Dockerfile.checks`, which holds the deno binary. `CHECKS="types lint"` picks some,
+    or any other task; `make frontend-format` applies what the formatter and the linter can fix.
+  - Formatting covers the whole repository, not only the widget: Markdown, YAML, JSON, HTML, CSS and XML,
+    set up in the root `deno.json` with 120 columns and double quotes; the widget's own `deno.json` keeps
+    single quotes for its sources. `fmt.exclude` there lists what it leaves
+    out and why, such as `site/layouts/` (Hugo templates, which the formatter breaks); Go templates (`.tmpl`)
+    are not formatted. Run `make frontend-format` after editing any of those files. The server replaces `site_id:"remark"` in the demo pages as written, so the
+    `// deno-fmt-ignore` line above it stays. A Markdown table wider than 120 columns once padded
+    has a `<!-- deno-fmt-ignore -->` line directly above it and is kept as written; a narrower one is formatted.
   - Tests alone: `make frontend-checks CHECKS=test`, or `deno task test` in `frontend/apps/remark42` with deno
     installed. The widget's tests are these and the e2e suite. `*.unit.test.ts` files use `node:test`,
     which deno provides, and run straight from source; the task refuses any import that would have

@@ -269,6 +269,7 @@ Each template has access to different variables. Email templates use Go's [html/
 
 Used for notifying users about replies to their comments and for admin notifications about new comments.
 
+<!-- deno-fmt-ignore -->
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{.UserName}}` | string | Comment author name |
@@ -291,6 +292,7 @@ Used for notifying users about replies to their comments and for admin notificat
 
 Sent when a user subscribes to email notifications about replies to their comments.
 
+<!-- deno-fmt-ignore -->
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{.User}}` | string | Username, reduced to letters, digits, underscores and single spaces, at most 64 characters |
@@ -305,6 +307,7 @@ Shown at `/email/subscribe.html` when the link from the subscription confirmatio
 
 The page's Content Security Policy allows inline styles, a `<script>` carrying `nonce="{{.Nonce}}"`, and requests and forms to Remark42 itself; images, fonts, external stylesheets and scripts without the nonce do not load. A copy needs no script: the default one uses it to send the form in place and close the tab afterwards.
 
+<!-- deno-fmt-ignore -->
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{.Site}}` | string | Site name |
@@ -315,6 +318,7 @@ The page's Content Security Policy allows inline styles, a `<script>` carrying `
 
 Sent when a user logs in via email authentication.
 
+<!-- deno-fmt-ignore -->
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{.User}}` | string | Username |
@@ -328,6 +332,7 @@ Sent when a user logs in via email authentication.
 
 Shown at `/email/login.html` when the sign-in link from the login confirmation email is opened. It signs in the browser that opens it. Without `{{.SignedIn}}` the page must offer a form posting back to itself, `<form method="post">` with no `action`, as opening the link alone does not sign in: mail scanners open links in incoming messages on their own. The rest of what the subscription confirmation page needs applies here too: the token is in the address, and the Content Security Policy is the same.
 
+<!-- deno-fmt-ignore -->
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{.User}}` | string | Username |

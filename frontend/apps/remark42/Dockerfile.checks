@@ -1,20 +1,23 @@
-# Everything that is run over the widget's sources, apart from the build: the type check, the
-# linter, the format check, the unit tests, the translation scripts and the size check. All of it
-# is deno, and the image holds that one binary: no packages are installed, in the image or on the
-# host, and the widget has no package.json.
+# Everything deno runs, apart from the build: the widget's type check and linter, the format check
+# of the whole repository, the unit tests, the translation scripts, the remark_config snippet check
+# and the size check. The image holds that one binary: no packages are installed, in the image or
+# on the host, and the widget has no package.json.
 #
 # The image builds no assets, and nothing in the production image or the release comes from it:
 # the widget is compiled by the go program in frontend/build.
 #
 #   make frontend-checks                        every check that needs no build: the type check,
 #                                               the linter, the format check, the translation
-#                                               check and the unit tests
+#                                               check, the unit tests and the snippet check
 #   make frontend-checks CHECKS="lint size"     any of the tasks in deno.json beside this file
-#   make frontend-format                        applies what the formatter and the linter can fix
+#   make frontend-format                        applies what the formatter and the linter can fix,
+#                                               anywhere the format check looks
 #   make frontend-translations                  writes the message catalogues from the sources
 #
 # The repository is mounted at /repo, read-only for the checks and writable for the last two.
-# What a task runs, and what it may read and write, is in deno.json.
+# What a task runs, and what it may read and write, is in deno.json beside this file; the type
+# check and lint settings, and the format settings outside the widget, are in the deno.json at the
+# repository root, which makes this directory its workspace member.
 FROM denoland/deno:alpine-2.9.8
 
 # the cache is kept out of the mounted repository; nothing is downloaded, as the sources import

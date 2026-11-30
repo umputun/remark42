@@ -4,7 +4,7 @@ title: Using Remark42 in Gatsby projects
 
 ## React component written in Javascript
 
-```js
+```jsx
 import * as React from "react"
 
 // This function will insert the usual <script> tag of
@@ -107,7 +107,7 @@ export default Comments
 
 ## React component written in Typescript
 
-```ts
+```tsx
 import { Fragment, useEffect } from "react"
 
 declare global {

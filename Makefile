@@ -53,12 +53,13 @@ e2e-ui:
 e2e-cover:
 	./e2e/coverage.sh
 
-# everything that checks the widget's sources without a build: the type check, the linter, the
-# format check, the translation check and the unit tests, all run by deno in an image built on
-# the spot from frontend/apps/remark42/Dockerfile.checks. Nothing is installed on the host.
+# everything deno checks without a build: the widget's type check and linter, the format check of
+# the whole repository, the translation check, the unit tests and the remark_config snippets of
+# the docs and the example pages, all run by deno in an image built on the spot from
+# frontend/apps/remark42/Dockerfile.checks. Nothing is installed on the host.
 # CHECKS picks any of the tasks in frontend/apps/remark42/deno.json, for example
 # `make frontend-checks CHECKS="types lint"`, or `CHECKS=size` after a build
-CHECKS ?= check translation:check test
+CHECKS ?= check translation:check test snippets:check
 frontend-checks:
 	@[ -n "$(strip $(CHECKS))" ] || { echo "CHECKS names no task" >&2; exit 2; }
 	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
@@ -73,8 +74,8 @@ FRONTEND_WRITE = docker run --rm \
 	$$(docker info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless || echo --user "$$(id -u):$$(id -g)") \
 	-v "$(CURDIR):/repo"
 
-# applies what the formatter and the linter can fix, in the same image, and writes the changed
-# files back into frontend/apps/remark42
+# applies what the formatter can fix anywhere in the repository and the linter in the widget, in
+# the same image, and writes the changed files back into the checkout
 frontend-format:
 	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
 		$(FRONTEND_WRITE) "$$id" fix

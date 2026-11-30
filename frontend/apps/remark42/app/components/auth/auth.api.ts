@@ -375,7 +375,7 @@ export function oauthSignin(url: string): Promise<User | null> {
           handleWindowVisibilityChange();
         }, 60 * 1000);
 
-        return null;
+        return;
       }
 
       resolve(user);
