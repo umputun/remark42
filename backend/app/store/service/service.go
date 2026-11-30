@@ -292,8 +292,9 @@ func (s *DataStore) ResubmitStagingImages(sites []string) error {
 	}
 	var errs []error
 	for _, site := range sites {
-		locator := store.Locator{SiteID: site}
-		comments, err := s.FindSince(locator, "time", store.User{}, since)
+		// the comments as stored, held ones included, as their pictures have to be kept as well
+		req := engine.FindRequest{Locator: store.Locator{SiteID: site}, Sort: "time", Since: since, AdminRequest: true}
+		comments, err := s.Engine.Find(req)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("problem finding comments for site %s: %w", site, err))
 		}
@@ -1169,13 +1170,14 @@ func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, auth
 	}
 }
 
-// eachUserComment calls fn for every comment of the user on the site, reading them page by page and keeping
-// no page once it is passed on. It stops on a page with nothing new, as an engine may ignore Skip. For a
-// user with no comments fn is never called
+// eachUserComment calls fn for every comment of the user on the site, held ones included, reading them page by
+// page and keeping no page once it is passed on. It stops on a page with nothing new, as an engine may ignore
+// Skip. For a user with no comments fn is never called
 func (s *DataStore) eachUserComment(siteID, userID string, fn func(c store.Comment)) error {
 	seen := map[string]bool{}
 	for skip := 0; ; {
-		comments, err := s.Engine.Find(engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID, Skip: skip})
+		comments, err := s.Engine.Find(engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID, Skip: skip,
+			AdminRequest: true})
 		if err != nil {
 			return err
 		}
