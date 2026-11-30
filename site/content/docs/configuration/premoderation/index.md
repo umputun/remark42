@@ -38,4 +38,4 @@ An instance can serve several sites, each with its own list of admins. A user wh
 
 ## Notifications
 
-A held comment is announced to admin destinations only, with "comment is pending approval" in place of its text. See [Notifications](https://remark42.com/docs/configuration/notifications/) for the details.
+A held comment is announced to admin destinations only, and the authors of the comments above it are not told until it is approved. Telegram, Slack and the webhook carry it without the text, with "comment is pending approval" in its place, while the admin email marks the subject as pending and shows the comment. See [Notifications](https://remark42.com/docs/configuration/notifications/) for the details.

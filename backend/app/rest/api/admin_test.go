@@ -1249,39 +1249,31 @@ func TestAdmin_ApprovePreviousComments(t *testing.T) {
 		require.NoError(t, err)
 		srv.Premoderator = p
 	})
-	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
-		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
-	c2 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
-		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
-	c3 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
-		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
 
-	id1, err := srv.DataService.Create(c1)
-	assert.NoError(t, err)
-	id2, err := srv.DataService.Create(c2)
-	assert.NoError(t, err)
-	id3, err := srv.DataService.Create(c3)
-	assert.NoError(t, err)
-
-	assert.Equal(t, false, c1.PendingApproval)
-	assert.Equal(t, false, c2.PendingApproval)
-	assert.Equal(t, false, c3.PendingApproval)
+	// under "first" the comments of a user with none approved yet start held
+	ids := []string{
+		addComment(t, store.Comment{Text: "test test #1", Locator: locator}, ts),
+		addComment(t, store.Comment{Text: "test test #2", Locator: locator}, ts),
+		addComment(t, store.Comment{Text: "test test #3", Locator: locator}, ts),
+	}
+	for _, id := range ids {
+		c, err := srv.DataService.Get(locator, id, store.User{})
+		require.NoError(t, err)
+		require.True(t, c.PendingApproval, "the comment starts held")
+	}
 
 	// approve the first comment
 	body, code := callAdminOnly(t, http.MethodPut,
-		ts.URL+"/api/v1/admin/comment/"+id1+"/approve?site=remark42&url=https://radio-t.com/blah", adminUmputunToken)
+		ts.URL+"/api/v1/admin/comment/"+ids[0]+"/approve?site=remark42&url="+locator.URL+"&approved=1", adminUmputunToken)
 	require.Equal(t, http.StatusOK, code, body)
 
-	// given our moderation strategy ensure that also other comments have been approved
-	c2, err = srv.pubRest.dataService.Get(c2.Locator, id2, c2.User)
-	t.Logf("c2: %+v", c2)
-	assert.NoError(t, err)
-	assert.Equal(t, false, c2.PendingApproval)
-
-	c3, err = srv.pubRest.dataService.Get(c3.Locator, id3, c3.User)
-	t.Logf("c3: %+v", c3)
-	assert.NoError(t, err)
-	assert.Equal(t, false, c3.PendingApproval)
+	// "first" releases the other held comments of the same author too
+	for _, id := range ids {
+		c, err := srv.DataService.Get(locator, id, store.User{})
+		require.NoError(t, err)
+		assert.False(t, c.PendingApproval, "the approved comment and the released ones are not held")
+	}
 }
 
 // a user's avatar can be stored twice: under the user ID, where the providers store it, and in another
