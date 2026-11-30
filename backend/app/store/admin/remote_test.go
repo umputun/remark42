@@ -19,6 +19,7 @@ import (
 	"github.com/go-pkgz/jrpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/umputun/remark42/backend/app/store/internal/rpccall"
 )
 
 func TestRemote_Key(t *testing.T) {
@@ -131,13 +132,13 @@ func TestRemote_NullResult(t *testing.T) {
 	assert.Empty(t, admins)
 
 	_, err = c.Key("site")
-	require.ErrorIs(t, err, errNoResult, "no key must not become an empty signing key")
+	require.ErrorIs(t, err, rpccall.ErrNoResult, "no key must not become an empty signing key")
 
 	_, err = c.Email("site")
-	require.ErrorIs(t, err, errNoResult)
+	require.ErrorIs(t, err, rpccall.ErrNoResult)
 
 	_, err = c.Enabled("site")
-	require.ErrorIs(t, err, errNoResult)
+	require.ErrorIs(t, err, rpccall.ErrNoResult)
 }
 
 func TestRemote_KeyRejectsEmpty(t *testing.T) {

@@ -382,6 +382,7 @@ func TestFsStore_location(t *testing.T) {
 		{100, "u4/6851dcde6024e03258a66705f29e14b506048c74.png", "/tmp/u4/07/6851dcde6024e03258a66705f29e14b506048c74.png"},
 		{5, "user/6851dcde6024e03258a66705f29e14b506048c74.png", "/tmp/user/1/6851dcde6024e03258a66705f29e14b506048c74.png"},
 		{5, "aa-xxxyz.png", "/tmp/unknown/3/aa-xxxyz.png"},
+		{3, "u1/abcdefg.png", "/tmp/u1/0/abcdefg.png"},
 		{0, "12345", "/tmp/unknown/12345"},
 		{0, "user/12345", "/tmp/user/12345"},
 	}

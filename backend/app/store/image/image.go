@@ -11,7 +11,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // not used for cryptography
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -312,20 +311,10 @@ func (s *Service) srcImageIDs(src string, includeProxied bool) (ids []string) {
 			}
 		}
 	}
-	if includeProxied && strings.Contains(src, s.ProxyAPI) {
-		proxiedURL, err := url.Parse(src)
-		if err != nil {
-			return ids
+	if includeProxied {
+		if img, ok := s.proxiedImage(src); ok {
+			ids = append(ids, img.ID)
 		}
-		imgURL, err := base64.URLEncoding.DecodeString(proxiedURL.Query().Get("src"))
-		if err != nil {
-			return ids
-		}
-		imgID, err := CachedImgID(string(imgURL))
-		if err != nil {
-			return ids
-		}
-		ids = append(ids, imgID)
 	}
 	return ids
 }

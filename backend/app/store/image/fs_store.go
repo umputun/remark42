@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,13 +24,9 @@ type FileSystem struct {
 	Partitions int
 
 	moveLock sync.Mutex // needed only for deleting images or moving them from staging to permanent storage
-	crc      struct {
-		*crc64.Table
-		sync.Once
-		mask    string
-		divider uint64
-	}
 }
+
+var crcTable = crc64.MakeTable(crc64.ECMA)
 
 // Save saves image with given id to local FS, staging directory.
 // Files partitioned across multiple subdirectories, and the final path includes part, i.e. /location/user1/03/123-4567
@@ -238,18 +233,6 @@ func (f *FileSystem) checkID(id string) error {
 // the end result is a full path like this - /tmp/images/user1/92/xxx-yyy.png.
 // Number of partitions defined by FileSystem.Partitions
 func (f *FileSystem) location(base, id string) string {
-	partition := func(id string) string {
-		f.crc.Do(func() {
-			f.crc.Table = crc64.MakeTable(crc64.ECMA)
-			p := int(math.Round(math.Log10(float64(f.Partitions))))
-			f.crc.mask = "%0" + strconv.Itoa(p) + "d"
-			f.crc.divider = uint64(math.Pow(10, float64(p)))
-		})
-		checksum64 := crc64.Checksum([]byte(id), f.crc.Table)
-		partition := checksum64 % f.crc.divider
-		return fmt.Sprintf(f.crc.mask, partition)
-	}
-
 	user, file := "unknown", id // default if no user in id
 	if elems := strings.Split(id, "/"); len(elems) == 2 {
 		user, file = elems[0], elems[1] // user in id
@@ -259,5 +242,8 @@ func (f *FileSystem) location(base, id string) string {
 		return path.Join(base, user, file) // avoid partition directory if 0 Partitions
 	}
 
-	return path.Join(base, user, partition(id), file)
+	// the number of digits rounds, so 5 partitions are 10 directories, 0 to 9
+	digits := int(math.Round(math.Log10(float64(f.Partitions))))
+	partition := crc64.Checksum([]byte(id), crcTable) % uint64(math.Pow10(digits))
+	return path.Join(base, user, fmt.Sprintf("%0*d", digits, partition), file)
 }
