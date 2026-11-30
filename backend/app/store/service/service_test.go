@@ -4562,22 +4562,57 @@ func TestService_ApproveCommentsReleased(t *testing.T) {
 	assert.Empty(t, released)
 }
 
-// a release in "first" mode lists the held comments of the author, which a plain listing leaves out
+// a release in "first" mode lists the held comments of the author on every post, which a plain listing
+// leaves out, and leaves the held comments of other authors as they are
 func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
 	eng, teardown := prepStoreEngine(t)
 	defer teardown()
 	svc := DataStore{Engine: eng}
 
-	locator := store.Locator{URL: "https://radio-t.com/blah", SiteID: "radio-t"}
-	held := store.Comment{ID: "held", Text: "held comment", Timestamp: time.Now(), Locator: locator,
-		User: store.User{ID: "user2", Name: "other user"}, PendingApproval: true}
-	_, err := eng.Create(held)
-	require.NoError(t, err)
+	first := store.Locator{URL: "https://radio-t.com/blah", SiteID: "radio-t"}
+	second := store.Locator{URL: "https://radio-t.com/blah2", SiteID: "radio-t"}
+	user := store.User{ID: "user2", Name: "other user"}
+	now := time.Now()
+	held := store.Comment{ID: "held", Text: "held comment", Timestamp: now, Locator: first,
+		User: user, PendingApproval: true}
+	heldElsewhere := store.Comment{ID: "held-elsewhere", Text: "held on another post", Timestamp: now.Add(time.Second),
+		Locator: second, User: user, PendingApproval: true}
+	heldOtherUser := store.Comment{ID: "held-other-user", Text: "held comment of someone else", Timestamp: now.Add(2 * time.Second),
+		Locator: second, User: store.User{ID: "user3", Name: "another user"}, PendingApproval: true}
+	for _, c := range []store.Comment{held, heldElsewhere, heldOtherUser} {
+		_, err := eng.Create(c)
+		require.NoError(t, err)
+	}
 
-	comment, released, err := svc.ApproveComments(locator, held.ID, true, true)
+	// a plain listing of the author's comments leaves the held ones out, wherever they are
+	listed, err := svc.User(first.SiteID, user.ID, 10, 0, user)
+	require.NoError(t, err)
+	assert.Empty(t, listed, "a plain listing leaves the held comments out")
+
+	comment, released, err := svc.ApproveComments(first, held.ID, true, true)
 	require.NoError(t, err)
 	assert.False(t, comment.PendingApproval)
-	require.Len(t, released, 1, "the held comment is found even though a plain listing leaves it out")
-	assert.Equal(t, held.ID, released[0].ID)
-	assert.False(t, released[0].PendingApproval)
+
+	releasedIDs := make([]string, 0, len(released))
+	for _, c := range released {
+		releasedIDs = append(releasedIDs, c.ID)
+	}
+	assert.ElementsMatch(t, []string{held.ID, heldElsewhere.ID}, releasedIDs,
+		"the author's held comments are released across posts")
+	for _, c := range released {
+		assert.False(t, c.PendingApproval)
+		stored, e := eng.Get(engine.GetRequest{Locator: c.Locator, CommentID: c.ID})
+		require.NoError(t, e)
+		assert.False(t, stored.PendingApproval, "the released comment is approved in the store")
+	}
+
+	// another author's held comment is not this author's to release
+	other, err := eng.Get(engine.GetRequest{Locator: heldOtherUser.Locator, CommentID: heldOtherUser.ID})
+	require.NoError(t, err)
+	assert.True(t, other.PendingApproval, "another author's held comment stays held")
+
+	// the author's comments are visible on both posts now
+	listed, err = svc.User(first.SiteID, user.ID, 10, 0, user)
+	require.NoError(t, err)
+	assert.Len(t, listed, 2, "both released comments are listed")
 }

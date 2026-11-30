@@ -244,17 +244,18 @@ func (s *public) findUserCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 			return nil, e
 		}
 
-		// filter deleted from last comments view. Blocked marked as deleted and will sneak in without
+		// filter deleted from the user's comments view. Blocked users' comments are marked as deleted
+		// and would sneak in without
 		deleteFilter := func(c store.Comment) bool { return !c.Deleted }
-		filteredComments := filterComments(comments, deleteFilter)
+		comments = filterComments(comments, deleteFilter)
 		// we don't want to leak unapproved comments
-		filteredComments = s.premoderator.FilterVisibleTo(comments, user)
+		comments = s.premoderator.FilterVisibleTo(comments, user)
 
 		count, e := s.dataService.UserCount(siteID, userID)
 		if e != nil {
 			return nil, e
 		}
-		return userComments{Comments: filteredComments, Count: count}, nil
+		return userComments{Comments: comments, Count: count}, nil
 
 	}, http.StatusBadRequest, "can't get comment by user id", rest.ErrCommentNotFound)
 }

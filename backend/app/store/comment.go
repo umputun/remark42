@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/microcosm-cc/bluemonday"
-	"golang.org/x/net/html"
 	nethtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
@@ -396,7 +395,7 @@ func sanitizeURL(inp string) string {
 	clean := urlPolicy.Sanitize(h)
 	if match := reHref.FindStringSubmatch(clean); len(match) > 1 {
 		// bluemonday trims spaces before parsing only, trim the ones left at the end after an empty fragment is dropped
-		return strings.TrimSpace(html.UnescapeString(match[1]))
+		return strings.TrimSpace(nethtml.UnescapeString(match[1]))
 	}
 	return "" // this shouldn't happen as we build the href
 }
@@ -423,8 +422,8 @@ func (c *Comment) Hrefs(first bool) (map[string]bool, error) {
 		return nil, fmt.Errorf("can't parse comment: %w", err)
 	}
 	hrefs := make(map[string]bool)
-	var collect func(n *html.Node)
-	collect = func(n *html.Node) {
+	var collect func(n *nethtml.Node)
+	collect = func(n *nethtml.Node) {
 		if first && len(hrefs) > 0 {
 			return
 		}

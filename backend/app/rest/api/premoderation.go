@@ -41,6 +41,8 @@ func newPremoderationStrategy(str string) (Premoderation, error) {
 	}
 }
 
+// PremoderationStore is what a Premoderator reads: the comments of a user, the admin and verified status
+// of a user, and the approval of a comment.
 type PremoderationStore interface {
 	ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (store.Comment, []store.Comment, error)
 	AdminForSite(siteID string, user store.User) bool
@@ -48,6 +50,8 @@ type PremoderationStore interface {
 	User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error)
 }
 
+// Premoderator holds the premoderation strategy and decides which comments wait for approval and which
+// readers see them while they wait.
 type Premoderator struct {
 	strategy Premoderation
 	store    PremoderationStore
@@ -62,6 +66,7 @@ func NewPremoderator(strategy string, store PremoderationStore) (Premoderator, e
 	return Premoderator{strategy: strat, store: store}, nil
 }
 
+// IsAdmin reports whether the user administers the site, as admin status is kept per site.
 func (p *Premoderator) IsAdmin(siteID string, user store.User) bool {
 	return p.store.AdminForSite(siteID, user)
 }
@@ -154,7 +159,7 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 	case PremoderationAll:
 		// we always want to check what is being posted
 		// unless the user missclicked and the text is identical
-		textIsIdentical := strings.ToLower(currComment.Text) == strings.ToLower(edited.Text)
+		textIsIdentical := strings.EqualFold(currComment.Text, edited.Text)
 		if textIsIdentical { // keep the status as is
 			return currComment.PendingApproval, nil
 		}

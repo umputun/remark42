@@ -997,6 +997,9 @@ func (s *DataStore) IsBlocked(siteID, userID string) bool {
 	return err == nil && ro
 }
 
+// AdminForSite reports whether the user administers the site. Admin status is kept per site, so a user who
+// is an admin of one site is not an admin of another, while the basic-auth admin, who has no site of their
+// own, is an admin of every site.
 func (s *DataStore) AdminForSite(siteID string, user store.User) bool {
 	if !user.Admin {
 		return false

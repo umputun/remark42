@@ -24,15 +24,15 @@ type mockPremoderationStore struct {
 	approveID      string
 }
 
-func (m *mockPremoderationStore) IsVerified(siteID, userID string) bool {
+func (m *mockPremoderationStore) IsVerified(_, _ string) bool {
 	return m.isVerified
 }
 
-func (m *mockPremoderationStore) AdminForSite(siteID string, user store.User) bool {
+func (m *mockPremoderationStore) AdminForSite(_ string, user store.User) bool {
 	return user.Admin
 }
 
-func (m *mockPremoderationStore) User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error) {
+func (m *mockPremoderationStore) User(_, _ string, _, _ int, _ store.User) ([]store.Comment, error) {
 	if m.userErr != nil {
 		return nil, m.userErr
 	}

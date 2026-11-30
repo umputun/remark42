@@ -479,7 +479,7 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time, admin
 // "users" bucket has sub-bucket for each userID, and keeps it as ts:ref.
 // Deleted comments keep their reference there; unless withDeleted is set they are passed over
 // and do not count towards limit or skip. A user with no comments on the site gets an empty list.
-func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDeleted bool, adminReq bool) (comments []store.Comment, err error) {
+func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDeleted, adminReq bool) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
 
 	if limit == 0 || limit > userLimit {
