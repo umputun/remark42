@@ -295,9 +295,13 @@ export function mountCommentForm(root, initial, initialDeps) {
       setState({ isErrorShown: true, errorMessage: deps.intl.formatMessage(errorMessages[401]) });
       return;
     }
+    // nothing changed: the edit closes and nothing is sent. The draft goes as it does after a
+    // save, since a reply under the same comment starts from it
     if (text === props.value) {
+      removePersistedComment(props.id);
       deps.onCancel?.();
       setState({ preview: null });
+      return;
     }
     setState({ isDisabled: true, isErrorShown: false, text });
     // a string only: until iframe.html sets the global, the name resolves to an element of the
