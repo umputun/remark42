@@ -10,7 +10,7 @@ import (
 	"github.com/umputun/remark42/backend/app/store"
 )
 
-// errPremoderationDisabled reports an attempt to change a comment's approval while premoderation is off.
+// errPremoderationDisabled reports an attempt to hold a comment while premoderation is off.
 var errPremoderationDisabled = errors.New("premoderation is disabled")
 
 // Premoderation strategy defined in the system as part of the initialization.
@@ -121,9 +121,10 @@ func (p Premoderator) Active() bool {
 	return p.strategy != PremoderationNone
 }
 
-// VisibleTo reports whether the comment is visible to the user.
+// VisibleTo reports whether the comment is visible to the user. A held comment is visible to its author and the
+// admins only, whatever the strategy, as one held before the strategy changed to none stays held until approved
 func (p Premoderator) VisibleTo(c store.Comment, user store.User) bool {
-	if !c.PendingApproval || !p.Active() {
+	if !c.PendingApproval {
 		return true
 	}
 	return p.IsAdmin(c.Locator.SiteID, user) || c.User.ID == user.ID
@@ -131,9 +132,6 @@ func (p Premoderator) VisibleTo(c store.Comment, user store.User) bool {
 
 // FilterVisibleTo returns only the comments visible to the user.
 func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User) []store.Comment {
-	if !p.Active() {
-		return comments
-	}
 	return slices.DeleteFunc(slices.Clone(comments), func(c store.Comment) bool {
 		return !p.VisibleTo(c, user)
 	})
@@ -141,9 +139,11 @@ func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User)
 
 // ApproveComment approves or rejects the comment with the given id. It returns the comment and, when the
 // call released comments from premoderation, those comments, so they can be announced to their readers.
+// With the strategy none a comment held before can still be approved, while a rejection, which holds a
+// comment, is refused.
 func (p Premoderator) ApproveComment(locator store.Locator, id string, approveStatus bool) (
 	comment store.Comment, released []store.Comment, err error) {
-	if !p.Active() {
+	if !p.Active() && !approveStatus {
 		return store.Comment{}, nil, errPremoderationDisabled
 	}
 

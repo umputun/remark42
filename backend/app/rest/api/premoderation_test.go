@@ -222,10 +222,12 @@ func TestPremoderatorVisibleTo(t *testing.T) {
 		assert.True(t, p.VisibleTo(c, stranger))
 	})
 
-	t.Run("inactive strategy: pending visible to all", func(t *testing.T) {
+	t.Run("inactive strategy: pending held before is not visible to stranger", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationNone, store: &mockPremoderationStore{}}
 		c := store.Comment{PendingApproval: true, User: author}
-		assert.True(t, p.VisibleTo(c, stranger))
+		assert.False(t, p.VisibleTo(c, stranger))
+		assert.True(t, p.VisibleTo(c, author))
+		assert.True(t, p.VisibleTo(c, admin))
 	})
 
 	t.Run("pending visible to admin", func(t *testing.T) {
@@ -255,10 +257,11 @@ func TestPremoderatorFilterVisibleTo(t *testing.T) {
 	approved := store.Comment{ID: "1", PendingApproval: false, User: author}
 	pending := store.Comment{ID: "2", PendingApproval: true, User: author}
 
-	t.Run("inactive returns all", func(t *testing.T) {
+	t.Run("inactive leaves out pending held before", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationNone, store: &mockPremoderationStore{}}
 		got := p.FilterVisibleTo([]store.Comment{approved, pending}, stranger)
-		assert.Len(t, got, 2)
+		require.Len(t, got, 1)
+		assert.Equal(t, "1", got[0].ID)
 	})
 
 	t.Run("admin sees all", func(t *testing.T) {
@@ -361,12 +364,22 @@ func TestPremoderatorApproveComment(t *testing.T) {
 	loc := store.Locator{SiteID: "site1", URL: "http://example.com/post"}
 	approved := store.Comment{ID: "c1", PendingApproval: false}
 
-	t.Run("none strategy rejects approval", func(t *testing.T) {
+	t.Run("none strategy rejects a rejection", func(t *testing.T) {
+		m := &mockPremoderationStore{approved: approved}
+		p := Premoderator{strategy: PremoderationNone, store: m}
+		_, _, err := p.ApproveComment(loc, "c1", false)
+		require.ErrorIs(t, err, errPremoderationDisabled)
+		assert.Empty(t, m.approveID, "the store is not asked to change anything")
+	})
+
+	t.Run("none strategy approves a comment held before", func(t *testing.T) {
 		m := &mockPremoderationStore{approved: approved}
 		p := Premoderator{strategy: PremoderationNone, store: m}
 		_, _, err := p.ApproveComment(loc, "c1", true)
-		require.ErrorIs(t, err, errPremoderationDisabled)
-		assert.Empty(t, m.approveID, "the store is not asked to change anything")
+		require.NoError(t, err)
+		assert.Equal(t, "c1", m.approveID)
+		assert.True(t, m.approveStatus)
+		assert.False(t, m.approvePrev)
 	})
 
 	t.Run("first strategy passes approvePrevious=true", func(t *testing.T) {

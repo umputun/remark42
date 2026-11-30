@@ -129,7 +129,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if format == "tree" {
-			withInfo := treeWithInfo{Tree: service.MakeTree(treeComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user), s.premoderator.Active()), Info: commentsInfo}
+			withInfo := treeWithInfo{Tree: service.MakeTree(treeComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user)), Info: commentsInfo}
 			withInfo.Info.CountLeft = withInfo.CountLeft()
 			withInfo.Info.LastComment = withInfo.LastComment()
 			// a first page with more to come lists the pins of the later pages too; a whole thread holds its pins

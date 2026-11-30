@@ -551,7 +551,6 @@ export function mountComment(root, initial) {
     }
 
     const admin = isAdmin();
-    const premoderationActive = StaticStore.config.premoderation;
     const isReplying = props.editMode === CommentMode.Reply;
     const isEditing = props.editMode === CommentMode.Edit;
     // TODO: we also have critical_score, so we need to collapse comments with it in future
@@ -659,7 +658,8 @@ export function mountComment(root, initial) {
     if (admin && !props.isUserBanned && o.delete) {
       infoParts.push(deleted);
     }
-    if ((admin || isCurrentUser()) && o.pendingApproval && !o.delete && premoderationActive) {
+    // a comment held before premoderation was turned off stays held, so this does not depend on the config
+    if ((admin || isCurrentUser()) && o.pendingApproval && !o.delete) {
       infoParts.push(pending);
     }
     placeVotes();
@@ -672,7 +672,7 @@ export function mountComment(root, initial) {
     /** @type {Node[]} */
     const bodyParts = [];
     if (!props.collapsed || props.view === 'pinned') {
-      const masked = Boolean(o.pendingApproval) && !o.delete && !admin && !isCurrentUser() && premoderationActive;
+      const masked = Boolean(o.pendingApproval) && !o.delete && !admin && !isCurrentUser();
       const html = o.delete ? say('deletedComment') : masked ? say('pendingApprovalText') : o.text;
       // only when it differs: setting it again would replace the nodes, and reload the images
       if (html !== textHtml) {

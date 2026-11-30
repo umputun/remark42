@@ -1851,3 +1851,84 @@ func TestRest_FindUserViewWithHeldComments(t *testing.T) {
 		assert.Equal(t, plain.Info.Count, userView.Info.Count, "%s: the user view counts the comments the same way", viewer.name)
 	}
 }
+
+// a comment held while premoderation was on stays held after the instance is switched to PREMODERATION=none:
+// readers other than its author and the admins see it on no route, it stays out of the counts, and an admin can
+// still approve it, while a rejection, which would hold a comment, is refused
+func TestRest_HeldCommentAfterSwitchToNone(t *testing.T) {
+	ts, srv := startupT(t) // startupT runs with premoderation off
+	post := "https://radio-t.com/switched"
+	q := "site=remark42&url=" + post
+	now := time.Now().Add(-time.Hour)
+	for _, c := range []store.Comment{
+		{ID: "parent", Text: "parent text", User: store.User{ID: "provider1_dev2", Name: "parent author"}, Timestamp: now},
+		// held under the earlier mode, a reply to the parent with a reply of its own; everything its author wrote
+		// carries the marker
+		{ID: "held", ParentID: "parent", Text: "HELD-TEXT", Orig: "HELD-TEXT", PendingApproval: true, PostTitle: "HELD-TEXT title",
+			Edit: &store.Edit{Timestamp: now.Add(time.Minute), Summary: "HELD-TEXT summary"},
+			User: store.User{ID: "provider1_dev", Name: "developer one"}, Timestamp: now.Add(time.Second)},
+		{ID: "reply", ParentID: "held", Text: "reply to the held one", User: store.User{ID: "provider1_dev2", Name: "parent author"},
+			Timestamp: now.Add(2 * time.Second)},
+	} {
+		c.Locator = store.Locator{SiteID: "remark42", URL: post}
+		_, err := srv.DataService.Engine.Create(c)
+		require.NoError(t, err)
+	}
+
+	// what each route shows a guest besides the held comment, so a route that answers nothing fails
+	routes := []struct{ name, url, shows string }{
+		{"find", "/api/v1/find?" + q, "reply to the held one"},
+		{"find tree", "/api/v1/find?format=tree&" + q, "reply to the held one"},
+		{"find since", "/api/v1/find?since=1000&" + q, "reply to the held one"},
+		{"id", "/api/v1/id/held?" + q, ""},
+		{"user comments", "/api/v1/comments?site=remark42&user=provider1_dev", ""},
+		{"last", "/api/v1/last/10?site=remark42", "reply to the held one"},
+		{"post feed", "/api/v1/rss/post?" + q, "reply to the held one"},
+		{"site feed", "/api/v1/rss/site?site=remark42", "reply to the held one"},
+		// the replies to the author of the held comment, among them the one quoting it
+		{"reply feed", "/api/v1/rss/reply?site=remark42&user=provider1_dev", "reply to the held one"},
+	}
+	for _, r := range routes {
+		t.Run("guest, "+r.name, func(t *testing.T) {
+			body, code := call(t, http.MethodGet, ts.URL+r.url, "", "")
+			if r.name == "id" {
+				assert.Equal(t, http.StatusBadRequest, code, "a guest gets the held comment as one that does not exist")
+			} else {
+				require.Equal(t, http.StatusOK, code, body)
+			}
+			assert.Contains(t, body, r.shows)
+			assert.NotContains(t, body, "HELD-TEXT", "a guest does not see the held comment")
+		})
+	}
+	for _, viewer := range []struct{ name, token string }{{"author", devToken}, {"admin", adminUmputunToken}} {
+		for _, r := range routes[:4] {
+			t.Run(viewer.name+", "+r.name, func(t *testing.T) {
+				body, code := call(t, http.MethodGet, ts.URL+r.url, "", viewer.token)
+				require.Equal(t, http.StatusOK, code, body)
+				assert.Contains(t, body, "HELD-TEXT", "the held comment is shown to its author and the admins")
+			})
+		}
+	}
+
+	count := func(t *testing.T) int {
+		return int(callJSON[R.JSON](t, http.MethodGet, ts.URL+"/api/v1/count?"+q, "", "")["count"].(float64))
+	}
+	findCount := func(t *testing.T) int {
+		return callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?"+q, "", "").Info.Count
+	}
+	assert.Equal(t, 2, count(t), "the held comment is not counted")
+	assert.Equal(t, 2, findCount(t), "the held comment is not counted in the post info")
+
+	approveURL := ts.URL + "/api/v1/admin/comment/held/approve?" + q
+	body, code := call(t, http.MethodPut, approveURL+"&approved=0", "", "basic:password")
+	assert.Equal(t, http.StatusBadRequest, code, "a rejection is refused: "+body)
+	body, code = call(t, http.MethodPut, ts.URL+"/api/v1/admin/comment/parent/approve?"+q+"&approved=0", "", "basic:password")
+	assert.Equal(t, http.StatusBadRequest, code, "an approved comment is not held again: "+body)
+	body, code = call(t, http.MethodPut, approveURL+"&approved=1", "", "basic:password")
+	require.Equal(t, http.StatusOK, code, body)
+
+	assert.Equal(t, 3, count(t), "the approved comment is counted")
+	assert.Equal(t, 3, findCount(t), "the approved comment is counted in the post info")
+	body, _ = call(t, http.MethodGet, ts.URL+"/api/v1/find?"+q, "", "")
+	assert.Contains(t, body, "HELD-TEXT", "the approved comment is shown to everyone")
+}

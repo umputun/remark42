@@ -716,6 +716,59 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 	waitVisible(t, additional.Locator(`button:has-text("Copied!")`))
 }
 
+// TestComment_HeldCommentWithPremoderationOff covers a comment held before PREMODERATION was set to none,
+// which stays held until an admin approves it. No instance of the stack runs with none, and the widget reads
+// the mode from the config alone, so the pages are served a config with premoderation off while the stack's own
+// links mode holds the comment, a link in it. With premoderation off the widget still marks the held comment for
+// the admin and offers Approve on it, and only on it, and a guest sees the widget's sentence in place of its text
+func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
+	t.Parallel()
+
+	held := "held before premoderation was off " + runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("heldoff"))
+	postCommentMatching(t, authorFrame, held+" [a link](https://example.com)", held)
+
+	off := map[string]any{"premoderation": false}
+	admin := newPage(t)
+	rewritten := configWith(t, admin, baseURL, probeURL, off)
+	adminFrame := openThread(t, admin)
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	signInDev(t, admin, adminFrame)
+
+	approve := comment(adminFrame, held).Locator(".comment-actions-additional").First().Locator(`button:text-is("Approve")`)
+	waitVisible(t, comment(adminFrame, held).GetByText("Comment pending approval"))
+	waitVisible(t, approve)
+
+	// an approved comment offers neither action with premoderation off
+	approved := "approved reply " + runID
+	require.NoError(t, actions(adminFrame, held).Locator(`button:has-text("Reply")`).Click())
+	submitForm(t, replyForm(t, adminFrame), approved)
+	approvedMenu := comment(adminFrame, approved).Locator(".comment-actions-additional").First()
+	waitVisible(t, approvedMenu.Locator(`button:has-text("Pin")`))
+	for _, name := range []string{"Approve", "Disapprove"} {
+		n, err := approvedMenu.Locator(`button:text-is("` + name + `")`).Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "an approved comment offers %s with premoderation off", name)
+	}
+
+	// the reply keeps the held comment in a guest's thread, with the widget's sentence in place of its text
+	guest := newPage(t)
+	configWith(t, guest, baseURL, probeURL, off)
+	guestFrame := openThread(t, guest)
+	waitVisible(t, comment(guestFrame, approved))
+	waitVisible(t, guestFrame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment is pending approval"}))
+
+	require.NoError(t, approve.Click())
+	waitHidden(t, approve, "Approve stayed on the comment it approved")
+	waitHidden(t, comment(adminFrame, held).GetByText("Comment pending approval"),
+		"the approved comment is still marked as pending")
+
+	guestFrame = openThread(t, guest)
+	waitVisible(t, comment(guestFrame, held))
+}
+
 // TestComment_EditCountdownCountsDown covers what the countdown says, which nothing else reads.
 // TestComment_EditWithinTheDeadline waits for the element and TestComment_EditExpiresAfterTheDeadline
 // waits for it to go, so a timer rendering blank, showing the wrong unit, or frozen at its starting

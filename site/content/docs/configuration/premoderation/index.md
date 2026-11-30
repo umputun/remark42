@@ -32,6 +32,10 @@ curl -X PUT 'https://your.remark42.example/api/v1/admin/comment/{id}/approve?sit
 
 `approved=1` approves the comment, any other value rejects it. See the [API documentation](https://remark42.com/docs/contributing/api/) for the full list of endpoints.
 
+## Turning premoderation off
+
+A comment held while `PREMODERATION` had another value stays held after it is changed to `none`: it is still hidden from everyone except its author and the admins, and left out of the counts. An admin approves it as before, with Approve under the comment, the only premoderation action the widget offers then. A rejection is refused under `none`, as nothing is held under it.
+
 ## Admin status is per site
 
 An instance can serve several sites, each with its own list of admins. A user who is an admin of one site is not an admin of another, so they do not see that site's held comments and their own comments there are held like anyone else's. The basic-auth admin, the one signing in with `ADMIN_PASSWD`, is an admin of every site.

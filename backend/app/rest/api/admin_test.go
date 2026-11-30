@@ -1245,21 +1245,26 @@ func TestAdmin_ApproveComments(t *testing.T) {
 
 // with premoderation off nothing can be held, so approving or disapproving is rejected and leaves
 // the comment as it is
+// with premoderation off a comment can't be held, so a rejection is refused, while an approval is accepted for
+// a comment held before premoderation was turned off
 func TestAdmin_ApproveCommentsDisabled(t *testing.T) {
 	ts, srv := startupT(t)
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
 	id := addComment(t, store.Comment{Text: "not held", Locator: locator}, ts)
 
-	for _, approved := range []string{"1", "0"} {
-		body, code := callAdminOnly(t, http.MethodPut,
-			ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+locator.URL+"&approved="+approved,
-			adminUmputunToken)
-		assert.Equal(t, http.StatusBadRequest, code, body)
-	}
-
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+locator.URL+"&approved=0", adminUmputunToken)
+	assert.Equal(t, http.StatusBadRequest, code, body)
 	comment, err := srv.DataService.Get(locator, id, store.User{})
 	require.NoError(t, err)
 	assert.False(t, comment.PendingApproval, "the rejected request changed nothing")
+
+	body, code = callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+locator.URL+"&approved=1", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code, body)
+	comment, err = srv.DataService.Get(locator, id, store.User{})
+	require.NoError(t, err)
+	assert.False(t, comment.PendingApproval, "the approval of an approved comment changed nothing")
 }
 
 func TestAdmin_ApprovePreviousComments(t *testing.T) {

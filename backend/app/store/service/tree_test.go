@@ -39,14 +39,14 @@ func TestMakeTree(t *testing.T) {
 		{Locator: loc, ID: "611", ParentID: "61", Deleted: true},
 	}
 
-	res := MakeTree(comments, "time", 0, "", nonAdminUser, false, true)
+	res := MakeTree(comments, "time", 0, "", nonAdminUser, false)
 	resJSON, err := json.Marshal(&res)
 	require.NoError(t, err)
 
 	expJSON := mustLoadJSONFile(t, "testdata/tree.json")
 	assert.Equal(t, expJSON, resJSON)
 
-	res = MakeTree([]store.Comment{}, "time", 0, "", nonAdminUser, false, true)
+	res = MakeTree([]store.Comment{}, "time", 0, "", nonAdminUser, false)
 	assert.Equal(t, &Tree{}, res)
 }
 
@@ -77,7 +77,7 @@ func TestMakeEmptySubtree(t *testing.T) {
 		{Locator: loc, ID: "3", Timestamp: ts(48, 1), Deleted: true}, // deleted top level
 	}
 
-	res := MakeTree(comments, "time", 0, "", nonAdminUser, false, true)
+	res := MakeTree(comments, "time", 0, "", nonAdminUser, false)
 	resJSON, err := json.Marshal(&res)
 	require.NoError(t, err)
 	t.Log(string(resJSON))
@@ -106,50 +106,50 @@ func TestTreeSortNodes(t *testing.T) {
 		{ID: "5", Deleted: true, Timestamp: time.Date(2017, 12, 25, 19, 47, 22, 150, time.UTC)},
 	}
 
-	res := MakeTree(comments, "+active", 0, "", nonAdminUser, false, true)
+	res := MakeTree(comments, "+active", 0, "", nonAdminUser, false)
 	assert.Equal(t, "2", res.Nodes[0].Comment.ID)
 	t.Log(res.Nodes[0].Comment.ID, res.Nodes[0].tsModified)
 
-	res = MakeTree(comments, "-active", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "-active", 0, "", nonAdminUser, false)
 	t.Log(res.Nodes[0].Comment.ID, res.Nodes[0].tsModified)
 	assert.Equal(t, "1", res.Nodes[0].Comment.ID)
 
-	res = MakeTree(comments, "+time", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "+time", 0, "", nonAdminUser, false)
 	t.Log(res.Nodes[0].Comment.ID, res.Nodes[0].tsModified)
 	assert.Equal(t, "1", res.Nodes[0].Comment.ID)
 
-	res = MakeTree(comments, "-time", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "-time", 0, "", nonAdminUser, false)
 	assert.Equal(t, "6", res.Nodes[0].Comment.ID)
 
-	res = MakeTree(comments, "score", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "score", 0, "", nonAdminUser, false)
 	assert.Equal(t, "4", res.Nodes[0].Comment.ID)
 	assert.Equal(t, "3", res.Nodes[1].Comment.ID)
 	assert.Equal(t, "6", res.Nodes[2].Comment.ID)
 	assert.Equal(t, "1", res.Nodes[3].Comment.ID)
 
-	res = MakeTree(comments, "+score", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "+score", 0, "", nonAdminUser, false)
 	assert.Equal(t, "4", res.Nodes[0].Comment.ID)
 
-	res = MakeTree(comments, "-score", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "-score", 0, "", nonAdminUser, false)
 	assert.Equal(t, "2", res.Nodes[0].Comment.ID)
 	assert.Equal(t, "1", res.Nodes[1].Comment.ID)
 	assert.Equal(t, "3", res.Nodes[2].Comment.ID)
 	assert.Equal(t, "6", res.Nodes[3].Comment.ID)
 
-	res = MakeTree(comments, "+controversy", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "+controversy", 0, "", nonAdminUser, false)
 	assert.Equal(t, "3", res.Nodes[0].Comment.ID)
 	assert.Equal(t, "6", res.Nodes[1].Comment.ID)
 	assert.Equal(t, "2", res.Nodes[2].Comment.ID)
 	assert.Equal(t, "4", res.Nodes[3].Comment.ID)
 	assert.Equal(t, "1", res.Nodes[4].Comment.ID)
 
-	res = MakeTree(comments, "-controversy", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "-controversy", 0, "", nonAdminUser, false)
 	assert.Equal(t, "1", res.Nodes[0].Comment.ID)
 	assert.Equal(t, "4", res.Nodes[1].Comment.ID)
 	assert.Equal(t, "2", res.Nodes[2].Comment.ID)
 	assert.Equal(t, "3", res.Nodes[3].Comment.ID)
 
-	res = MakeTree(comments, "undefined", 0, "", nonAdminUser, false, true)
+	res = MakeTree(comments, "undefined", 0, "", nonAdminUser, false)
 	t.Log(res.Nodes[0].Comment.ID, res.Nodes[0].tsModified)
 	assert.Equal(t, "1", res.Nodes[0].Comment.ID)
 }
@@ -209,7 +209,7 @@ func TestMakeTreeLimit(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			res := MakeTree(comments, "+time", tc.limit, tc.offsetID, nonAdminUser, false, true)
+			res := MakeTree(comments, "+time", tc.limit, tc.offsetID, nonAdminUser, false)
 			assert.Equal(t, tc.wantNodes, nodeIDs(res.Nodes), "top-level nodes")
 			assert.Equal(t, tc.wantLeft, res.CountLeft(), "count left")
 			assert.Equal(t, tc.wantLast, res.LastComment(), "last comment")
@@ -228,7 +228,7 @@ func TestCountReplies(t *testing.T) {
 		{Locator: loc, ID: "c4a", ParentID: "c4", Timestamp: ts(41)},
 		{Locator: loc, ID: "c4a1", ParentID: "c4a", Timestamp: ts(42)},
 	}
-	res := MakeTree(comments, "+time", 0, "", nonAdminUser, false, true)
+	res := MakeTree(comments, "+time", 0, "", nonAdminUser, false)
 
 	byID := map[string]*Node{}
 	for _, n := range res.Nodes {
@@ -255,13 +255,12 @@ func TestMakeTreePremodaration(t *testing.T) {
 	author := store.User{Admin: false, ID: "notTheViewer"}
 	viewer := store.User{Admin: false, ID: "notTheAuthor"}
 	var tests = []struct {
-		name                string
-		comments            []store.Comment
-		premoderationActive bool
-		expectedNodes       int
-		author              store.User
-		viewer              store.User
-		isAdmin             bool
+		name          string
+		comments      []store.Comment
+		expectedNodes int
+		author        store.User
+		viewer        store.User
+		isAdmin       bool
 	}{
 		{
 			// root
@@ -276,8 +275,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "3", User: author, ParentID: "2", Text: "secondLevel A", Timestamp: ts(47, 2), PendingApproval: false},
 				{Locator: loc, ID: "4", User: author, ParentID: "2", Text: "secondLevel B", Timestamp: ts(47, 2), PendingApproval: false},
 			},
-			premoderationActive: true,
-			expectedNodes:       4, // the root is not hidden because it has comments
+			expectedNodes: 4, // the root is not hidden because it has comments
 		},
 		{
 			// 	[1](pending)
@@ -296,8 +294,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "5", User: author, ParentID: "3", Text: "[5]", Timestamp: ts(47, 2), PendingApproval: false},
 				{Locator: loc, ID: "6", User: author, ParentID: "2", Text: "[6]", Timestamp: ts(47, 2), PendingApproval: true},
 			},
-			premoderationActive: true,
-			expectedNodes:       5, // [6] is hidden
+			expectedNodes: 5, // [6] is hidden
 		},
 		{
 			// 	[1](pending)
@@ -316,8 +313,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "5", User: author, ParentID: "3", Text: "[5]", Timestamp: ts(47, 2), PendingApproval: false},
 				{Locator: loc, ID: "6", User: author, ParentID: "2", Text: "[6]", Timestamp: ts(47, 2), PendingApproval: true}, // skipped because it doen't contain replies
 			},
-			premoderationActive: true,
-			expectedNodes:       5, // [6] is hidden
+			expectedNodes: 5, // [6] is hidden
 		},
 		{
 			// 	[1](pending)
@@ -341,8 +337,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "7", Text: "[7]", Timestamp: ts(47, 2), PendingApproval: false},
 				{Locator: loc, ID: "8", User: author, ParentID: "7", Text: "[8]", Timestamp: ts(47, 2), PendingApproval: true}, // skipped because it's unapproved leaf
 			},
-			premoderationActive: true,
-			expectedNodes:       6, // [6] and [8] hidden
+			expectedNodes: 6, // [6] and [8] hidden
 		},
 		{
 			// 	[1](pending)
@@ -366,8 +361,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "7", Text: "[7]", Timestamp: ts(47, 2), PendingApproval: true},                              // skipped because it doen't contain replies
 				{Locator: loc, ID: "8", User: author, ParentID: "7", Text: "[8]", Timestamp: ts(47, 2), PendingApproval: true}, // skipped because it doen't contain replies
 			},
-			premoderationActive: true,
-			expectedNodes:       5, // [6] [7] and [8] hidden
+			expectedNodes: 5, // [6] [7] and [8] hidden
 		},
 		{
 			// 	[1](pending)
@@ -393,8 +387,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "8", User: author, ParentID: "7", Text: "[8]", Timestamp: ts(47, 2), PendingApproval: true}, // returned because 2 levels below it contains a comment
 				{Locator: loc, ID: "9", User: author, ParentID: "8", Text: "[9]", Timestamp: ts(47, 2), PendingApproval: false},
 			},
-			premoderationActive: true,
-			expectedNodes:       8, // [6] skipped
+			expectedNodes: 8, // [6] skipped
 		},
 		{
 			// 	[1](pending)
@@ -405,7 +398,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 			//   		|---- [6] (pending)
 			// 	[7](pending)
 			//  	|---- [8]  (pending)
-			name:   "2 roots - one entirely pending - premoderation NOT active",
+			name:   "2 roots - one entirely pending - held whatever the premoderation mode",
 			viewer: store.User{Admin: false, ID: "notTheAuthor"},
 			comments: []store.Comment{
 				{Locator: loc, ID: "1", Timestamp: ts(46, 1), Text: "[1]", PendingApproval: true},
@@ -418,8 +411,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "7", Text: "[7]", Timestamp: ts(47, 2), PendingApproval: true},
 				{Locator: loc, ID: "8", User: author, ParentID: "7", Text: "[8]", Timestamp: ts(47, 2), PendingApproval: true},
 			},
-			premoderationActive: false,
-			expectedNodes:       8,
+			expectedNodes: 5, // [6], and [7] with [8], skipped
 		},
 		{
 			// 	[1](pending)
@@ -431,7 +423,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 			// 	[7](pending)
 			//  	|---- [8]  (pending)
 			//  		|---- [9]  (approved)
-			name:   "2 roots - premoderation NOT active",
+			name:   "2 roots - held whatever the premoderation mode",
 			viewer: store.User{Admin: false, ID: "notTheAuthor"},
 			comments: []store.Comment{
 				{Locator: loc, ID: "1", Timestamp: ts(46, 1), Text: "[1]", PendingApproval: true},
@@ -445,8 +437,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "8", User: author, ParentID: "7", Text: "[8]", Timestamp: ts(47, 2), PendingApproval: true},
 				{Locator: loc, ID: "9", User: author, ParentID: "8", Text: "[9]", Timestamp: ts(47, 2), PendingApproval: false},
 			},
-			premoderationActive: false,
-			expectedNodes:       9, // NONE skipped
+			expectedNodes: 8, // [6] skipped
 		},
 		{
 			// 	[1](pending)
@@ -472,8 +463,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 				{Locator: loc, ID: "8", User: author, ParentID: "7", Text: "[8]", Timestamp: ts(47, 2), PendingApproval: true},
 				{Locator: loc, ID: "9", User: author, ParentID: "8", Text: "[9]", Timestamp: ts(47, 2), PendingApproval: false},
 			},
-			premoderationActive: true,
-			expectedNodes:       9, // NONE skipped
+			expectedNodes: 9, // NONE skipped
 		},
 		{
 			// 	[1](pending - but created from the viewing user)
@@ -483,8 +473,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 			comments: []store.Comment{
 				{Locator: loc, ID: "1", User: viewer, Timestamp: ts(46, 1), Text: "[1]", PendingApproval: true},
 			},
-			premoderationActive: true,
-			expectedNodes:       1, // NONE skipped
+			expectedNodes: 1, // NONE skipped
 		},
 		{
 			// 	[1](pending - but created from the viewing user)
@@ -494,8 +483,7 @@ func TestMakeTreePremodaration(t *testing.T) {
 			comments: []store.Comment{
 				{Locator: loc, ID: "1", User: author, Timestamp: ts(46, 1), Text: "[1]", PendingApproval: true},
 			},
-			premoderationActive: true,
-			expectedNodes:       0, // NONE skipped
+			expectedNodes: 0, // NONE skipped
 		},
 		{
 			// 	[1](pending)
@@ -524,14 +512,13 @@ func TestMakeTreePremodaration(t *testing.T) {
 
 				{Locator: loc, ID: "10", User: viewer, ParentID: "", Text: "[10]", Timestamp: ts(47, 2), PendingApproval: true},
 			},
-			premoderationActive: true,
-			expectedNodes:       10, // NONE skipped
+			expectedNodes: 10, // NONE skipped
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res := MakeTree(tt.comments, "time", 0, "", tt.viewer, tt.isAdmin, tt.premoderationActive)
+			res := MakeTree(tt.comments, "time", 0, "", tt.viewer, tt.isAdmin)
 			_, err := json.Marshal(&res)
 			require.NoError(t, err)
 			tot := countNodes(res.Nodes, 0)
@@ -552,7 +539,7 @@ func TestMakeTreeActiveOrderIgnoresHiddenReplies(t *testing.T) {
 		{Locator: loc, ID: "held", ParentID: "older", User: author, Text: "held reply", Timestamp: ts(3), PendingApproval: true},
 	}
 	order := func(viewer store.User, isAdmin bool) []string {
-		nodes := MakeTree(comments, "-active", 0, "", viewer, isAdmin, true).Nodes
+		nodes := MakeTree(comments, "-active", 0, "", viewer, isAdmin).Nodes
 		res := make([]string, 0, len(nodes))
 		for _, n := range nodes {
 			res = append(res, n.Comment.ID)
@@ -583,7 +570,7 @@ func BenchmarkTree(b *testing.B) {
 	assert.NoError(b, err)
 
 	for i := 0; i < b.N; i++ {
-		res := MakeTree(comments, "time", 0, "", nonAdminUser, false, true)
+		res := MakeTree(comments, "time", 0, "", nonAdminUser, false)
 		assert.NotNil(b, res)
 	}
 }
@@ -592,7 +579,7 @@ func BenchmarkTreeLarge(b *testing.B) {
 	comments := makeBenchForest(1000)
 	b.ReportAllocs()
 	for b.Loop() {
-		res := MakeTree(comments, "-active", 50, "", nonAdminUser, false, true)
+		res := MakeTree(comments, "-active", 50, "", nonAdminUser, false)
 		assert.NotNil(b, res)
 	}
 }
