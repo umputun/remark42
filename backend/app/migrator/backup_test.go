@@ -70,11 +70,11 @@ func TestBackup_MakeBackupFailedExportKeepsEarlierBackup(t *testing.T) {
 	loc := t.TempDir()
 	synctest.Test(t, func(t *testing.T) { // the fake clock keeps both backups on the same day
 		good := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: 3, Exporter: &mockExporter{}}
-		fname, err := good.makeBackup(t.Context(), time.Now())
+		fname, err := good.makeBackup(t.Context(), time.Now(), false)
 		require.NoError(t, err)
 
 		bad := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: 3, Exporter: &failingExporter{}}
-		_, err = bad.makeBackup(t.Context(), time.Now())
+		_, err = bad.makeBackup(t.Context(), time.Now(), false)
 		require.Error(t, err)
 
 		assert.Equal(t, exportedPayload, gzContent(t, fname), "a failed export leaves the earlier backup intact")
@@ -90,7 +90,7 @@ func TestBackup_MakeBackup(t *testing.T) {
 
 	bk := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: 3, Exporter: &mockExporter{}}
 	day := time.Date(2017, 12, 25, 10, 0, 0, 0, time.Local)
-	fname, err := bk.makeBackup(t.Context(), day)
+	fname, err := bk.makeBackup(t.Context(), day, false)
 	assert.NoError(t, err)
 	expFile := loc + "/backup-site1-20171225.gz"
 	assert.Equal(t, expFile, fname)
@@ -104,7 +104,7 @@ func TestBackup_MakeBackupStopsWhenContextDone(t *testing.T) {
 	cancel()
 
 	bk := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: 3, Exporter: &mockExporter{}}
-	_, err := bk.makeBackup(ctx, time.Now())
+	_, err := bk.makeBackup(ctx, time.Now(), false)
 	require.ErrorIs(t, err, context.Canceled)
 	ff, err := os.ReadDir(loc)
 	require.NoError(t, err)
@@ -240,6 +240,26 @@ func TestBackup_DoKeepsBackupsWhenStartExportIsEmpty(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestBackup_DoWritesEmptyBackupOnSchedule(t *testing.T) {
+	// only the start backup drops an empty export, a scheduled one is written even if it replaces the oldest
+	loc := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		yesterday := "backup-site1-" + time.Now().AddDate(0, 0, -1).Format("20060102") + ".gz"
+		require.NoError(t, os.WriteFile(filepath.Join(loc, yesterday), []byte("recovery point"), 0o600))
+		bk := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: 1, Exporter: &emptyExporter{}, Duration: 24 * time.Hour}
+		stop := runDo(t, bk)
+
+		synctest.Wait()
+		require.Equal(t, []string{yesterday}, dirNames(t, loc), "the empty start export is dropped")
+
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		assert.Equal(t, []string{"backup-site1-" + time.Now().Format("20060102") + ".gz"}, dirNames(t, loc),
+			"the scheduled empty export replaces the oldest backup")
+		stop()
+	})
 }
 
 func TestBackup_DoRetriesFailedStartBackupOnSchedule(t *testing.T) {

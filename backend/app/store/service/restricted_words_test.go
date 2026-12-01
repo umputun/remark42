@@ -23,6 +23,7 @@ func TestMatcher_Tokenize(t *testing.T) {
 		},
 		{"русский 中文 française ไทย", []string{"русский", "中文", "française", "ไทย"}},
 		{"word", []string{"word"}},
+		{"Word UPPER Ärger", []string{"word", "upper", "ärger"}},
 		{"", []string{}},
 		{"\t\t\n\t \n\t \r\n    \t ,,, !#$%^&*()", []string{}},
 		{"👍", []string{}},

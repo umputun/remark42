@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,13 +24,9 @@ type FileSystem struct {
 	Partitions int
 
 	moveLock sync.Mutex // needed only for deleting images or moving them from staging to permanent storage
-	crc      struct {
-		*crc64.Table
-		sync.Once
-		mask    string
-		divider uint64
-	}
 }
+
+var crcTable = crc64.MakeTable(crc64.ECMA)
 
 // Save saves image with given id to local FS, staging directory.
 // Files partitioned across multiple subdirectories, and the final path includes part, i.e. /location/user1/03/123-4567
@@ -45,7 +40,21 @@ func (f *FileSystem) Save(id string, img []byte) error {
 		return fmt.Errorf("can't make image directory: %w", err)
 	}
 
-	if err := os.WriteFile(dst, img, 0o600); err != nil { //nolint:gosec // same as MkdirAll above
+	// the image is written to a temporary file and renamed into place, so a Load running at the same time reads
+	// the whole image or none of it. A temporary file left by a crash is removed by Cleanup after the ttl.
+	tmp, err := os.CreateTemp(path.Dir(dst), ".save-*")
+	if err != nil {
+		return fmt.Errorf("can't create image file with id %s: %w", id, err)
+	}
+	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after a successful rename
+	_, err = tmp.Write(img)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), dst) //nolint:gosec // same as MkdirAll above
+	}
+	if err != nil {
 		return fmt.Errorf("can't write image file with id %s: %w", id, err)
 	}
 
@@ -155,6 +164,9 @@ func (f *FileSystem) Cleanup(_ context.Context, ttl time.Duration) error {
 
 	// we can ignore context as on local FS remove is relatively fast operation
 	err := filepath.Walk(f.Staging, func(fpath string, info os.FileInfo, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // renamed or removed after the directory was read, as Save does with its temporary file
+		}
 		if err != nil {
 			return err
 		}
@@ -184,6 +196,9 @@ func (f *FileSystem) Info() (StoreInfo, error) {
 
 	var ts time.Time
 	err := filepath.Walk(f.Staging, func(_ string, info os.FileInfo, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // renamed or removed after the directory was read
+		}
 		if err != nil {
 			return err
 		}
@@ -218,18 +233,6 @@ func (f *FileSystem) checkID(id string) error {
 // the end result is a full path like this - /tmp/images/user1/92/xxx-yyy.png.
 // Number of partitions defined by FileSystem.Partitions
 func (f *FileSystem) location(base, id string) string {
-	partition := func(id string) string {
-		f.crc.Do(func() {
-			f.crc.Table = crc64.MakeTable(crc64.ECMA)
-			p := int(math.Round(math.Log10(float64(f.Partitions))))
-			f.crc.mask = "%0" + strconv.Itoa(p) + "d"
-			f.crc.divider = uint64(math.Pow(10, float64(p)))
-		})
-		checksum64 := crc64.Checksum([]byte(id), f.crc.Table)
-		partition := checksum64 % f.crc.divider
-		return fmt.Sprintf(f.crc.mask, partition)
-	}
-
 	user, file := "unknown", id // default if no user in id
 	if elems := strings.Split(id, "/"); len(elems) == 2 {
 		user, file = elems[0], elems[1] // user in id
@@ -239,5 +242,8 @@ func (f *FileSystem) location(base, id string) string {
 		return path.Join(base, user, file) // avoid partition directory if 0 Partitions
 	}
 
-	return path.Join(base, user, partition(id), file)
+	// the number of digits rounds, so 5 partitions are 10 directories, 0 to 9
+	digits := int(math.Round(math.Log10(float64(f.Partitions))))
+	partition := crc64.Checksum([]byte(id), crcTable) % uint64(math.Pow10(digits))
+	return path.Join(base, user, fmt.Sprintf("%0*d", digits, partition), file)
 }

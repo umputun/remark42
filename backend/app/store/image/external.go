@@ -50,26 +50,35 @@ func (s *Service) ExternalPictures(commentHTML string) (res []External) {
 	seen := map[string]bool{}
 	doc.Find("img").EachWithBreak(func(_ int, sl *goquery.Selection) bool {
 		src, ok := sl.Attr("src")
-		if !ok || !strings.Contains(src, s.ProxyAPI) {
+		if !ok {
 			return true
 		}
-		proxied, err := url.Parse(src)
-		if err != nil {
+		img, ok := s.proxiedImage(src)
+		if !ok || seen[img.ID] {
 			return true
 		}
-		imgURL, err := base64.URLEncoding.DecodeString(proxied.Query().Get("src"))
-		if err != nil {
-			return true
-		}
-		id, err := CachedImgID(string(imgURL))
-		if err != nil || seen[id] {
-			return true
-		}
-		seen[id] = true
-		res = append(res, External{ID: id, URL: string(imgURL)})
+		seen[img.ID] = true
+		res = append(res, img)
 		return len(res) < maxExternalPerComment
 	})
 	return res
+}
+
+// proxiedImage returns the external image an img src of the image proxy shows, and where it is stored once fetched
+func (s *Service) proxiedImage(src string) (External, bool) {
+	if !strings.Contains(src, s.ProxyAPI) {
+		return External{}, false
+	}
+	proxied, err := url.Parse(src)
+	if err != nil {
+		return External{}, false
+	}
+	imgURL, err := base64.URLEncoding.DecodeString(proxied.Query().Get("src"))
+	if err != nil {
+		return External{}, false
+	}
+	id, err := CachedImgID(string(imgURL))
+	return External{ID: id, URL: string(imgURL)}, err == nil
 }
 
 // SubmitExternal fetches the external images of a comment posted at posted, or previewed, and stores them in
