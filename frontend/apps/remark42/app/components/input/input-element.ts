@@ -1,5 +1,4 @@
 import { classes, element, type AttributeValue } from '../../common/dom.ts';
-import styles from './input.module.css';
 
 interface InputLook {
   className?: string;
@@ -12,5 +11,5 @@ interface InputLook {
  * markup.
  */
 export function inputElement(look: InputLook, attributes: Record<string, AttributeValue> = {}) {
-  return element('input', { class: classes(look.className, styles.input), type: look.type ?? 'text', ...attributes });
+  return element('input', { class: classes(look.className, 'input'), type: look.type ?? 'text', ...attributes });
 }

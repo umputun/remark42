@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
 import { describe, it } from 'node:test';
+
+import { imported } from '../tests/class-names.ts';
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -20,11 +23,10 @@ function blocks(css: string): Map<string, Map<string, string>> {
 const widget = blocks(source('./custom-properties.css'));
 const lastComments = blocks(source('./last-comments-properties.css'));
 
-// what last-comments.ts bundles through components/list-comments/list-comments.ts
-const lastCommentsStyles = [
-  '../components/comment/comment.module.css',
-  '../components/list-comments/list-comments.module.css',
-];
+// what last-comments.css lists after the palette itself
+const lastCommentsStyles = imported(source('../last-comments.css'))
+  .map((path) => posix.join('..', path))
+  .filter((path) => path !== '../styles/last-comments-properties.css');
 
 describe('the palette of last comments', () => {
   for (const [own, from] of [
@@ -45,6 +47,7 @@ describe('the palette of last comments', () => {
   it('declares every variable its stylesheets read', () => {
     const declared = lastComments.get('.remark42__last-comments');
     assert.ok(declared);
+    assert.ok(lastCommentsStyles.length > 0, 'last-comments.css lists no stylesheet but the palette');
     for (const path of lastCommentsStyles) {
       for (const [, name] of source(path).matchAll(/var\((--[\w-]+)/g)) {
         assert.ok(declared.has(name), `${path} reads ${name}, which last comments does not declare`);

@@ -9,8 +9,6 @@ import { StaticStore } from '../../common/static-store.ts';
 import { patchComment } from '../../state/comments.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { arrowIcon } from '../icons.ts';
-import tooltipStyles from '../tooltip/tooltip.module.css';
-import styles from './comment-votes.module.css';
 import { isDownvoteOff } from './vote-rules.ts';
 
 // how long the new score shows as pending after the server confirmed it, and how long an error
@@ -37,17 +35,17 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const down = voteButton(-1, styles.downVoteIcon, intl.formatMessage(messages.downvote));
-  const up = voteButton(1, styles.upVoteIcon, intl.formatMessage(messages.upvote));
+  const down = voteButton(-1, undefined, intl.formatMessage(messages.downvote));
+  const up = voteButton(1, 'comment-votes-up-icon', intl.formatMessage(messages.upvote));
   const score = element('div');
-  const tooltipRoot = element('div', { class: tooltipStyles.root }, [score]);
+  const tooltipRoot = element('div', { class: 'tooltip-root' }, [score]);
 
-  const errorText = element('div', { class: styles.errorMessage });
+  const errorText = element('div', { class: 'comment-votes-error' });
   const tooltip = element(
     'div',
     {
       role: 'tooltip',
-      class: classes(tooltipStyles.tooltip, tooltipStyles.tooltipPermanent, tooltipStyles['top-left']),
+      class: 'tooltip tooltip_permanent tooltip_top-left',
     },
     [errorText]
   );
@@ -99,22 +97,26 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
     const { vote: own, votes, controversy, disabled } = props;
     const value = loading?.votes ?? votes;
 
-    root.className = classes(styles.root, disabled && styles.rootDisabled);
+    root.className = classes('comment-votes', disabled && 'comment-votes_disabled');
 
-    down.className = classes(styles.voteButton, styles.downVoteButton, own === -1 && styles.downVoteButtonActive);
+    down.className = classes('comment-votes-button', 'comment-votes-down', own === -1 && 'comment-votes-down_active');
     down.disabled = isDownvoteOff({
       busy: loading !== null,
       own,
       score: value,
       positiveScore: Boolean(StaticStore.config.positive_score),
     });
-    up.className = classes(styles.voteButton, styles.upVoteButton, own === 1 && styles.upVoteButtonActive);
+    up.className = classes('comment-votes-button', 'comment-votes-up', own === 1 && 'comment-votes-up_active');
     up.disabled = loading !== null || own === 1;
 
     score.title = controversy
       ? intl.formatMessage(messages.controversy, { value: controversy.toFixed(2) })
       : intl.formatMessage(messages.score);
-    score.className = classes(styles.votes, votes < 0 && styles.votesNegative, votes > 0 && styles.votesPositive);
+    score.className = classes(
+      'comment-votes-score',
+      votes < 0 && 'comment-votes-score_negative',
+      votes > 0 && 'comment-votes-score_positive'
+    );
     score.textContent = String(value);
 
     if (error) {
@@ -137,7 +139,7 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
   };
 }
 
-function voteButton(value: -1 | 1, iconClass: string, title: string) {
+function voteButton(value: -1 | 1, iconClass: string | undefined, title: string) {
   return element('button', { 'data-value': String(value), title }, [arrowIcon(14, { class: iconClass })]);
 }
 

@@ -695,7 +695,6 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 	adminFrame := openURL(t, admin, threadURL(t))
 	signInDev(t, admin, adminFrame)
 
-	// the class is kept outside the css modules for this: the production bundle hashes the rest
 	additional := comment(adminFrame, text).Locator(".comment-actions-additional").First()
 	waitVisible(t, additional)
 

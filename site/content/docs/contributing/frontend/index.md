@@ -93,9 +93,11 @@ Run `go -C ../../build run .` inside `./frontend/apps/remark42`, and result file
 
 ## CSS Styles
 
-- Component styles use CSS Modules in `component.module.css` files.
-- Use `root` for the component block and camelCase for element and modifier classes; combine classes with `classes()` from `app/common/dom.ts`.
-- Keep the stylesheet next to its component, for example `app/components/select/select.module.css` and `app/components/select/select-element.ts`.
+- Component styles are plain CSS with fixed class names: the build renames nothing, so the name in the stylesheet is the name in the page.
+- Keep the stylesheet next to its component, for example `app/components/select/select.css` and `app/components/select/select-element.ts`, and add it to the list in `app/remark.css`. The build joins the files in the order of that list. The last comments widget has a list of its own, `app/last-comments.css`.
+- Start every class with the component's name: `select` for the block, `select-arrow` for an element, `select_focused` for a modifier. Class names that are older than this scheme stay as they are.
+- In a script a class name is a string, written out whole; combine conditional classes with `classes()` from `app/common/dom.ts`.
+- `app/styles/class-names.unit.test.ts` fails when two stylesheets have the same class or the same animation, when a script writes a class no stylesheet has where a class goes (`className`, `class`, `mix`, a variable whose name ends in `Class`, `classes()`, `classList`, the helpers that take a class such as `preloaderElement()`, a component's `KIND`/`SIZE`/`VARIANT` tables, the list `element()` takes in last comments), when no script puts a class of a component stylesheet on an element in one of those places, and when a stylesheet is on neither list.
 
 ## Imports
 

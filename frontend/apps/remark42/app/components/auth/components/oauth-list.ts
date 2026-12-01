@@ -7,15 +7,17 @@ import { siteId } from '../../../common/settings.ts';
 import { state } from '../../../state/state.ts';
 import { messages } from '../auth.messages.ts';
 import { getButtonVariant, getProviderData } from './oauth.utils.ts';
-import styles from './oauth.module.css';
 import type { OAuthProvider } from '../../../common/types.ts';
+
+// a list of three or more providers shows icons alone, which is the button as it is
+const VARIANT = { name: 'oauth-button_name', full: 'oauth-button_full', icon: undefined };
 
 const location = encodeURIComponent(`${window.location.origin}${window.location.pathname}?selfClose`);
 
 /** @param onOauthClick  a provider's button was clicked */
 export function oauthList(providers: OAuthProvider[], onOauthClick: (evt: MouseEvent) => void) {
   const variant = getButtonVariant(providers.length);
-  const root = element('ul', { class: classes('oauth', styles.root) });
+  const root = element('ul', { class: 'oauth' });
 
   const items = providers.map((provider) => {
     const icon = element('img', {
@@ -33,14 +35,14 @@ export function oauthList(providers: OAuthProvider[], onOauthClick: (evt: MouseE
         target: '_blank',
         rel: 'noopener noreferrer',
         href: `${BASE_URL}/auth/${provider}/login?from=${location}&site=${siteId}`,
-        class: classes('oauth-button', styles.button, styles[variant], styles[provider]),
+        class: classes('oauth-button', VARIANT[variant]),
         'data-provider-name': name,
         title: intl.formatMessage(messages.oauthTitle, { provider: name }),
       },
       [icon]
     );
     button.addEventListener('click', onOauthClick);
-    root.append(element('li', { class: classes('oauth-item', styles.item) }, [button]));
+    root.append(element('li', { class: 'oauth-item' }, [button]));
     return { provider, icon };
   });
 

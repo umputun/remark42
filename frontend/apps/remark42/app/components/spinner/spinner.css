@@ -1,4 +1,4 @@
-.root {
+.spinner {
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -7,7 +7,7 @@
   animation: spin 1s linear infinite;
 }
 
-.dark {
+.spinner_dark {
   border: 2px solid rgb(var(--shadow-color));
   border-inline-end-color: rgb(var(--secondary-text-color));
 }

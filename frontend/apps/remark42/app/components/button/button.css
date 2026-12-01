@@ -1,4 +1,4 @@
-.root {
+.form-button {
   background: none;
   border: 0;
   padding: 0;
@@ -20,7 +20,7 @@
   }
 }
 
-.kindLink {
+.form-button_link {
   background: transparent;
   font-weight: 600;
   color: rgb(var(--link-color));
@@ -35,7 +35,7 @@
   }
 }
 
-.kindPrimary {
+.form-button_primary {
   background: rgb(var(--primary-color));
   color: rgb(var(--inverse-text-color));
 
@@ -48,7 +48,7 @@
   }
 }
 
-.kindSecondary {
+.form-button_secondary {
   background: rgb(var(--inverse-text-color));
   color: rgb(var(--primary-color));
 
@@ -57,19 +57,19 @@
   }
 }
 
-.sizeMiddle {
+.form-button_middle {
   height: 2rem;
   padding: 0 12px;
 }
 
-.sizeLarge {
+.form-button_large {
   height: 36px;
   padding: 0 12px;
   font-size: 16px;
 }
 
 /* the comment form's preview is the one secondary button */
-:global(.dark) .kindSecondary {
+.dark .form-button_secondary {
   background: rgb(var(--primary-background-color));
   color: rgb(var(--primary-text-color));
 }

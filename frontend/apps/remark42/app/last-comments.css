@@ -1,0 +1,5 @@
+/* The stylesheet of the last comments widget, which the build joins into last-comments.css. It
+   is loaded into the site's own page, so it takes nothing from the comments widget: the palette
+   on the widget's node, then the list's own rules. */
+@import url('./styles/last-comments-properties.css');
+@import url('./components/list-comments/list-comments.css');

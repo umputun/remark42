@@ -1,6 +1,6 @@
 ---
 worth: yes
-where: frontend/apps/remark42/app/state/loading.ts, frontend/apps/remark42/app/state/comments.ts, frontend/apps/remark42/app/components/auth/auth.module.css, frontend/apps/remark42/app/components/icon-button/icon-button.module.css, frontend/apps/remark42/app/components/comment-form/emoji-completion.ts, frontend/apps/remark42/app/common/fetcher.ts, frontend/apps/remark42/app/components/comment/comment-element.ts
+where: frontend/apps/remark42/app/state/loading.ts, frontend/apps/remark42/app/state/comments.ts, frontend/apps/remark42/app/components/auth/auth.css, frontend/apps/remark42/app/components/icon-button/icon-button.css, frontend/apps/remark42/app/components/comment-form/emoji-completion.ts, frontend/apps/remark42/app/common/fetcher.ts, frontend/apps/remark42/app/components/comment/comment-element.ts
 added: 2026-11-30
 ---
 # known widget defects
@@ -34,22 +34,22 @@ Reproduce: load a thread, block `/api/v1/find` in the browser's developer tools,
 
 ## Keyboard focus on the sign-in provider choices is invisible
 
-`components/auth/auth.module.css`, `.radio` and `.provider`, with the markup from `openDropdown` in
-`components/auth/sign-in.ts`: with more than one form provider each choice is a native radio
-button followed by its label. The radio is zero by zero pixels with zero opacity, and the label is
-styled only for `:checked`, which the chosen one already matched. Tabbing into the group moves
-focus with no visible change.
+`components/auth/auth.css`, `.auth-tabs-radio` and `.auth-tabs-item`, with the markup from
+`openDropdown` in `components/auth/sign-in.ts`: with more than one form provider each choice is a
+native radio button followed by its label. The radio is zero by zero pixels with zero opacity,
+and the label is styled only for `:checked`, which the chosen one already matched. Tabbing into
+the group moves focus with no visible change.
 
 Reproduce: enable the anonymous and email providers, open the sign-in dropdown, press Tab until
 focus reaches the provider choices.
 
 ## Icon buttons show no focus in forced colours mode
 
-`components/icon-button/icon-button.module.css`, `.root:focus`: Sign out and the profile's close
+`components/icon-button/icon-button.css`, `.icon-button:focus`: Sign out and the profile's close
 button draw focus with a `box-shadow` and set `outline: none`, so that they show their own ring
 alone. Forced colours mode computes `box-shadow` to `none`, so a keyboard user sees no focus on
 either. The fix is a system colour outline on `:focus-visible` under
-`@media (forced-colors: active)` in the same module, placed after the `:focus` rule so that it
+`@media (forced-colors: active)` in the same stylesheet, placed after the `:focus` rule so that it
 wins.
 
 Reproduce: sign in, turn on forced colours (Windows contrast themes, or the rendering emulation in

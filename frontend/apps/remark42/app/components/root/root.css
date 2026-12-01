@@ -7,11 +7,11 @@
   }
 }
 
-.input {
+.root-input {
   margin-top: 4px;
 }
 
-.pinnedComment {
+.root-pinned-comment {
   &:last-child {
     margin-bottom: 0;
     border-bottom: 0;
@@ -19,53 +19,53 @@
   }
 }
 
-.pinnedComments {
+.root-pinned-comments {
   margin-top: 20px;
   padding: 0 12px 12px;
   border-radius: 2px;
 }
 
-.preloader {
+.root-preloader {
   position: absolute;
   inset-inline: 0;
   margin: 0 auto;
 }
 
-.threads {
+.root-threads {
   margin-top: 4px;
 }
 
-.copyright {
+.root-copyright {
   margin: 24px 0 0;
   font-size: 12px;
   text-align: end;
 }
 
-.sortPicker {
+.root-sort-picker {
   display: flex;
   justify-content: flex-end;
   margin-top: 24px;
   font-size: 14px;
 }
 
-.moreComments {
+.root-more-comments {
   display: block;
   max-width: 320px;
   margin: 20px auto;
 }
 
-.root .copyright {
+.root .root-copyright {
   color: rgb(var(--lighter-text-color));
 }
 
-.root .copyrightLink {
+.root .root-copyright-link {
   color: rgb(var(--primary-text-color));
 }
 
-.root .pinnedComment {
+.root .root-pinned-comment {
   border-bottom-color: rgb(var(--line-color));
 }
 
-.root .pinnedComments {
+.root .root-pinned-comments {
   background: rgb(var(--highlight-color));
 }

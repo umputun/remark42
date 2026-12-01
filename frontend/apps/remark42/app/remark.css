@@ -1,0 +1,37 @@
+/* The stylesheet of the comments widget: these files, joined in this order by the build, which
+   is how remark.css is made. Every stylesheet of the widget is listed here or in
+   last-comments.css; class-names.unit.test.ts fails for one that is in neither.
+
+   The order is part of the styles. Where two rules of the same weight set the same property the
+   later file wins, and a component that is given a class of another's relies on coming after it:
+   the token field of the sign-in form after the input, the form's buttons after the button, a
+   comment's form after the form. The variables come first. */
+@import url('./styles/custom-properties.css');
+@import url('./styles/global.css');
+@import url('./components/auth/components/button.css');
+@import url('./components/avatar/avatar.css');
+@import url('./components/button/button.css');
+@import url('./components/icon-button/icon-button.css');
+@import url('./components/input/input.css');
+@import url('./components/spinner/spinner.css');
+@import url('./components/telegram/telegram-link.css');
+@import url('./components/auth/components/oauth.css');
+@import url('./components/auth/auth.css');
+@import url('./components/auth-panel/auth-panel.css');
+@import url('./components/dropdown/dropdown.css');
+@import url('./components/comment-form/__subscribe-by-email/subscribe-by-email.css');
+@import url('./components/comment-form/__subscribe-by-rss/subscribe-by-rss.css');
+@import url('./components/comment-form/__subscribe-by-telegram/comment-form__subscribe-by-telegram.css');
+@import url('./components/comment-form/text-expander.css');
+@import url('./components/comment-form/markdown-toolbar.css');
+@import url('./components/comment-form/comment-form.css');
+@import url('./components/tooltip/tooltip.css');
+@import url('./components/comment/comment-votes.css');
+@import url('./components/select/select.css');
+@import url('./components/comment/comment-actions.css');
+@import url('./components/comment/comment.css');
+@import url('./components/comment/raw-content.css');
+@import url('./components/settings/settings.css');
+@import url('./components/thread/thread.css');
+@import url('./components/root/root.css');
+@import url('./components/profile/profile.css');

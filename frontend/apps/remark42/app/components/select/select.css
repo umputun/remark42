@@ -1,4 +1,4 @@
-.root {
+.select {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -7,16 +7,16 @@
   font-weight: 600;
 }
 
-.sm {
+.select_sm {
   font-size: 14px;
 }
 
-.rootFocused {
+.select_focused {
   box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
   outline: none;
 }
 
-.select {
+.select-element {
   position: absolute;
   top: 0;
   inset-inline-start: 0;
@@ -30,6 +30,6 @@
   cursor: pointer;
 }
 
-.arrow {
+.select-arrow {
   margin-inline-start: 0.4em;
 }

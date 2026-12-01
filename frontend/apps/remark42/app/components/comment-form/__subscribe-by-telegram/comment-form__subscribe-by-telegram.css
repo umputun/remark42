@@ -1,4 +1,4 @@
-.root {
+.subscribe-by-telegram {
   display: flex;
   flex-wrap: wrap;
   flex-direction: column;
@@ -9,7 +9,7 @@
   text-align: start;
 }
 
-.preloader {
+.subscribe-by-telegram-preloader {
   margin: 0 auto;
   filter: invert(1);
 }

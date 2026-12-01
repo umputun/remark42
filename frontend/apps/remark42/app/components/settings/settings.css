@@ -1,18 +1,18 @@
-.root {
+.settings {
   padding: 10px 0;
 
-  & .action {
+  & .settings-action {
     &::before {
       color: rgb(var(--lighter-text-color));
     }
   }
 }
 
-.section + .section {
+.settings-section + .settings-section {
   margin-top: 2em;
 }
 
-.action {
+.settings-action {
   margin-inline-start: 8px;
   font-weight: 700;
   color: rgb(var(--link-color));
@@ -28,44 +28,44 @@
   }
 }
 
-.list {
+.settings-list {
   padding: 0;
   padding-inline-start: 20px;
 }
 
-.listItem {
+.settings-list-item {
   cursor: default;
   position: relative;
   margin-bottom: 0.5em;
 
   @media (hover: hover) {
-    & .action {
+    & .settings-action {
       opacity: 0;
     }
 
     &:hover,
     &:focus-within {
-      & .action {
+      & .settings-action {
         opacity: 1;
       }
     }
   }
 }
 
-.username {
+.settings-username {
   font-weight: 700;
 }
 
-.userId {
+.settings-user-id {
   font-style: italic;
   font-size: 0.8em;
   word-break: break-all;
 }
 
-.invisible {
+.settings-username_invisible {
   opacity: 0.4;
 }
 
-.dimmed {
+.settings-dimmed {
   opacity: 0.5;
 }

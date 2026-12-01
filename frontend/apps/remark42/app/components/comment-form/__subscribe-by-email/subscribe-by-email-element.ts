@@ -22,7 +22,6 @@ import { inputElement } from '../../input/input-element.ts';
 import { preloaderElement } from '../../preloader-element.ts';
 import { textareaElement } from '../../textarea-element.ts';
 import { subscriptionDropdown } from '../subscription-dropdown.ts';
-import styles from './subscribe-by-email.module.css';
 import type { User } from '../../../common/types.ts';
 import type { DropdownControl } from '../../dropdown/dropdown-element.ts';
 
@@ -68,7 +67,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   let destroyed = false;
   let stopWatching: (() => void) | null = null;
 
-  const form = element('form', { class: styles.root });
+  const form = element('form', { class: 'subscribe-by-email' });
   form.addEventListener('submit', (evt) => {
     evt.preventDefault();
     void send();
@@ -76,8 +75,10 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
 
   const say = (name: keyof typeof messages) => intl.formatMessage(messages[name]);
 
-  const title = element('div', { class: styles.title }, [say('subscribeToReplies')]);
-  const description = element('div', { class: styles.description }, [say('subscribeToRepliesDescription')]);
+  const title = element('div', { class: 'subscribe-by-email-title' }, [say('subscribeToReplies')]);
+  const description = element('div', { class: 'subscribe-by-email-description' }, [
+    say('subscribeToRepliesDescription'),
+  ]);
   const addressField = inputElement({}, { autofocus: true, placeholder: say('email') });
   addressField.addEventListener('input', (evt) => {
     evt.preventDefault();
@@ -98,25 +99,33 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     }
   });
   const tokenField = textareaElement(
-    { class: styles.tokenInput, placeholder: say('token'), autofocus: true },
+    { class: 'subscribe-by-email-token-input', placeholder: say('token'), autofocus: true },
     { onInput: onToken, controlled: true }
   );
 
-  const errorBox = element('div', { class: styles.error, role: 'alert' });
-  const submit = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
-  const preloader = preloaderElement(styles.preloader);
+  const errorBox = element('div', { class: 'subscribe-by-email-error', role: 'alert' });
+  const submit = buttonElement({
+    kind: 'primary',
+    size: 'large',
+    className: 'subscribe-by-email-button',
+    type: 'submit',
+  });
+  const preloader = preloaderElement('subscribe-by-email-preloader');
   const submitLabel = document.createTextNode('');
 
   const subscribedText = document.createTextNode('');
-  const unsubscribe = buttonElement({ kind: 'primary', size: 'middle', className: styles.button });
+  const unsubscribe = buttonElement({ kind: 'primary', size: 'middle', className: 'subscribe-by-email-button' });
   unsubscribe.textContent = say('unsubscribe');
   unsubscribe.addEventListener('click', () => void leave());
-  const subscribedBox = element('div', { class: styles.subscribed }, [subscribedText, unsubscribe]);
+  const subscribedBox = element('div', { class: 'subscribe-by-email-subscribed' }, [subscribedText, unsubscribe]);
 
-  const close = buttonElement({ kind: 'primary', size: 'middle', className: styles.button });
+  const close = buttonElement({ kind: 'primary', size: 'middle', className: 'subscribe-by-email-button' });
   close.textContent = say('close');
   close.addEventListener('click', () => control.close());
-  const unsubscribedBox = element('div', { class: styles.unsubscribed }, [say('haveUnsubscribed'), close]);
+  const unsubscribedBox = element('div', { class: 'subscribe-by-email-unsubscribed' }, [
+    say('haveUnsubscribed'),
+    close,
+  ]);
 
   let watchedStep: Step | undefined;
   /** the text last passed to the token field, null while it is off the page */

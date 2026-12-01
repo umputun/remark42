@@ -187,10 +187,10 @@ Everything else runs in Chromium alone, for the same reason inverted: those test
 
 ## Selectors
 
-Tests use the stable class hooks the widget keeps outside CSS modules (`.auth-button`, `.auth-dropdown`, `.auth-submit`, `.auth-error`, `.auth-input-username`, `.auth-input-email`, `.auth-token-textarea`, `.oauth-button`, `.oauth-icon`, `.telegram`, `.comment-actions`, `.comment-actions-additional`, `.raw-content`, `.sort-picker`, `.preloader`, `.profile-title`, `.profile-error`, `.comments-counter`), `title` attributes on icon-only controls, and visible text. These shapes are worth knowing:
+Tests find elements by class (`.auth-button`, `.auth-dropdown`, `.auth-submit`, `.auth-error`, `.auth-input-username`, `.auth-input-email`, `.auth-token-textarea`, `.oauth-button`, `.oauth-icon`, `.telegram`, `.comment-actions`, `.comment-actions-additional`, `.raw-content`, `.sort-picker`, `.preloader`, `.profile-title`, `.profile-error`, `.comments-counter`), `title` attributes on icon-only controls, and visible text. These shapes are worth knowing:
 
 - `.auth` only exists while signed out, so waiting on it hangs after sign-in. `widget()` waits on the comment form, which is present either way.
-- The production build hashes every css-module class name to a short opaque id, so a component's own class is not something a test can hold. `role` is: the footer is `[role="contentinfo"]` and the edit countdown is `[role="timer"]`.
+- Class names are fixed: the build renames nothing, so a class in a stylesheet is one a test can hold. Where an element has a `role`, that says more: the footer is `[role="contentinfo"]` and the edit countdown is `[role="timer"]`.
 - An absence assertion written as a text filter also passes before the thread has drawn, whether or not the comment is gone; count articles instead, which is what `articleCount` is for.
 - Collapsing a thread hides the comment text, so a locator filtered by that text stops matching the element under test. `TestThread_CollapsePersistsAcrossReload` anchors on the comment's id instead.
 - `text=Foo` matches a case-insensitive substring, so a comment whose own text contains the phrase satisfies a locator meant for the page's own copy, and two matches is a strict-mode failure. `text="Foo"` matches exactly.

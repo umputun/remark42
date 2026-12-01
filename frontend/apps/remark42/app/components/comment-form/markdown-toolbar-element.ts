@@ -9,7 +9,6 @@ import { defineMessages, intl } from '../../common/intl.ts';
 import { insertText } from './insert-text.ts';
 import { formatSelection, STYLES } from './markdown-format.ts';
 import { toolbarIcons } from './markdown-toolbar-icons.ts';
-import styles from './markdown-toolbar.module.css';
 
 export const messages = defineMessages({
   bold: { id: 'toolbar.bold', defaultMessage: 'Bold' },
@@ -69,11 +68,11 @@ export function markdownToolbar(
 ) {
   let props = initial;
 
-  const root = element('div', { class: styles.toolbar, role: 'toolbar', tabindex: '0' });
+  const root = element('div', { class: 'markdown-toolbar', role: 'toolbar', tabindex: '0' });
 
   const itemAttributes = (label: keyof typeof messages) => {
     const text = intl.formatMessage(messages[label]);
-    return { class: styles.item, title: text, 'aria-label': text };
+    return { class: 'markdown-toolbar-item', title: text, 'aria-label': text };
   };
 
   function apply(style: string, evt?: Event) {
@@ -85,7 +84,7 @@ export function markdownToolbar(
   }
 
   const groups = GROUPS.map((buttons) => {
-    const group = element('div', { class: styles.group });
+    const group = element('div', { class: 'markdown-toolbar-group' });
     for (const { style, label, icon } of buttons) {
       // out of the tab order until the toolbar first takes the focus and gives one button the turn
       const button = element('button', { ...itemAttributes(label), type: 'button', tabindex: '-1' }, [
@@ -98,7 +97,7 @@ export function markdownToolbar(
     return group;
   });
 
-  const fileInput = element('input', { multiple: true, class: styles.fileInput, type: 'file' });
+  const fileInput = element('input', { multiple: true, class: 'markdown-toolbar-file-input', type: 'file' });
   const upload = element('label', itemAttributes('attachImage'), [fileInput, toolbarIcons.image()]);
   fileInput.addEventListener('change', async () => {
     const files = fileInput.files;

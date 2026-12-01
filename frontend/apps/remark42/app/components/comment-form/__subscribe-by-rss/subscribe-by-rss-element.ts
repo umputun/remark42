@@ -6,7 +6,6 @@ import { defineMessages, intl } from '../../../common/intl.ts';
 import { element } from '../../../common/dom.ts';
 import { siteId, url } from '../../../common/settings.ts';
 import { dropdownElement } from '../../dropdown/dropdown-element.ts';
-import styles from './subscribe-by-rss.module.css';
 import type { User } from '../../../common/types.ts';
 
 /** The address of a feed, with the site and the parameters given escaped. */
@@ -23,13 +22,15 @@ export function mountSubscribeByRss(root: HTMLElement, initial: User | null) {
   const dropdownProps = {
     title: intl.formatMessage(messages.title),
     buttonTitle: intl.formatMessage(messages.buttonTitle),
-    mix: styles.rssDropdown,
+    mix: 'subscribe-by-rss-dropdown',
   };
 
   const dropdown = dropdownElement(root, dropdownProps, (items) => {
     items.replaceChildren(
       ...feeds().map(([href, label]) =>
-        element('div', {}, [element('a', { href, class: styles.link, target: '_blank', rel: 'noreferrer' }, [label])])
+        element('div', {}, [
+          element('a', { href, class: 'subscribe-by-rss-link', target: '_blank', rel: 'noreferrer' }, [label]),
+        ])
       )
     );
     return { destroy() {} };

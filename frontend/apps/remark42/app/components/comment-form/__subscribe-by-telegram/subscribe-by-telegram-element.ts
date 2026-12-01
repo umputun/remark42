@@ -14,7 +14,6 @@ import { buttonElement } from '../../button/button-element.ts';
 import { preloaderElement } from '../../preloader-element.ts';
 import { telegramLink } from '../../telegram/telegram-link-element.ts';
 import { subscriptionDropdown } from '../subscription-dropdown.ts';
-import styles from './comment-form__subscribe-by-telegram.module.css';
 import type { User } from '../../../common/types.ts';
 
 /** how long the server keeps a subscription link, see telegramSubscribeCtrl in the backend */
@@ -66,8 +65,8 @@ function telegramForm(slot: HTMLElement, userId: string) {
   /** the link the expiry timer watches */
   let watchedToken: string | undefined;
 
-  const root = element('div', { class: styles.root });
-  const preloader = preloaderElement(styles.preloader);
+  const root = element('div', { class: 'subscribe-by-telegram' });
+  const preloader = preloaderElement('subscribe-by-telegram-preloader');
   const errorBox = element('div', { class: 'auth-error' });
   let link: ReturnType<typeof telegramLink> | null = null;
   const note = element('p');

@@ -1,24 +1,10 @@
-.root {
+.auth {
   position: relative;
   z-index: 1;
   color: rgb(var(--secondary-text-color));
 }
 
-.buttonArrow {
-  position: relative;
-  padding-inline-start: 8px;
-  margin-inline-start: 12px;
-  height: 100%;
-
-  &::before {
-    position: absolute;
-    content: '';
-    height: 100%;
-    border-inline-start: 1px solid rgb(var(--white-color), 0.5);
-  }
-}
-
-.dropdown {
+.auth-dropdown {
   position: absolute;
   z-index: 1;
   top: calc(100% + 8px);
@@ -32,7 +18,7 @@
   border-radius: 6px;
 }
 
-.title {
+.auth-form-title {
   margin: 0 0 12px;
   font-size: 12px;
   text-transform: uppercase;
@@ -41,7 +27,7 @@
   text-align: center;
 }
 
-.divider {
+.auth-divider {
   position: relative;
   display: flex;
   width: calc(100% + 32px);
@@ -72,19 +58,19 @@
   }
 }
 
-:global(.dark) .divider {
+.dark .auth-divider {
   &::after {
     background-color: rgb(var(--primary-background-color));
   }
 }
 
-.tabs {
+.auth-tabs {
   display: flex;
   justify-content: center;
   margin-bottom: 16px;
 }
 
-.provider {
+.auth-tabs-item {
   position: relative;
   display: inline-block;
   text-transform: uppercase;
@@ -97,11 +83,11 @@
   cursor: pointer;
 }
 
-.provider + .provider {
+.auth-tabs-item + .auth-tabs-item {
   margin-inline-start: 16px;
 }
 
-.radio {
+.auth-tabs-radio {
   position: absolute;
   width: 0;
   height: 0;
@@ -112,38 +98,38 @@
   opacity: 0;
 }
 
-:global(.dark) .provider {
+.dark .auth-tabs-item {
   color: rgb(var(--lighter-text-color));
 }
 
-.radio:checked + .provider {
+.auth-tabs-radio:checked + .auth-tabs-item {
   color: rgb(var(--primary-color));
   background-color: rgb(var(--primary-color), 0.1);
   border-radius: 2px;
 }
 
-:global(.dark) .radio:checked + .provider {
+.dark .auth-tabs-radio:checked + .auth-tabs-item {
   color: rgb(var(--inverse-text-color));
   background-color: rgb(var(--primary-color), 0.4);
 }
 
-.row {
+.auth-row {
   width: 100%;
   display: flex;
   margin-bottom: 12px;
 }
 
-.backButton {
+.auth-back {
   flex: 0;
 }
 
-.backButtonArrow {
+.auth-back-arrow {
   display: inline-block;
   margin-inline-start: -4px;
   margin-inline-end: 2px;
 }
 
-.closeButton {
+.auth-close-button {
   position: relative;
   display: inline-flex;
   width: 28px;
@@ -159,9 +145,9 @@
   }
 }
 
-/* the token field is also given the input class, in auth.tsx, and this rule adjusts it. Both set
-   the box, so this stylesheet has to follow the input's, which the import order there sees to */
-.textarea {
+/* the token field is also given the input class, in sign-in.ts, and this rule adjusts it. Both set
+   the box, so this stylesheet has to follow input.css in the list of app/remark.css */
+.auth-token-textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 60px;
@@ -173,14 +159,7 @@
   font-family: inherit;
 }
 
-.submit {
-  width: 100%;
-  height: 36px;
-  padding: 0 20px;
-  font-size: 16px;
-}
-
-.error {
+.auth-error {
   margin-bottom: 12px;
   padding: 6px 8px;
   background-color: rgb(var(--error-background));

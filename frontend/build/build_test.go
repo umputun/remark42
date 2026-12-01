@@ -20,8 +20,8 @@ import (
 )
 
 // fixture is the smallest app the builder accepts: the four entries, the custom properties of the
-// widget and of last comments, a css module written the way the widget's are, and a package the
-// entries must not reach
+// widget and of last comments, the list of stylesheets of each of the two, stylesheets written
+// the way the widget's are, and a package the entries must not reach
 var fixture = map[string]string{
 	"tsconfig.json":                             `{"compilerOptions": {"baseUrl": "app", "target": "es6", "strict": true}}`,
 	"app/embed.ts":                              `console.log('embed marker');`,
@@ -32,15 +32,21 @@ var fixture = map[string]string{
 	"node_modules/fixture-package/package.json": `{"name": "fixture-package", "main": "index.js"}`,
 	"node_modules/fixture-package/index.js":     `console.log('package marker');`,
 	// imported through baseUrl, as the widget imports its own modules
-	"app/shared.ts": `import styles from './shared.module.css';
-import other from './other/shared.module.css';
-export const title: string = [styles.fixtureTitle, styles.fixtureComposed, styles.fixtureThemed, other.fixtureTitle].join(' ');`,
-	"app/other/shared.module.css": `.fixtureTitle { animation: fixtureSpin 1s; }
-@keyframes fixtureSpin { to { opacity: 0; } }`,
+	"app/shared.ts": `export const title: string = ['fixture-name', 'fixture-first'].join(' ');`,
 	"app/remark.ts": `import { title } from 'shared';
 const instance = process.env.NODE_ENV === 'development' ? 'development-only marker' : '{% REMARK_URL %}';
 console.log('remark marker', title, instance);`,
-	"app/shared.module.css": `.fixtureTitle {
+	// the widget's list names two stylesheets after its custom properties, the other widget's one
+	"app/remark.css": `@import './styles/custom-properties.css';
+@import './shared.css';
+@import './other/spinner.css';
+`,
+	"app/last-comments.css": `@import './styles/last-comments-properties.css';
+@import './shared.css';
+`,
+	"app/other/spinner.css": `.fixture-spinner { animation: fixture-spin 1s; }
+@keyframes fixture-spin { to { opacity: 0; } }`,
+	"app/shared.css": `.fixture-name {
   color: var(--fixture-color);
   top: 0;
   right: 0;
@@ -52,19 +58,15 @@ console.log('remark marker', title, instance);`,
   @media (width >= 448px) { color: blue; }
 }
 
-.fixtureFirst,
-.fixtureSecond.fixtureWide {
-  & .fixtureInner { color: green; }
+.fixture-first,
+.fixture-second.fixture-wide {
+  & .fixture-inner { color: green; }
 }
 
-:global(.dark) .fixtureTitle { color: white; }
+.dark .fixture-name { color: white; }
 
-.fixtureComposed { composes: fixtureFirst; margin: 0; }
-
-.fixtureThemed { composes: dark from global; padding: 1px; }
-
-/* what a code highlighter calls punctuation, and a name a host page is free to use */
-:global(.p) { color: gray; }
+/* what a code highlighter calls punctuation: one letter, as written */
+.p { color: gray; }
 `,
 }
 
@@ -124,32 +126,6 @@ func mustNotContain(t *testing.T, name, body string, unwanted ...string) {
 	}
 }
 
-// shippedClass is the form every CSS module class and animation name ships in
-var shippedClass = regexp.MustCompile(`^[a-z]+_[a-z]+$`)
-
-// classSelectors returns the class names a stylesheet's selectors use
-func classSelectors(css string) []string {
-	seen := map[string]bool{}
-	var names []string
-	for _, m := range regexp.MustCompile(`\.([A-Za-z_][A-Za-z0-9_-]*)`).FindAllStringSubmatch(css, -1) {
-		if !seen[m[1]] {
-			seen[m[1]] = true
-			names = append(names, m[1])
-		}
-	}
-	return names
-}
-
-// classOf returns the class of the one rule carrying the declaration
-func classOf(t *testing.T, css, declaration string) string {
-	t.Helper()
-	m := regexp.MustCompile(`\.([A-Za-z0-9_-]+)\{[^{}]*`+regexp.QuoteMeta(declaration)).FindAllStringSubmatch(css, -1)
-	if len(m) != 1 {
-		t.Fatalf("want one rule with %q, found %d in:\n%s", declaration, len(m), css)
-	}
-	return m[0][1]
-}
-
 func TestBuildProduction(t *testing.T) {
 	app := writeFixture(t)
 	out := filepath.Join(app, "public")
@@ -199,6 +175,8 @@ func TestBuildProduction(t *testing.T) {
 
 	t.Run("a script's own names are shortened", func(t *testing.T) {
 		mustNotContain(t, "remark.mjs", read(t, filepath.Join(out, "remark.mjs")), "instance", "title")
+		// and a class name in a script is a string, which stays as written
+		mustContain(t, "remark.mjs", read(t, filepath.Join(out, "remark.mjs")), "fixture-name", "fixture-first")
 	})
 
 	t.Run("the stylesheet is written down to old browsers, one selector per parent", func(t *testing.T) {
@@ -207,7 +185,7 @@ func TestBuildProduction(t *testing.T) {
 			mustNotContain(t, name+".css", css, "&", ":is(", "inset:", "width>=", "width >=")
 			mustContain(t, name+".css", css, "top:0;right:0;bottom:0;left:0", "(min-width:448px)", ":hover{color:red}")
 			// two parents, two selectors, each with its own weight
-			if strings.Count(css, "{color:green}") != 1 || !regexp.MustCompile(`[a-z_]+ \.[a-z_]+,\.[a-z_]+\.[a-z_]+ \.[a-z_]+\{color:green\}`).MatchString(css) {
+			if !strings.Contains(css, ".fixture-first .fixture-inner,.fixture-second.fixture-wide .fixture-inner{color:green}") {
 				t.Errorf("%s.css does not list the nested rule once per parent:\n%s", name, css)
 			}
 		}
@@ -230,69 +208,43 @@ func TestBuildProduction(t *testing.T) {
 
 }
 
-func TestBuildClassNames(t *testing.T) {
+func TestBuildStylesheets(t *testing.T) {
 	app := writeFixture(t)
 	out := filepath.Join(app, "public")
 	if err := build(app, out); err != nil {
 		t.Fatal(err)
 	}
+	remark, last := read(t, filepath.Join(out, "remark.css")), read(t, filepath.Join(out, "last-comments.css"))
 
-	t.Run("module classes ship under names nothing else on a page uses", func(t *testing.T) {
-		for _, name := range []string{"remark", "last-comments"} {
-			css, js := read(t, filepath.Join(out, name+".css")), read(t, filepath.Join(out, name+".mjs"))
-			mustNotContain(t, name+".css", css, "fixtureTitle", "fixtureInner", "fixtureSpin", "fixtureComposed", classMarker)
-			mustNotContain(t, name+".mjs", js, "fixtureInner\"", "_fixture", classMarker)
+	t.Run("class and animation names ship as written", func(t *testing.T) {
+		mustContain(t, "remark.css", remark, ".fixture-name{", ".dark .fixture-name{color:#fff}", ".p{color:gray}",
+			".fixture-spinner{animation:fixture-spin 1s}", "@keyframes fixture-spin{")
+	})
 
-			for _, class := range classSelectors(css) {
-				switch {
-				case class == "dark" || class == "p" || class == "remark42__last-comments":
-					// written as global in the source and left alone
-				case !shippedClass.MatchString(class):
-					t.Errorf("%s.css ships the class %q: a module class has to be letters, an underscore and letters", name, class)
-				case !strings.Contains(js, class):
-					t.Errorf("%s.css ships the class %q, which %s.mjs never names", name, class, name)
-				}
-			}
+	t.Run("a stylesheet is joined from the files its list names, in the order it names them", func(t *testing.T) {
+		properties, shared, spinner := strings.Index(remark, ":root{"), strings.Index(remark, ".fixture-name{"), strings.Index(remark, ".fixture-spinner{")
+		if properties != 0 || shared < properties || spinner < shared {
+			t.Errorf("remark.css is not its three files in order:\n%s", remark)
+		}
+		// the first file of the list goes before the second, also when the names sort the other way
+		swappedApp := writeFixture(t)
+		if err := os.WriteFile(filepath.Join(swappedApp, "app", "remark.css"),
+			[]byte("@import './styles/custom-properties.css';\n@import './other/spinner.css';\n@import './shared.css';\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		files, err := compile(swappedApp, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		swapped := string(files["remark.css"])
+		if strings.Index(swapped, ".fixture-spinner{") > strings.Index(swapped, ".fixture-name{") {
+			t.Errorf("remark.css does not follow the order of its list:\n%s", swapped)
 		}
 	})
 
-	t.Run("a class a highlighter or a host page uses stays theirs", func(t *testing.T) {
-		css := read(t, filepath.Join(out, "last-comments.css"))
-		if classOf(t, css, "color:gray") != "p" || strings.Count(css, ".p{") != 1 || strings.Count(css, ".p ") != 0 {
-			t.Errorf("the global .p is not the only rule for that name:\n%s", css)
-		}
-	})
-
-	t.Run("the same class name in two modules ships as two names", func(t *testing.T) {
-		css := read(t, filepath.Join(out, "remark.css"))
-		colored, animated := classOf(t, css, "color:var(--fixture-color)"), classOf(t, css, "animation:")
-		if colored == animated {
-			t.Errorf("both fixtureTitle classes ship as %q", colored)
-		}
-	})
-
-	t.Run("an animation is renamed where it is defined and where it is used", func(t *testing.T) {
-		css := read(t, filepath.Join(out, "remark.css"))
-		m := regexp.MustCompile(`@keyframes ([a-z_]+)\{`).FindStringSubmatch(css)
-		if len(m) < 2 || !shippedClass.MatchString(m[1]) || !regexp.MustCompile(`animation:[^;}]*\b`+m[1]+`\b`).MatchString(css) {
-			t.Errorf("the animation is not under one shipped name:\n%s", css)
-		}
-	})
-
-	t.Run("a composed class is handed to the script as both names", func(t *testing.T) {
-		css, js := read(t, filepath.Join(out, "remark.css")), read(t, filepath.Join(out, "remark.mjs"))
-		composed := classOf(t, css, "margin:0")
-		if !regexp.MustCompile(`"[a-z]+_[a-z]+ ` + composed + `"|"` + composed + ` [a-z]+_[a-z]+"`).MatchString(js) {
-			t.Errorf("remark.mjs does not pair %q with the class it composes:\n%s", composed, js)
-		}
-	})
-
-	t.Run("a class composing a global one is handed over with the global name as written", func(t *testing.T) {
-		css, js := read(t, filepath.Join(out, "remark.css")), read(t, filepath.Join(out, "remark.mjs"))
-		themed := classOf(t, css, "padding:1px")
-		if !strings.Contains(js, `"dark `+themed+`"`) && !strings.Contains(js, `"`+themed+` dark"`) {
-			t.Errorf("remark.mjs does not pair %q with the global class dark:\n%s", themed, js)
-		}
+	t.Run("a file reaches only the stylesheet that lists it", func(t *testing.T) {
+		mustContain(t, "last-comments.css", last, ".fixture-name{")
+		mustNotContain(t, "last-comments.css", last, "fixture-spin")
 	})
 
 	t.Run("the same sources build the same files", func(t *testing.T) {
@@ -300,7 +252,7 @@ func TestBuildClassNames(t *testing.T) {
 		if err := build(app, again); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range listed(t, out) {
+		for _, name := range listed(t, again) {
 			if read(t, filepath.Join(out, name)) != read(t, filepath.Join(again, name)) {
 				t.Errorf("%s differs between two builds of the same sources", name)
 			}
@@ -308,83 +260,38 @@ func TestBuildClassNames(t *testing.T) {
 	})
 }
 
-func TestBuildRefusesAGlobalNameWithAShippedForm(t *testing.T) {
-	// the first name of the first module ships as a_a, and the second module's start at b_a
-	for name, tt := range map[string]struct{ file, extra string }{
-		"a class in a selector":          {"app/shared.module.css", ":global(.a_a) { color: blue; }"},
-		"in another case":                {"app/shared.module.css", ":global(.A_A) { color: blue; }"},
-		"a class only composed":          {"app/shared.module.css", ".fixtureExtra { composes: a_a from global; color: pink; }"},
-		"composed, in another case":      {"app/shared.module.css", ".fixtureExtra { composes: A_A from global; color: pink; }"},
-		"a class of the second module":   {"app/shared.module.css", ":global(.b_a) { color: blue; }"},
-		"an animation of a global sheet": {"app/styles/custom-properties.css", "@keyframes a_a { to { opacity: 1; } }"},
-		"a class of a global sheet":      {"app/styles/custom-properties.css", ".a_b { color: blue; }"},
+// a stylesheet named as a CSS module is still plain CSS: esbuild's own reading of the name would
+// rename its classes, and the scripts write them as they are in the file
+func TestBuildKeepsTheNamesOfAStylesheetCalledAModule(t *testing.T) {
+	app := writeFixture(t)
+	for name, content := range map[string]string{
+		"app/late.module.css": ".fixture-late { color: pink; }",
+		"app/remark.css":      fixture["app/remark.css"] + "@import './late.module.css';\n",
 	} {
-		t.Run(name, func(t *testing.T) {
-			app := writeFixture(t)
-			path := filepath.Join(app, filepath.FromSlash(tt.file))
-			if err := os.WriteFile(path, []byte(fixture[tt.file]+"\n"+tt.extra+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			err := build(app, filepath.Join(app, "public"))
-			if err == nil || !strings.Contains(err.Error(), "has the form of the shipped name") {
-				t.Fatalf("built with: %v", err)
-			}
-			// the name as the source has it, which is what there is to search for
-			if written := regexp.MustCompile(`[aAb]_[aAb]`).FindString(tt.extra); !strings.Contains(err.Error(), `"`+written+`"`) {
-				t.Errorf("the refusal does not name %q: %v", written, err)
-			}
-		})
+		if err := os.WriteFile(filepath.Join(app, filepath.FromSlash(name)), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	files, err := compile(app, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, "remark.css", string(files["remark.css"]), ".fixture-late{color:pink}")
 }
 
-// what esbuild has to say about a CSS module has to name the module's own file, although a
-// production build bundles it under another name
-func TestBuildMessagesNameTheSourceFile(t *testing.T) {
+// a stylesheet reaches a widget only through its list: one a script imports would make a second
+// stylesheet of the widget's name, and the build refuses it instead of choosing one
+func TestBuildRefusesAStylesheetImportedByAScript(t *testing.T) {
 	app := writeFixture(t)
-	path := filepath.Join(app, "app", "other", "shared.module.css")
-	if err := os.WriteFile(path, []byte(fixture["app/other/shared.module.css"]+"\n.broken {{ }\n"), 0o600); err != nil {
+	path := filepath.Join(app, "app", "remark.ts")
+	if err := os.WriteFile(path, []byte("import './other/spinner.css';\n"+fixture["app/remark.ts"]), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	// reached through a link, as a checkout under a linked directory is: esbuild reports the file
-	// by its real path either way
-	link := filepath.Join(t.TempDir(), "widget")
-	if err := os.Symlink(app, link); err != nil {
-		t.Fatal(err)
-	}
-	app = link
-
-	opts := options(app, false, newModuleNames(app))
+	opts := options(app, false)
 	opts.LogLevel = api.LogLevelSilent
 	result := api.Build(opts)
-	if len(result.Warnings) == 0 || result.Warnings[0].Location == nil {
-		t.Fatalf("no located warning for a stylesheet that does not parse: %+v", result.Warnings)
-	}
-	file := result.Warnings[0].Location.File
-	if !strings.Contains(file, "app/other/") || !strings.HasSuffix(file, ".shared.module.css") || strings.Contains(file, "..") {
-		t.Errorf("the warning is located in %q, which does not say app/other/shared.module.css", file)
-	}
-}
-
-func TestBundledAs(t *testing.T) {
-	names := &moduleNames{appDir: filepath.FromSlash("/widget")}
-	first := names.bundledAs(filepath.FromSlash("/widget/app/components/auth/auth.module.css"))
-	second := names.bundledAs(filepath.FromSlash("/widget/app/other/auth.module.css"))
-	// the marker leads the file name, where the class names are taken from, and the directory
-	// stays, so a message about the file still says which one
-	if first != "app/components/auth/"+classMarker+"0.auth.module.css" || second != "app/other/"+classMarker+"1.auth.module.css" {
-		t.Errorf("got %q and %q", first, second)
-	}
-	if again := names.bundledAs(filepath.FromSlash("/widget/app/components/auth/auth.module.css")); again != first {
-		t.Errorf("the same file is bundled as %q and as %q", first, again)
-	}
-}
-
-func TestLetters(t *testing.T) {
-	for n, want := range map[int]string{0: "a", 25: "z", 26: "aa", 27: "ab", 51: "az", 52: "ba", 701: "zz", 702: "aaa"} {
-		if got := letters(n); got != want {
-			t.Errorf("letters(%d) = %q, want %q", n, got, want)
-		}
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Text, "remark.css") {
+		t.Fatalf("a script importing a stylesheet built with: %+v", result.Errors)
 	}
 }
 
@@ -401,8 +308,8 @@ func TestBuildDevelopment(t *testing.T) {
 	mustContain(t, "remark.mjs", remark, `true ? "development-only marker"`)
 	mustNotContain(t, "remark.mjs", remark, "process.env")
 
-	// readable names, after the file and the class
-	mustContain(t, "remark.css", string(files["remark.css"]), "shared_fixtureTitle")
+	// not minified, each file under its own name
+	mustContain(t, "remark.css", string(files["remark.css"]), "/* app/shared.css */", ".fixture-name {")
 	if len(files["remark.mjs.map"]) == 0 {
 		t.Errorf("no source map among %d files", len(files))
 	}
@@ -473,7 +380,7 @@ func devBuild(t *testing.T, app, watched string) error {
 	clean := writeFixture(t)
 	latest := newBuilt()
 
-	first := options(clean, true, nil)
+	first := options(clean, true)
 	first.Plugins = append(first.Plugins, servePlugin(latest, first.Outdir))
 	first.LogLevel = api.LogLevelSilent
 	if result := api.Build(first); len(result.Errors) > 0 {
@@ -484,7 +391,7 @@ func devBuild(t *testing.T, app, watched string) error {
 		t.Fatalf("the first build served no %s", watched)
 	}
 
-	second := options(app, true, nil)
+	second := options(app, true)
 	second.Plugins = append(second.Plugins, servePlugin(latest, second.Outdir))
 	second.LogLevel = api.LogLevelSilent
 	result := api.Build(second)

@@ -1,4 +1,4 @@
-.root {
+.comment-votes {
   display: flex;
   align-items: center;
   position: absolute;
@@ -11,11 +11,11 @@
   user-select: none;
 }
 
-.rootDisabled {
+.comment-votes_disabled {
   justify-content: center;
 }
 
-.voteButton {
+.comment-votes-button {
   display: flex;
   align-items: center;
   padding: 2px;
@@ -26,23 +26,23 @@
     color 0.15s;
 }
 
-.root:hover .voteButton {
+.comment-votes:hover .comment-votes-button {
   opacity: 1;
 }
 
-.upVoteButton:hover,
-.upVoteButtonActive {
+.comment-votes-up:hover,
+.comment-votes-up_active {
   color: rgb(var(--upvote-color));
   opacity: 1;
 }
 
-.downVoteButton:hover,
-.downVoteButtonActive {
+.comment-votes-down:hover,
+.comment-votes-down_active {
   color: rgb(var(--downvote-color));
   opacity: 1;
 }
 
-.votes {
+.comment-votes-score {
   margin: 0 4px;
   padding: 2px 6px;
   font-weight: 700;
@@ -57,21 +57,21 @@
   unicode-bidi: isolate;
 }
 
-.votesNegative {
+.comment-votes-score_negative {
   color: rgb(var(--downvote-color));
   background-color: rgb(var(--downvote-color), 0.1);
 }
 
-.votesPositive {
+.comment-votes-score_positive {
   color: rgb(var(--upvote-color));
   background-color: rgb(var(--upvote-color), 0.1);
 }
 
-.upVoteIcon {
+.comment-votes-up-icon {
   transform: rotate(180deg);
 }
 
-.errorMessage {
+.comment-votes-error {
   white-space: nowrap;
   font-weight: 500;
 }

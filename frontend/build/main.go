@@ -1,7 +1,7 @@
 // Command build compiles the comment widget with esbuild: TypeScript and JavaScript into scripts,
-// CSS modules into stylesheets, both written down to the browsers in engines and minified. It
-// replaces the JavaScript bundler, and the widget bundles no package, so building it needs go and
-// nothing else.
+// its stylesheets joined into one for each widget, both written down to the browsers in engines
+// and minified. It replaces the JavaScript bundler, and the widget bundles no package, so building
+// it needs go and nothing else.
 //
 //	go run .          a production build into the app's public directory
 //	go run . -serve   a development build, kept in memory, rebuilt on every change and served

@@ -54,7 +54,7 @@ func (b *built) file(name string) ([]byte, bool) {
 func serve(appDir, assetsDir, addr string, backend *url.URL) error {
 	latest := newBuilt()
 
-	opts := options(appDir, true, nil)
+	opts := options(appDir, true)
 	opts.LogLevel = api.LogLevelInfo
 	opts.Plugins = append(opts.Plugins, servePlugin(latest, opts.Outdir))
 

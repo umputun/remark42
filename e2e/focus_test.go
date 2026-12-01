@@ -160,7 +160,7 @@ func TestFocus_KeyboardShowsItAndAClickDoesNot(t *testing.T) {
 }
 
 // collapseToggleSel is the control that collapses a thread: a direct child of its list item, by
-// role, since the production build hashes its class
+// role, which is what makes it the collapse toggle whatever its class
 const collapseToggleSel = `[role="listitem"] > [role="button"]`
 
 // tabKey is the key that moves the focus to the next control. WebKit on macOS skips links on a

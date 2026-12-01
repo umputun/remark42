@@ -21,7 +21,6 @@ import { messages } from './comment-form.messages.ts';
 import { getPersistedComment, removePersistedComment, updatePersistedComments } from './comment-form.persist.ts';
 import { emojiCompletion } from './emoji-completion.ts';
 import { markdownToolbar } from './markdown-toolbar-element.ts';
-import styles from './comment-form.module.css';
 import type { Image, User } from '../../common/types.ts';
 
 const IMAGE_MIME = /image\//i;
@@ -138,13 +137,13 @@ export function mountCommentForm(
   form.addEventListener('dragover', onDragOver);
   form.addEventListener('drop', onDrop);
 
-  const controlPanel = element('div', { class: styles.controlPanel, 'data-testid': 'markdown-toolbar' });
+  const controlPanel = element('div', { class: 'comment-form-control-panel', 'data-testid': 'markdown-toolbar' });
   let toolbar: ReturnType<typeof markdownToolbar> | null = null;
 
-  const fieldWrapper = element('div', { class: styles.fieldWrapper });
+  const fieldWrapper = element('div', { class: 'comment-form-field-wrapper' });
   const area = textareaElement(
     {
-      class: styles.field,
+      class: 'comment-form-field',
       placeholder: '',
       autofocus: Boolean(props.autofocus),
       spellcheck: 'true',
@@ -161,26 +160,33 @@ export function mountCommentForm(
   let cutPending = false;
 
   let completion: ReturnType<typeof emojiCompletion> | null = null;
-  const counter = element('span', { class: styles.counter });
+  const counter = element('span', { class: 'comment-form-counter' });
 
   let errorNodes: HTMLParagraphElement[] = [];
   let errorText = '';
 
-  const actions = element('div', { class: styles.actions });
-  const previewButton = buttonElement({ kind: 'secondary', size: 'large', className: styles.button });
+  const actions = element('div', { class: 'comment-form-actions' });
+  const previewButton = buttonElement({ kind: 'secondary', size: 'large', className: 'comment-form-button' });
   previewButton.textContent = intl.formatMessage(messages.preview);
   previewButton.addEventListener('click', () => getPreview());
-  const submitButton = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
+  const submitButton = buttonElement({
+    kind: 'primary',
+    size: 'large',
+    className: 'comment-form-button',
+    type: 'submit',
+  });
   const buttons = element('div', {}, [submitButton]);
-  const rss = element('div', { class: styles.rss });
+  const rss = element('div', { class: 'comment-form-rss' });
 
   const tip = intl.formatMessage(messages.markdownTip, {
     a: (title) =>
-      element('a', { class: styles.markdownLink, target: '_blank', href: 'markdown-help.html' }, [String(title)]),
+      element('a', { class: 'comment-form-markdown-link', target: '_blank', href: 'markdown-help.html' }, [
+        String(title),
+      ]),
   });
   const markdownTip = element(
     'div',
-    { class: styles.markdown },
+    { class: 'comment-form-markdown' },
     (Array.isArray(tip) ? tip : [tip]).map((part) => (part instanceof Node ? part : String(part)))
   );
 
@@ -194,8 +200,8 @@ export function mountCommentForm(
   const emailSubscription = mounted((node) => mountSubscribeByEmail(node, props.user));
   const telegramSubscription = mounted((node) => mountSubscribeByTelegram(node, props.user));
 
-  const previewNode = element('div', { class: classes(styles.preview, 'raw-content'), dir: 'auto' });
-  const previewWrapper = element('div', { class: styles.previewWrapper }, [previewNode]);
+  const previewNode = element('div', { class: 'comment-form-preview raw-content', dir: 'auto' });
+  const previewWrapper = element('div', { class: 'comment-form-preview-wrapper' }, [previewNode]);
   let previewHtml = null as string | null;
 
   // only a registered reader may attach an image
@@ -453,7 +459,7 @@ export function mountCommentForm(
     if (text !== errorText) {
       errorText = text;
       errorNodes = text
-        ? text.split('\n').map((line) => element('p', { class: styles.error, role: 'alert' }, [line]))
+        ? text.split('\n').map((line) => element('p', { class: 'comment-form-error', role: 'alert' }, [line]))
         : [];
     }
     return errorNodes;
@@ -462,9 +468,9 @@ export function mountCommentForm(
   function formClass() {
     const { mode, mix } = props;
     return classes(
-      styles.root,
-      (!mode || mode === 'reply') && styles.typeReply,
-      StaticStore.config.simple_view && styles.simple,
+      'comment-form',
+      (!mode || mode === 'reply') && 'comment-form_reply',
+      StaticStore.config.simple_view && 'comment-form_simple',
       ...(Array.isArray(mix) ? mix : [mix])
     );
   }

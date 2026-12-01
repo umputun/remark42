@@ -2,12 +2,11 @@
 // screen, the error and the Check button. The nodes sit side by side in the caller's element,
 // without a wrapper of their own; nodes() lists them in order after each update.
 
-import { classes, element } from '../../common/dom.ts';
+import { element } from '../../common/dom.ts';
 import { API_BASE, BASE_URL } from '../../common/constants.config.ts';
 import { intl } from '../../common/intl.ts';
 import { buttonElement } from '../button/button-element.ts';
 import { messages } from './telegram.messages.ts';
-import styles from './telegram-link.module.css';
 
 // the paragraph is assembled from separate messages, and Japanese and Chinese put no spaces
 // between words, so joining their fragments with one would put spaces mid-sentence
@@ -30,7 +29,7 @@ export function telegramLink(initial: TelegramLinkProps) {
   const link = element('a', { target: '_blank', rel: 'noopener noreferrer', href: '' }, [say('telegramLink')]);
   // the hint at the QR code, which only a wide screen shows
   const qrNote = document.createTextNode('');
-  const paragraph = element('p', { class: classes('telegram', styles.telegram) }, [
+  const paragraph = element('p', { class: 'telegram' }, [
     `${say('telegramMessage1')}${gap}`,
     link,
     qrNote,
@@ -43,16 +42,16 @@ export function telegramLink(initial: TelegramLinkProps) {
     src: '',
     height: 200,
     width: 200,
-    class: classes('telegram-qr', styles.telegramQR),
+    class: 'telegram-qr',
     alt: say('telegramQR'),
   });
 
-  const error = element('div', { class: classes('auth-error', styles.error) });
+  const error = element('div', { class: 'auth-error' });
 
   const check = buttonElement({
     kind: 'primary',
     size: 'large',
-    className: classes('auth-submit', styles.button),
+    className: 'auth-submit telegram-submit',
   });
   check.textContent = say('telegramCheck');
   check.addEventListener('click', (evt) => props.onSubmit(evt));

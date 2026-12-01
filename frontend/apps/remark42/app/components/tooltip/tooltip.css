@@ -1,4 +1,4 @@
-.root {
+.tooltip-root {
   position: relative;
 }
 
@@ -17,24 +17,15 @@
   border: 6px solid transparent;
 }
 
-.root:hover .tooltip {
+.tooltip-root:hover .tooltip {
   visibility: visible;
 }
 
-.tooltipPermanent {
+.tooltip_permanent {
   visibility: visible;
 }
 
-.rootVisible {
-  opacity: 1;
-  visibility: visible;
-}
-
-.permanent {
-  display: block;
-}
-
-.top-left {
+.tooltip_top-left {
   margin-bottom: 10px;
   bottom: 100%;
   inset-inline-end: 0;
@@ -45,9 +36,4 @@
     border-top-color: rgb(var(--primary-text-color));
     border-bottom-width: 0;
   }
-}
-
-.top-right {
-  bottom: 100%;
-  inset-inline-start: 0;
 }

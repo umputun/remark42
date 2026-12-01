@@ -8,7 +8,6 @@
 import { classes, element, placeChildren } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { blockUser, hideUser, unblockUser, unhideUser } from '../../state/user.ts';
-import styles from './settings.module.css';
 import type { BlockedUser, User } from '../../common/types.ts';
 
 interface SettingsProps {
@@ -104,7 +103,7 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
 
   /** A clickable span that works from the keyboard as well. */
   function actionButton(onPress: () => void) {
-    const button = element('span', { class: styles.action, role: 'button', tabindex: 0 });
+    const button = element('span', { class: 'settings-action', role: 'button', tabindex: 0 });
     const press = () => {
       if (!destroyed) {
         onPress();
@@ -122,11 +121,11 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
 
   function render() {
     const { user } = props;
-    root.className = styles.root;
+    root.className = 'settings';
 
     for (const { user: hidden, username, action } of hiddenRows) {
       const shown = unhidden.has(hidden.id);
-      username.className = classes(styles.username, shown && styles.invisible);
+      username.className = classes('settings-username', shown && 'settings-username_invisible');
       setText(username, hidden.name ? hidden.name : say('unknown'));
       setText(action, say(shown ? 'hide' : 'show'));
     }
@@ -136,7 +135,7 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
     if (user && user.admin) {
       for (const { user: blocked, username, action, periodText } of blockedRows) {
         const lifted = unblocked.has(blocked.id);
-        username.className = classes(styles.username, lifted && styles.invisible);
+        username.className = classes('settings-username', lifted && 'settings-username_invisible');
         setText(username, blocked.name ? blocked.name : say('unknown'));
         const text = blockPeriod(new Date(blocked.time));
         if (periodText.data !== text) {
@@ -175,27 +174,27 @@ function setText(element: HTMLElement, text: string) {
 
 /** A list item with the user's name and id, the parts both lists share. */
 function userRow(user: { id: string }) {
-  const node = element('li', { class: styles.listItem });
-  const username = element('span', { class: styles.username, title: user.id });
+  const node = element('li', { class: 'settings-list-item' });
+  const username = element('span', { class: 'settings-username', title: user.id });
   // a record written by something else may lack the id
   const id = element('span', {}, [user.id ?? '']);
-  const idLine = element('div', {}, [element('span', { class: styles.userId }, ['id: ', id])]);
+  const idLine = element('div', {}, [element('span', { class: 'settings-user-id' }, ['id: ', id])]);
   return { node, username, idLine };
 }
 
 /** @param label  what the region is called */
 function section(label: string, heading: string) {
-  const node = element('div', { class: styles.section, role: 'region', 'aria-label': label });
+  const node = element('div', { class: 'settings-section', role: 'region', 'aria-label': label });
   const title = element('h3', {}, [heading]);
   return { node, title };
 }
 
 function dimmed(text: string) {
-  return element('h4', { class: styles.dimmed }, [text]);
+  return element('h4', { class: 'settings-dimmed' }, [text]);
 }
 
 function list(rows: Array<{ node: HTMLElement }>) {
-  const ul = element('ul', { class: styles.list });
+  const ul = element('ul', { class: 'settings-list' });
   // one at a time: a site's list of blocked users has no length limit, and spread into one call
   // a long one would exceed the number of arguments a call can take
   for (const row of rows) {

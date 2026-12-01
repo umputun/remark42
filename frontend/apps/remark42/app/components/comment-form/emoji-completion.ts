@@ -37,7 +37,6 @@ import { element } from '../../common/dom.ts';
 import { loadEmoji } from './emoji-data.ts';
 import { searchEmoji } from './emoji-search.ts';
 import { insertText } from './insert-text.ts';
-import styles from './text-expander.module.css';
 
 const KEY = ':';
 // a colon starts a name only at the start of the text or after one of these
@@ -179,12 +178,12 @@ export function emojiCompletion(textarea: HTMLTextAreaElement) {
     }
     return element(
       'ul',
-      { class: styles.suggester, role: 'listbox' },
+      { class: 'text-expander', role: 'listbox' },
       found
         .slice(0, LIMIT)
         .map(({ key, emoji }) =>
-          element('li', { role: 'option', class: styles.suggesterItem, 'data-value': key }, [
-            element('span', { class: styles.emojiResult }, [emoji]),
+          element('li', { role: 'option', class: 'text-expander-item', 'data-value': key }, [
+            element('span', { class: 'text-expander-emoji' }, [emoji]),
             ` ${key}`,
           ])
         )

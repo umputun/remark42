@@ -1,7 +1,6 @@
 // The comments widget in plain TypeScript: the auth panel, the form for a new comment, the pinned
 // comments, the sort picker and the threads, drawn from the state whenever it changes.
 
-import '../../styles/global.css';
 import { classes, element, placeChildren } from '../../common/dom.ts';
 import { keyedParts } from '../../common/list.ts';
 import { getDirection } from '../../common/direction.ts';
@@ -23,8 +22,6 @@ import { preloaderElement } from '../preloader-element.ts';
 import { mountSettings } from '../settings/user-lists.ts';
 import { mountSortPicker } from '../sort-picker-element.ts';
 import { mountThread } from '../thread/thread-element.ts';
-import authStyles from '../auth/auth.module.css';
-import styles from './root.module.css';
 
 const messages = defineMessages({
   pinnedComments: {
@@ -116,7 +113,7 @@ export function mountRoot(node: HTMLElement) {
   const widget = element('div');
   node.append(widget);
 
-  const preloader = preloaderElement(styles.preloader);
+  const preloader = preloaderElement('root-preloader');
 
   const authPanelProps = () => ({
     user: state.user,
@@ -145,7 +142,7 @@ export function mountRoot(node: HTMLElement) {
     // url; the escaped site id has no '/', and reply drafts are keyed by comment ids, which have none
     id: `${encodeURIComponent(siteId)}/${encodeURI(url || '')}`,
     user: state.user,
-    mix: styles.input,
+    mix: 'root-input',
     mode: 'main',
   });
   const form = slot(blank('div'), (root) =>
@@ -153,7 +150,7 @@ export function mountRoot(node: HTMLElement) {
   );
 
   const pinnedRegion = element('div', {
-    class: styles.pinnedComments,
+    class: 'root-pinned-comments',
     role: 'region',
     'aria-label': intl.formatMessage(messages.pinnedComments),
   });
@@ -164,14 +161,14 @@ export function mountRoot(node: HTMLElement) {
     (part, id) => part.update(pinnedProps(id))
   );
 
-  const sortPickerBox = element('div', { class: styles.sortPicker, 'data-nosnippet': 'true' });
+  const sortPickerBox = element('div', { class: 'root-sort-picker', 'data-nosnippet': 'true' });
   const sortPicker = slot(blank('span'), (root) => {
     const picker = mountSortPicker(root, state.comments.sort);
     // the picker holds nothing to let go of
     return { update: picker.update, destroy() {} };
   });
 
-  const threadsBox = element('div', { class: styles.threads });
+  const threadsBox = element('div', { class: 'root-threads' });
   // the list holds the threads only: the preloader and the button below are not its items
   const threadList = element('div', { role: 'list' });
   const threads = keyedParts(
@@ -180,13 +177,13 @@ export function mountRoot(node: HTMLElement) {
     (item, id) => mountThread(item, { id, level: 0 }),
     (part) => part.update()
   );
-  const commentsPreloader = preloaderElement(styles.preloader);
-  const showMoreButton = buttonElement({ className: styles.moreComments });
+  const commentsPreloader = preloaderElement('root-preloader');
+  const showMoreButton = buttonElement({ className: 'root-more-comments' });
   showMoreButton.append(element('span', { 'data-nosnippet': 'true' }, [intl.formatMessage(messages.showMore)]));
   showMoreButton.addEventListener('click', () => showMore());
   // the sign-in form's error box, and a button like Show more
-  const loadErrorBox = element('div', { class: classes('auth-error', authStyles.error), role: 'alert' });
-  const retryButton = buttonElement({ className: styles.moreComments });
+  const loadErrorBox = element('div', { class: 'auth-error', role: 'alert' });
+  const retryButton = buttonElement({ className: 'root-more-comments' });
   retryButton.textContent = intl.formatMessage(messages.retry);
   // the link the page was opened with is followed once the thread is there, as after a first load
   retryButton.addEventListener('click', () => {
@@ -194,9 +191,9 @@ export function mountRoot(node: HTMLElement) {
   });
 
   const footerText = element('span', { 'data-nosnippet': 'true' });
-  const footer = element('p', { class: styles.copyright, role: 'contentinfo' }, [footerText]);
+  const footer = element('p', { class: 'root-copyright', role: 'contentinfo' }, [footerText]);
   const powered = intl.formatMessage(messages.poweredBy, {
-    a: (title: string) => element('a', { class: styles.copyrightLink, href: 'https://remark42.com/' }, [title]),
+    a: (title: string) => element('a', { class: 'root-copyright-link', href: 'https://remark42.com/' }, [title]),
   });
   footerText.append(...(typeof powered === 'string' ? [powered] : powered));
 
@@ -213,7 +210,7 @@ export function mountRoot(node: HTMLElement) {
       data: state.comments.allComments[id],
       level: 0,
       disabled: true,
-      mix: styles.pinnedComment,
+      mix: 'root-pinned-comment',
     };
   }
 
@@ -256,7 +253,7 @@ export function mountRoot(node: HTMLElement) {
 
   function render() {
     widget.setAttribute('dir', getDirection(intl.locale));
-    widget.className = classes(styles.root, state.theme);
+    widget.className = classes('root', state.theme);
 
     // the elements go on the page first, and the parts are drawn into them after
     const children: Node[] = [];

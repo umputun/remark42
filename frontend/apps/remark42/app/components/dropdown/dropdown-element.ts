@@ -9,7 +9,6 @@
 import { classes, element } from '../../common/dom.ts';
 import { isFromParent, parseMessage } from '../../utils/post-message.ts';
 import { buttonClassName, buttonElement } from '../button/button-element.ts';
-import styles from './dropdown.module.css';
 
 /** the dropdowns that are open or opening */
 const openDropdowns: Set<{ close(): void }> = new Set();
@@ -52,11 +51,11 @@ export function dropdownElement(
   let storedHeight: string | null = null;
   let heightStored = false;
 
-  const title = buttonElement({ kind: 'link', mix: styles.title });
+  const title = buttonElement({ kind: 'link', mix: 'dropdown-title' });
   title.setAttribute('aria-haspopup', 'listbox');
   title.setAttribute('aria-expanded', 'false');
-  const items = element('div', { class: styles.items });
-  const panel = element('div', { class: styles.content, tabindex: -1, role: 'listbox' }, [items]);
+  const items = element('div', { class: 'dropdown-items' });
+  const panel = element('div', { class: 'dropdown-content', tabindex: -1, role: 'listbox' }, [items]);
   root.append(title);
 
   const self = { close };
@@ -75,9 +74,9 @@ export function dropdownElement(
   render();
 
   function render() {
-    root.className = classes(styles.root, active && styles.active, props.mix);
+    root.className = classes('dropdown', active && 'dropdown_active', props.mix);
     root.dataset.dropdown = 'true';
-    title.className = buttonClassName({ kind: 'link', mix: styles.title });
+    title.className = buttonClassName({ kind: 'link', mix: 'dropdown-title' });
     // written out as false while closed, so assistive technology reads the button as collapsed
     title.setAttribute('aria-expanded', active ? 'true' : 'false');
     title.disabled = Boolean(props.disabled);
