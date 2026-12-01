@@ -20,7 +20,7 @@ function blocks(css: string): Map<string, Map<string, string>> {
 const widget = blocks(source('./custom-properties.css'));
 const lastComments = blocks(source('./last-comments-properties.css'));
 
-// what last-comments.js bundles through components/list-comments/list-comments.js
+// what last-comments.ts bundles through components/list-comments/list-comments.ts
 const lastCommentsStyles = [
   '../components/comment/comment.module.css',
   '../components/list-comments/list-comments.module.css',

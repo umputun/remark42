@@ -26,7 +26,7 @@ var fixture = map[string]string{
 	"tsconfig.json":                             `{"compilerOptions": {"baseUrl": "app", "target": "es6", "strict": true}}`,
 	"app/embed.ts":                              `console.log('embed marker');`,
 	"app/deleteme.ts":                           `console.log('deleteme marker');`,
-	"app/last-comments.js":                      `import { title } from 'shared'; console.log('last-comments marker', title);`,
+	"app/last-comments.ts":                      `import { title } from 'shared'; console.log('last-comments marker', title);`,
 	"app/styles/custom-properties.css":          `:root { --fixture-color: #123456; }`,
 	"app/styles/last-comments-properties.css":   `.remark42__last-comments { --fixture-color: #123456; }`,
 	"node_modules/fixture-package/package.json": `{"name": "fixture-package", "main": "index.js"}`,
@@ -434,7 +434,7 @@ func TestBuildRefusesAPackageInAnEntry(t *testing.T) {
 	for _, tc := range []struct {
 		entry, file string
 	}{
-		{"last-comments", "app/last-comments.js"},
+		{"last-comments", "app/last-comments.ts"},
 		{"embed", "app/embed.ts"},
 		{"deleteme", "app/deleteme.ts"},
 		{"remark", "app/remark.ts"},

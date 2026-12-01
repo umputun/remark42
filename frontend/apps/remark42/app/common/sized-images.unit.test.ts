@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { sizeImages } from './sized-images.js';
+import { sizeImages } from './sized-images.ts';
 
 // a stand-in for an image the comment html holds: its attributes and the custom properties set on it
 function image(attributes: Record<string, string>) {

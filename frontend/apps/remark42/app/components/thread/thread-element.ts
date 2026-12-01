@@ -1,0 +1,142 @@
+// A thread in plain TypeScript: a comment, the replies drawn under it and the control that folds
+// them, drawn from the state.
+
+import { classes, element, placeChildren } from '../../common/dom.ts';
+import { keyedParts } from '../../common/list.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
+import { state } from '../../state/state.ts';
+import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
+import { mountConnectedComment, type OwnProps } from '../comment/connect.ts';
+import styles from './thread.module.css';
+
+/** the deepest indent. Replies to a comment at this level are drawn at this level too */
+export const MAX_LEVEL = 6;
+
+const noReplies: string[] = [];
+
+const messages = defineMessages({
+  toggleThread: {
+    id: 'thread.toggle',
+    defaultMessage: 'Collapse or expand thread',
+  },
+});
+
+/**
+ * The comments a thread at `level` draws as items of its own list.
+ *
+ * Above the deepest indent these are the direct replies, and each draws its own replies inside
+ * itself. The thread just above the deepest indent draws every reply below it, in thread order, as
+ * one list, and a thread at the deepest indent draws none: all of them stand at one indent anyway,
+ * and nested one inside another they would make the depth of the page's elements, and of the calls
+ * that draw them, follow the length of a chain of replies.
+ */
+export function getReplies(id: string, level: number): readonly string[] {
+  const { allComments, childComments } = state.comments;
+  const childs = childComments[id];
+
+  if (!childs || level >= MAX_LEVEL) return noReplies;
+  if (level < MAX_LEVEL - 1) return childs;
+
+  const replies: string[] = [];
+  // the comments still to visit, the next one last
+  const pending = childs.slice().reverse();
+
+  while (pending.length > 0) {
+    const replyId = pending.pop() as string;
+    const reply = allComments[replyId];
+
+    if (!reply) continue;
+    replies.push(replyId);
+
+    const deeper = childComments[replyId];
+    if (!deeper || isThreadCollapsed(state, reply)) continue;
+    for (let i = deeper.length - 1; i >= 0; i--) {
+      pending.push(deeper[i]);
+    }
+  }
+
+  return replies;
+}
+
+/**
+ * @param root  an empty element on the page; its attributes and children are this
+ *   thread's. It has to be on the page already, since a comment's form measures its field
+ */
+export function mountThread(root: HTMLElement, props: { id: string; level: number }) {
+  const { id, level } = props;
+
+  const article = element('article');
+  root.append(article);
+
+  const list = element('div', { role: 'list' });
+  const replies = keyedParts(
+    list,
+    'div',
+    (node, replyId) => mountThread(node, { id: replyId, level: level + 1 }),
+    (reply) => reply.update()
+  );
+
+  const toggle = element(
+    'div',
+    { class: styles.collapse, role: 'button', tabindex: 0, 'aria-label': intl.formatMessage(messages.toggleThread) },
+    [element('div')]
+  );
+  const collapse = () => setCollapse(id, !isThreadCollapsed(state, state.comments.allComments[id]));
+  toggle.addEventListener('click', collapse);
+  toggle.addEventListener('keypress', (event) => {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      collapse();
+    }
+  });
+
+  const own = (): OwnProps => ({
+    view: 'main' as const,
+    data: state.comments.allComments[id],
+    repliesCount: state.comments.childComments[id]?.length ?? 0,
+    level,
+  });
+
+  const comment = mountConnectedComment(article, own());
+
+  function render() {
+    const data = state.comments.allComments[id];
+    const collapsed = isThreadCollapsed(state, data);
+
+    root.className = classes(styles.root, level > 0 && styles.indented);
+    root.setAttribute('role', 'listitem');
+    comment.update(own());
+
+    // a collapsed thread draws no replies. The comment of an author the reader hid is one line,
+    // and the replies to it are drawn under that line as under any comment. A reply the state
+    // holds twice, as an answer racing a reload can leave it, is drawn once
+    const shown = collapsed ? noReplies : getReplies(id, level);
+    const drawn = Array.from(new Set(shown.filter((replyId) => state.comments.allComments[replyId])));
+
+    const children: Node[] = [article];
+    // the replies are items of a list of their own, which this item contains; a list must not be
+    // left without items
+    if (drawn.length > 0) {
+      children.push(list);
+    }
+    if (level < MAX_LEVEL) {
+      toggle.className = collapsed ? styles.collapsed : styles.collapse;
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      children.push(toggle);
+    }
+    // the list is on the page before the replies in it are drawn
+    placeChildren(root, children);
+    replies.update(drawn);
+  }
+
+  render();
+
+  return {
+    /** draws the thread from the state as it is now */
+    update: render,
+    destroy() {
+      comment.destroy();
+      replies.destroy();
+    },
+  };
+}

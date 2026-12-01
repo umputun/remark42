@@ -99,9 +99,9 @@ For local artifact runs, install GoReleaser and Go 1.27, then use `make release`
 ## Code Style
 - **API**: No futureproofing: every endpoint and API field must be in use. Do not add one for a future client.
 - **Backend**: Formatting with golangci-lint, strict error handling
-- **Frontend**: TypeScript and plain JavaScript typed in JSDoc comments, with ESLint, Stylelint and Prettier. The widget uses no framework: its parts are plain modules, most of which draw into an element they are given and return `update` and `destroy`, and no entry imports a package; see `frontend/AGENTS.md`
+- **Frontend**: TypeScript, with ESLint, Stylelint and Prettier. The widget uses no framework: its parts are plain modules, most of which draw into an element they are given and return `update` and `destroy`, and no entry imports a package; see `frontend/AGENTS.md`
 - **Imports**: Group stdlib, external packages, then internal packages
-- **CSS**: Components use CSS Modules (`component.module.css`). Class naming for new code: BEM block = `.root`, elements = camelCase, modifiers = camelCase; some existing files do not follow it. Use `classes()` from `app/common/dom.js` for conditional class composition. Four stylesheets are global, not modules: `app/styles/global.css`, `app/styles/custom-properties.css`, `app/styles/last-comments-properties.css` (the last comments widget's palette, on its node instead of the host page's `:root`) and `app/components/comment/raw-content.css` (rendered comment text and syntax highlighting). Root wrapper keeps bare `.dark`/`.light` theme class; several module CSS files depend on `:global(.dark)` ancestor. `comment_highlighting` uses `:global()` for imperative `classList` usage in `root-element.js`
+- **CSS**: Components use CSS Modules (`component.module.css`). Class naming for new code: BEM block = `.root`, elements = camelCase, modifiers = camelCase; some existing files do not follow it. Use `classes()` from `app/common/dom.ts` for conditional class composition. Four stylesheets are global, not modules: `app/styles/global.css`, `app/styles/custom-properties.css`, `app/styles/last-comments-properties.css` (the last comments widget's palette, on its node instead of the host page's `:root`) and `app/components/comment/raw-content.css` (rendered comment text and syntax highlighting). Root wrapper keeps bare `.dark`/`.light` theme class; several module CSS files depend on `:global(.dark)` ancestor. `comment_highlighting` uses `:global()` for imperative `classList` usage in `root-element.ts`
 - **Docs**: Site docs describe what master does, in the present tense, without release markers.
 
 ## Key Backend Packages
@@ -113,7 +113,7 @@ For local artifact runs, install GoReleaser and Go 1.27, then use `make release`
 
 ## Repository Structure
 - Backend: Go server using BoltDB for storage
-- Frontend: a plain JavaScript and TypeScript UI with its state in one plain object (`app/state/state.ts`) and iframe embedding
+- Frontend: a plain TypeScript UI with its state in one plain object (`app/state/state.ts`) and iframe embedding
 - `/web` is served from two sources, in lookup order: the frontend build output
   (`frontend/apps/remark42/public`, embedded at `backend/app/cmd/web` or read from `--web-root`),
   then `backend/app/webassets/assets`, embedded in the binary. Every HTML page is a plain file in
