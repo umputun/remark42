@@ -7,7 +7,7 @@ import type { Comment, Node, Sorting, Tree } from '../common/types.ts';
 import { cmpRef } from '../utils/cmpRef.ts';
 import { countComments, dropLoadedThreads, markHidden } from './comment-tree.ts';
 import { appendPage, setThread } from './comments-data.ts';
-import type { Change, ReadState } from './state.ts';
+import type { Change, CommentsPage, ReadState } from './state.ts';
 
 /** what loading the thread needs from outside */
 export interface ThreadLoadingDeps {
@@ -32,6 +32,10 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
 
   /** counts requests of the thread from its start, so that a page asked for before one of them is dropped */
   let threadRequests = 0;
+  /** counts the requests that show the preloader, so that only the last of them takes it away on a failure */
+  let preloaderRequests = 0;
+  /** whether the thread has loaded once, after which a failed request leaves it on screen as it was */
+  let threadLoaded = false;
 
   /** how many comments to ask for from the start of the thread, measured as the request goes out; 0 asks for all */
   type Limit = () => number;
@@ -53,38 +57,62 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
   /** requests the thread from its start and puts it into the state, with or without the loading state */
   const requestComments = async (withPreloader: boolean, limit: Limit = firstPage): Promise<Tree> => {
     threadRequests++;
+    const preloaderRequest = withPreloader ? ++preloaderRequests : 0;
     if (withPreloader) {
       change((s) => {
         s.comments.isFetching = true;
+        s.comments.loadError = null;
       });
     }
     let data: Tree;
     let requestedFor: number;
-    // a response is taken only when the state still holds the comments it was requested for. A
-    // comment posted, edited or voted on while the request was in flight is newer than the
-    // response, which would take the post off the list and put the vote back, so the comments are
-    // requested again. Each request asks for the sort the state holds by then, which a change of
-    // sort has set before it loads the comments, and for the loaded part as it is by then, which a
-    // page that came meanwhile has grown
-    do {
-      requestedFor = comments.revision;
-      data = await getPostComments(comments.sort, { limit: limit() });
-    } while (comments.revision !== requestedFor);
-    const countLeft = data.info.count_left || 0;
-    const hidden = Object.keys(state.hiddenUsers);
-    // the server's list stands in for the pins found in the tree only while part of the thread is
-    // still to come, so a thread that came whole shows its pins in its own order, as it always did
-    const pinned = countLeft > 0 ? data.pinned?.filter((comment) => hidden.indexOf(comment.user.id) === -1) : undefined;
-    const page = {
-      countLeft,
-      lastComment: data.info.last_comment || '',
-      loaded: countComments(data.comments),
-      undeleted: countComments(data.comments, isUndeleted),
-    };
-    data.comments = hideInTree(data.comments, state);
+    let page: CommentsPage;
+    let pinned: Comment[] | undefined;
+    try {
+      // a response is taken only when the state still holds the comments it was requested for. A
+      // comment posted, edited or voted on while the request was in flight is newer than the
+      // response, which would take the post off the list and put the vote back, so the comments are
+      // requested again. Each request asks for the sort the state holds by then, which a change of
+      // sort has set before it loads the comments, and for the loaded part as it is by then, which a
+      // page that came meanwhile has grown
+      do {
+        requestedFor = comments.revision;
+        data = await getPostComments(comments.sort, { limit: limit() });
+      } while (comments.revision !== requestedFor);
+      const countLeft = data.info.count_left || 0;
+      const hidden = Object.keys(state.hiddenUsers);
+      // the server's list stands in for the pins found in the tree only while part of the thread is
+      // still to come, so a thread that came whole shows its pins in its own order, as it always did
+      pinned = countLeft > 0 ? data.pinned?.filter((comment) => hidden.indexOf(comment.user.id) === -1) : undefined;
+      page = {
+        countLeft,
+        lastComment: data.info.last_comment || '',
+        loaded: countComments(data.comments),
+        undeleted: countComments(data.comments, isUndeleted),
+      };
+      data.comments = hideInTree(data.comments, state);
+    } catch (err) {
+      // the preloader stands in for the list only while the request is on its way: a failed one
+      // gives the place back, to what was loaded before or to the error the root shows. A request
+      // with a preloader made since, such as a change of sort, has the place now and answers for it
+      // itself; a reload made since shows no preloader and leaves it to this one
+      if (withPreloader && preloaderRequest === preloaderRequests) {
+        change((s) => {
+          s.comments.isFetching = false;
+          // the failure is the reader's to see only while there is no thread: once one has loaded,
+          // even an empty one or by a request made later, it stays on screen as it was. A request can
+          // be rejected with nothing, as an error status with the JSON body `null` is, and null here
+          // means no failure, so such a rejection is kept as an error of its own
+          if (!threadLoaded) s.comments.loadError = err ?? new Error('the request failed without a reason');
+        });
+      }
+      throw err;
+    }
 
+    threadLoaded = true;
     change((s) => {
       if (withPreloader) s.comments.isFetching = false;
+      s.comments.loadError = null;
       setThread(s.comments, data.comments, pinned);
       s.comments.page = page;
       s.info = cmpRef(s.info, data.info);

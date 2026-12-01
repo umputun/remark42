@@ -867,3 +867,48 @@ func TestComment_ReplyKeepsItsTextWhileTheCommentDrawsAgain(t *testing.T) {
 		assert.Equal(t, []int{5, 7}, []int{got.Start, got.End}, "the reply lost its selection")
 	})
 }
+
+// TestComment_UnchangedEditSendsNothing covers saving an edit whose text was not changed: the form
+// closes and no edit goes to the server, where it would count as an edit and could fail after the
+// form that would show the failure is gone
+func TestComment_UnchangedEditSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	text := "unchanged edit " + runID
+	postComment(t, frame, text)
+
+	var edits atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if r.Method() == http.MethodPut && strings.Contains(r.URL(), "/api/v1/comment/") {
+			edits.Add(1)
+		}
+	})
+
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Edit")`).Click())
+	form := replyForm(t, frame)
+	// a key typed and taken back leaves the text as it was, and puts it into the draft the reply
+	// form under the same comment starts from
+	field := form.Locator("textarea")
+	require.NoError(t, field.Press("End"))
+	require.NoError(t, field.PressSequentially("x"))
+	require.NoError(t, field.Press("Backspace"))
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	eventually(t, waitTimeout, "the edit form stayed open after saving it unchanged", func() bool {
+		n, err := frame.Locator(commentFormSel).Count()
+		return err == nil && n == 1
+	})
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Reply")`).Click())
+	reply, err := replyForm(t, frame).Locator("textarea").InputValue()
+	require.NoError(t, err)
+	assert.Empty(t, reply, "the reply form opened with the text of the edit saved unchanged")
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Cancel")`).Click())
+
+	// a request the widget makes after the click reaches this process before the response to one
+	// made later, and a reload makes one
+	frame = reload(t, page)
+	assert.Zero(t, edits.Load(), "saving an unchanged edit sent it to the server")
+	waitVisible(t, comment(frame, text))
+}

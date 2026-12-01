@@ -28,6 +28,7 @@ import {
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
+import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { buttonElement } from '../auth/components/button-element.js';
 import { signInDeps } from '../auth/sign-in-deps.ts';
 import { mountAuthPanel } from '../auth-panel/panel.js';
@@ -39,6 +40,7 @@ import { preloaderElement } from '../preloader-element.js';
 import { mountSettings } from '../settings/user-lists.js';
 import { mountSortPicker } from '../sort-picker-element.js';
 import { mountThread } from '../thread/thread-element.js';
+import authStyles from '../auth/auth.module.css';
 import styles from './root.module.css';
 
 const messages = defineMessages({
@@ -54,6 +56,8 @@ const messages = defineMessages({
     id: 'root.powered-by',
     defaultMessage: 'Powered by <a>Remark42</a>',
   },
+  // the profile's, for the same failure: a list that did not load and a way to ask again
+  retry: { id: 'retry', defaultMessage: 'Retry' },
 });
 
 /**
@@ -286,6 +290,15 @@ export function mountRoot(node, deps) {
   showMoreText.setAttribute('data-nosnippet', 'true');
   showMoreButton.append(showMoreText);
   showMoreButton.addEventListener('click', () => showMore());
+  // the sign-in form's error box, and a button like Show more
+  const loadErrorBox = document.createElement('div');
+  loadErrorBox.className = classes('auth-error', authStyles.error);
+  loadErrorBox.setAttribute('role', 'alert');
+  const retryButton = buttonElement({ className: styles.moreComments });
+  // the link the page was opened with is followed once the thread is there, as after a first load
+  retryButton.addEventListener('click', () => {
+    void loadComments().then((loaded) => loaded && later(() => checkUrlHash()));
+  });
 
   const footer = document.createElement('p');
   footer.className = styles.copyright;
@@ -377,8 +390,16 @@ export function mountRoot(node, deps) {
     }
     commentsPreloader.element(false);
 
+    // a failed load stays in view, with its Retry, until the thread loads: a comment the reader
+    // posts meanwhile is drawn below it and does not stand for the thread
+    const { loadError } = state.comments;
     /** @type {Node[]} */
     const children = [];
+    if (loadError !== null) {
+      loadErrorBox.textContent = extractErrorMessageFromResponse(/** @type {any} */ (loadError), intl);
+      retryButton.textContent = intl.formatMessage(messages.retry);
+      children.push(loadErrorBox, retryButton);
+    }
     if (renderComments.length > 0) {
       children.push(threadList);
     }
@@ -506,6 +527,18 @@ export function mountRoot(node, deps) {
     wasSomeoneUnblocked = false;
     isSettingsVisible = false;
     render();
+  }
+
+  /**
+   * loads the first page of the thread, and says whether it came. A failure is in the state, which
+   * draws it in the thread's place with a button to ask again
+   * @returns {Promise<boolean>}
+   */
+  function loadComments() {
+    return fetchComments().then(
+      () => true,
+      () => false
+    );
   }
 
   /** reveals the loaded threads that are hidden, and once there are none, loads the next page */
@@ -643,7 +676,7 @@ export function mountRoot(node, deps) {
     render();
     startHeightReporting();
   });
-  Promise.all([userLoading, fetchComments()]).finally(() => {
+  Promise.all([userLoading, loadComments()]).finally(() => {
     if (destroyed) {
       return;
     }

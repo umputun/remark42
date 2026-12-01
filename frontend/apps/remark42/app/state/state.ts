@@ -34,6 +34,8 @@ export interface CommentsState {
   sort: Sorting;
   /** the thread is being loaded with a preloader in its place */
   isFetching: boolean;
+  /** why the last load with a preloader failed, until a load of the thread succeeds */
+  loadError: unknown;
   page: CommentsPage;
   /** the top-level comments, in thread order */
   topComments: Comment['id'][];
@@ -71,6 +73,7 @@ export function createState(): State {
     comments: {
       sort: (getItem(LS_SORT_KEY) as Sorting) || defaultSort,
       isFetching: false,
+      loadError: null,
       page: { countLeft: 0, lastComment: '', loaded: 0, undeleted: 0 },
       topComments: [],
       childComments: {},

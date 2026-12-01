@@ -20,7 +20,9 @@
     transition: opacity 0.15s;
   }
 
-  .root:hover .additionalActions {
+  /* and to the keyboard, which reaches them without a pointer over the row */
+  .root:hover .additionalActions,
+  .root:focus-within .additionalActions {
     opacity: 1;
   }
 }

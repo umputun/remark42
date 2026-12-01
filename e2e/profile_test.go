@@ -384,9 +384,34 @@ func TestProfile_SlidesInAndClosesOnEscape(t *testing.T) {
 		return box.X >= 0 && box.X+box.Width <= float64(size.Width)+0.5
 	})
 
+	// the host page's own console stays the site's: the overlay listens to every key while the
+	// profile is open, and must not print them
+	var logged []string
+	var loggedMu sync.Mutex
+	page.OnConsole(func(msg playwright.ConsoleMessage) {
+		loggedMu.Lock()
+		defer loggedMu.Unlock()
+		logged = append(logged, msg.Type()+": "+msg.Text())
+	})
+	// keys pressed on the host page itself, where the overlay's own listener hears them: the focus
+	// is taken off the frame it went to, back to the page
+	_, err := page.Evaluate(`() => document.activeElement && document.activeElement.blur()`)
+	require.NoError(t, err)
+	for _, key := range []string{"KeyA", "KeyB"} {
+		require.NoError(t, page.Keyboard().Press(key))
+	}
+	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`))
+
 	require.NoError(t, profile.Locator(".profile-id").Click())
 	require.NoError(t, page.Keyboard().Press("Escape"))
 	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+	// a message logged during the presses reaches this process before the result of an evaluation
+	// that follows them
+	_, err = page.Evaluate("() => true")
+	require.NoError(t, err)
+	loggedMu.Lock()
+	defer loggedMu.Unlock()
+	assert.Empty(t, logged, "the host page's console printed something while keys were pressed")
 }
 
 // TestProfile_FailedDeletionRequestSaysSo covers a refused request to delete the reader's data,
@@ -515,4 +540,28 @@ func number(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// TestProfile_CommentsOfferNoActionsThatDoNothing covers the comments listed in a profile, which
+// can be neither replied to nor have their author hidden from there: the profile has no thread to
+// reply in and no list of hidden users to add to, so Reply and Hide user did nothing. The same
+// comment in the thread keeps its actions
+func TestProfile_CommentsOfferNoActionsThatDoNothing(t *testing.T) {
+	t.Parallel()
+
+	page, frame, reader := quietReader(t, threadURL(t), "profileactions")
+	text := "profile quiet " + reader
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Reply")`))
+
+	profile := profileFrame(t, page, frame)
+	listed := profile.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: text})
+	waitVisible(t, listed)
+	for _, label := range []string{"Reply", "Hide user"} {
+		n, err := listed.Locator(`button:has-text("` + label + `")`).Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "a comment in the profile offers %s, which does nothing there", label)
+	}
+	n, err := listed.Locator(".comment-actions").Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "a comment in the profile has an actions row with nothing in it that works")
 }

@@ -42,6 +42,7 @@
   &:focus {
     border-color: rgb(var(--line-brighter-color));
     box-shadow: 0 0 0 2px rgb(var(--line-color));
+    outline: none;
   }
 }
 

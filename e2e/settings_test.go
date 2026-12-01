@@ -72,6 +72,14 @@ func TestSettings_BlockedUserIsUnblockedAndBlockedAgain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, shown, "until", "a block for a day shows when it ends")
 
+	// the actions of a row show on hover, and to the keyboard as soon as the focus is in the row
+	opacity, err := row.GetByText("unblock", playwright.LocatorGetByTextOptions{Exact: new(true)}).Evaluate(
+		`el => { el.focus(); return getComputedStyle(el).opacity; }`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "1", opacity, "the focused unblock action of the row is transparent")
+	_, err = admin.Evaluate(`() => document.activeElement && document.activeElement.blur()`)
+	require.NoError(t, err)
+
 	press := func(action string, want int) {
 		t.Helper()
 		require.NoError(t, row.GetByText(action, playwright.LocatorGetByTextOptions{Exact: new(true)}).Click())

@@ -24,12 +24,11 @@ dots are gone and the thread shows the old order while the newer request is stil
 
 ## A failed change of sort order shows no error
 
-`state/comments.ts`, `updateSorting`, with `requestComments` in `state/loading.ts`: a failed
-request with the preloader leaves `isFetching` set, and `updateSorting` only puts the previous sort
-back into the picker. The list gives way to the loading dots, which stay until a later request with
-the preloader succeeds, and nothing says the request failed. A failed first load looks the same.
-A fix that only gives the list back after a failed request is not enough: the list would then stay
-in the old order with nothing to say the new one failed.
+`state/comments.ts`, `updateSorting`, with `requestComments` in `state/loading.ts`: once the thread
+has loaded, a failed request takes the preloader away and `updateSorting` puts the previous sort
+back into the picker. The comments stay in the old order and nothing says the request failed. Before
+the thread has loaded successfully, a failed request with the preloader shows an error and a Retry
+button.
 
 Reproduce: load a thread, block `/api/v1/find` in the browser's developer tools, change the sort.
 
@@ -46,25 +45,22 @@ focus reaches the provider choices.
 
 ## Icon buttons show no focus in forced colours mode
 
-`components/icon-button/icon-button.module.css`, `.root:focus`, with the
-`:focus:not(.focus-visible):not(.button)` rule in `styles/global.css`: Sign out and the profile's
-close button draw focus with a `box-shadow` only, and the global rule removes their outline.
-Forced colours mode computes `box-shadow` to `none`, so a keyboard user sees no focus on either.
-The fix is a system colour outline on `:focus-visible` under `@media (forced-colors: active)` that
-wins over the global reset: nothing adds `.focus-visible` or `.button` to these buttons, so a rule
-of lower specificity, such as `.root:focus-visible` in the module, is overridden by
-`outline: none`.
+`components/icon-button/icon-button.module.css`, `.root:focus`: Sign out and the profile's close
+button draw focus with a `box-shadow` and set `outline: none`, so that they show their own ring
+alone. Forced colours mode computes `box-shadow` to `none`, so a keyboard user sees no focus on
+either. The fix is a system colour outline on `:focus-visible` under
+`@media (forced-colors: active)` in the same module, placed after the `:focus` rule so that it
+wins.
 
 Reproduce: sign in, turn on forced colours (Windows contrast themes, or the rendering emulation in
 Chrome's developer tools), press Tab until Sign out has focus.
 
-## The emoji completion popup has no listbox role and no accessible name
+## The emoji completion popup has no accessible name
 
 `components/comment-form/emoji-completion.js`, `suggestions` and `activate`: typing `:` and a few
 letters opens a list of matches. The textarea becomes a combobox that announces a listbox popup,
-while the list is a plain `ul` of `role="option"` items with neither the listbox role nor a name.
-The role is one attribute; the name, such as "Emoji suggestions", needs a new message in every
-catalogue.
+and the list is a `ul` with `role="listbox"` and `role="option"` items, but it has no name. A name,
+such as "Emoji suggestions", needs a new message in every catalogue.
 
 Reproduce: on a server with emoji enabled (`EMOJI=true`), sign in, type `:smi` into the comment
 form, and inspect the popup in the accessibility tree.

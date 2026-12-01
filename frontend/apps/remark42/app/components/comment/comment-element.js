@@ -499,7 +499,9 @@ export function mountComment(root, initial, initialDeps) {
   }
 
   function placeActions() {
-    if (!((!props.collapsed || !props.data.delete) && props.view !== 'pinned')) {
+    // only a comment in the thread can be replied to, edited or moderated: a pinned copy and a
+    // comment in a reader's profile have no handlers for any of it
+    if (!((!props.collapsed || !props.data.delete) && props.view === 'main')) {
       actions?.actions.destroy();
       actions = undefined;
       return;

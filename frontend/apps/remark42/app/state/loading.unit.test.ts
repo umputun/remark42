@@ -808,3 +808,127 @@ describe('how often a load draws the widget', () => {
     assert.equal(draws(), 0);
   });
 });
+
+describe('a first load that fails', () => {
+  const tree = (...nodes: Node[]): Tree =>
+    ({ comments: nodes, info: { url: 'https://example.com/post', count: 1 } }) as Tree;
+
+  it('takes the preloader away and passes the failure on, keeping what was loaded', async () => {
+    const { request, loading, comments } = setup();
+    setThread(comments(), [node('c1')]);
+    const failure = new Error('no answer');
+    request.returnOnce(Promise.reject(failure));
+
+    const fetching: boolean[] = [];
+    const pending = loading.fetchComments();
+    fetching.push(comments().isFetching);
+    await assert.rejects(pending, /no answer/);
+    fetching.push(comments().isFetching);
+
+    assert.deepEqual(fetching, [true, false], 'the preloader came and has to go once the request fails');
+    assert.equal(comments().loadError, failure, 'the failure is what the widget shows the reader');
+    assert.deepEqual(comments().topComments, ['c1']);
+  });
+
+  it('ends the preloader when an answer cannot be read either', async () => {
+    const { request, loading, comments } = setup();
+    // what the fetcher hands over for a page that is not JSON, such as a proxy's sign-in page
+    request.returnOnce(Promise.resolve('<html>sign in</html>' as unknown as Tree));
+
+    await assert.rejects(loading.fetchComments());
+
+    assert.equal(comments().isFetching, false);
+    assert.notEqual(comments().loadError, null);
+  });
+
+  it('shows a failure that came with no reason', async () => {
+    const { request, loading, comments } = setup();
+    // what the fetcher rejects with for an error status whose body is the JSON `null`
+    request.returnOnce(Promise.reject(null));
+
+    await assert.rejects(loading.fetchComments());
+
+    assert.equal(comments().isFetching, false);
+    assert.ok(comments().loadError instanceof Error, 'a failure with no reason still has to reach the reader');
+  });
+
+  it('leaves the preloader to a later request still on its way', async () => {
+    const { request, loading, comments } = setup();
+    let fail!: (err: Error) => void;
+    request.returnOnce(new Promise<Tree>((_, reject) => (fail = reject)));
+    const later = deferred<Tree>();
+    request.returnOnce(later.promise);
+
+    const first = loading.fetchComments();
+    const second = loading.fetchComments();
+    fail(new Error('no answer'));
+    await assert.rejects(first, /no answer/);
+
+    assert.equal(comments().isFetching, true, 'the later request still has the place');
+    assert.equal(comments().loadError, null, 'the later request may still succeed');
+    later.resolve(tree(node('c1')));
+    await second;
+    assert.equal(comments().isFetching, false);
+  });
+
+  it('takes the preloader away although a reload, which shows none, is still on its way', async () => {
+    const { request, loading, comments } = setup();
+    let fail!: (err: Error) => void;
+    request.returnOnce(new Promise<Tree>((_, reject) => (fail = reject)));
+    const reload = deferred<Tree>();
+    request.returnOnce(reload.promise);
+
+    const first = loading.fetchComments();
+    // what signing in does meanwhile
+    const reloading = loading.reloadComments();
+    fail(new Error('no answer'));
+    await assert.rejects(first, /no answer/);
+
+    assert.equal(comments().isFetching, false, 'no other request will take the preloader away');
+    assert.notEqual(comments().loadError, null);
+    reload.resolve(tree(node('c1')));
+    await reloading;
+    assert.equal(comments().loadError, null, 'the reload brought the thread');
+  });
+
+  it('shows no failure once the thread has loaded, even with no comments', async () => {
+    const { request, loading, comments } = setup();
+    request.resolveOnce(tree());
+    await loading.fetchComments();
+    request.returnOnce(Promise.reject(new Error('no answer')));
+
+    // what a change of sort does
+    await assert.rejects(loading.fetchComments(), /no answer/);
+
+    assert.equal(comments().isFetching, false);
+    assert.equal(comments().loadError, null, 'the thread that loaded stays on screen as it was');
+  });
+
+  it('shows no failure that a reload made later has made moot', async () => {
+    const { request, loading, comments } = setup();
+    let fail!: (err: Error) => void;
+    request.returnOnce(new Promise<Tree>((_, reject) => (fail = reject)));
+    request.resolveOnce(tree(node('c1')));
+
+    const first = loading.fetchComments();
+    await loading.reloadComments();
+    fail(new Error('no answer'));
+    await assert.rejects(first, /no answer/);
+
+    assert.equal(comments().isFetching, false);
+    assert.equal(comments().loadError, null, 'the thread came with the reload');
+    assert.deepEqual(comments().topComments, ['c1']);
+  });
+
+  it('forgets the failure once the thread loads', async () => {
+    const { request, loading, comments } = setup();
+    request.returnOnce(Promise.reject(new Error('no answer')));
+    await assert.rejects(loading.fetchComments());
+    request.resolveOnce(tree(node('c1')));
+
+    await loading.reloadComments();
+
+    assert.equal(comments().loadError, null);
+    assert.deepEqual(comments().topComments, ['c1']);
+  });
+});

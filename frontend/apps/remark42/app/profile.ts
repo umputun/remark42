@@ -77,7 +77,6 @@ function animateDisappear(): Promise<void> {
 }
 
 function handleKeydown(evt: KeyboardEvent) {
-  console.log(evt.code);
   if (evt.code !== 'Escape') {
     return;
   }

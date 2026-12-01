@@ -9,7 +9,9 @@ import (
 	"net/http"
 	neturl "net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 	"github.com/stretchr/testify/assert"
@@ -507,4 +509,125 @@ func TestThread_HashSetAfterLoadScrollsToTheCommentAndHighlightsIt(t *testing.T)
 			return cerr == nil && !strings.Contains(class, "comment_highlighting")
 		})
 	})
+}
+
+// TestThread_FailedFirstLoadOffersARetry covers a first load of the comments that fails: the
+// preloader has to give way to a message the reader can read, with a button that asks again, and
+// asking again has to bring the thread
+func TestThread_FailedFirstLoadOffersARetry(t *testing.T) {
+	t.Parallel()
+
+	poster := newPage(t)
+	posterFrame := openThread(t, poster)
+	signInDev(t, poster, posterFrame)
+	text := "first load " + runID
+	postComment(t, posterFrame, text)
+
+	// a guest, for whom the requests for the thread fail, as a server error the widget has a
+	// message for, until the test lets them through
+	page := newPage(t)
+	var failed, failing atomic.Bool
+	failing.Store(true)
+	require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+		if failing.Load() {
+			failed.Store(true)
+			_ = route.Fulfill(playwright.RouteFulfillOptions{
+				Status:      new(http.StatusInternalServerError),
+				ContentType: new("application/json"),
+				Body:        `{"code":0,"error":"can't load the thread","details":"can't load the thread"}`,
+			})
+			return
+		}
+		_ = route.Continue()
+	}))
+
+	frame := openURL(t, page, threadURL(t))
+	alert := frame.Locator(`[role="alert"]`, playwright.FrameLocatorLocatorOptions{HasText: "Something went wrong"})
+	waitVisible(t, alert)
+	require.True(t, failed.Load(), "the request for the thread did not fail, so the message is about something else")
+	waitHidden(t, frame.Locator(".preloader"), "the preloader stayed after the load failed")
+
+	// a comment the reader posts meanwhile does not stand for the thread: the message stays
+	reader := anonName("firstload")
+	signInAnon(t, page, frame, reader)
+	own := "posted meanwhile " + runID
+	postComment(t, frame, own)
+	waitVisible(t, alert)
+
+	failing.Store(false)
+	require.NoError(t, frame.Locator(`button:has-text("Retry")`).Click())
+	waitVisible(t, comment(frame, text))
+	waitVisible(t, comment(frame, own))
+	waitHidden(t, alert, "the message stayed after the thread loaded")
+
+	// once the thread has loaded, a change of sort that fails keeps it on screen as it was, with no
+	// message over it: the sort goes back and the comments stay
+	sort := frame.Locator(".sort-picker select")
+	before, err := sort.InputValue()
+	require.NoError(t, err)
+	failing.Store(true)
+	failed.Store(false)
+	setSort(t, frame, sortOldestFirst)
+	eventually(t, waitTimeout, "the failed change of sort did not go back", func() bool {
+		v, verr := sort.InputValue()
+		return failed.Load() && verr == nil && v == before
+	})
+	waitVisible(t, comment(frame, text))
+	n, err := alert.Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "a failed change of sort put the message over the thread that stayed")
+}
+
+// TestThread_RetryFollowsALinkToAComment covers a page opened at a link to a comment whose first
+// load fails: the widget looks for the comment once that load ends and finds no thread, so the
+// load that Retry brings has to follow the link. The page's clock is moved past the widget's own
+// last look, half a second after the failure, before Retry is pressed, as a reader would take
+// longer than that to press it
+func TestThread_RetryFollowsALinkToAComment(t *testing.T) {
+	t.Parallel()
+
+	poster := newPage(t)
+	posterFrame := openThread(t, poster)
+	signInDev(t, poster, posterFrame)
+	text := "retry link " + runID
+	id, err := postCommentMatching(t, posterFrame, text, text).GetAttribute("id")
+	require.NoError(t, err)
+	require.NotEmpty(t, id, "the comment has no id to link to")
+
+	// the first request for the thread is held until the link has reached the widget's frame, and
+	// then fails
+	page := newPage(t)
+	require.NoError(t, page.Clock().Install())
+	release := make(chan struct{})
+	var calls atomic.Int32
+	require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+		if calls.Add(1) == 1 {
+			select {
+			case <-release:
+			case <-time.After(waitTimeout):
+			}
+			_ = route.Fulfill(playwright.RouteFulfillOptions{
+				Status:      new(http.StatusInternalServerError),
+				ContentType: new("application/json"),
+				Body:        `{"code":0,"error":"can't load the thread","details":"can't load the thread"}`,
+			})
+			return
+		}
+		_ = route.Continue()
+	}))
+	_, err = page.Goto(threadURL(t)+"#"+id, playwright.PageGotoOptions{WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+	require.NoError(t, err)
+	frame := page.FrameLocator("#remark42 iframe")
+	eventually(t, waitTimeout, "the link never reached the widget's frame", func() bool {
+		v, evalErr := frame.Locator("body").Evaluate(`() => location.hash`, nil)
+		return evalErr == nil && v == "#"+id
+	})
+	close(release)
+
+	alert := frame.Locator(`[role="alert"]`, playwright.FrameLocatorLocatorOptions{HasText: "Something went wrong"})
+	waitVisible(t, alert)
+	require.NoError(t, page.Clock().FastForward("00:02"))
+	require.NoError(t, frame.Locator(`button:has-text("Retry")`).Click())
+	waitVisible(t, comment(frame, text))
+	waitVisible(t, frame.Locator("#"+id+".comment_highlighting"))
 }
