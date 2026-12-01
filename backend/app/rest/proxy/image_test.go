@@ -390,7 +390,7 @@ func TestImage_ErrorSanitization(t *testing.T) {
 
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
 	ts := startProxy(t, Image{
-		Timeout:      2 * time.Second,
+		Timeout:      100 * time.Millisecond,
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		Transport:    http.DefaultTransport,
 	})
@@ -405,6 +405,7 @@ func TestImage_ErrorSanitization(t *testing.T) {
 	assert.Contains(t, string(b), "failed to fetch")
 	assert.NotContains(t, string(b), "EOF", "should not leak transport details")
 	assert.NotContains(t, string(b), "connection", "should not leak transport details")
+	assert.NotContains(t, string(b), httpSrv.Listener.Addr().String(), "should not leak the upstream address")
 }
 
 func TestImage_ResponseSizeLimit(t *testing.T) {

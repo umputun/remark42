@@ -16,7 +16,7 @@ import (
 func TestBoltDB_Engine(t *testing.T) {
 	enginetest.Run(t, func(t *testing.T) engine.Interface {
 		dir := t.TempDir()
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(dir, "site.db"), SiteID: enginetest.SiteID},
 			engine.BoltSite{FileName: filepath.Join(dir, "other-site.db"), SiteID: enginetest.OtherSiteID})
 		require.NoError(t, err)

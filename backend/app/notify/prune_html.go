@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -51,8 +52,8 @@ func pruneHTML(htmlText string, maxLength, maxMarkup int) string {
 			open = append(open, token.Data)
 
 		case html.EndTagToken:
-			for i := len(open) - 1; i >= 0; i-- {
-				if open[i] == token.Data {
+			for i, o := range slices.Backward(open) {
+				if o == token.Data {
 					closeFrom(i)
 					break
 				}

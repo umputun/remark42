@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -502,8 +503,33 @@ func TestMigrator_ImportRejected(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, code)
 }
 
+// gatedImporter holds every import until its gate is closed, so a test can check what the server answers while
+// an import is still running, however fast the import itself is
+type gatedImporter struct {
+	migrator.Importer
+	gate chan struct{}
+}
+
+func (g gatedImporter) Import(r io.Reader, siteID string) (int, error) {
+	<-g.gate
+	return g.Importer.Import(r, siteID)
+}
+
+// startupWithGatedImport starts the server with its native imports held until the returned release is called.
+// A test that ends early releases them before the server closes
+func startupWithGatedImport(t *testing.T) (ts *httptest.Server, release func()) {
+	gate := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	ts, _ = startupT(t, func(srv *Rest) {
+		srv.Migrator.NativeImporter = gatedImporter{Importer: srv.Migrator.NativeImporter, gate: gate}
+	})
+	t.Cleanup(release) // registered after startupT's, so it runs first
+	return ts, release
+}
+
 func TestMigrator_ImportDouble(t *testing.T) {
-	ts, _ := startupT(t)
+	ts, release := startupWithGatedImport(t)
 
 	tmpl := `{"id":"%d","pid":"","text":"<p>test test #1</p>","user":{"name":"developer one","id":"dev",
 "picture":"/api/v1/avatar/remark.image","profile":"https://remark42.com","admin":true,
@@ -523,6 +549,7 @@ func TestMigrator_ImportDouble(t *testing.T) {
 
 	_, code = call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42&provider=native", body, adminPasswd)
 	assert.Equal(t, http.StatusConflict, code)
+	release()
 	waitForMigrationCompletion(t, ts)
 
 	comments := callJSON[commentsWithInfo](t, http.MethodGet,
@@ -535,7 +562,7 @@ func TestMigrator_ImportDouble(t *testing.T) {
 }
 
 func TestMigrator_ImportWaitExpired(t *testing.T) {
-	ts, _ := startupT(t)
+	ts, release := startupWithGatedImport(t)
 
 	tmpl := `{"id":"%d","pid":"","text":"<p>test test #1</p>","user":{"name":"developer one","id":"dev",
 "picture":"/api/v1/avatar/remark.image","profile":"https://remark42.com","admin":true,
@@ -552,7 +579,7 @@ func TestMigrator_ImportWaitExpired(t *testing.T) {
 
 	_, code = call(t, http.MethodGet, ts.URL+"/api/v1/admin/wait?site=remark42&timeout=5ms", "", adminPasswd)
 	assert.Equal(t, http.StatusGatewayTimeout, code)
-
+	release()
 	waitForMigrationCompletion(t, ts)
 
 	comments := callJSON[commentsWithInfo](t, http.MethodGet,

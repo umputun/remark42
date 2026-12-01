@@ -1448,7 +1448,7 @@ func TestRest_AdminFlagAppliesToOwnSite(t *testing.T) {
 	ts, srv := startupT(t, func(srv *Rest) {
 		tmp := t.TempDir()
 		require.NoError(t, srv.DataService.Engine.Close())
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(tmp, "remark42.db"), SiteID: "remark42"},
 			engine.BoltSite{FileName: filepath.Join(tmp, "site2.db"), SiteID: "site2"})
 		require.NoError(t, err)
@@ -1549,7 +1549,7 @@ func TestRest_PremoderationAdminAppliesToOwnSite(t *testing.T) {
 	ts, srv := startupT(t, func(srv *Rest) {
 		tmp := t.TempDir()
 		require.NoError(t, srv.DataService.Engine.Close())
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(tmp, "remark42.db"), SiteID: "remark42"},
 			engine.BoltSite{FileName: filepath.Join(tmp, "site2.db"), SiteID: "site2"})
 		require.NoError(t, err)

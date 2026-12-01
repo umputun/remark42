@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"crypto/sha1" //nolint:gosec // reproduces the unsalted anonymous ID the server must no longer issue
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"image/png"
@@ -199,35 +199,8 @@ func TestServerApp_AnonMode(t *testing.T) {
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
 
-	// try to login with non-latin name
-	nonLatin := fmt.Sprintf("http://localhost:%d/auth/anonymous/login?user=Раз_Два%20%20Три_34567&aud=remark", port)
-	resp = getRetryThrottled(t, &client, nonLatin)
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	// try to login with bad name
+	// a name the user name rule refuses; the rule itself is checked by TestCheckUserName
 	resp = getRetryThrottled(t, &client, fmt.Sprintf("http://localhost:%d/auth/anonymous/login?user=**blah123&aud=remark", port))
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-	// try to login with short name
-	resp = getRetryThrottled(t, &client, fmt.Sprintf("http://localhost:%d/auth/anonymous/login?user=bl%%20%%20&aud=remark", port))
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-	// try to login with name what have space in prefix
-	resp = getRetryThrottled(t, &client, fmt.Sprintf("http://localhost:%d/auth/anonymous/login?user=%%20somebody&aud=remark", port))
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-	// try to login with name what have space in suffix
-	resp = getRetryThrottled(t, &client, fmt.Sprintf("http://localhost:%d/auth/anonymous/login?user=somebody%%20&aud=remark", port))
-	defer resp.Body.Close()
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-	// try to login with long name
-	ln := strings.Repeat("x", 65)
-	resp = getRetryThrottled(t, &client, fmt.Sprintf("http://localhost:%d/auth/anonymous/login?user=%s&aud=remark", port, ln))
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 
@@ -251,22 +224,17 @@ func TestServerApp_AnonMode(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }
 
-// checkAnonymousName counts characters, not bytes, and takes the dots, hyphens and spaces email sign-in takes
+// checkAnonymousName accepts what store.CheckUserName accepts and refuses the rest; the rule itself is checked by
+// TestCheckUserName
 func TestCheckAnonymousName(t *testing.T) {
 	tbl := []struct {
 		name string
 		ok   bool
 	}{
-		{"blah123", true},
-		{"a.b-c", true},
-		{"Ann-Marie O. Smith", true},
 		{strings.Repeat("Я", 33), true},
-		{strings.Repeat("Ж", 64), true},
 		{"Ян", false},
-		{strings.Repeat("Ж", 65), false},
-		{"\tabc", false},
-		{"abc\u00a0", false},
-		{"a\tbc", false},
+		{" abc", false}, // the name is checked as sent, not trimmed
+		{"abc ", false},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
@@ -855,7 +823,7 @@ func TestServerApp_ShutdownCommitsPictures(t *testing.T) {
 	images, staging := filepath.Join(dir, "images"), filepath.Join(dir, "staging")
 	app, ctx, cancel := prepServerApp(t, func(o ServerCommand) ServerCommand {
 		o.Image.FS.Path, o.Image.FS.Staging, o.Image.FS.Partitions = images, staging, 0 // pictures at <dir>/<user>/<id>
-		o.EditDuration = time.Hour // the edit window outlasts the test, so only the shutdown commits
+		o.EditDuration = time.Hour                                                      // the edit window outlasts the test, so only the shutdown commits
 		return o
 	})
 	errCh := make(chan error, 1)
@@ -1418,14 +1386,12 @@ func TestServerApp_BlockEndsSessionWithExpiredToken(t *testing.T) {
 	expiredToken := func(id string, user token.User) string {
 		t.Helper()
 		return signRawToken(t, token.Claims{
-			RegisteredClaims: jwt.RegisteredClaims{
-				ID:        id,
-				Audience:  jwt.ClaimStrings{"remark"},
-				Issuer:    "remark42",
-				ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
-				NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour)),
-			},
-			User: &user,
+			ID:        id,
+			Audience:  jwt.ClaimStrings{"remark"},
+			Issuer:    "remark42",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
+			NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour)),
+			User:      &user,
 		})
 	}
 
@@ -1555,8 +1521,8 @@ func TestServerApp_PatreonPaidStatusPeriod(t *testing.T) {
 			rest.SetPaidSubUntil(&u, until)
 		}
 		return signRawToken(t, token.Claims{
-			RegisteredClaims: jwt.RegisteredClaims{ID: id, Audience: jwt.ClaimStrings{"remark"}, Issuer: "remark42",
-				ExpiresAt: jwt.NewNumericDate(expires), NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour))},
+			ID: id, Audience: jwt.ClaimStrings{"remark"}, Issuer: "remark42",
+			ExpiresAt: jwt.NewNumericDate(expires), NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour)),
 			User: &u,
 		})
 	}
@@ -1630,8 +1596,8 @@ func TestServerApp_PatreonPaidStatusPeriod(t *testing.T) {
 	signIn := token.User{ID: "patreon_6", Name: "subscriber 6"}
 	signIn.SetPaidSub(true)
 	tkn, err := app.restSrv.Authenticator.TokenService().Token(token.Claims{
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(valid)},
-		User:             &signIn,
+		Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(valid),
+		User: &signIn,
 	})
 	require.NoError(t, err)
 	claims, err = app.restSrv.Authenticator.TokenService().Parse(tkn)
@@ -1648,8 +1614,8 @@ func TestServerApp_PatreonPaidStatusWithoutSubscribersOnly(t *testing.T) {
 	u.SetPaidSub(true)
 	u.SetBoolAttr("blocked", false)
 	tkn, err := app.restSrv.Authenticator.TokenService().Token(token.Claims{
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
-		User:             &u,
+		Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute)),
+		User: &u,
 	})
 	require.NoError(t, err)
 	claims, err := app.restSrv.Authenticator.TokenService().Parse(tkn)
@@ -1660,7 +1626,7 @@ func TestServerApp_PatreonPaidStatusWithoutSubscribersOnly(t *testing.T) {
 
 func TestTokenExpired(t *testing.T) {
 	claims := func(exp *jwt.NumericDate) token.Claims {
-		return token.Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: exp}, User: &token.User{ID: "user"}}
+		return token.Claims{ExpiresAt: exp, User: &token.User{ID: "user"}}
 	}
 	svc := token.NewService(token.Opts{SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil })})
 

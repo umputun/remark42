@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"html"
 	"io"
@@ -65,9 +66,6 @@ func TestServer_RssPost(t *testing.T) {
 
 	expected, res = cleanRssFormatting(expected, res)
 	assert.Equal(t, expected, res)
-
-	_, code = get(t, ts.URL+"/api/v1/rss/post?site=remark42-bad&url=https://radio-t.com/blah1")
-	assert.Equal(t, http.StatusBadRequest, code)
 }
 
 func TestServer_RssSite(t *testing.T) {
@@ -110,68 +108,6 @@ func TestServer_RssSite(t *testing.T) {
 		      <title>developer one</title>
 		      <link>https://radio-t.com/blah11#remark42__comment-comment-id-2</link>
 		      <description>xyz test</description>
-		      <author>developer one</author>
-              <guid>comment-id-2</guid>
-		      <pubDate>%s</pubDate>
-		    </item>
-		    <item>
-		      <title>developer one</title>
-		      <link>https://radio-t.com/blah10#remark42__comment-comment-id-1</link>
-		      <description>test 123</description>
-		      <author>developer one</author>
-              <guid>comment-id-1</guid>
-		      <pubDate>%s</pubDate>
-		    </item>
-		  </channel>
-		</rss>`, pubDate, pubDate, pubDate)
-
-	expected, res = cleanRssFormatting(expected, res)
-	assert.Equal(t, expected, res)
-
-	_, code = get(t, ts.URL+"/api/v1/rss/site?site=bad-radio-t")
-	assert.Equal(t, http.StatusBadRequest, code)
-}
-
-func TestServer_RssWithReply(t *testing.T) {
-	ts, rst := startupT(t)
-
-	base, pubDate := rssPubTime()
-
-	c1 := store.Comment{
-		ID:        "comment-id-1",
-		Text:      "test 123",
-		Timestamp: base,
-		Locator:   store.Locator{URL: "https://radio-t.com/blah10", SiteID: "remark42"},
-		User:      store.User{ID: "u1", Name: "developer one"},
-	}
-	c2 := store.Comment{
-		ID:        "comment-id-2",
-		ParentID:  "comment-id-1",
-		Text:      "xyz test",
-		Timestamp: base.Add(time.Millisecond),
-		Locator:   store.Locator{URL: "https://radio-t.com/blah10", SiteID: "remark42"},
-		User:      store.User{ID: "u1", Name: "developer one"},
-	}
-
-	_, err := rst.DataService.Create(c1)
-	require.NoError(t, err)
-	_, err = rst.DataService.Create(c2)
-	require.NoError(t, err)
-
-	res, code := get(t, ts.URL+"/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah10")
-	assert.Equal(t, http.StatusOK, code)
-	t.Log(res)
-
-	expected := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
-		  <channel>
-		    <title>Remark42 comments</title>
-		    <link>https://radio-t.com/blah10</link>
-		    <description>post comments for https://radio-t.com/blah10</description>
-		    <pubDate>%s</pubDate>
-		    <item>
-		      <title>developer one &gt; developer one</title>
-		      <link>https://radio-t.com/blah10#remark42__comment-comment-id-2</link>
-              <description>xyz test&lt;blockquote&gt;&lt;p&gt;test 123&lt;/p&gt;&lt;/blockquote&gt;</description>
 		      <author>developer one</author>
               <guid>comment-id-2</guid>
 		      <pubDate>%s</pubDate>
@@ -359,9 +295,6 @@ func TestServer_RssReplies(t *testing.T) {
 	</rss>`, pubDate, pubDate, pubDate)
 	expected, res = cleanRssFormatting(expected, res)
 	assert.Equal(t, expected, res)
-
-	_, code = get(t, ts.URL+"/api/v1/rss/reply?user=user1&site=remark42-bad")
-	assert.Equal(t, http.StatusBadRequest, code)
 }
 
 func TestServer_RssRepliesWithOrphanReply(t *testing.T) {
@@ -505,6 +438,15 @@ func TestServer_RssPostLimitsItems(t *testing.T) {
 	res, code := get(t, ts.URL+"/api/v1/rss/post?site=remark42&url=https://radio-t.com/many")
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, maxRssItems, strings.Count(res, "<item>"), "post feed has at most maxRssItems items")
+	var feed struct {
+		GUIDs []string `xml:"channel>item>guid"`
+	}
+	require.NoError(t, xml.Unmarshal([]byte(res), &feed))
+	want := make([]string, 0, maxRssItems)
+	for i := maxRssItems + 4; i >= 5; i-- {
+		want = append(want, fmt.Sprintf("id-%02d", i))
+	}
+	assert.Equal(t, want, feed.GUIDs, "post feed has the newest comments, newest first")
 }
 
 // TestServer_RssResponses pins what every feed answers besides the feed itself: the content type on

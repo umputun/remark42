@@ -71,7 +71,7 @@ func TestImporters_UnreadableInput(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			b, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
+			b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
 			require.NoError(t, err)
 			ds := &service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
 			defer ds.Close()
@@ -104,7 +104,7 @@ func TestImporters_ValidInputWithoutComments(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			b, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
+			b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
 			require.NoError(t, err)
 			ds := &service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
 			defer ds.Close()
@@ -125,7 +125,7 @@ func TestImporters_ValidInputWithoutComments(t *testing.T) {
 // newImportStore makes a data store on a fresh bolt db with the site "test"
 func newImportStore(t *testing.T) *service.DataStore {
 	t.Helper()
-	b, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
+	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
 	require.NoError(t, err)
 	ds := &service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
 	t.Cleanup(func() { _ = ds.Close() })

@@ -42,7 +42,7 @@ func TestServerCommand_makeCommentFormatterNonASCIIHost(t *testing.T) {
 // text proxies them too, and nothing may be stored for that
 func TestServerCommand_makeCommentFormatterFetchExternal(t *testing.T) {
 	for _, tt := range []struct {
-		name               string
+		name              string
 		cache, http2https bool
 	}{{"cache external", true, false}, {"http to https only", false, true}, {"both", true, true}} {
 		t.Run(tt.name, func(t *testing.T) {

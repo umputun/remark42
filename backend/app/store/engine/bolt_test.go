@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -19,8 +20,7 @@ import (
 // comments, and its storage format.
 
 func TestBoltDB_ErrorTexts(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	_, err := b.Create(store.Comment{ID: "id-1", Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}})
 	assert.EqualError(t, err, "key id-1 already in store")
@@ -35,8 +35,7 @@ func TestBoltDB_ErrorTexts(t *testing.T) {
 // TestBoltDB_UnknownSite checks that every request for a site the engine was not opened with fails,
 // and that a failed delete leaves the known site alone
 func TestBoltDB_UnknownSite(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	_, err := b.UserDetail(UserDetailRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1", Detail: UserEmail, Update: "value1"})
 	require.NoError(t, err)
@@ -105,8 +104,7 @@ func TestBoltDB_UnknownSite(t *testing.T) {
 // TestBoltDB_UnknownUser checks that a user with no comment reference in the site gets an empty list and zero
 // from a user's find and count; TestBoltDB_UnknownSite has the same requests failing for an unknown site
 func TestBoltDB_UnknownUser(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	comments, err := b.Find(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, Sort: "-time", UserID: "userZ", Limit: 1, Skip: 1})
 	require.NoError(t, err)
@@ -127,8 +125,7 @@ func TestBoltDB_UnknownUser(t *testing.T) {
 }
 
 func TestBoltDB_CountUserUnparsableRef(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	// a user's reference without the "!!" separator cannot be parsed and is passed over
 	require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
@@ -154,8 +151,7 @@ func TestBoltDB_CountUserUnparsableRef(t *testing.T) {
 // behind a network.
 func TestBoltDB_FlagListBlockedExpires(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b, teardown := prep(t)
-		defer teardown()
+		b := prep(t)
 
 		for user, ttl := range map[string]time.Duration{"user1": 0, "user2": 150 * time.Millisecond} {
 			_, err := b.Flag(FlagRequest{Flag: Blocked, Locator: store.Locator{SiteID: "radio-t"}, UserID: user, Update: FlagTrue, TTL: ttl})
@@ -221,8 +217,7 @@ func TestBoltDB_ref(t *testing.T) {
 // a last-comments entry that cannot be parsed, or that points to a post which is not there, is passed over
 // and the other comments are still listed
 func TestBoltDB_LastSkipsUnreadableRef(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	// an entry without the separator, newer than every comment
 	require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
@@ -244,13 +239,14 @@ func TestBoltDB_LastSkipsUnreadableRef(t *testing.T) {
 }
 
 func TestBoltDB_NewFailed(t *testing.T) {
-	_, err := NewBoltDB(bolt.Options{}, BoltSite{FileName: "/tmp/no-such-place/tmp.db", SiteID: "radio-t"})
-	assert.EqualError(t, err, "failed to make boltdb for /tmp/no-such-place/tmp.db: open /tmp/no-such-place/tmp.db: no such file or directory")
+	file := filepath.Join(t.TempDir(), "no-such-place", "tmp.db")
+	_, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: file, SiteID: "radio-t"})
+	assert.EqualError(t, err, fmt.Sprintf("failed to make boltdb for %s: open %s: no such file or directory", file, file))
 }
 
 // makes new boltdb, put two records
-func prep(t *testing.T) (b *BoltDB, teardown func()) {
-	boltStore, err := NewBoltDB(bolt.Options{}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
+func prep(t *testing.T) (b *BoltDB) {
+	boltStore, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
 	assert.NoError(t, err)
 	b = boltStore
 
@@ -274,10 +270,8 @@ func prep(t *testing.T) (b *BoltDB, teardown func()) {
 	_, err = b.Create(comment)
 	assert.NoError(t, err)
 
-	teardown = func() {
-		require.NoError(t, b.Close())
-	}
-	return b, teardown
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+	return b
 }
 
 func getReq(locator store.Locator, commentID string) GetRequest {
@@ -290,7 +284,7 @@ func getReq(locator store.Locator, commentID string) GetRequest {
 // comments sharing a timestamp, as an import of data with one-second resolution makes them, each keep
 // their place in the site's last comments and in their author's list and count
 func TestBoltDB_SameTimestamp(t *testing.T) {
-	b, err := NewBoltDB(bolt.Options{}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
+	b, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, b.Close()) }()
 
@@ -352,7 +346,7 @@ func TestBoltDB_SameTimestamp(t *testing.T) {
 // an index written by an earlier version, where a comment sharing another's timestamp overwrote its entry,
 // reads as before, and a comment created on top of it gets an entry of its own
 func TestBoltDB_SameTimestampOldIndex(t *testing.T) {
-	b, err := NewBoltDB(bolt.Options{}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
+	b, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, b.Close()) }()
 

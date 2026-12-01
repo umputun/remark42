@@ -53,7 +53,8 @@ func waitForHTTPServerStart(t *testing.T, port int) {
 	}, 30*time.Second, 10*time.Millisecond, "http server on port %d didn't start", port)
 }
 
-func prepTestStore(t *testing.T) (port int, teardown func()) {
+func prepTestStore(t *testing.T) jrpc.Client {
+	t.Helper()
 	mg := accessor.NewMemData()
 	adm := accessor.NewMemAdminStore("secret")
 	img := accessor.NewMemImageStore()
@@ -74,21 +75,23 @@ func prepTestStore(t *testing.T) (port int, teardown func()) {
 	return serve(t, s)
 }
 
-// serve runs s on a free port and waits until it answers
-func serve(t *testing.T, s *RPC) (port int, teardown func()) {
-	port = chooseUnusedPort(t)
+// serve runs s on a free port, waits until it answers and returns a client for it; the server
+// shuts down when the test ends
+func serve(t *testing.T, s *RPC) jrpc.Client {
+	t.Helper()
+	port := chooseUnusedPort(t)
 	go func() {
 		_ = s.Run(port)
 	}()
-
-	waitForHTTPServerStart(t, port)
-
-	return port, func() {
+	t.Cleanup(func() {
 		// every test client here uses http.DefaultTransport, so their keep-alive connections
 		// sit in one shared pool; Shutdown waits on them and hits its own 5s deadline otherwise
 		http.DefaultTransport.(*http.Transport).CloseIdleConnections()
 		require.NoError(t, s.Shutdown())
-	}
+	})
+
+	waitForHTTPServerStart(t, port)
+	return jrpc.Client{API: fmt.Sprintf("http://localhost:%d/test", port), Client: http.Client{Timeout: time.Second}}
 }
 
 // a plugin serving only some of the stores passes nil for the others
@@ -159,9 +162,6 @@ type closeFailEngine struct{ engine.Interface }
 func (closeFailEngine) Close() error { return errors.New("close failed") }
 
 func TestRPC_closeHndlError(t *testing.T) {
-	port, teardown := serve(t, NewRPC(closeFailEngine{}, nil, nil, jrpc.NewServer("/test")))
-	defer teardown()
-
-	re := engine.RPC{Client: jrpc.Client{API: fmt.Sprintf("http://localhost:%d/test", port), Client: http.Client{Timeout: time.Second}}}
+	re := engine.RPC{Client: serve(t, NewRPC(closeFailEngine{}, nil, nil, jrpc.NewServer("/test")))}
 	assert.EqualError(t, re.Close(), "close failed")
 }

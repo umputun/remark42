@@ -25,7 +25,6 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-pkgz/auth/v2/token"
-	"github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -3058,16 +3057,14 @@ func TestRest_SavePictureRemovesTempFiles(t *testing.T) {
 
 func TestRest_CreateWithPictures(t *testing.T) {
 	ts, svc := startupT(t)
-	lgr.Setup(lgr.Debug, lgr.CallerFile, lgr.CallerFunc)
 
 	images := filepath.Join(t.TempDir(), "images")
 	imageService := image.NewService(&image.FileSystem{
 		Staging:  images + ".staging",
 		Location: images,
 	}, image.ServiceParams{
-		// the "not moved yet" checks below run right after the comment POST returns, so the
-		// commit window has to be wide enough that a stalled runner cannot close it first
-		EditDuration: 3 * time.Second,
+		// the wait before the commit is checked by the image and service tests in a synctest bubble
+		EditDuration: 100 * time.Millisecond,
 		MaxSize:      2000,
 		ImageAPI:     svc.RemarkURL + "/api/v1/picture/",
 		ProxyAPI:     svc.RemarkURL + "/api/v1/img",
@@ -3107,17 +3104,16 @@ func TestRest_CreateWithPictures(t *testing.T) {
 	for i := range ids {
 		ids[i] = uploadPicture(fmt.Sprintf("pic%d.png", i))
 	}
+	for i := range ids { // an upload alone commits nothing
+		require.FileExists(t, filepath.Join(images+".staging", ids[i]), "picture %d in staging after upload", i)
+		require.NoFileExists(t, filepath.Join(images, ids[i]), "picture %d not committed by the upload", i)
+	}
 
 	text := fmt.Sprintf(`text 123  ![](%s/api/v1/picture/%s) *xxx* ![](%s/api/v1/picture/%s) ![](%s/api/v1/picture/%s)`, svc.RemarkURL, ids[0], svc.RemarkURL, ids[1], svc.RemarkURL, ids[2])
 	body := fmt.Sprintf(`{"text": %q, "locator":{"url": "https://radio-t.com/blah1", "site": "remark42"}}`, text)
 
 	b, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", body, adminPasswd)
 	require.Equal(t, http.StatusCreated, code, b)
-
-	for i := range ids {
-		_, err := os.Stat(filepath.Join(images, ids[i]))
-		assert.Error(t, err, "picture %d not moved from staging yet", i)
-	}
 
 	// the commit runs once EditDuration expires
 	for i := range ids {
@@ -3200,7 +3196,7 @@ func TestRest_EmailSubscribeUsesVerifiedSite(t *testing.T) {
 	ts, srv := startupT(t, func(srv *Rest) {
 		require.NoError(t, srv.DataService.Engine.Close())
 		dir := t.TempDir()
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(dir, "remark42.db"), SiteID: "remark42"},
 			engine.BoltSite{FileName: filepath.Join(dir, "other.db"), SiteID: "other"})
 		require.NoError(t, err)
@@ -3742,7 +3738,7 @@ func TestRest_EmailTokenOfAnotherSite(t *testing.T) {
 	ts, srv := startupT(t, func(srv *Rest) {
 		require.NoError(t, srv.DataService.Engine.Close())
 		dir := t.TempDir()
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(dir, "remark42.db"), SiteID: "remark42"},
 			engine.BoltSite{FileName: filepath.Join(dir, "other.db"), SiteID: "other"})
 		require.NoError(t, err)

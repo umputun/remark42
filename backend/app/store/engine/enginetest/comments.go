@@ -328,7 +328,7 @@ func (s suite) findForUserPendingDoesNotConsumeLimit(t *testing.T) {
 	// the held comments, the newest ones, use up no skip either, so pages of one go through the approved
 	// comments once each
 	ids := []string{}
-	for skip := 0; skip < 3; skip++ {
+	for skip := range 3 {
 		res, err = e.Find(engine.FindRequest{Locator: site, Sort: "-time", UserID: "user1", Limit: 1, Skip: skip})
 		require.NoError(t, err)
 		for _, c := range res {

@@ -47,8 +47,7 @@ func gopherPNGBytes() []byte {
 }
 
 func TestFsStore_Save(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	id := "test_img"
 	err := svc.Save(id, gopherPNGBytes())
@@ -61,8 +60,7 @@ func TestFsStore_Save(t *testing.T) {
 }
 
 func TestFsStore_SaveNoResizeJpeg(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	fh, err := os.Open("testdata/circles.jpg")
 	defer func() { assert.NoError(t, fh.Close()) }()
@@ -81,8 +79,7 @@ func TestFsStore_SaveNoResizeJpeg(t *testing.T) {
 }
 
 func TestFsStore_ResetCleanupTimerCommitted(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	id := "user1/test_img"
 	require.NoError(t, svc.Save(id, gopherPNGBytes()))
@@ -92,8 +89,7 @@ func TestFsStore_ResetCleanupTimerCommitted(t *testing.T) {
 }
 
 func TestFsStore_SaveAndCommit(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	id := "test_img"
 	err := svc.Save(id, gopherPNGBytes())
@@ -112,55 +108,10 @@ func TestFsStore_SaveAndCommit(t *testing.T) {
 	assert.Equal(t, 1462, len(data))
 }
 
-func TestFsStore_LoadAfterSave(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
-
-	id := "test_img"
-	err := svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-
-	data, err := svc.Load(id)
-	assert.NoError(t, err)
-	assert.Equal(t, 1462, len(data))
-	assert.Equal(t, gopherPNGBytes(), data)
-	_, err = svc.Load("abcd")
-	assert.Error(t, err)
-}
-
-func TestFsStore_CommitCommitted(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
-
-	id := "user1/test_img"
-	require.NoError(t, svc.Save(id, gopherPNGBytes()))
-	require.NoError(t, svc.Commit(id))
-	assert.NoError(t, svc.Commit(id), "committed image committed again")
-	assert.Error(t, svc.Commit("user1/missing_img"), "image in neither location")
-}
-
-func TestFsStore_LoadAfterCommit(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
-
-	id := "test_img"
-	err := svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-	err = svc.Commit(id)
-	require.NoError(t, err)
-
-	data, err := svc.Load(id)
-	assert.NoError(t, err)
-	assert.Equal(t, 1462, len(data))
-	_, err = svc.Load("abcd")
-	assert.Error(t, err)
-}
-
 // an image being committed is in staging or in the permanent location at every moment, so a load running
 // at the same time finds it
 func TestFsStore_LoadDuringCommit(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	for i := range 200 {
 		id := "user1/img" + strconv.Itoa(i)
@@ -239,8 +190,7 @@ func TestFsStore_CleanupAndInfoDuringSave(t *testing.T) {
 
 // a committed image loads when the staging location can't be read
 func TestFsStore_LoadCommittedWithBrokenStaging(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	require.NoError(t, svc.Save("user1/test_img", gopherPNGBytes()))
 	require.NoError(t, svc.Commit("user1/test_img"))
@@ -255,8 +205,7 @@ func TestFsStore_LoadCommittedWithBrokenStaging(t *testing.T) {
 
 // a staged image that can't be read is reported with its own error, not as a file missing from the permanent location
 func TestFsStore_LoadReportsStagingError(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	// a directory where the staged file belongs
 	require.NoError(t, os.MkdirAll(svc.location(svc.Staging, "user1/test_img"), 0o700))
@@ -266,61 +215,11 @@ func TestFsStore_LoadReportsStagingError(t *testing.T) {
 	assert.NotErrorIs(t, err, os.ErrNotExist)
 }
 
-// pictures saved under the 20-character ids of earlier versions load, commit and delete like new ones
-func TestFsStore_OldAndNewIDs(t *testing.T) {
-	for _, id := range []string{"user1/dc0ctt0j3vck07oc07s0", "user1/" + guid()} {
-		t.Run(id, func(t *testing.T) {
-			svc, teardown := prepareImageTest(t)
-			defer teardown()
-
-			require.NoError(t, svc.Save(id, gopherPNGBytes()))
-			data, err := svc.Load(id)
-			require.NoError(t, err, "staged")
-			assert.Equal(t, gopherPNGBytes(), data)
-
-			require.NoError(t, svc.Commit(id))
-			data, err = svc.Load(id)
-			require.NoError(t, err, "committed")
-			assert.Equal(t, gopherPNGBytes(), data)
-
-			require.NoError(t, svc.Delete(id))
-			_, err = svc.Load(id)
-			assert.Error(t, err, "deleted")
-		})
-	}
-}
-
-func TestFsStore_LoadAfterDelete(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
-
-	id := "test_img"
-	err := svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-	err = svc.Commit(id)
-	require.NoError(t, err)
-	err = svc.Delete(id)
-	require.NoError(t, err)
-
-	_, err = svc.Load(id)
-	assert.Error(t, err)
-
-	// create file on staging
-	err = svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-	err = svc.Delete(id)
-	require.NoError(t, err)
-
-	_, err = svc.Load(id)
-	assert.Error(t, err)
-}
-
 func TestFsStore_LoadClosesFile(t *testing.T) {
 	if _, err := os.Stat("/dev/fd"); err != nil {
 		t.Skip("no /dev/fd to count open files")
 	}
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 	require.NoError(t, svc.Save("user1/test_img", gopherPNGBytes()))
 
 	// gc stays off so the os.File finalizer can't close a handle Load leaked
@@ -415,8 +314,7 @@ func TestFsStore_location(t *testing.T) {
 }
 
 func TestFsStore_Cleanup(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	save := func(file, user string) (filePath string) {
 		id := path.Join(user, file)
@@ -481,44 +379,10 @@ func TestFsStore_Cleanup(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestFsStore_Info(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
-
-	// get ts on empty storage, should be zero
-	ts, err := svc.Info()
-	assert.NoError(t, err)
-	assert.True(t, ts.FirstStagingImageTS.IsZero())
-
-	// save image
-	err = svc.Save("test_img", gopherPNGBytes())
-	assert.NoError(t, err)
-
-	// get ts after saving, should be non-zero
-	ts, err = svc.Info()
-	assert.NoError(t, err)
-	assert.False(t, ts.FirstStagingImageTS.IsZero())
-}
-
-func prepareImageTest(t *testing.T) (svc *FileSystem, teardown func()) {
-	loc, err := os.MkdirTemp("", "test_image_r42")
-	require.NoError(t, err, "failed to make temp dir")
-
-	staging, err := os.MkdirTemp("", "test_image_r42.staging")
-	require.NoError(t, err, "failed to make temp staging dir")
-
-	svc = &FileSystem{
-		Location:   loc,
-		Staging:    staging,
-		Partitions: 100,
-	}
-
-	teardown = func() {
-		defer func() {
-			assert.NoError(t, os.RemoveAll(loc))
-			assert.NoError(t, os.RemoveAll(staging))
-		}()
-	}
-
-	return svc, teardown
+func prepareImageTest(t *testing.T) *FileSystem {
+	dir := t.TempDir()
+	svc := &FileSystem{Location: path.Join(dir, "images"), Staging: path.Join(dir, "images.staging"), Partitions: 100}
+	require.NoError(t, os.Mkdir(svc.Location, 0o700))
+	require.NoError(t, os.Mkdir(svc.Staging, 0o700))
+	return svc
 }

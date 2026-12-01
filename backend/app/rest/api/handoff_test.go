@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,7 +23,6 @@ import (
 	"github.com/go-pkgz/auth/v2"
 	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
-	"github.com/go-pkgz/lgr"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -234,9 +234,7 @@ func (e *handoffEnv) user(jar browserJar, xsrfCookie string, hdr ...map[string]s
 	e.t.Helper()
 	h := map[string]string{"X-XSRF-TOKEN": jar[xsrfCookie], partitionedCookieHeader: "1"}
 	for _, m := range hdr {
-		for k, v := range m {
-			h[k] = v
-		}
+		maps.Copy(h, m)
 	}
 	resp, _, body := e.do(jar, "GET", "/api/v1/user?site=remark42", nil, h)
 	if resp.StatusCode != http.StatusOK {
@@ -250,9 +248,7 @@ func (e *handoffEnv) user(jar browserJar, xsrfCookie string, hdr ...map[string]s
 // TestHandoff_CrossSite is the sign-in of a frame that sees none of remark42's own cookies: the
 // popup signs in as usual, and the frame ends up with a session of its own for the same account
 func TestHandoff_CrossSite(t *testing.T) {
-	logs := &lockedBuffer{}
-	lgr.Setup(lgr.Out(logs), lgr.Err(logs))
-	t.Cleanup(func() { lgr.Setup() })
+	logs := captureLog(t)
 	e := newHandoffEnv(t)
 	verifier, challenge := newVerifier(t)
 
@@ -327,12 +323,8 @@ func TestHandoff_SessionsStayApart(t *testing.T) {
 	e.login("/auth/fake/login?"+url.Values{"from": {handoffFrom}, "site": {"remark42"}}.Encode(), "alice")
 
 	both := browserJar{}
-	for k, v := range e.popup {
-		both[k] = v
-	}
-	for k, v := range e.frame {
-		both[k] = v
-	}
+	maps.Copy(both, e.popup)
+	maps.Copy(both, e.frame)
 	code, id = e.user(both, embeddedXSRFCookie)
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "fake_bob", id, "the frame stays bob next to the site's alice")
@@ -345,9 +337,7 @@ func TestHandoff_SessionsStayApart(t *testing.T) {
 
 	t.Run("the frame's pair needs both its cookies", func(t *testing.T) {
 		jar := browserJar{}
-		for k, v := range both {
-			jar[k] = v
-		}
+		maps.Copy(jar, both)
 		xsrf := jar[embeddedXSRFCookie]
 
 		// the JWT left behind by a sign-out the widget made and the server never saw: the widget
@@ -391,10 +381,9 @@ func TestHandoff_SessionsStayApart(t *testing.T) {
 // pair, never the ordinary pair
 func TestHandoff_EmbeddedRenewal(t *testing.T) {
 	e := newHandoffEnv(t, func(srv *Rest) { srv.Authenticator.TokenService().SendJWTHeader = true })
-	claims := token.Claims{User: &token.User{ID: "fake_bob", Name: "bob"}, RegisteredClaims: jwt.RegisteredClaims{
+	claims := token.Claims{User: &token.User{ID: "fake_bob", Name: "bob"},
 		ID: "old-id", Audience: []string{"remark42"}, Issuer: "remark42",
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)), IssuedAt: jwt.NewNumericDate(time.Now().Add(-2 * time.Minute)),
-	}}
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)), IssuedAt: jwt.NewNumericDate(time.Now().Add(-2 * time.Minute))}
 	tkn, err := e.srv.Authenticator.TokenService().Token(claims)
 	require.NoError(t, err)
 	jar := browserJar{embeddedJWTCookie: tkn, embeddedXSRFCookie: "old-id", "JWT": "ordinary", "XSRF-TOKEN": "x"}
@@ -933,7 +922,7 @@ func TestHandoff_EmbeddedPairGivesWayToTheSitesSession(t *testing.T) {
 
 	// of another account, the embedded pair stays the frame's
 	carol, err := e.srv.Authenticator.TokenService().Token(token.Claims{User: &token.User{ID: "fake_carol"},
-		RegisteredClaims: jwt.RegisteredClaims{ID: "c", Audience: []string{"remark42"}, Issuer: "remark42"}})
+		ID: "c", Audience: []string{"remark42"}, Issuer: "remark42"})
 	require.NoError(t, err)
 	jar[embeddedJWTCookie], jar[embeddedXSRFCookie] = carol, "c"
 	code, id = e.user(jar, embeddedXSRFCookie)
@@ -945,7 +934,7 @@ func TestHandoff_EmbeddedPairGivesWayToTheSitesSession(t *testing.T) {
 func (e *handoffEnv) frameToken(t *testing.T, user, id string) string {
 	t.Helper()
 	tkn, err := e.srv.Authenticator.TokenService().Token(token.Claims{User: &token.User{ID: user},
-		RegisteredClaims: jwt.RegisteredClaims{ID: id, Audience: []string{"remark42"}, Issuer: "remark42"}})
+		ID: id, Audience: []string{"remark42"}, Issuer: "remark42"})
 	require.NoError(t, err)
 	return tkn
 }
@@ -1138,7 +1127,7 @@ func TestHandoff_SeenInAnyJWTCookie(t *testing.T) {
 	data := e.start(challenge)
 	e.login(data["next"], "bob")
 	stale, err := e.srv.Authenticator.TokenService().Token(token.Claims{User: &token.User{ID: "fake_bob"},
-		RegisteredClaims: jwt.RegisteredClaims{ID: "s", Audience: []string{"other-site"}, Issuer: "remark42"}})
+		ID: "s", Audience: []string{"other-site"}, Issuer: "remark42"})
 	require.NoError(t, err)
 	req, err := http.NewRequest("POST", e.ts.URL+"/auth/handoff/redeem",
 		strings.NewReader(`{"txn":"`+data["txn"]+`","verifier":"`+verifier+`"}`))
@@ -1158,7 +1147,7 @@ func TestHandoff_PlantedEmbeddedCookieIsIgnored(t *testing.T) {
 	e := newHandoffEnv(t)
 	e.login("/auth/fake/login?"+url.Values{"from": {handoffFrom}, "site": {"remark42"}}.Encode(), "alice")
 	carol, err := e.srv.Authenticator.TokenService().Token(token.Claims{User: &token.User{ID: "fake_carol"},
-		RegisteredClaims: jwt.RegisteredClaims{ID: "c", Audience: []string{"remark42"}, Issuer: "remark42"}})
+		ID: "c", Audience: []string{"remark42"}, Issuer: "remark42"})
 	require.NoError(t, err)
 	jar := browserJar{"JWT": e.popup["JWT"], "XSRF-TOKEN": e.popup["XSRF-TOKEN"], "JWT-EMBEDDED": carol}
 	code, id := e.user(jar, "XSRF-TOKEN")

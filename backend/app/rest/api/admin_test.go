@@ -1006,7 +1006,7 @@ func TestAdmin_DeleteMeRequestRejectsExpiredToken(t *testing.T) {
 func TestAdmin_DeleteMeRequestRejectsOtherSite(t *testing.T) {
 	ts, srv := startupT(t, func(srv *Rest) {
 		require.NoError(t, srv.DataService.Engine.Close())
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(t.TempDir(), "remark42.db"), SiteID: "remark42"},
 			engine.BoltSite{FileName: filepath.Join(t.TempDir(), "other.db"), SiteID: "other"})
 		require.NoError(t, err)

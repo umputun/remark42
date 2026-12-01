@@ -17,14 +17,11 @@ import (
 	"github.com/umputun/remark42/backend/app/store/internal/rpccall"
 )
 
-func TestRemote_SaveWithID(t *testing.T) {
-	ts := testServer(t, fmt.Sprintf(`{"method":"image.save_with_id","params":["54321",%q],"id":1}`, gopher),
-		`{"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+var _ Store = (*RPC)(nil)
 
-	var a Store = &c
-	_ = a
+func TestRemote_SaveWithID(t *testing.T) {
+	c := RPC{Client: rpcForTest(t, fmt.Sprintf(`{"method":"image.save_with_id","params":["54321",%q],"id":1}`, gopher),
+		`{"id":1}`)}
 
 	err := c.Save("54321", gopherPNGBytes())
 	assert.NoError(t, err)
@@ -47,13 +44,8 @@ func refusingClient() http.Client {
 }
 
 func TestRemote_Load(t *testing.T) {
-	ts := testServer(t, `{"method":"image.load","params":"54321","id":1}`,
-		fmt.Sprintf(`{"result":"%v","id":1}`, gopher))
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"image.load","params":"54321","id":1}`,
+		fmt.Sprintf(`{"result":"%v","id":1}`, gopher))}
 
 	res, err := c.Load("54321")
 	assert.NoError(t, err)
@@ -84,10 +76,8 @@ func TestRemote_NoResult(t *testing.T) {
 
 // a result that fails to decode gives no part of it: the first member is decoded before the second fails
 func TestRemote_InfoBadResult(t *testing.T) {
-	ts := testServer(t, `{"method":"image.info","id":1}`,
-		`{"result":{"FirstStagingImageTS":"2026-01-01T00:00:00Z","FirstStagingImageTS":42},"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"image.info","id":1}`,
+		`{"result":{"FirstStagingImageTS":"2026-01-01T00:00:00Z","FirstStagingImageTS":42},"id":1}`)}
 
 	info, err := c.Info()
 	require.Error(t, err)
@@ -95,72 +85,52 @@ func TestRemote_InfoBadResult(t *testing.T) {
 }
 
 func TestRemote_Delete(t *testing.T) {
-	ts := testServer(t, `{"method":"image.delete","params":"54321","id":1}`, `{}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"image.delete","params":"54321","id":1}`, `{}`)}
 
 	err := c.Delete("54321")
 	assert.NoError(t, err)
 }
 
 func TestRemote_Commit(t *testing.T) {
-	ts := testServer(t, `{"method":"image.commit","params":"gopher_id","id":1}`, `{"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"image.commit","params":"gopher_id","id":1}`, `{"id":1}`)}
 
 	err := c.Commit("gopher_id")
 	assert.NoError(t, err)
 }
 
 func TestRemote_ResetCleanupTimer(t *testing.T) {
-	ts := testServer(t, `{"method":"image.reset_cleanup_timer","params":"gopher_id","id":1}`, `{"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"image.reset_cleanup_timer","params":"gopher_id","id":1}`, `{"id":1}`)}
 
 	err := c.ResetCleanupTimer("gopher_id")
 	assert.NoError(t, err)
 }
 
 func TestRemote_Cleanup(t *testing.T) {
-	ts := testServer(t, `{"method":"image.cleanup","params":60000000000,"id":1}`, `{"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"image.cleanup","params":60000000000,"id":1}`, `{"id":1}`)}
 
 	err := c.Cleanup(context.TODO(), time.Minute)
 	assert.NoError(t, err)
 }
 
 func TestRemote_Info(t *testing.T) {
-	ts := testServer(t, `{"method":"image.info","id":1}`,
-		`{"result":{"FirstStagingImageTS":"0001-01-01T00:00:01Z"},"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"image.info","id":1}`,
+		`{"result":{"FirstStagingImageTS":"0001-01-01T00:00:01Z"},"id":1}`)}
 
 	info, err := c.Info()
 	assert.NoError(t, err)
 	assert.False(t, info.FirstStagingImageTS.IsZero())
 }
 
-func testServer(t *testing.T, req, resp string) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func rpcForTest(t *testing.T, req, resp string) jrpc.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			return
+		}
 		assert.Equal(t, req, string(body))
 		_, _ = fmt.Fprint(w, resp)
 	}))
+	t.Cleanup(srv.Close)
+	return jrpc.Client{API: srv.URL, Client: http.Client{}}
 }
