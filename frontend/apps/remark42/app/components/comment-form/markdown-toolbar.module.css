@@ -22,6 +22,15 @@
   align-items: center;
   cursor: pointer;
 
+  /* what the browser and the widget's button rule give a button and the toolbar's buttons were
+     drawn without: their own line height and centred text, a border-box, a page break avoided
+     inside them and a colour transition */
+  box-sizing: content-box;
+  line-height: inherit;
+  text-align: inherit;
+  break-inside: auto;
+  transition: initial;
+
   &:hover {
     color: rgb(var(--link-color));
   }
@@ -30,6 +39,10 @@
 .icon {
   display: inline-block;
   fill: currentColor;
+
+  /* a press lands on the button and not on its icon: WebKit focuses a button pressed through its
+     icon in a way that Shift+Tab does not move on from */
+  pointer-events: none;
 }
 
 .group {
