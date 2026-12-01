@@ -128,7 +128,7 @@ Two rules follow from having no bundler, and both apply to **value** imports onl
 - import with the extension in full, `./types.ts`, since node resolves nothing else
 - import by relative path, never by the `common/…` alias, which only the build and `tsc` know about
 
-Where a module mixes the two -- a part that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/common/intl-message.ts` and `app/hooks/session-storage.ts` are kept apart for exactly this reason, and `app/state/loading.ts` takes the request it makes as an argument. A module that only reads the page's address, config or localStorage as it loads can be tested as it is, after importing `app/tests/browser-globals.ts`.
+Where a module mixes the two -- a part that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/hooks/session-storage.ts` is kept apart for exactly this reason, and `app/state/loading.ts` takes the request it makes as an argument. A module that only reads the page's address, config or localStorage as it loads can be tested as it is, after importing `app/tests/browser-globals.ts`.
 
 ## Notes
 

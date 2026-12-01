@@ -5,8 +5,7 @@
 
 import { classes, element, placeChildren } from '../../common/dom.js';
 import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { setCommentsReadOnlyState } from '../../state/comments.ts';
 import { signout } from '../../state/user.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
@@ -15,7 +14,7 @@ import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { avatarElement } from '../avatar/avatar-element.js';
 import { buttonElement } from '../button/button-element.js';
 import { iconButtonElement } from '../icon-button/icon-button-element.js';
-import { signOutIcon } from '../icons/signout-icon.js';
+import { signOutIcon } from '../icons.js';
 import { messages as authMessages } from '../auth/auth.messages.ts';
 import { mountSignIn } from '../auth/sign-in.js';
 import styles from './auth-panel.module.css';

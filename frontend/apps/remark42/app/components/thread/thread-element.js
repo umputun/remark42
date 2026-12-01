@@ -2,9 +2,8 @@
 // them, drawn from the state.
 
 import { classes, element, placeChildren } from '../../common/dom.js';
-import { keyedList } from '../../common/list.js';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { keyedParts } from '../../common/list.js';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
 import { mountConnectedComment } from '../comment/connect.ts';
@@ -68,8 +67,7 @@ export function getReplies(id, level) {
 
 /**
  * @param {HTMLElement} root  an empty element on the page; its attributes and children are this
- *   thread's. It has to be on the page already, since a comment out of view measures the
- *   placeholder it draws
+ *   thread's
  * @param {{ id: string, level: number }} props
  * @param {() => ReadonlySet<string>} revealed  ids of comments drawn in full whether or not they
  *   are in view
@@ -82,18 +80,11 @@ export function mountThread(root, props, revealed) {
   root.append(article);
 
   const list = element('div', { role: 'list' });
-  /** @type {Map<string, ReturnType<typeof mountThread>>} */
-  const replies = new Map();
-  const items = keyedList(
+  const replies = keyedParts(
     list,
-    (replyId) => replyId,
-    (replyId) => {
-      // put on the page before it is drawn; the list puts it in its place afterwards
-      const node = list.appendChild(element('div'));
-      replies.set(replyId, mountThread(node, { id: replyId, level: level + 1 }, revealed));
-      return node;
-    },
-    (_, replyId) => replies.get(replyId)?.update()
+    'div',
+    (node, replyId) => mountThread(node, { id: replyId, level: level + 1 }, revealed),
+    (reply) => reply.update()
   );
 
   const toggle = element(
@@ -153,13 +144,7 @@ export function mountThread(root, props, revealed) {
     }
     // the list is on the page before the replies in it are drawn
     placeChildren(root, children);
-    items.update(drawn);
-    for (const [replyId, reply] of replies) {
-      if (!items.node(replyId)) {
-        reply.destroy();
-        replies.delete(replyId);
-      }
-    }
+    replies.update(drawn);
   }
 
   render();
@@ -170,10 +155,7 @@ export function mountThread(root, props, revealed) {
     destroy() {
       stopWatching();
       comment.destroy();
-      for (const reply of replies.values()) {
-        reply.destroy();
-      }
-      replies.clear();
+      replies.destroy();
     },
   };
 }

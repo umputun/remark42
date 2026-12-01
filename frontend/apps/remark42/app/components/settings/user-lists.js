@@ -6,9 +6,7 @@
 // dimmed, with the action that takes the change back, until the page is opened again.
 
 import { classes, element, placeChildren } from '../../common/dom.js';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
-import { keyedList } from '../../common/list.js';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { blockUser, hideUser, unblockUser, unhideUser } from '../../state/user.ts';
 import styles from './settings.module.css';
 
@@ -30,10 +28,6 @@ import styles from './settings.module.css';
 export function mountSettings(root, initial) {
   let props = initial;
   let destroyed = false;
-  // each row keyed by its place among the users with the same id, so a list that names one user
-  // twice, as a record written by something else may, still draws a row for each
-  const hiddenUsers = withKeys(Object.values({ ...initial.hiddenUsers }));
-  const blockedUsers = withKeys(initial.blockedUsers.slice());
   /** @type {Set<string>} */
   const unblocked = new Set();
   /** @type {Set<string>} */
@@ -42,20 +36,17 @@ export function mountSettings(root, initial) {
   root.className = '';
   root.setAttribute('data-nosnippet', 'true');
 
-  /** @type {Map<string, RowParts>} */
-  const hiddenParts = new Map();
-  /** @type {Map<string, RowParts>} */
-  const blockedParts = new Map();
+  // a row for each user, a user named twice included, as a record written by something else may
+  const hiddenRows = Object.values({ ...initial.hiddenUsers }).map(hiddenRow);
+  const blockedRows = initial.blockedUsers.map(blockedRow);
 
   const hiddenSection = section(say('hiddenUsers'), say('hiddenUsersHeader'));
   const hiddenEmpty = dimmed(say('noHiddenUsers'));
-  const hiddenList = list();
-  const hiddenRows = keyedList(hiddenList, (/** @type {Keyed<User>} */ row) => row.key, hiddenRow);
+  const hiddenList = list(hiddenRows);
 
   const blockedSection = section(say('blockedUsers'), say('blockedUsersHeader'));
   const blockedEmpty = dimmed(say('noBlockedUsers'));
-  const blockedList = list();
-  const blockedRows = keyedList(blockedList, (/** @type {Keyed<BlockedUser>} */ row) => row.key, blockedRow);
+  const blockedList = list(blockedRows);
 
   render();
 
@@ -97,24 +88,22 @@ export function mountSettings(root, initial) {
     }
   }
 
-  /** @param {Keyed<User>} entry */
-  function hiddenRow({ key, user }) {
+  /** @param {User} user */
+  function hiddenRow(user) {
     const row = userRow(user);
     const action = actionButton(() => toggleHidden(user));
     row.node.append(row.username, action, row.idLine);
-    hiddenParts.set(key, { username: row.username, action });
-    return row.node;
+    return { user, node: row.node, username: row.username, action };
   }
 
-  /** @param {Keyed<BlockedUser>} entry */
-  function blockedRow({ key, user }) {
+  /** @param {BlockedUser} user */
+  function blockedRow(user) {
     const row = userRow(user);
     const periodText = document.createTextNode('');
     const period = element('span', {}, [' ', periodText]);
     const action = actionButton(() => toggleBlocked(user));
     row.node.append(row.username, period, action, row.idLine);
-    blockedParts.set(key, { username: row.username, action, periodText });
-    return row.node;
+    return { user, node: row.node, username: row.username, action, periodText };
   }
 
   /** @param {Date} time */
@@ -152,33 +141,28 @@ export function mountSettings(root, initial) {
     const { user } = props;
     root.className = styles.root;
 
-    hiddenRows.update(hiddenUsers);
-    for (const { key, user: hidden } of hiddenUsers) {
-      const parts = /** @type {RowParts} */ (hiddenParts.get(key));
+    for (const { user: hidden, username, action } of hiddenRows) {
       const shown = unhidden.has(hidden.id);
-      parts.username.className = classes(styles.username, shown && styles.invisible);
-      setText(parts.username, hidden.name ? hidden.name : say('unknown'));
-      setText(parts.action, say(shown ? 'hide' : 'show'));
+      username.className = classes(styles.username, shown && styles.invisible);
+      setText(username, hidden.name ? hidden.name : say('unknown'));
+      setText(action, say(shown ? 'hide' : 'show'));
     }
-    placeChildren(hiddenSection.node, [hiddenSection.title, hiddenUsers.length ? hiddenList : hiddenEmpty]);
+    placeChildren(hiddenSection.node, [hiddenSection.title, hiddenRows.length ? hiddenList : hiddenEmpty]);
 
     /** @type {Node[]} */
     const sections = [hiddenSection.node];
     if (user && user.admin) {
-      blockedRows.update(blockedUsers);
-      for (const { key, user: blocked } of blockedUsers) {
-        const parts = /** @type {RowParts} */ (blockedParts.get(key));
+      for (const { user: blocked, username, action, periodText } of blockedRows) {
         const lifted = unblocked.has(blocked.id);
-        parts.username.className = classes(styles.username, lifted && styles.invisible);
-        setText(parts.username, blocked.name ? blocked.name : say('unknown'));
-        const period = /** @type {Text} */ (parts.periodText);
+        username.className = classes(styles.username, lifted && styles.invisible);
+        setText(username, blocked.name ? blocked.name : say('unknown'));
         const text = blockPeriod(new Date(blocked.time));
-        if (period.data !== text) {
-          period.data = text;
+        if (periodText.data !== text) {
+          periodText.data = text;
         }
-        setText(parts.action, say(lifted ? 'block' : 'unblock'));
+        setText(action, say(lifted ? 'block' : 'unblock'));
       }
-      placeChildren(blockedSection.node, [blockedSection.title, blockedUsers.length ? blockedList : blockedEmpty]);
+      placeChildren(blockedSection.node, [blockedSection.title, blockedRows.length ? blockedList : blockedEmpty]);
       sections.push(blockedSection.node);
     }
     placeChildren(root, sections);
@@ -199,30 +183,6 @@ export function mountSettings(root, initial) {
 }
 
 /**
- * @template T
- * @typedef {{ key: string, user: T }} Keyed
- */
-
-/**
- * The users with a key each: the id, followed by the count of earlier users with the same id.
- *
- * @template {{ id: string }} T
- * @param {T[]} users
- * @returns {Keyed<T>[]}
- */
-function withKeys(users) {
-  /** @type {Map<string, number>} */
-  const seen = new Map();
-  return users.map((user) => {
-    // the id as text, so a stored number and the same digits as a string count as one
-    const id = String(user.id);
-    const count = seen.get(id) ?? 0;
-    seen.set(id, count + 1);
-    return { key: `${id}#${count}`, user };
-  });
-}
-
-/**
  * Sets the text of an element only when it changes, so a selection inside it survives a render
  * that leaves it as it was.
  *
@@ -234,13 +194,6 @@ function setText(element, text) {
     element.textContent = text;
   }
 }
-
-/**
- * @typedef {object} RowParts
- * @property {HTMLSpanElement} username
- * @property {HTMLSpanElement} action
- * @property {Text} [periodText]  the block period, in the blocked list only
- */
 
 /**
  * A list item with the user's name and id, the parts both lists share.
@@ -271,8 +224,15 @@ function dimmed(text) {
   return element('h4', { class: styles.dimmed }, [text]);
 }
 
-function list() {
-  return element('ul', { class: styles.list });
+/** @param {Array<{ node: HTMLElement }>} rows */
+function list(rows) {
+  const ul = element('ul', { class: styles.list });
+  // one at a time: a site's list of blocked users has no length limit, and spread into one call
+  // a long one would exceed the number of arguments a call can take
+  for (const row of rows) {
+    ul.append(row.node);
+  }
+  return ul;
 }
 
 const messages = defineMessages({

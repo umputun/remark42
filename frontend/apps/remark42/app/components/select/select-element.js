@@ -1,5 +1,5 @@
 import { classes, element, setAttributes } from '../../common/dom.js';
-import { arrowIcon } from '../icons/arrow-icon.js';
+import { arrowIcon } from '../icons.js';
 import styles from './select.module.css';
 
 /**
@@ -10,12 +10,12 @@ import styles from './select.module.css';
 
 /**
  * @typedef {object} SelectProps
- * @property {SelectItem[]} items
- * @property {'sm' | 'md'} [size]
+ * @property {SelectItem[]} items  fixed for the life of the select
+ * @property {'sm' | 'md'} [size]  fixed
  * @property {SelectItem} [selected]  the item shown and selected; the first one when not given
- * @property {string} [title]
+ * @property {string} [title]  fixed
  * @property {Record<string, import('../../common/dom.js').AttributeValue>} [attributes]  set on
- *   the native select
+ *   the native select; fixed
  * @property {(value: string) => void} [onChange]  called with the value of the option picked
  */
 
@@ -31,10 +31,9 @@ const ICON_SIZE = { sm: 10, md: 12 };
 export function selectElement(initial) {
   let props = initial;
   let focused = false;
-  /** @type {string | undefined} */
-  let drawnItems;
+  const { items } = initial;
   /** @type {string | number | undefined} */
-  let drawnSelected;
+  let drawnSelected = (initial.selected ?? items[0]).value;
 
   const root = element('span', { 'data-testid': 'select-root' });
   const label = document.createTextNode('');
@@ -44,6 +43,22 @@ export function selectElement(initial) {
     class: classes('select-arrow', styles.arrow),
   });
   const select = element('select', { class: classes('select-element', styles.select) });
+  if (initial.attributes) {
+    setAttributes(select, initial.attributes);
+  }
+  if (initial.title !== undefined) {
+    select.title = initial.title;
+  }
+  select.append(
+    ...items.map((item) => {
+      // an item with no value takes its label as the value, as an option with no value attribute does
+      const option = element('option', item.value === undefined ? {} : { value: String(item.value) }, [
+        String(item.label),
+      ]);
+      option.selected = item.value === drawnSelected;
+      return option;
+    })
+  );
   select.addEventListener('focus', () => {
     focused = true;
     render();
@@ -57,7 +72,6 @@ export function selectElement(initial) {
   render();
 
   function render() {
-    const { items, title, attributes } = props;
     const selected = props.selected ?? items[0];
 
     root.className = classes(
@@ -69,31 +83,9 @@ export function selectElement(initial) {
       size === 'sm' && 'select_sm'
     );
     label.data = String(selected.label);
-    if (attributes) {
-      setAttributes(select, attributes);
-    }
-    if (title === undefined) {
-      select.removeAttribute('title');
-    } else {
-      select.title = title;
-    }
 
-    // the options are built again only when the items change, so a pick the reader made stays
-    const key = JSON.stringify(items);
-    if (key !== drawnItems) {
-      drawnItems = key;
-      drawnSelected = selected.value;
-      select.replaceChildren(
-        ...items.map((item) => {
-          // an item with no value takes its label as the value, as an option with no value attribute does
-          const option = element('option', item.value === undefined ? {} : { value: String(item.value) }, [
-            String(item.label),
-          ]);
-          option.selected = item.value === selected.value;
-          return option;
-        })
-      );
-    } else if (selected.value !== drawnSelected) {
+    // the selection moves only when the selected item passed changes, so a pick the reader made stays
+    if (selected.value !== drawnSelected) {
       drawnSelected = selected.value;
       items.forEach((item, i) => {
         select.options[i].selected = item.value === selected.value;

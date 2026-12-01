@@ -1,3 +1,5 @@
+import supportedLocales from '../../tasks/supportedLocales.json' with { type: 'json' };
+
 /**
  * The codes the widget took for two languages before it used standard language tags. A page that
  * still passes one gets the catalogue, the document language and the dates of the standard tag.
@@ -7,42 +9,9 @@ const LEGACY_LOCALES: Readonly<Record<string, string>> = {
   bp: 'pt-BR',
 };
 
-/**
- * The name of every catalogue, spelt as its file is named, keyed by that name in lower case. It
- * is the list in `tasks/supportedLocales.json`, which a unit test keeps in step with this one.
- */
+/** The name of every catalogue, spelt as its file is named, keyed by that name in lower case. */
 const CATALOGUES: Readonly<Record<string, string>> = Object.fromEntries(
-  [
-    'en',
-    'ru',
-    'de',
-    'fi',
-    'es',
-    'zh',
-    'tr',
-    'bg',
-    'uk',
-    'pl',
-    'vi',
-    'be',
-    'fr',
-    'ja',
-    'ko',
-    'pt-BR',
-    'it',
-    'ar',
-    'zh-tw',
-    'th',
-    'cs',
-    'fa',
-    'mk',
-    'ro',
-    'sv',
-    'he',
-    'nl',
-    'is',
-    'hu',
-  ].map((name) => [name.toLowerCase(), name])
+  supportedLocales.map((name) => [name.toLowerCase(), name])
 );
 
 function own(table: Readonly<Record<string, string>>, key: string): boolean {
@@ -64,8 +33,4 @@ export function resolveLocale(locale: string | undefined): string {
     return LEGACY_LOCALES[key];
   }
   return own(CATALOGUES, key) ? CATALOGUES[key] : value;
-}
-
-export function getLocale(params: { locale?: string; [key: string]: unknown }): string {
-  return resolveLocale(params.locale);
 }

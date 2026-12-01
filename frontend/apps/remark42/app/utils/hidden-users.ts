@@ -1,13 +1,13 @@
-import type { User } from 'common/types';
+import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
+import { getItem } from '../common/local-storage.ts';
+import type { User } from '../common/types.ts';
 
 /**
  * Reading the hidden-users record out of whatever storage holds.
  *
- * Kept apart from get-hidden-users.ts so it can be tested without a browser: that module binds
- * localStorage through common/local-storage at import. The cases worth having are the ones about
- * finding something other than what this widget wrote, since the key is readable and writable by
- * anything else on the page, and a shape that reaches the caller unchecked would be spread over
- * the comment list.
+ * The cases worth having are the ones about finding something other than what this widget wrote,
+ * since the key is readable and writable by anything else on the page, and a shape that reaches
+ * the caller unchecked would be spread over the comment list.
  */
 export function parseHiddenUsers(raw: string | null): Record<string, User> {
   try {
@@ -23,4 +23,9 @@ export function parseHiddenUsers(raw: string | null): Record<string, User> {
   }
 
   return {};
+}
+
+/** The users this reader has hidden, as stored in the browser. */
+export function getHiddenUsers() {
+  return parseHiddenUsers(getItem(LS_HIDDEN_USERS_KEY));
 }

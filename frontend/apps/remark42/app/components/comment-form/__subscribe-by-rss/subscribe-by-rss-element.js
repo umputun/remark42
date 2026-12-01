@@ -2,12 +2,10 @@
 // site and of the replies to the reader.
 
 import { API_BASE, BASE_URL } from '../../../common/constants.config.ts';
-import { intl } from '../../../common/intl.ts';
-import { defineMessages } from '../../../common/intl-message.ts';
+import { defineMessages, intl } from '../../../common/intl.ts';
 import { element } from '../../../common/dom.js';
 import { siteId, url } from '../../../common/settings.ts';
 import { dropdownElement } from '../../dropdown/dropdown-element.js';
-import { dropdownItemElement } from '../../dropdown/dropdown-item-element.js';
 import styles from './subscribe-by-rss.module.css';
 
 /**
@@ -35,7 +33,7 @@ export function mountSubscribeByRss(root, initial) {
   const dropdown = dropdownElement(root, dropdownProps, (items) => {
     items.replaceChildren(
       ...feeds().map(([href, label]) =>
-        dropdownItemElement([element('a', { href, class: styles.link, target: '_blank', rel: 'noreferrer' }, [label])])
+        element('div', {}, [element('a', { href, class: styles.link, target: '_blank', rel: 'noreferrer' }, [label])])
       )
     );
     return { destroy() {} };

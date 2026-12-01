@@ -35,9 +35,8 @@ export function issueReaderToken(): string {
 
 /**
  * Answers the profile frames this widget frame opened with the reader it has signed in, or null.
- * Returns the function that stops answering.
  */
-export function answerReaderAsks(getUser: () => User | null): () => void {
+export function answerReaderAsks(getUser: () => User | null): void {
   function handleMessage(evt: MessageEvent) {
     const { readerAsk } = readMessage(evt);
 
@@ -53,7 +52,6 @@ export function answerReaderAsks(getUser: () => User | null): () => void {
   }
 
   window.addEventListener('message', handleMessage);
-  return () => window.removeEventListener('message', handleMessage);
 }
 
 /**

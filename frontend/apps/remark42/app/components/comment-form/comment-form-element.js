@@ -11,7 +11,6 @@ import { isEmailSubscription, isRssSubscription, isTelegramSubscription, pageTit
 import { StaticStore } from '../../common/static-store.ts';
 import { errorMessages, extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
-import { replaceSelection } from '../../utils/replaceSelection.ts';
 import { mountSignIn } from '../auth/sign-in.js';
 import { buttonElement } from '../button/button-element.js';
 import { textareaElement } from '../textarea-element.js';
@@ -413,7 +412,7 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
         continue;
       }
 
-      setState({ text: replaceSelection(state.text, selection, placeholder) });
+      setState({ text: state.text.substring(0, selection[0]) + placeholder + state.text.substring(selection[1]) });
       updatePersistedComments(props.id, state.text);
 
       if (i !== 0) {
@@ -434,7 +433,10 @@ export function mountCommentForm(root, initial, { onSubmit, onCancel }) {
       }
 
       const markdown = `${placeholderStart}![${result.name}](${result.url})`;
-      setState({ text: replaceSelection(state.text, [selection[0], selection[0] + placeholder.length], markdown) });
+      setState({
+        text:
+          state.text.substring(0, selection[0]) + markdown + state.text.substring(selection[0] + placeholder.length),
+      });
       updatePersistedComments(props.id, state.text);
       await wait(SETTLE_DELAY);
       const caret = selection[0] + markdown.length;

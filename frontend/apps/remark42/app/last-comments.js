@@ -5,7 +5,7 @@
 import { API_BASE, BASE_URL } from './common/constants.config.ts';
 import { requestURL } from './common/fetcher-core.ts';
 import { renderList } from './components/list-comments/list-comments.js';
-import { getLocale } from './utils/getLocale.ts';
+import { resolveLocale } from './utils/getLocale.ts';
 
 const LAST_COMMENTS_NODE_CLASSNAME = 'remark42__last-comments';
 const DEFAULT_LAST_COMMENTS_MAX = 15;
@@ -39,7 +39,7 @@ function init() {
 
   for (const node of Array.from(nodes)) {
     const max = (node.dataset.max && parseInt(node.dataset.max, 10)) || max_last_comments || DEFAULT_LAST_COMMENTS_MAX;
-    const locale = getLocale(config);
+    const locale = resolveLocale(config.locale);
 
     // the list shows no message of its own, so it needs no catalogue: the locale only sets the
     // direction of the list

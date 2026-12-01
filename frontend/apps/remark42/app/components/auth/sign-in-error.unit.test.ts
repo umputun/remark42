@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
-import { createIntl } from '../../common/intl-message.ts';
+import { createIntl } from '../../common/intl.ts';
 import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
 
 import { signInErrorText } from './sign-in-error.ts';

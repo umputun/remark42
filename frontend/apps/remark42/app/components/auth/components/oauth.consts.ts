@@ -32,5 +32,3 @@ export const OAUTH_DATA = {
   },
   telegram: webAssetUrl('telegram.svg'),
 } as const;
-
-export const OAUTH_PROVIDERS = Object.keys(OAUTH_DATA);

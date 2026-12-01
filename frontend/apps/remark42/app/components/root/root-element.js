@@ -3,9 +3,9 @@
 
 import '../../styles/global.css';
 import { classes, element, placeChildren } from '../../common/dom.js';
+import { keyedParts } from '../../common/list.js';
 import { getDirection } from '../../common/direction.ts';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
 import { maxShownComments, noFooter, url } from '../../common/settings.ts';
 import { getComment } from '../../common/api.ts';
@@ -103,11 +103,6 @@ function slot(make, mount) {
   /** @type {{ root: HTMLElement, part: P | null } | null} */
   let current = null;
 
-  function destroy() {
-    current?.part?.destroy();
-    current = null;
-  }
-
   return {
     /**
      * @param {boolean} wanted
@@ -115,7 +110,8 @@ function slot(make, mount) {
      */
     element(wanted) {
       if (!wanted) {
-        destroy();
+        current?.part?.destroy();
+        current = null;
         return null;
       }
       current ??= { root: make(), part: null };
@@ -132,7 +128,6 @@ function slot(make, mount) {
         current.part = mount(current.root);
       }
     },
-    destroy,
   };
 }
 
@@ -140,7 +135,7 @@ function slot(make, mount) {
 const blank = (tag) => () => element(tag);
 
 /**
- * Draws the widget into an empty element, and again whenever the state changes, until destroyed.
+ * Draws the widget into an empty element, and again whenever the state changes.
  *
  * @param {HTMLElement} node  the element the widget is drawn in; it holds the widget alone
  */
@@ -154,28 +149,11 @@ export function mountRoot(node) {
   let isSettingsVisible = false;
   /** @type {ReadonlySet<string>} */
   let revealedComments = new Set();
-  let destroyed = false;
-  /** @type {Set<number>} the timers a link to a comment set, cleared on destroy */
-  const timers = new Set();
-  /**
-   * @param {() => void} fn
-   * @param {number} [ms]
-   */
-  const later = (fn, ms = 0) => {
-    const id = window.setTimeout(() => {
-      timers.delete(id);
-      fn();
-    }, ms);
-    timers.add(id);
-  };
 
   const widget = element('div');
   node.append(widget);
 
-  const preloader = slot(
-    () => preloaderElement(styles.preloader),
-    () => ({ destroy() {} })
-  );
+  const preloader = preloaderElement(styles.preloader);
 
   const authPanelProps = () => ({
     user: state.user,
@@ -210,8 +188,12 @@ export function mountRoot(node) {
     role: 'region',
     'aria-label': intl.formatMessage(messages.pinnedComments),
   });
-  /** @type {Map<string, { article: HTMLElement, part: ReturnType<typeof mountConnectedComment> }>} */
-  const pinned = new Map();
+  const pinned = keyedParts(
+    pinnedRegion,
+    'article',
+    (article, id) => mountConnectedComment(article, pinnedProps(id)),
+    (part, id) => part.update(pinnedProps(id))
+  );
 
   const sortPickerBox = element('div', { class: styles.sortPicker, 'data-nosnippet': 'true' });
   const sortPicker = slot(blank('span'), (root) => {
@@ -223,12 +205,13 @@ export function mountRoot(node) {
   const threadsBox = element('div', { class: styles.threads });
   // the list holds the threads only: the preloader and the button below are not its items
   const threadList = element('div', { role: 'list' });
-  /** @type {Map<string, { item: HTMLElement, part: ReturnType<typeof mountThread> }>} */
-  const threads = new Map();
-  const commentsPreloader = slot(
-    () => preloaderElement(styles.preloader),
-    () => ({ destroy() {} })
+  const threads = keyedParts(
+    threadList,
+    'div',
+    (item, id) => mountThread(item, { id, level: 0 }, revealed),
+    (part) => part.update()
   );
+  const commentsPreloader = preloaderElement(styles.preloader);
   const showMoreButton = buttonElement({ className: styles.moreComments });
   showMoreButton.append(element('span', { 'data-nosnippet': 'true' }, [intl.formatMessage(messages.showMore)]));
   showMoreButton.addEventListener('click', () => showMore());
@@ -238,7 +221,7 @@ export function mountRoot(node) {
   retryButton.textContent = intl.formatMessage(messages.retry);
   // the link the page was opened with is followed once the thread is there, as after a first load
   retryButton.addEventListener('click', () => {
-    void loadComments().then((loaded) => loaded && later(() => checkUrlHash()));
+    void loadComments().then((loaded) => loaded && window.setTimeout(() => checkUrlHash()));
   });
 
   const footerText = element('span', { 'data-nosnippet': 'true' });
@@ -251,20 +234,6 @@ export function mountRoot(node) {
 
   const revealed = () => revealedComments;
 
-  function destroyThreads() {
-    for (const { part } of threads.values()) {
-      part.destroy();
-    }
-    threads.clear();
-  }
-
-  function destroyPinned() {
-    for (const { part } of pinned.values()) {
-      part.destroy();
-    }
-    pinned.clear();
-  }
-
   /** The pinned comments to show. */
   function pinnedShown() {
     return state.comments.pinnedComments
@@ -273,33 +242,17 @@ export function mountRoot(node) {
   }
 
   /**
-   * Draws the pinned comments into their region, which is on the page.
-   *
-   * @param {ReturnType<typeof pinnedShown>} shown
+   * @param {string} id
+   * @returns {import('../comment/connect.ts').OwnProps}
    */
-  function renderPinned(shown) {
-    const ids = new Set(shown.map((comment) => comment.id));
-    for (const [id, { part }] of pinned) {
-      if (!ids.has(id)) {
-        part.destroy();
-        pinned.delete(id);
-      }
-    }
-    for (const comment of shown) {
-      /** @type {import('../comment/connect.ts').OwnProps} */
-      const own = { view: 'pinned', data: comment, level: 0, disabled: true, mix: styles.pinnedComment };
-      const drawn = pinned.get(comment.id);
-      if (drawn) {
-        drawn.part.update(own);
-      } else {
-        const article = pinnedRegion.appendChild(element('article'));
-        pinned.set(comment.id, { article, part: mountConnectedComment(article, own) });
-      }
-    }
-    placeChildren(
-      pinnedRegion,
-      shown.map((comment) => /** @type {HTMLElement} */ (pinned.get(comment.id)?.article))
-    );
+  function pinnedProps(id) {
+    return {
+      view: 'pinned',
+      data: state.comments.allComments[id],
+      level: 0,
+      disabled: true,
+      mix: styles.pinnedComment,
+    };
   }
 
   /**
@@ -314,12 +267,10 @@ export function mountRoot(node) {
     const isShowMoreButtonVisible = hasHiddenComments || countLeft > 0;
 
     if (state.comments.isFetching) {
-      destroyThreads();
-      placeChildren(threadsBox, [/** @type {Node} */ (commentsPreloader.element(true))]);
-      commentsPreloader.settle();
+      threads.destroy();
+      placeChildren(threadsBox, [commentsPreloader]);
       return;
     }
-    commentsPreloader.element(false);
 
     // a failed load stays in view, with its Retry, until the thread loads: a comment the reader
     // posts meanwhile is drawn below it and does not stand for the thread
@@ -339,34 +290,10 @@ export function mountRoot(node) {
     }
     placeChildren(threadsBox, children);
 
-    const ids = new Set(renderComments);
-    for (const [id, { part }] of threads) {
-      if (!ids.has(id)) {
-        part.destroy();
-        threads.delete(id);
-      }
-    }
-    for (const id of renderComments) {
-      const thread = threads.get(id);
-      if (thread) {
-        thread.part.update();
-      } else {
-        // put on the page before it is drawn; placeChildren puts it in its place below
-        const item = threadList.appendChild(element('div'));
-        threads.set(id, { item, part: mountThread(item, { id, level: 0 }, revealed) });
-      }
-    }
-    placeChildren(
-      threadList,
-      renderComments.map((id) => /** @type {HTMLElement} */ (threads.get(id)?.item))
-    );
+    threads.update(renderComments);
   }
 
   function render() {
-    if (destroyed) {
-      return;
-    }
-
     widget.setAttribute('dir', getDirection(intl.locale));
     widget.className = classes(styles.root, state.theme);
 
@@ -379,20 +306,18 @@ export function mountRoot(node) {
     let pinnedComments = [];
     let mainShown = false;
     if (isUserLoading) {
-      children.push(/** @type {Node} */ (preloader.element(true)));
+      children.push(preloader);
       authPanel.element(false);
       settings.element(false);
       form.element(false);
     } else {
-      preloader.element(false);
       children.push(/** @type {Node} */ (authPanel.element(true)), main);
 
       if (isSettingsVisible) {
         form.element(false);
         sortPicker.element(false);
-        destroyThreads();
-        destroyPinned();
-        commentsPreloader.element(false);
+        threads.destroy();
+        pinned.destroy();
         inMain.push(/** @type {Node} */ (settings.element(true)));
       } else {
         mainShown = true;
@@ -415,13 +340,13 @@ export function mountRoot(node) {
     }
     placeChildren(widget, children);
 
-    preloader.settle();
     authPanel.settle((panel) => panel.update(authPanelProps()));
     settings.settle((part) => part.update(settingsProps()));
     form.settle((part) => part.update(formProps()));
     sortPicker.settle((part) => part.update(state.comments.sort));
     if (mainShown) {
-      renderPinned(pinnedComments);
+      // a comment the state lists twice is drawn once
+      pinned.update(Array.from(new Set(pinnedComments.map((comment) => comment.id))));
       renderThreads();
     }
   }
@@ -431,7 +356,7 @@ export function mountRoot(node) {
   /** @type {ResizeObserver | null} */
   let heightObserver = null;
   function startHeightReporting() {
-    if (heightObserver || destroyed) {
+    if (heightObserver) {
       return;
     }
     updateIframeHeight();
@@ -521,9 +446,7 @@ export function mountRoot(node) {
     updateIframeHeight();
     postMessageToParent({ scrollTo: comment.getBoundingClientRect().top });
     comment.classList.add('comment_highlighting');
-    later(() => {
-      comment.classList.remove('comment_highlighting');
-    }, 5e3);
+    window.setTimeout(() => comment.classList.remove('comment_highlighting'), 5e3);
   }
 
   /**
@@ -533,9 +456,6 @@ export function mountRoot(node) {
    * @param {boolean} [restLoaded]
    */
   function checkUrlHash(e, restLoaded = false) {
-    if (destroyed) {
-      return;
-    }
     const hash = e ? `#${e.newURL.split('#')[1]}` : window.location.hash;
 
     if (hash.indexOf(`#${COMMENT_NODE_CLASSNAME_PREFIX}`) !== 0) {
@@ -555,16 +475,11 @@ export function mountRoot(node) {
       // this thread: with several widgets on the page the link reaches all of them, and the others
       // would load their whole threads for a comment none of them holds
       getComment(hash.slice(COMMENT_NODE_CLASSNAME_PREFIX.length + 1)).then(
-        () => {
-          // a widget gone while the server answered loads nothing more
-          if (destroyed) {
-            return undefined;
-          }
-          return loadMoreComments({ rest: true }).then(
+        () =>
+          loadMoreComments({ rest: true }).then(
             () => checkUrlHash(undefined, true),
             (err) => console.error('Remark42: failed to load the linked comment', err)
-          );
-        },
+          ),
         () => undefined
       );
       return;
@@ -573,10 +488,8 @@ export function mountRoot(node) {
     const multiplierCollapsed = Math.ceil(indexHash / MAX_SHOWN_ROOT_COMMENTS);
     commentsShown += MAX_SHOWN_ROOT_COMMENTS * multiplierCollapsed;
     render();
-    later(() => toMessage(hash), 500);
+    window.setTimeout(() => toMessage(hash), 500);
   }
-
-  const onHashChange = (/** @type {Event} */ e) => checkUrlHash(/** @type {Event & { newURL: string }} */ (e));
 
   /** @param {MessageEvent} event */
   function onMessage(event) {
@@ -598,7 +511,7 @@ export function mountRoot(node) {
 
   // if the user fetch hangs, the preloader's height is reported anyway, so the parent page is not
   // left with an unbounded frame
-  const heightFallbackTimeout = window.setTimeout(startHeightReporting, 5000);
+  window.setTimeout(startHeightReporting, 5000);
 
   const userLoading = fetchUser().finally(() => {
     isUserLoading = false;
@@ -606,34 +519,10 @@ export function mountRoot(node) {
     startHeightReporting();
   });
   Promise.all([userLoading, loadComments()]).finally(() => {
-    if (destroyed) {
-      return;
-    }
-    later(() => checkUrlHash());
-    window.addEventListener('hashchange', onHashChange);
+    window.setTimeout(() => checkUrlHash());
+    window.addEventListener('hashchange', (e) => checkUrlHash(/** @type {Event & { newURL: string }} */ (e)));
   });
 
   window.addEventListener('message', onMessage);
-  const stopAnsweringReaderAsks = answerReaderAsks(() => state.user);
-
-  return {
-    destroy() {
-      destroyed = true;
-      setRedraw(() => undefined);
-      window.clearTimeout(heightFallbackTimeout);
-      timers.forEach((id) => window.clearTimeout(id));
-      timers.clear();
-      heightObserver?.disconnect();
-      stopAnsweringReaderAsks();
-      window.removeEventListener('message', onMessage);
-      window.removeEventListener('hashchange', onHashChange);
-      destroyThreads();
-      destroyPinned();
-      authPanel.destroy();
-      settings.destroy();
-      form.destroy();
-      sortPicker.destroy();
-      widget.remove();
-    },
-  };
+  answerReaderAsks(() => state.user);
 }

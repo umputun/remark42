@@ -6,8 +6,7 @@
 // style them.
 
 import { element } from '../../common/dom.js';
-import { intl } from '../../common/intl.ts';
-import { defineMessages } from '../../common/intl-message.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
 import { insertText } from './insert-text.js';
 import { formatSelection, STYLES } from './markdown-format.js';
 import { toolbarIcons } from './markdown-toolbar-icons.js';

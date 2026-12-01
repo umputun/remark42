@@ -81,8 +81,8 @@ Dockerfile's test step and in `release.yml`.
 No entry imports a package: `app/last-comments.js` with `app/components/list-comments/list-comments.js`
 builds its list with the DOM API, and the widget in `remark.mjs` is made of plain modules with no
 framework. Most draw into an element they are given and return `update` and `destroy`; the root
-draws itself again from the state and returns `destroy` alone, and the profile places itself after
-the node it is given. They make their elements with `element()` from `common/dom.js`, and their
+draws itself again from the state and returns nothing, since the widget's document goes with its
+frame, and the profile places itself after the node it is given. They make their elements with `element()` from `common/dom.js`, and their
 SVG with `svgElement()` beside it. What holds it there:
 
 - `refusePackages` in `frontend/build/build.go` fails the build when any entry reaches a file in
@@ -226,9 +226,8 @@ When clearing Dependabot/audit alerts, check whether the flagged package is actu
 
 `app/common/intl.ts` provides `createIntl`, `defineMessages` and `IntlShape`, and `intl`, the
 widget's one formatter: `remark.ts` sets it with `setIntl` before anything is drawn, the locale stays
-for the life of the page, and the parts import it. The formatting itself
-lives in `app/common/intl-message.ts`, which imports nothing and is where every rule below is
-implemented; `intl.ts` re-exports it unchanged, so no call site can tell the two apart. A message
+for the life of the page, and the parts import it. The module imports nothing, and it is where
+every rule below is implemented. A message
 with tags is formatted with a handler per tag, and the handler returns the node the tagged text goes
 into, as the widget's footer does with its link. `translation:extract` is `tasks/extract-messages.ts`, a node script with no
 dependencies. It reads every `id` written just before its `defaultMessage`, both as plain strings,
@@ -261,7 +260,7 @@ where they are not; `''` simply stays as two apostrophes.
 `translation:check` validates every translated value's markup and placeholders against the
 English string it translates, mirroring the binding's rule, and the catalogue sweep in
 `app/common/intl-catalogues.unit.test.ts` additionally formats the two messages that carry a link in every shipped catalogue.
-`app/common/intl-message.unit.test.ts` covers the formatter's own edge cases -- broken markup, an
+`app/common/intl.unit.test.ts` covers the formatter's own edge cases -- broken markup, an
 unclosed tag, a regex metacharacter in a tag name -- which are the ones no shipped catalogue can
 produce and so no sweep can reach. What
 neither catches is unsupported ICU syntax, since a plural form is well-formed text as far as
@@ -298,9 +297,8 @@ this layer:
   sees the file
 
 A module that mixes computation with browser state gets split instead of skipped:
-`app/common/intl-message.ts` holds the formatting `intl.ts` re-exports, and
-`app/hooks/session-storage.ts` the reading and writing the Telegram subscription keeps its link
-with. `session-storage.ts` takes the store as an argument instead of reading the `sessionStorage`
+`app/hooks/session-storage.ts` holds the reading and writing the Telegram subscription keeps its
+link with. It takes the store as an argument instead of reading the `sessionStorage`
 global, which is what lets a test hand it a plain object. The same goes for the paging and reload
 races in `app/state/loading.ts`, which takes the request for comments, the page size, the state
 and what changes it, and for the reader across frames in `app/state/reader-sync.ts`, which takes

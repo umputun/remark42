@@ -1,5 +1,4 @@
-import { intl } from 'common/intl';
-import { defineMessages } from 'common/intl-message';
+import { defineMessages, intl } from 'common/intl';
 import type { BlockTTL } from 'common/types';
 
 export interface BlockingDuration {

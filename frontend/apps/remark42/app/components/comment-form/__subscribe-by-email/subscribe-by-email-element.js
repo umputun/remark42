@@ -12,18 +12,16 @@ import {
   unsubscribeFromEmailUpdates,
 } from '../../../common/api.ts';
 import { element, placeChildren } from '../../../common/dom.js';
-import { intl } from '../../../common/intl.ts';
-import { defineMessages } from '../../../common/intl-message.ts';
+import { isJwtExpired } from '../../../common/fetcher-core.ts';
+import { defineMessages, intl } from '../../../common/intl.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
-import { isUserAnonymous } from '../../../utils/isUserAnonymous.ts';
-import { isJwtExpired } from '../../../utils/jwt.ts';
 import { getPersistedEmail, isCompleteToken } from '../../auth/auth.utils.ts';
 import { buttonElement } from '../../button/button-element.js';
-import { dropdownElement } from '../../dropdown/dropdown-element.js';
 import { inputElement } from '../../input/input-element.js';
 import { preloaderElement } from '../../preloader-element.js';
 import { textareaElement } from '../../textarea-element.js';
+import { subscriptionDropdown } from '../subscription-dropdown.js';
 import styles from './subscribe-by-email.module.css';
 
 // how often the token step asks whether the link in the email has confirmed the subscription
@@ -46,41 +44,12 @@ function sameAddress(a, b) {
  * @param {User | null} initial  the reader; only a registered one can subscribe
  */
 export function mountSubscribeByEmail(root, initial) {
-  let user = initial;
-  /** @type {ReturnType<typeof emailForm> | null} */
-  let form = null;
-  const title = intl.formatMessage(messages.email);
-
-  const dropdown = dropdownElement(root, dropdownProps(), (items, control) => {
-    form = emailForm(items, user, control);
-    return {
-      destroy() {
-        form?.destroy();
-        form = null;
-      },
-    };
-  });
-
-  function dropdownProps() {
-    const anonymous = isUserAnonymous(user);
-    return {
-      title,
-      disabled: anonymous,
-      buttonTitle: intl.formatMessage(anonymous ? messages.onlyRegisteredUsers : messages.subscribeByEmail),
-    };
-  }
-
-  return {
-    /** @param {User | null} next */
-    update(next) {
-      user = next;
-      dropdown.update(dropdownProps());
-      form?.update(user);
-    },
-    destroy() {
-      dropdown.destroy();
-    },
+  const labels = {
+    title: intl.formatMessage(messages.email),
+    buttonTitle: intl.formatMessage(messages.subscribeByEmail),
+    onlyRegistered: intl.formatMessage(messages.onlyRegisteredUsers),
   };
+  return subscriptionDropdown(root, initial, labels, emailForm);
 }
 
 /**

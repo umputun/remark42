@@ -1,4 +1,4 @@
-import type { IntlShape } from '../../common/intl-message.ts';
+import type { IntlShape } from '../../common/intl.ts';
 import { asApiError, extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { messages } from './auth.messages.ts';
 

@@ -1,56 +1,60 @@
-// A list of DOM nodes kept in step with a list of items, for the widget's plain JavaScript
-// components.
+// A list of parts kept in step with a list of keys, for the widget's plain JavaScript components.
 
-import { arrange, positions } from './dom.js';
+import { arrange, element, positions } from './dom.js';
 
 /**
- * Keeps the children of parent in step with a list of items, one node per key. A node is built
- * once for its key and kept while the key stays; the nodes whose keys leave are removed; and the
- * rest are brought into order as `arrange` in `dom.js` moves them: the fewest moves that leave the
- * node holding the focus where it is.
+ * Keeps a part per key in parent, in the order of the keys. A key seen for the first time gets an
+ * element of its own, put on the page before `mount` draws the part into it; a part whose key stays
+ * is brought up to date with `refresh`; and a part whose key leaves is destroyed and its element
+ * removed. The elements are brought into order as `arrange` in `dom.js` moves them: the fewest moves
+ * that leave the element holding the focus where it is.
  *
- * @template T
- * @param {Element} parent  holds this list's nodes and nothing else
- * @param {(item: T) => string} keyOf
- * @param {(item: T) => Element} create  builds the node for an item seen for the first time
- * @param {(node: Element, item: T) => void} [refresh]  brings a kept node up to date with its item
+ * @template {{ destroy(): void }} P
+ * @param {Element} parent  holds these elements and nothing else
+ * @param {keyof HTMLElementTagNameMap} tag  of the element each part is drawn into
+ * @param {(node: HTMLElement, key: string) => P} mount
+ * @param {(part: P, key: string) => void} refresh
  */
-export function keyedList(parent, keyOf, create, refresh) {
-  /** @type {Map<string, Element>} */
-  let nodes = new Map();
+export function keyedParts(parent, tag, mount, refresh) {
+  /** @type {Map<string, { node: HTMLElement, part: P }>} */
+  const parts = new Map();
 
   return {
-    /** @param {T[]} items  each with its own key */
-    update(items) {
-      // where the nodes stand before any is made: a node made below may be put on the page at once,
-      // and has to count as out of place, or the run the others keep could be its own
+    /** @param {readonly string[]} keys  each once */
+    update(keys) {
+      // where the elements stand before any is made: a new one goes on the page at once, and has to
+      // count as out of place, or the run the others keep could be its own
       const before = positions(parent);
-      /** @type {Map<string, Element>} */
-      const next = new Map();
-      for (const item of items) {
-        const key = keyOf(item);
-        if (next.has(key)) {
-          throw new Error(`keyedList: the key ${key} appears twice`);
-        }
-        let node = nodes.get(key);
-        if (node) {
-          refresh?.(node, item);
-        } else {
-          node = create(item);
-        }
-        next.set(key, node);
-      }
-      for (const [key, node] of nodes) {
-        if (!next.has(key)) {
+      const wanted = new Set(keys);
+      for (const [key, { node, part }] of parts) {
+        if (!wanted.has(key)) {
+          part.destroy();
           node.remove();
+          parts.delete(key);
         }
       }
-      nodes = next;
-      arrange(parent, Array.from(next.values()), before);
+      for (const key of keys) {
+        const kept = parts.get(key);
+        if (kept) {
+          refresh(kept.part, key);
+        } else {
+          const node = parent.appendChild(element(tag));
+          parts.set(key, { node, part: mount(node, key) });
+        }
+      }
+      arrange(
+        parent,
+        keys.map((key) => /** @type {{ node: HTMLElement }} */ (parts.get(key)).node),
+        before
+      );
     },
-    /** @param {string} key */
-    node(key) {
-      return nodes.get(key);
+    /** destroys every part and takes its element away */
+    destroy() {
+      for (const { node, part } of parts.values()) {
+        part.destroy();
+        node.remove();
+      }
+      parts.clear();
     },
   };
 }

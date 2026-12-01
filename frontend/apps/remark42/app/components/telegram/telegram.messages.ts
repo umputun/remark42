@@ -1,4 +1,4 @@
-import { defineMessages } from 'common/intl-message';
+import { defineMessages } from 'common/intl';
 
 export const messages = defineMessages<string>({
   telegramMessage1: {

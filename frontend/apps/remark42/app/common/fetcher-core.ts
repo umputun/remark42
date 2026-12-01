@@ -20,25 +20,40 @@ export const XSRF_HEADER = 'X-XSRF-TOKEN';
 export const PARTITIONED_COOKIE_HEADER = 'X-Remark42-Partitioned-Cookie';
 
 /**
- * Decodes a JWT payload, or returns null when it cannot.
+ * Decodes a JWT payload, and throws when the token has none that parses.
  *
  * base64url is not base64: it swaps two characters of the alphabet, and a token carrying either of
- * them decodes to nonsense without the substitution. Returning null instead of throwing is what
+ * them decodes to nonsense without the substitution. The JSON is UTF-8, so a name in the payload
+ * reads as written.
+ */
+function decodePayload(token: string): unknown {
+  const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+/**
+ * Decodes a JWT payload, or returns null when it cannot. Returning null instead of throwing is what
  * lets a request whose token this widget cannot read still be sent.
  */
 export function jwtPayload(token: string): Record<string, unknown> | null {
   try {
-    const base64Url = token.split('.')[1];
-
-    if (!base64Url) {
+    if (!token.split('.')[1]) {
       return null;
     }
 
-    return JSON.parse(atob(base64Url.replace(/-/g, '+').replace(/_/g, '/')));
+    return decodePayload(token) as Record<string, unknown> | null;
   } catch (e) {
     console.error('Failed to parse JWT payload', e);
     return null;
   }
+}
+
+/** Whether a JWT's `exp` has passed; throws when the token has no payload that parses. */
+export function isJwtExpired(token: string): boolean {
+  const { exp } = decodePayload(token) as { exp: number };
+
+  return exp * 1000 < Date.now();
 }
 
 /**

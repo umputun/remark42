@@ -7,15 +7,13 @@
 import { readStored, writeStored } from '../../../hooks/session-storage.ts';
 import { telegramCurrentSubscribtion, telegramSubscribe, telegramUnsubcribe } from '../../../common/api.ts';
 import { element, placeChildren } from '../../../common/dom.js';
-import { intl } from '../../../common/intl.ts';
-import { defineMessages } from '../../../common/intl-message.ts';
+import { defineMessages, intl } from '../../../common/intl.ts';
 import { siteId } from '../../../common/settings.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
-import { isUserAnonymous } from '../../../utils/isUserAnonymous.ts';
 import { buttonElement } from '../../button/button-element.js';
-import { dropdownElement } from '../../dropdown/dropdown-element.js';
 import { preloaderElement } from '../../preloader-element.js';
 import { telegramLink } from '../../telegram/telegram-link-element.js';
+import { subscriptionDropdown } from '../subscription-dropdown.js';
 import styles from './comment-form__subscribe-by-telegram.module.css';
 
 /** how long the server keeps a subscription link, see telegramSubscribeCtrl in the backend */
@@ -36,41 +34,12 @@ const EXPIRY_CHECK_INTERVAL = 10 * 1000;
  * @param {User | null} initial  the reader; only a registered one can subscribe
  */
 export function mountSubscribeByTelegram(root, initial) {
-  let user = initial;
-  /** @type {ReturnType<typeof telegramForm> | null} */
-  let form = null;
-  const title = intl.formatMessage(messages.telegram);
-
-  const dropdown = dropdownElement(root, dropdownProps(), (items) => {
-    form = telegramForm(items, user?.id ?? '');
-    return {
-      destroy() {
-        form?.destroy();
-        form = null;
-      },
-    };
-  });
-
-  function dropdownProps() {
-    const anonymous = isUserAnonymous(user);
-    return {
-      title,
-      disabled: anonymous,
-      buttonTitle: intl.formatMessage(anonymous ? messages.onlyRegisteredUsers : messages.subscribeByTelegram),
-    };
-  }
-
-  return {
-    /** @param {User | null} next */
-    update(next) {
-      user = next;
-      dropdown.update(dropdownProps());
-      form?.update();
-    },
-    destroy() {
-      dropdown.destroy();
-    },
+  const labels = {
+    title: intl.formatMessage(messages.telegram),
+    buttonTitle: intl.formatMessage(messages.subscribeByTelegram),
+    onlyRegistered: intl.formatMessage(messages.onlyRegisteredUsers),
   };
+  return subscriptionDropdown(root, initial, labels, (items, user) => telegramForm(items, user?.id ?? ''));
 }
 
 /**

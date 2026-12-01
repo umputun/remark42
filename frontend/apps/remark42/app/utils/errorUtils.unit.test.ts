@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { createIntl } from '../common/intl-message.ts';
+import { createIntl } from '../common/intl.ts';
 
 import {
   asApiError,
