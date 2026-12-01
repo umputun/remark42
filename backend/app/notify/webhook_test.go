@@ -155,4 +155,14 @@ func TestWebhook_HeldComment(t *testing.T) {
 	c.PendingApproval = false
 	require.NoError(t, wh.Send(context.Background(), Request{Comment: c, Audience: AudienceAdmins}))
 	assert.JSONEq(t, `{"summary": "the summary as typed", "time": "2026-12-01"}`, got, "a published edit")
+
+	// the post title, which the commenter can set, is held with the text, and shown once the comment is published
+	titled, err := NewWebhook(WebhookParams{URL: ts.URL, Template: `{"title": {{.PostTitle | escapeJSONString}}}`})
+	require.NoError(t, err)
+	tc := store.Comment{ID: "999", Text: "<p>rendered</p>", PostTitle: "the title as sent", PendingApproval: true}
+	require.NoError(t, titled.Send(context.Background(), Request{Comment: tc, Audience: AudienceAdmins}))
+	assert.JSONEq(t, `{"title": ""}`, got, "a held comment's title")
+	tc.PendingApproval = false
+	require.NoError(t, titled.Send(context.Background(), Request{Comment: tc, Audience: AudienceAdmins}))
+	assert.JSONEq(t, `{"title": "the title as sent"}`, got, "a published comment's title")
 }

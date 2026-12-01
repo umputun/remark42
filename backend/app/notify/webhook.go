@@ -78,6 +78,7 @@ func (w *Webhook) Send(ctx context.Context, req Request) error {
 		// template can render Orig, which is what the author typed and has not been shown on the site
 		req.Comment.Text = pendingApprovalText
 		req.Comment.Orig = pendingApprovalText
+		req.Comment.PostTitle = "" // the commenter can set it, so it is held with the text
 		// an edit that held the comment again carries the author's summary of it, which is held as the text is
 		if req.Comment.Edit != nil {
 			req.Comment.Edit = &store.Edit{Timestamp: req.Comment.Edit.Timestamp} // a copy, the caller's edit is shared

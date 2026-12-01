@@ -76,6 +76,7 @@ func TestSlack_HeldComment(t *testing.T) {
 	params, err := url.ParseQuery(query)
 	require.NoError(t, err)
 	assert.Equal(t, pendingApprovalText, params.Get("attachmentText"), "the text is replaced by the note")
+	assert.Equal(t, "↦ original comment", params.Get("title"), "the post title, which the commenter can set, is held too")
 
 	// a user-only request, such as a comment released from premoderation, sends nothing to the admin channel
 	assert.NoError(t, ts.Send(context.Background(), Request{Comment: store.Comment{ID: "1"}, Audience: AudienceUsers}))
