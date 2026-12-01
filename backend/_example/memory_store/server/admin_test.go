@@ -7,34 +7,22 @@
 package server
 
 import (
-	"fmt"
-	"net/http"
 	"testing"
-	"time"
 
-	"github.com/go-pkgz/jrpc"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/umputun/remark42/backend/app/store/admin"
 )
 
 func TestRPC_admKeyHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ra := admin.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ra := admin.RPC{Client: prepTestStore(t)}
 	key, err := ra.Key("any")
 	assert.NoError(t, err)
 	assert.Equal(t, "secret", key)
 }
 
 func TestRPC_admAdminsHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ra := admin.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ra := admin.RPC{Client: prepTestStore(t)}
 	_, err := ra.Admins("bad site")
 	assert.EqualError(t, err, "site bad site not found")
 
@@ -44,11 +32,7 @@ func TestRPC_admAdminsHndl(t *testing.T) {
 }
 
 func TestRPC_admEmailHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ra := admin.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ra := admin.RPC{Client: prepTestStore(t)}
 	_, err := ra.Admins("bad site")
 	assert.EqualError(t, err, "site bad site not found")
 
@@ -58,11 +42,7 @@ func TestRPC_admEmailHndl(t *testing.T) {
 }
 
 func TestRPC_admEnabledHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ra := admin.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ra := admin.RPC{Client: prepTestStore(t)}
 	_, err := ra.Enabled("bad site")
 	assert.EqualError(t, err, "site bad site not found")
 
@@ -76,11 +56,7 @@ func TestRPC_admEnabledHndl(t *testing.T) {
 }
 
 func TestRPC_admEventHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ra := admin.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ra := admin.RPC{Client: prepTestStore(t)}
 	err := ra.OnEvent("bad site", admin.EvCreate)
 	assert.EqualError(t, err, "site bad site not found")
 

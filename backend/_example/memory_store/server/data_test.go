@@ -7,12 +7,9 @@
 package server
 
 import (
-	"fmt"
-	"net/http"
 	"testing"
 	"time"
 
-	"github.com/go-pkgz/jrpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,11 +18,7 @@ import (
 )
 
 func TestRPC_createHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 	id, err := re.Create(store.Comment{ID: "123456", Locator: store.Locator{SiteID: "test-site", URL: "http://example.com/post1"},
 		Text: "text 123", User: store.User{ID: "u1", Name: "user1"}})
 	assert.NoError(t, err)
@@ -33,11 +26,7 @@ func TestRPC_createHndl(t *testing.T) {
 }
 
 func TestRPC_findHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 	findReq := engine.FindRequest{Locator: store.Locator{SiteID: "test-site", URL: "http://example.com/post1"}}
 	comments, err := re.Find(findReq)
 	require.NoError(t, err)
@@ -56,11 +45,7 @@ func TestRPC_findHndl(t *testing.T) {
 }
 
 func TestRPC_getHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 	req := engine.GetRequest{
 		Locator:   store.Locator{SiteID: "test-site", URL: "http://example.com/post1"},
 		CommentID: "123456",
@@ -80,11 +65,7 @@ func TestRPC_getHndl(t *testing.T) {
 }
 
 func TestRPC_updateHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 
 	c := store.Comment{ID: "123456", Locator: store.Locator{SiteID: "test-site", URL: "http://example.com/post1"},
 		Text: "text 123", User: store.User{ID: "u1", Name: "user1"}}
@@ -108,11 +89,7 @@ func TestRPC_updateHndl(t *testing.T) {
 }
 
 func TestRPC_countHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 	findReq := engine.FindRequest{Locator: store.Locator{SiteID: "test-site", URL: "http://example.com/post1"}}
 	count, err := re.Count(findReq)
 	require.NoError(t, err)
@@ -130,11 +107,7 @@ func TestRPC_countHndl(t *testing.T) {
 }
 
 func TestRPC_infoHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 
 	c := store.Comment{ID: "123456", Locator: store.Locator{SiteID: "test-site", URL: "http://example.com/post1"},
 		Text: "text 123", User: store.User{ID: "u1", Name: "user1"}}
@@ -151,11 +124,7 @@ func TestRPC_infoHndl(t *testing.T) {
 }
 
 func TestRPC_flagHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 
 	c := store.Comment{ID: "123456", Locator: store.Locator{SiteID: "test-site", URL: "http://example.com/post1"},
 		Text: "text 123", User: store.User{ID: "u1", Name: "user1"}}
@@ -186,11 +155,7 @@ func TestRPC_flagHndl(t *testing.T) {
 }
 
 func TestRPC_listFlagsHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 
 	c := store.Comment{ID: "123456", Locator: store.Locator{SiteID: "test-site", URL: "http://example.com/post1"},
 		Text: "text 123", User: store.User{ID: "u1", Name: "user1"}}
@@ -257,11 +222,7 @@ func TestRPC_listFlagsHndl(t *testing.T) {
 }
 
 func TestRPC_userDetailHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 
 	// add to entries to DB before we start
 	result, err := re.UserDetail(engine.UserDetailRequest{Locator: store.Locator{SiteID: "test-site"}, UserID: "u1", Detail: engine.UserEmail, Update: "test@example.com"})
@@ -323,11 +284,7 @@ func TestRPC_userDetailHndl(t *testing.T) {
 }
 
 func TestRPC_deleteHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 	req := engine.DeleteRequest{
 		Locator:   store.Locator{SiteID: "test-site", URL: "http://example.com/post1"},
 		CommentID: "123456",
@@ -346,11 +303,7 @@ func TestRPC_deleteHndl(t *testing.T) {
 }
 
 func TestRPC_closeHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	re := engine.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	re := engine.RPC{Client: prepTestStore(t)}
 	assert.NoError(t, re.Close())
 	assert.NoError(t, re.Close(), "second call should not result in panic or errors")
 }

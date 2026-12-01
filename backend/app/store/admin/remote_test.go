@@ -22,14 +22,11 @@ import (
 	"github.com/umputun/remark42/backend/app/store/internal/rpccall"
 )
 
-func TestRemote_Key(t *testing.T) {
-	ts := testServer(t, `{"method":"admin.key","params":"any","id":1}`,
-		`{"result":"12345","params":"any","id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+var _ Store = (*RPC)(nil)
 
-	var a Store = &c
-	_ = a
+func TestRemote_Key(t *testing.T) {
+	c := RPC{Client: rpcForTest(t, `{"method":"admin.key","params":"any","id":1}`,
+		`{"result":"12345","params":"any","id":1}`)}
 
 	res, err := c.Key("any")
 	assert.NoError(t, err)
@@ -52,13 +49,8 @@ func refusingClient() http.Client {
 }
 
 func TestRemote_Admins(t *testing.T) {
-	ts := testServer(t, `{"method":"admin.admins","params":"site-1","id":1}`,
-		`{"result":["id1","id2"],"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"admin.admins","params":"site-1","id":1}`,
+		`{"result":["id1","id2"],"id":1}`)}
 
 	res, err := c.Admins("site-1")
 	assert.NoError(t, err)
@@ -67,13 +59,8 @@ func TestRemote_Admins(t *testing.T) {
 }
 
 func TestRemote_Email(t *testing.T) {
-	ts := testServer(t, `{"method":"admin.email","params":"site-1","id":1}`,
-		`{"result":"bbb@example.com","id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"admin.email","params":"site-1","id":1}`,
+		`{"result":"bbb@example.com","id":1}`)}
 
 	res, err := c.Email("site-1")
 	assert.NoError(t, err)
@@ -82,13 +69,8 @@ func TestRemote_Email(t *testing.T) {
 }
 
 func TestRemote_Enables(t *testing.T) {
-	ts := testServer(t, `{"method":"admin.enabled","params":"site-1","id":1}`,
-		`{"result":true,"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"admin.enabled","params":"site-1","id":1}`,
+		`{"result":true,"id":1}`)}
 
 	res, err := c.Enabled("site-1")
 	assert.NoError(t, err)
@@ -97,25 +79,25 @@ func TestRemote_Enables(t *testing.T) {
 }
 
 func TestRemote_OnEvent(t *testing.T) {
-	ts := testServer(t, `{"method":"admin.event","params":["site-1",2],"id":1}`, `{"id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
-
-	var a Store = &c
-	_ = a
+	c := RPC{Client: rpcForTest(t, `{"method":"admin.event","params":["site-1",2],"id":1}`, `{"id":1}`)}
 
 	err := c.OnEvent("site-1", EvUpdate)
 	assert.NoError(t, err)
 }
 
-func testServer(t *testing.T, req, resp string) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func rpcForTest(t *testing.T, req, resp string) jrpc.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			return
+		}
 		assert.Equal(t, req, string(body))
 		t.Logf("req: %s", string(body))
 		_, _ = fmt.Fprint(w, resp)
 	}))
+	t.Cleanup(srv.Close)
+	return jrpc.Client{API: srv.URL, Client: http.Client{}}
 }
 
 // a remote admin store written in Go answers with null for a nil slice: the admins list reads that as

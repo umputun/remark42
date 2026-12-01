@@ -19,14 +19,11 @@ import (
 	"github.com/umputun/remark42/backend/app/store/internal/rpccall"
 )
 
-func TestRemote_Create(t *testing.T) {
-	ts := testServer(t, `{"method":"store.create","params":{"id":"123","pid":"","text":"msg","user":{"name":"","id":"","picture":"","admin":false},"locator":{"site":"site","url":"http://example.com/url"},"score":0,"vote":0,"time":"0001-01-01T00:00:00Z","pendingApproval":false},"id":1}`,
-		`{"result":"12345","id":1}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+var _ Interface = (*RPC)(nil)
 
-	var eng Interface = &c
-	_ = eng
+func TestRemote_Create(t *testing.T) {
+	c := RPC{Client: rpcForTest(t, `{"method":"store.create","params":{"id":"123","pid":"","text":"msg","user":{"name":"","id":"","picture":"","admin":false},"locator":{"site":"site","url":"http://example.com/url"},"score":0,"vote":0,"time":"0001-01-01T00:00:00Z","pendingApproval":false},"id":1}`,
+		`{"result":"12345","id":1}`)}
 
 	res, err := c.Create(store.Comment{ID: "123", Locator: store.Locator{URL: "http://example.com/url", SiteID: "site"},
 		Text: "msg"})
@@ -36,9 +33,7 @@ func TestRemote_Create(t *testing.T) {
 }
 
 func TestRemote_Get(t *testing.T) {
-	ts := testServer(t, `{"method":"store.get","params":{"locator":{"url":"http://example.com/url"},"comment_id":"site"},"id":1}`, `{"result":{"id":"123","pid":"","text":"msg","delete":true}}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.get","params":{"locator":{"url":"http://example.com/url"},"comment_id":"site"},"id":1}`, `{"result":{"id":"123","pid":"","text":"msg","delete":true}}`)}
 
 	req := GetRequest{Locator: store.Locator{URL: "http://example.com/url"}, CommentID: "site"}
 	res, err := c.Get(req)
@@ -48,9 +43,7 @@ func TestRemote_Get(t *testing.T) {
 }
 
 func TestRemote_GetWithErrorResult(t *testing.T) {
-	ts := testServer(t, `{"method":"store.get","params":{"locator":{"url":"http://example.com/url"},"comment_id":"site"},"id":1}`, `{"error":"failed"}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.get","params":{"locator":{"url":"http://example.com/url"},"comment_id":"site"},"id":1}`, `{"error":"failed"}`)}
 
 	req := GetRequest{Locator: store.Locator{URL: "http://example.com/url"}, CommentID: "site"}
 	_, err := c.Get(req)
@@ -58,9 +51,7 @@ func TestRemote_GetWithErrorResult(t *testing.T) {
 }
 
 func TestRemote_GetWithErrorDecode(t *testing.T) {
-	ts := testServer(t, `{"method":"store.get","params":{"locator":{"url":"http://example.com/url"},"comment_id":"site"},"id":1}`, ``)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.get","params":{"locator":{"url":"http://example.com/url"},"comment_id":"site"},"id":1}`, ``)}
 
 	req := GetRequest{Locator: store.Locator{URL: "http://example.com/url"}, CommentID: "site"}
 	_, err := c.Get(req)
@@ -95,9 +86,7 @@ func TestRemote_FailedStatus(t *testing.T) {
 }
 
 func TestRemote_Update(t *testing.T) {
-	ts := testServer(t, `{"method":"store.update","params":{"id":"123","pid":"","text":"msg","user":{"name":"","id":"","picture":"","admin":false},"locator":{"site":"site123","url":"http://example.com/url"},"score":0,"vote":0,"time":"0001-01-01T00:00:00Z","pendingApproval":false},"id":1}`, `{}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.update","params":{"id":"123","pid":"","text":"msg","user":{"name":"","id":"","picture":"","admin":false},"locator":{"site":"site123","url":"http://example.com/url"},"score":0,"vote":0,"time":"0001-01-01T00:00:00Z","pendingApproval":false},"id":1}`, `{}`)}
 
 	err := c.Update(store.Comment{ID: "123", Locator: store.Locator{URL: "http://example.com/url", SiteID: "site123"},
 		Text: "msg"})
@@ -105,9 +94,7 @@ func TestRemote_Update(t *testing.T) {
 }
 
 func TestRemote_Find(t *testing.T) {
-	ts := testServer(t, `{"method":"store.find","params":{"locator":{"url":"http://example.com/url"},"sort":"-time","since":"0001-01-01T00:00:00Z","limit":10},"id":1}`, `{"result":[{"text":"1"},{"text":"2"}]}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.find","params":{"locator":{"url":"http://example.com/url"},"sort":"-time","since":"0001-01-01T00:00:00Z","limit":10},"id":1}`, `{"result":[{"text":"1"},{"text":"2"}]}`)}
 
 	res, err := c.Find(FindRequest{Locator: store.Locator{URL: "http://example.com/url"}, Sort: "-time", Limit: 10})
 	assert.NoError(t, err)
@@ -115,9 +102,7 @@ func TestRemote_Find(t *testing.T) {
 }
 
 func TestRemote_Info(t *testing.T) {
-	ts := testServer(t, `{"method":"store.info","params":{"locator":{"url":"http://example.com/url"},"limit":10,"skip":5,"ro_age":10},"id":1}`, `{"result":[{"url":"u1","count":22},{"url":"u2","count":33}]}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.info","params":{"locator":{"url":"http://example.com/url"},"limit":10,"skip":5,"ro_age":10},"id":1}`, `{"result":[{"url":"u1","count":22},{"url":"u2","count":33}]}`)}
 
 	res, err := c.Info(InfoRequest{Locator: store.Locator{URL: "http://example.com/url"},
 		Limit: 10, Skip: 5, ReadOnlyAge: 10})
@@ -126,9 +111,7 @@ func TestRemote_Info(t *testing.T) {
 }
 
 func TestRemote_Flag(t *testing.T) {
-	ts := testServer(t, `{"method":"store.flag","params":{"flag":"verified","locator":{"url":"http://example.com/url"}},"id":1}`, `{"result":false}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.flag","params":{"flag":"verified","locator":{"url":"http://example.com/url"}},"id":1}`, `{"result":false}`)}
 
 	res, err := c.Flag(FlagRequest{Locator: store.Locator{URL: "http://example.com/url"}, Flag: Verified})
 	assert.NoError(t, err)
@@ -136,9 +119,7 @@ func TestRemote_Flag(t *testing.T) {
 }
 
 func TestRemote_ListFlag(t *testing.T) {
-	ts := testServer(t, `{"method":"store.list_flags","params":{"flag":"blocked","locator":{"site":"site_id","url":""}},"id":1}`, `{"result":[{"ID":"id1"},{"ID":"id2"}]}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.list_flags","params":{"flag":"blocked","locator":{"site":"site_id","url":""}},"id":1}`, `{"result":[{"ID":"id1"},{"ID":"id2"}]}`)}
 	res, err := c.ListFlags(FlagRequest{Locator: store.Locator{SiteID: "site_id"}, Flag: Blocked})
 	assert.NoError(t, err)
 	require.Equal(t, 2, len(res))
@@ -151,9 +132,7 @@ func TestRemote_ListFlag(t *testing.T) {
 }
 
 func TestRemote_UserDetail(t *testing.T) {
-	ts := testServer(t, `{"method":"store.user_detail","params":{"detail":"email","locator":{"url":"http://example.com/url"},"user_id":"username"},"id":1}`, `{"result":[{"user_id":"u1","email":"test_email@example.com"}]}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.user_detail","params":{"detail":"email","locator":{"url":"http://example.com/url"},"user_id":"username"},"id":1}`, `{"result":[{"user_id":"u1","email":"test_email@example.com"}]}`)}
 
 	req := UserDetailRequest{Locator: store.Locator{URL: "http://example.com/url"}, UserID: "username", Detail: UserEmail}
 	res, err := c.UserDetail(req)
@@ -163,9 +142,7 @@ func TestRemote_UserDetail(t *testing.T) {
 }
 
 func TestRemote_UserDetailWithErrorResult(t *testing.T) {
-	ts := testServer(t, `{"method":"store.user_detail","params":{"detail":"email","locator":{"url":"http://example.com/url"},"user_id":"username","update":"new_value@example.com"},"id":1}`, `{"error":"failed"}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.user_detail","params":{"detail":"email","locator":{"url":"http://example.com/url"},"user_id":"username","update":"new_value@example.com"},"id":1}`, `{"error":"failed"}`)}
 
 	req := UserDetailRequest{Locator: store.Locator{URL: "http://example.com/url"}, UserID: "username", Detail: UserEmail, Update: "new_value@example.com"}
 	_, err := c.UserDetail(req)
@@ -173,9 +150,7 @@ func TestRemote_UserDetailWithErrorResult(t *testing.T) {
 }
 
 func TestRemote_Count(t *testing.T) {
-	ts := testServer(t, `{"method":"store.count","params":{"locator":{"url":"http://example.com/url"},"since":"0001-01-01T00:00:00Z"},"id":1}`, `{"result":11}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.count","params":{"locator":{"url":"http://example.com/url"},"since":"0001-01-01T00:00:00Z"},"id":1}`, `{"result":11}`)}
 
 	res, err := c.Count(FindRequest{Locator: store.Locator{URL: "http://example.com/url"}})
 	assert.NoError(t, err)
@@ -227,10 +202,8 @@ func TestRemote_UserWithoutComments(t *testing.T) {
 }
 
 func TestRemote_Delete(t *testing.T) {
-	ts := testServer(t, `{"method":"store.delete","params":{"locator":{"url":"http://example.com/url"},"del_mode":0},"id":1}`,
-		`{}`)
-	defer ts.Close()
-	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+	c := RPC{Client: rpcForTest(t, `{"method":"store.delete","params":{"locator":{"url":"http://example.com/url"},"del_mode":0},"id":1}`,
+		`{}`)}
 
 	err := c.Delete(DeleteRequest{Locator: store.Locator{URL: "http://example.com/url"}})
 	assert.NoError(t, err)
@@ -250,14 +223,19 @@ func TestRemote_Close(t *testing.T) {
 	assert.NoError(t, c.Close(), "second call should not result in panic or errors")
 }
 
-func testServer(t *testing.T, req, resp string) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func rpcForTest(t *testing.T, req, resp string) jrpc.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			return
+		}
 		assert.Equal(t, req, string(body))
 		t.Logf("req: %s", string(body))
 		_, _ = fmt.Fprint(w, resp)
 	}))
+	t.Cleanup(srv.Close)
+	return jrpc.Client{API: srv.URL, Client: http.Client{}}
 }
 
 // a remote engine written in Go answers with null for a nil slice, as the memory_store example does for a
