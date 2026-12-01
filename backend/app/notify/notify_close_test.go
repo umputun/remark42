@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -107,6 +108,85 @@ func TestService_CloseTwiceWithDestinations(t *testing.T) {
 		synctest.Wait()
 		require.Len(t, d.Get(), 1)
 		assert.Empty(t, d.GetVerify())
+	})
+}
+
+// SubmitAll returns at once and delivers every request in order, also when they are more than the queue holds
+func TestService_SubmitAllBeyondQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		d := &MockDest{id: 1, block: release} // holds the first notification in Send until released
+		s := NewService(nil, 2, d)
+		defer s.Close()
+
+		reqs := make([]Request, 0, 10)
+		want := make([]string, 0, 10)
+		for i := range 10 {
+			id := fmt.Sprintf("c%d", i)
+			reqs = append(reqs, Request{Comment: store.Comment{ID: id}})
+			want = append(want, id)
+		}
+		s.SubmitAll(reqs) // returns at once; the requests wait in the backlog while the destination blocks the first one
+		synctest.Wait()
+		assert.Empty(t, d.Get(), "nothing delivered while the destination is blocked")
+
+		close(release)
+		synctest.Wait()
+		delivered := d.Get()
+		got := make([]string, 0, len(delivered))
+		for _, r := range delivered {
+			got = append(got, r.Comment.ID)
+		}
+		assert.Equal(t, want, got, "every request delivered, in order, none dropped for the full queue")
+	})
+}
+
+// Close drops the backlog of SubmitAll: the request in Send is delivered, the rest are not, and Close does not wait
+// for them
+func TestService_SubmitAllClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &slowDest{delay: 100 * time.Millisecond}
+		s := NewService(nil, 1, d)
+		reqs := make([]Request, 10)
+		s.SubmitAll(reqs)
+		synctest.Wait() // one request in Send, the rest in the backlog
+
+		start := time.Now()
+		s.Close()
+		assert.Equal(t, 100*time.Millisecond, time.Since(start), "Close waits for the request in Send only")
+		assert.Equal(t, int32(1), d.delivered.Load(), "the backlog is dropped")
+		s.SubmitAll(reqs) // after Close, nothing is sent and nothing waits
+		synctest.Wait()
+		assert.Equal(t, int32(1), d.delivered.Load())
+	})
+}
+
+// a backlog of SubmitAll takes no room of the queue: a notification submitted while it is delivered is queued, not
+// dropped for a full queue
+func TestService_SubmitAllLeavesQueueToSubmit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		d := &MockDest{id: 1, block: release}
+		s := NewService(nil, 1, d)
+		defer s.Close()
+
+		reqs := make([]Request, 0, 10)
+		for i := range 10 {
+			reqs = append(reqs, Request{Comment: store.Comment{ID: fmt.Sprintf("r%d", i)}})
+		}
+		s.SubmitAll(reqs)
+		synctest.Wait() // the first request of the backlog in Send, the rest waiting
+		s.Submit(Request{Comment: store.Comment{ID: "new"}})
+
+		close(release)
+		synctest.Wait()
+		delivered := d.Get()
+		got := make([]string, 0, len(delivered))
+		for _, r := range delivered {
+			got = append(got, r.Comment.ID)
+		}
+		assert.Len(t, got, 11, "the backlog and the new notification are all delivered")
+		assert.Contains(t, got, "new", "the new notification is not dropped while the backlog is delivered")
 	})
 }
 

@@ -1482,6 +1482,53 @@ func (e *failUpdateEngine) Update(c store.Comment) error {
 	return e.Interface.Update(c)
 }
 
+// gatedDestination records requests as fakeDestination does, each only once the gate is open
+type gatedDestination struct {
+	fakeDestination
+	gate chan struct{}
+}
+
+func (g *gatedDestination) Send(ctx context.Context, r notify.Request) error {
+	<-g.gate
+	return g.fakeDestination.Send(ctx, r)
+}
+
+// a release under first that is larger than the notification queue announces every released comment: none is
+// dropped for a full queue while the destinations are busy, and the approval answers without waiting for them
+func TestAdmin_ApproveCommentsNotificationsFirstBeyondQueue(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("first", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	ids := make([]string, 0, 6)
+	for i := range 6 {
+		ids = append(ids, addComment(t, store.Comment{Text: fmt.Sprintf("held %d", i), Locator: locator}, ts))
+	}
+
+	// a queue of one and a destination that delivers nothing until the gate opens
+	dest := &gatedDestination{gate: make(chan struct{})}
+	srv.adminRest.notifyService = notify.NewService(srv.DataService, 1, dest)
+	defer srv.adminRest.notifyService.Close()
+
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+ids[0]+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	close(dest.gate)
+
+	waitForCount(t, len(ids), func() int { return len(dest.Get()) }, "every released comment is announced")
+	delivered := dest.Get()
+	announced := make([]string, 0, len(delivered))
+	for _, r := range delivered {
+		assert.Equal(t, notify.AudienceUsers, r.Audience)
+		announced = append(announced, r.Comment.ID)
+	}
+	assert.ElementsMatch(t, ids, announced)
+}
+
 func TestAdmin_ApproveCommentsNotificationsFirst(t *testing.T) {
 	mockDestination := &fakeDestination{}
 	ts, srv := startupT(t, func(srv *Rest) {

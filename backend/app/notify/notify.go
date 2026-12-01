@@ -24,6 +24,9 @@ type Service struct {
 
 	closed       atomic.Uint32 // non-zero means closed. uses uint instead of bool for atomic
 	queueMu      sync.RWMutex  // held for reading while sending to the queues, for writing while closing them
+	backlogMu    sync.Mutex
+	backlog      []Request     // requests of SubmitAll, delivered in turn with the queue and never dropped for a full one
+	backlogReady chan struct{} // holds a signal while the backlog has requests
 	done         chan struct{} // closed when the delivery goroutine exits
 	closeTimeout time.Duration // how long Close waits for queued notifications before aborting them
 	ctx          context.Context
@@ -115,6 +118,7 @@ func NewService(dataService Store, size int, destinations ...Destination) *Servi
 		verificationQueue: make(chan VerificationRequest, size),
 		destinations:      destinations,
 		done:              make(chan struct{}),
+		backlogReady:      make(chan struct{}, 1),
 		closeTimeout:      defaultCloseTimeout,
 		ctx:               ctx,
 		cancel:            cancel,
@@ -130,19 +134,63 @@ func NewService(dataService Store, size int, destinations ...Destination) *Servi
 
 // Submit Request to internal channel if not busy, drop if can't send
 func (s *Service) Submit(req Request) {
+	s.submit(req)
+}
+
+// SubmitAll submits the requests in order without dropping any for a full queue, as for the comments one approval
+// releases, which can be more than the queue holds. It returns at once: the requests are prepared in a goroutine of
+// their own and kept in a backlog, which is delivered in turn with the queue, so the backlog takes no room of the
+// queue from the other notifications. The requests not delivered yet when the service closes are dropped
+func (s *Service) SubmitAll(reqs []Request) {
+	if len(s.destinations) == 0 || s.closed.Load() != 0 || len(reqs) == 0 {
+		return
+	}
+	go func() {
+		for i, req := range reqs {
+			req = s.prepare(req)
+			s.backlogMu.Lock()
+			if s.closed.Load() != 0 {
+				s.backlogMu.Unlock()
+				log.Printf("[WARN] notifier closed, %d notifications not sent", len(reqs)-i)
+				return
+			}
+			s.backlog = append(s.backlog, req)
+			s.backlogMu.Unlock()
+			s.signalBacklog()
+		}
+	}()
+}
+
+// signalBacklog tells the delivery goroutine that the backlog has requests, unless it was told already
+func (s *Service) signalBacklog() {
+	select {
+	case s.backlogReady <- struct{}{}:
+	default:
+	}
+}
+
+// nextFromBacklog takes the oldest request of the backlog, and signals again while more are left
+func (s *Service) nextFromBacklog() (Request, bool) {
+	s.backlogMu.Lock()
+	defer s.backlogMu.Unlock()
+	if len(s.backlog) == 0 {
+		return Request{}, false
+	}
+	req := s.backlog[0]
+	s.backlog[0] = Request{}
+	s.backlog = s.backlog[1:]
+	if len(s.backlog) > 0 {
+		s.signalBacklog()
+	}
+	return req, true
+}
+
+// submit prepares the request and puts it into the queue, or drops it when the queue is full
+func (s *Service) submit(req Request) {
 	if len(s.destinations) == 0 || s.closed.Load() != 0 {
 		return
 	}
-	if s.dataService != nil && req.Comment.ParentID != "" {
-		if p, err := s.dataService.Get(req.Comment.Locator, req.Comment.ParentID, store.User{}); err == nil {
-			req.parent = p
-			// an admin-only request, such as a comment held for premoderation, reaches no user
-			if req.Audience.includesUsers() {
-				req.Emails, req.emailUsers = s.getNotificationTargets(req, p, s.dataService.GetUserEmail)
-				req.Telegrams, _ = s.getNotificationTargets(req, p, s.dataService.GetUserTelegram)
-			}
-		}
-	}
+	req = s.prepare(req)
 	s.queueMu.RLock()
 	defer s.queueMu.RUnlock()
 	if s.closed.Load() != 0 {
@@ -153,6 +201,21 @@ func (s *Service) Submit(req Request) {
 	default:
 		log.Printf("[WARN] can't send notification to queue, comment %s on %s", req.Comment.ID, req.Comment.Locator.URL)
 	}
+}
+
+// prepare looks up the parent of the comment and, for a request users receive, the targets of the notification
+func (s *Service) prepare(req Request) Request {
+	if s.dataService != nil && req.Comment.ParentID != "" {
+		if p, err := s.dataService.Get(req.Comment.Locator, req.Comment.ParentID, store.User{}); err == nil {
+			req.parent = p
+			// an admin-only request, such as a comment held for premoderation, reaches no user
+			if req.Audience.includesUsers() {
+				req.Emails, req.emailUsers = s.getNotificationTargets(req, p, s.dataService.GetUserEmail)
+				req.Telegrams, _ = s.getNotificationTargets(req, p, s.dataService.GetUserTelegram)
+			}
+		}
+	}
+	return req
 }
 
 // getNotificationTargets returns list of notification targets (like email or telegram username) for users
@@ -243,6 +306,13 @@ func (s *Service) Close() {
 func (s *Service) do() {
 	defer close(s.done)
 	defer log.Print("[DEBUG] terminated notifier")
+	defer func() {
+		s.backlogMu.Lock()
+		defer s.backlogMu.Unlock()
+		if len(s.backlog) > 0 {
+			log.Printf("[WARN] notifier closed, %d notifications not sent", len(s.backlog))
+		}
+	}()
 	queue, verificationQueue := s.queue, s.verificationQueue
 	for queue != nil || verificationQueue != nil {
 		select {
@@ -258,6 +328,13 @@ func (s *Service) do() {
 				continue
 			}
 			s.deliver(func(d Destination) error { return d.SendVerification(s.ctx, v) })
+		case <-s.backlogReady:
+			if s.closed.Load() != 0 {
+				continue // the backlog is dropped once the service closes, the queues are still drained
+			}
+			if req, ok := s.nextFromBacklog(); ok {
+				s.deliver(func(d Destination) error { return d.Send(s.ctx, req) })
+			}
 		case <-s.ctx.Done():
 			return
 		}

@@ -385,11 +385,14 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 
 	// admins were told when the comments were created, so a release from premoderation goes to the users
 	// the comments belong to, and only for the comments that actually changed. The comments released before
-	// an error stay released, so they are announced, and the cache flushed, whether the call failed or not
+	// an error stay released, so they are announced, and the cache flushed, whether the call failed or not.
+	// A release under first can be larger than the notification queue, so none of it is dropped for a full queue
 	if a.notifyService != nil {
+		reqs := make([]notify.Request, 0, len(released))
 		for _, c := range released {
-			a.notifyService.Submit(notify.Request{Comment: c, Audience: notify.AudienceUsers})
+			reqs = append(reqs, notify.Request{Comment: c, Audience: notify.AudienceUsers})
 		}
+		a.notifyService.SubmitAll(reqs)
 	}
 	if err != nil {
 		if len(released) > 0 {
