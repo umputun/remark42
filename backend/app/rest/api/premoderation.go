@@ -3,14 +3,13 @@ package api
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
 	"github.com/umputun/remark42/backend/app/store"
 )
 
-// errPremoderationDisabled reports an attempt to change a comment's approval while premoderation is off.
+// errPremoderationDisabled reports an attempt to hold a comment while premoderation is off.
 var errPremoderationDisabled = errors.New("premoderation is disabled")
 
 // Premoderation strategy defined in the system as part of the initialization.
@@ -97,7 +96,8 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 
 	case PremoderationFirst:
 		comment.PendingApproval = true
-		prevComments, err := p.store.User(user.SiteID, user.ID, 100, 0, user)
+		// read as a guest reads them, so the held comments of the user, which do not count here, take no room
+		prevComments, err := p.store.User(user.SiteID, user.ID, 100, 0, store.User{})
 		if err != nil {
 			return store.Comment{}, fmt.Errorf("error accessing user's comments: %s", err.Error())
 		}
@@ -121,9 +121,10 @@ func (p Premoderator) Active() bool {
 	return p.strategy != PremoderationNone
 }
 
-// VisibleTo reports whether the comment is visible to the user.
+// VisibleTo reports whether the comment is visible to the user. A held comment is visible to its author and the
+// admins only, whatever the strategy, as one held before the strategy changed to none stays held until approved
 func (p Premoderator) VisibleTo(c store.Comment, user store.User) bool {
-	if !c.PendingApproval || !p.Active() {
+	if !c.PendingApproval {
 		return true
 	}
 	return p.IsAdmin(c.Locator.SiteID, user) || c.User.ID == user.ID
@@ -131,9 +132,6 @@ func (p Premoderator) VisibleTo(c store.Comment, user store.User) bool {
 
 // FilterVisibleTo returns only the comments visible to the user.
 func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User) []store.Comment {
-	if !p.Active() {
-		return comments
-	}
 	return slices.DeleteFunc(slices.Clone(comments), func(c store.Comment) bool {
 		return !p.VisibleTo(c, user)
 	})
@@ -141,9 +139,11 @@ func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User)
 
 // ApproveComment approves or rejects the comment with the given id. It returns the comment and, when the
 // call released comments from premoderation, those comments, so they can be announced to their readers.
+// With the strategy none a comment held before can still be approved, while a rejection, which holds a
+// comment, is refused.
 func (p Premoderator) ApproveComment(locator store.Locator, id string, approveStatus bool) (
 	comment store.Comment, released []store.Comment, err error) {
-	if !p.Active() {
+	if !p.Active() && !approveStatus {
 		return store.Comment{}, nil, errPremoderationDisabled
 	}
 
@@ -156,19 +156,21 @@ func (p Premoderator) ApproveComment(locator store.Locator, id string, approveSt
 	}
 }
 
-// UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false
+// UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false.
+// An edit can hold a comment again but never releases a held one, as only an admin's approval does, and a
+// comment an admin rejected stays held whatever its new text is. currComment is the comment as stored, edited
+// the comment as the edit leaves it, with the signed-in editor as its user, whose admin status counts now
 func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (bool, error) {
-	user := currComment.User
-	if p.IsAdmin(currComment.Locator.SiteID, user) || p.store.IsVerified(currComment.Locator.SiteID, user.ID) {
-		return false, nil
+	siteID := currComment.Locator.SiteID
+	if p.IsAdmin(siteID, edited.User) || p.store.IsVerified(siteID, edited.User.ID) {
+		return currComment.PendingApproval, nil
 	}
 
 	switch p.strategy {
 	case PremoderationAll:
-		// we always want to check what is being posted
-		// unless the user missclicked and the text is identical
-		textIsIdentical := strings.EqualFold(currComment.Text, edited.Text)
-		if textIsIdentical { // keep the status as is
+		// we always want to check what is being posted, unless the user saved the text they wrote unchanged,
+		// compared as written, as a change of case is a change too
+		if currComment.Orig == edited.Orig { // keep the status as is
 			return currComment.PendingApproval, nil
 		}
 		// else put it in pendingApproval
@@ -181,21 +183,18 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 			return true, err
 		}
 
-		// removing links is fine
-		if len(newLinks) == 0 {
-			return false, nil
-		}
-
 		oldLinks, err := currComment.Hrefs(false)
 		if err != nil {
 			return true, err
 		}
 
-		if maps.Equal(oldLinks, newLinks) {
-			return currComment.PendingApproval, nil
+		// a link the comment did not have holds it again, while removing links, some or all, keeps it as it is
+		for link := range newLinks {
+			if !oldLinks[link] {
+				return true, nil
+			}
 		}
-
-		return true, nil
+		return currComment.PendingApproval, nil
 	default:
 		return currComment.PendingApproval, nil
 	}

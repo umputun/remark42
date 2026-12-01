@@ -153,7 +153,7 @@ func shownTree(t *testing.T, ds *service.DataStore) []string {
 			walk(n.Replies, n.Comment.ID)
 		}
 	}
-	walk(service.MakeTree(comments, "time", 0, "", store.User{}, false, true).Nodes, "")
+	walk(service.MakeTree(comments, "time", 0, "", store.User{}, false).Nodes, "")
 	return res
 }
 

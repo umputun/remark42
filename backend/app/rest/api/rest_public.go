@@ -38,7 +38,7 @@ type pubStore interface {
 	FindSince(locator store.Locator, sort string, user store.User, since time.Time) ([]store.Comment, error)
 	Last(siteID string, limit int, since time.Time, user store.User) ([]store.Comment, error)
 	User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error)
-	UserCount(siteID, userID string) (int, error)
+	UserCount(siteID, userID string, user store.User) (int, error)
 	Count(locator store.Locator) (int, error)
 	List(siteID string, limit, skip int) ([]store.PostInfo, error)
 	Info(locator store.Locator, readonlyAge int) (store.PostInfo, error)
@@ -129,7 +129,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if format == "tree" {
-			withInfo := treeWithInfo{Tree: service.MakeTree(treeComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user), s.premoderator.Active()), Info: commentsInfo}
+			withInfo := treeWithInfo{Tree: service.MakeTree(treeComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user)), Info: commentsInfo}
 			withInfo.Info.CountLeft = withInfo.CountLeft()
 			withInfo.Info.LastComment = withInfo.LastComment()
 			// a first page with more to come lists the pins of the later pages too; a whole thread holds its pins
@@ -258,7 +258,7 @@ func (s *public) findUserCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		// we don't want to leak unapproved comments
 		comments = s.premoderator.FilterVisibleTo(comments, user)
 
-		count, e := s.dataService.UserCount(siteID, userID)
+		count, e := s.dataService.UserCount(siteID, userID, user)
 		if e != nil {
 			return nil, e
 		}

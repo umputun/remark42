@@ -150,10 +150,12 @@ func TestTelegram_SendVerification(t *testing.T) {
 	assert.NoError(t, tb.SendVerification(context.Background(), VerificationRequest{}))
 }
 
-// a comment held for premoderation is announced without its text, and the text of a held parent is not quoted
+// a comment held for premoderation is announced without its text and its post title, which the commenter can set,
+// and the text of a held parent is not quoted
 func TestTelegram_BuildMessageHeldComments(t *testing.T) {
 	tb := Telegram{}
-	c := store.Comment{ID: "999", ParentID: "1", Text: "<p>the reply text</p>", Locator: store.Locator{URL: "https://example.org/"}}
+	c := store.Comment{ID: "999", ParentID: "1", Text: "<p>the reply text</p>", Locator: store.Locator{URL: "https://example.org/"},
+		PostTitle: "the title as sent"}
 	c.User.Name = "from"
 	cp := store.Comment{ID: "1", Text: "<p>the parent text</p>", PendingApproval: true}
 	cp.User.Name = "to"
@@ -165,14 +167,16 @@ func TestTelegram_BuildMessageHeldComments(t *testing.T) {
 comment is pending approval
 
 "<i>comment is pending approval</i>"`, tb.buildMessage(Request{Comment: held, parent: cp}),
-		"neither the held comment nor its held parent is quoted")
+		"neither the held comment, its title included, nor its held parent is quoted")
 
 	assert.Equal(t, `<a href="https://example.org/#remark42__comment-999">from</a> -> <a href="https://example.org/#remark42__comment-1">to</a>
 
 the reply text
 
-"<i>comment is pending approval</i>"`, tb.buildMessage(Request{Comment: c, parent: cp}),
-		"an approved reply to a held parent does not quote it")
+"<i>comment is pending approval</i>"
+
+↦  <a href="https://example.org/">the title as sent</a>`, tb.buildMessage(Request{Comment: c, parent: cp}),
+		"an approved reply to a held parent does not quote it, and shows its title")
 }
 
 // an admin-only request, as for a comment held at creation, is not sent to the users even when one asked for it

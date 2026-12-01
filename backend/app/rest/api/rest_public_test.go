@@ -1851,3 +1851,157 @@ func TestRest_FindUserViewWithHeldComments(t *testing.T) {
 		assert.Equal(t, plain.Info.Count, userView.Info.Count, "%s: the user view counts the comments the same way", viewer.name)
 	}
 }
+
+// a comment held while premoderation was on stays held after the instance is switched to PREMODERATION=none:
+// readers other than its author and the admins see it on no route, it stays out of the counts, and an admin can
+// still approve it, while a rejection, which would hold a comment, is refused
+func TestRest_HeldCommentAfterSwitchToNone(t *testing.T) {
+	ts, srv := startupT(t) // startupT runs with premoderation off
+	post := "https://radio-t.com/switched"
+	q := "site=remark42&url=" + post
+	now := time.Now().Add(-time.Hour)
+	for _, c := range []store.Comment{
+		{ID: "parent", Text: "parent text", User: store.User{ID: "provider1_dev2", Name: "parent author"}, Timestamp: now},
+		// held under the earlier mode, a reply to the parent with a reply of its own; everything its author wrote
+		// carries the marker
+		{ID: "held", ParentID: "parent", Text: "HELD-TEXT", Orig: "HELD-TEXT", PendingApproval: true, PostTitle: "HELD-TEXT title",
+			Edit: &store.Edit{Timestamp: now.Add(time.Minute), Summary: "HELD-TEXT summary"},
+			User: store.User{ID: "provider1_dev", Name: "developer one"}, Timestamp: now.Add(time.Second)},
+		{ID: "reply", ParentID: "held", Text: "reply to the held one", User: store.User{ID: "provider1_dev2", Name: "parent author"},
+			Timestamp: now.Add(2 * time.Second)},
+	} {
+		c.Locator = store.Locator{SiteID: "remark42", URL: post}
+		_, err := srv.DataService.Engine.Create(c)
+		require.NoError(t, err)
+	}
+
+	// what each route shows a guest besides the held comment, so a route that answers nothing fails
+	routes := []struct{ name, url, shows string }{
+		{"find", "/api/v1/find?" + q, "reply to the held one"},
+		{"find tree", "/api/v1/find?format=tree&" + q, "reply to the held one"},
+		{"find since", "/api/v1/find?since=1000&" + q, "reply to the held one"},
+		{"id", "/api/v1/id/held?" + q, ""},
+		{"user comments", "/api/v1/comments?site=remark42&user=provider1_dev", ""},
+		{"last", "/api/v1/last/10?site=remark42", "reply to the held one"},
+		{"post feed", "/api/v1/rss/post?" + q, "reply to the held one"},
+		{"site feed", "/api/v1/rss/site?site=remark42", "reply to the held one"},
+		// the replies to the author of the held comment, among them the one quoting it
+		{"reply feed", "/api/v1/rss/reply?site=remark42&user=provider1_dev", "reply to the held one"},
+	}
+	for _, r := range routes {
+		t.Run("guest, "+r.name, func(t *testing.T) {
+			body, code := call(t, http.MethodGet, ts.URL+r.url, "", "")
+			if r.name == "id" {
+				assert.Equal(t, http.StatusBadRequest, code, "a guest gets the held comment as one that does not exist")
+			} else {
+				require.Equal(t, http.StatusOK, code, body)
+			}
+			assert.Contains(t, body, r.shows)
+			assert.NotContains(t, body, "HELD-TEXT", "a guest does not see the held comment")
+		})
+	}
+	for _, viewer := range []struct{ name, token string }{{"author", devToken}, {"admin", adminUmputunToken}} {
+		for _, r := range routes[:5] { // the threads, the comment and the author's list of comments
+			t.Run(viewer.name+", "+r.name, func(t *testing.T) {
+				body, code := call(t, http.MethodGet, ts.URL+r.url, "", viewer.token)
+				require.Equal(t, http.StatusOK, code, body)
+				assert.Contains(t, body, "HELD-TEXT", "the held comment is shown to its author and the admins")
+			})
+		}
+	}
+
+	count := func(t *testing.T) int {
+		return int(callJSON[R.JSON](t, http.MethodGet, ts.URL+"/api/v1/count?"+q, "", "")["count"].(float64))
+	}
+	findCount := func(t *testing.T) int {
+		return callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?"+q, "", "").Info.Count
+	}
+	assert.Equal(t, 2, count(t), "the held comment is not counted")
+	assert.Equal(t, 2, findCount(t), "the held comment is not counted in the post info")
+
+	approveURL := ts.URL + "/api/v1/admin/comment/held/approve?" + q
+	body, code := call(t, http.MethodPut, approveURL+"&approved=0", "", "basic:password")
+	assert.Equal(t, http.StatusBadRequest, code, "a rejection is refused: "+body)
+	body, code = call(t, http.MethodPut, ts.URL+"/api/v1/admin/comment/parent/approve?"+q+"&approved=0", "", "basic:password")
+	assert.Equal(t, http.StatusBadRequest, code, "an approved comment is not held again: "+body)
+	body, code = call(t, http.MethodPut, approveURL+"&approved=1", "", "basic:password")
+	require.Equal(t, http.StatusOK, code, body)
+
+	assert.Equal(t, 3, count(t), "the approved comment is counted")
+	assert.Equal(t, 3, findCount(t), "the approved comment is counted in the post info")
+	body, _ = call(t, http.MethodGet, ts.URL+"/api/v1/find?"+q, "", "")
+	assert.Contains(t, body, "HELD-TEXT", "the approved comment is shown to everyone")
+}
+
+// the count of a user's comments matches the list each reader gets: the user and the admins see the held
+// comments in the list and in the count, so paging by the count reaches every comment, the oldest included
+func TestRest_UserCommentsCountMatchesList(t *testing.T) {
+	ts, srv := startupT(t)
+	now := time.Now().Add(-time.Hour)
+	for i, held := range []bool{false, false, true} { // the held one is the newest
+		_, err := srv.DataService.Engine.Create(store.Comment{ID: fmt.Sprintf("c%d", i), Text: "text", PendingApproval: held,
+			Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/count"}, Timestamp: now.Add(time.Duration(i) * time.Second),
+			User: store.User{ID: "provider1_dev", Name: "developer one"}})
+		require.NoError(t, err)
+	}
+
+	for _, viewer := range []struct {
+		name, token string
+		want        []string
+	}{
+		{"guest", "", []string{"c1", "c0"}},
+		{"author", devToken, []string{"c2", "c1", "c0"}},
+		{"admin", adminUmputunToken, []string{"c2", "c1", "c0"}},
+	} {
+		t.Run(viewer.name, func(t *testing.T) {
+			ids := []string{}
+			count := -1
+			for skip := 0; count < 0 || skip < count; skip += 2 { // pages as the profile does, while count says more
+				page := callJSON[struct {
+					Comments []store.Comment `json:"comments"`
+					Count    int             `json:"count"`
+				}](t, http.MethodGet,
+					fmt.Sprintf("%s/api/v1/comments?site=remark42&user=provider1_dev&limit=2&skip=%d", ts.URL, skip), "", viewer.token)
+				count = page.Count
+				for _, c := range page.Comments {
+					ids = append(ids, c.ID)
+				}
+			}
+			assert.Equal(t, len(viewer.want), count, "the count matches the list")
+			assert.Equal(t, viewer.want, ids, "paging by the count reaches every comment")
+		})
+	}
+}
+
+// a deleted comment is not held, so with premoderation on a reader still gets it as the parent of its replies: in
+// the plain list of a post, which the widget nests by parent id, and by its id, as a link to it opens
+func TestRest_DeletedParentWithPremoderation(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("links", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	parentID := addComment(t, store.Comment{Text: "parent", Locator: locator}, ts)
+	replyID := addComment(t, store.Comment{Text: "reply", ParentID: parentID, Locator: locator}, ts)
+
+	_, code := callAdminOnly(t, http.MethodDelete,
+		fmt.Sprintf("%s/api/v1/admin/comment/%s?site=remark42&url=%s", ts.URL, parentID, locator.URL), adminUmputunToken)
+	require.Equal(t, http.StatusOK, code)
+
+	res := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?site=remark42&url="+locator.URL, "", "")
+	ids := make([]string, 0, len(res.Comments))
+	for _, c := range res.Comments {
+		ids = append(ids, c.ID)
+		if c.ID == parentID {
+			assert.True(t, c.Deleted, "the parent is listed as deleted")
+		}
+	}
+	assert.ElementsMatch(t, []string{parentID, replyID}, ids, "the deleted parent is listed with its reply")
+
+	body, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=%s", ts.URL, parentID, locator.URL), "", "")
+	require.Equal(t, http.StatusOK, code, body)
+	c := store.Comment{}
+	require.NoError(t, json.Unmarshal([]byte(body), &c))
+	assert.True(t, c.Deleted, "the deleted parent answers by its id")
+}

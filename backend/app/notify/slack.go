@@ -51,10 +51,11 @@ func (s *Slack) Send(ctx context.Context, req Request) error {
 // destination builds the slack: address carrying the attachment of the message. The attachment text is the
 // comment as its author typed it, escaped for Slack, or a note that it is held for premoderation. The post
 // title is left as it is: a comment is read back sanitized before it is sent, so its title holds no < or >,
-// and escaping it again would show its entities
+// and escaping it again would show its entities. A held comment's title is not shown, as the commenter can
+// set it and it is held with the text
 func (s *Slack) destination(req Request) string {
 	title := "↦ original comment"
-	if req.Comment.PostTitle != "" {
+	if req.Comment.PostTitle != "" && !req.Comment.PendingApproval {
 		title = "↦ " + req.Comment.PostTitle
 	}
 	text := req.Comment.Orig

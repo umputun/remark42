@@ -235,7 +235,9 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	s.cache.Flush(cache.Flusher(comment.Locator.SiteID).
 		Scopes(comment.Locator.URL, lastCommentsScope, comment.User.ID, comment.Locator.SiteID))
 
-	if s.notifyService != nil {
+	// a comment deleted before the read above, as when a permanent block of its author lands in between, is not
+	// announced: it has no text left, and a delete also ends a hold, so it would go to readers unmoderated
+	if s.notifyService != nil && !finalComment.Deleted {
 		// a comment held for premoderation is announced to admins only, without its text; the readers learn
 		// about it when it is approved
 		audience := notify.AudienceAll
@@ -297,6 +299,7 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	editReq := service.EditRequest{Orig: edit.Text, Summary: edit.Summary, Delete: edit.Delete, Admin: user.Admin}
+	heldAgain := false // the edit put a published comment on hold, set by NeedApproval
 
 	// the new text is held to the rules of a new comment; a delete carries no text and is not checked
 	if !edit.Delete {
@@ -312,14 +315,16 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		editReq.ApprovalStatus, err = s.premoderator.UpdateNeedApproval(currComment, edited)
-		if err != nil {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, err.Error(), rest.ErrCommentValidation)
-			return
+		// decided from the comment as stored when the edit is made, as an admin may approve or reject it meanwhile.
+		// The call runs under the lock of the post, which also tells whether the edit holds a published comment again
+		editReq.NeedApproval = func(stored store.Comment) (bool, error) {
+			pending, e := s.premoderator.UpdateNeedApproval(stored, edited)
+			heldAgain = e == nil && pending && !stored.PendingApproval
+			return pending, e
 		}
 	}
 
-	_, err = s.dataService.EditComment(locator, id, editReq)
+	updated, err := s.dataService.EditComment(locator, id, editReq)
 	if errors.Is(err, service.ErrRestrictedWordsFound) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentRestrictWords)
 		return
@@ -332,6 +337,13 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope, user.ID))
+
+	// a published comment the edit put on hold disappears from the page, so the admins are told about it as about
+	// a new held comment. Its readers see the new text once it is approved; a reply notification goes to them at a
+	// comment's first release only, see DataStore.ApproveComments
+	if heldAgain && s.notifyService != nil {
+		s.notifyService.Submit(notify.Request{Comment: updated, Audience: notify.AudienceAdmins})
+	}
 
 	// answer with what a read returns: the record EditComment hands back is the stored one
 	res, err := s.dataService.Get(locator, id, rest.GetUserOrEmpty(r))

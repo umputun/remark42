@@ -15,13 +15,13 @@ The parameter takes one of four values:
 | `first` | every comment of a user until one of their comments is approved, after which their comments are approved on arrival |
 | `all`   | every comment                                                                                       |
 
-Admins and verified users are never held, whatever the value. A comment that is edited is checked again: under `all` a changed text is held again, and under `links` a comment that gains a link is held again, while removing a link or leaving the text as it was keeps the comment as it is.
+Admins and verified users are never held, whatever the value. A comment that is edited is checked again: under `all` a changed text is held again, a change of case included, and under `links` a comment that gains a link or has one changed is held again, while removing links or leaving the text as it was keeps the comment as it is. An edit never releases a held comment, whatever the value: only an admin's approval does.
 
 ## Approving and rejecting
 
-An admin approves or rejects a held comment from the actions under it. Approving makes the comment visible to everyone and notifies the authors of the comments above it, as they were not told about it while it was held. Rejecting leaves the comment held, so it stays visible to its author and the admins only.
+An admin approves or rejects a held comment from the actions under it. Approving makes the comment visible to everyone and notifies the authors of the comments above it, as they were not told about it while it was held. They are notified once: a comment rejected after its approval and approved again is not announced again. Rejecting leaves the comment held, so it stays visible to its author and the admins only.
 
-Under `first`, approving one comment also approves the other held comments of the same author, and each of them is announced to its readers.
+Under `first`, approving a held comment also approves the other held comments of the same author, and each of them is announced to its readers. Approving a comment that is already approved changes nothing, so a comment of the same author rejected afterwards stays held.
 
 The same is available over the API:
 
@@ -32,10 +32,14 @@ curl -X PUT 'https://your.remark42.example/api/v1/admin/comment/{id}/approve?sit
 
 `approved=1` approves the comment, any other value rejects it. See the [API documentation](https://remark42.com/docs/contributing/api/) for the full list of endpoints.
 
+## Turning premoderation off
+
+A comment held while `PREMODERATION` had another value stays held after it is changed to `none`: it is still hidden from everyone except its author and the admins, and left out of the counts. An admin approves it as before, with Approve under the comment, the only premoderation action the widget offers then. A rejection is refused under `none`, as nothing is held under it.
+
 ## Admin status is per site
 
 An instance can serve several sites, each with its own list of admins. A user who is an admin of one site is not an admin of another, so they do not see that site's held comments and their own comments there are held like anyone else's. The basic-auth admin, the one signing in with `ADMIN_PASSWD`, is an admin of every site.
 
 ## Notifications
 
-A held comment is announced to admin destinations only, and the authors of the comments above it are not told until it is approved. Telegram, Slack and the webhook carry it without the text, with "comment is pending approval" in its place, while the admin email marks the subject as pending and shows the comment. See [Notifications](https://remark42.com/docs/configuration/notifications/) for the details.
+A held comment is announced to admin destinations only, and the authors of the comments above it are not told until it is approved. A published comment that an edit holds again is announced to admin destinations in the same way. Telegram, Slack and the webhook carry it without the text and the post title, with "comment is pending approval" in place of the text, while the admin email marks the subject as pending and shows the comment. See [Notifications](https://remark42.com/docs/configuration/notifications/) for the details.

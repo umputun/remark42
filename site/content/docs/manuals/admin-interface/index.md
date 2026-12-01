@@ -25,6 +25,6 @@ Administrators are defined by `admin.shared.id` / `$ADMIN_SHARED_ID` and get the
 
 7. **Verify a user.** Administrators see a grey mark next to the name of every user who is not verified; clicking it verifies the user, and clicking the blue mark of a verified user removes the verification.
 
-With [premoderation](https://remark42.com/docs/configuration/premoderation/) on, the same menu holds **Approve** / **Disapprove**, which releases a comment held for approval or takes its approval back. A comment that is waiting carries **Comment pending approval** next to its time. With `PREMODERATION=none` neither action is offered.
+With [premoderation](https://remark42.com/docs/configuration/premoderation/) on, the same menu holds **Approve** / **Disapprove**, which releases a comment held for approval or takes its approval back. A comment that is waiting carries **Comment pending approval** next to its time. With `PREMODERATION=none` only a comment held before premoderation was turned off offers **Approve**, and **Disapprove** is not offered.
 
 Blocking, unblocking, deleting, pinning, unpinning and verifying ask for confirmation first. **Disable comments** and **Enable comments** do not ask for confirmation.

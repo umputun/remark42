@@ -115,7 +115,8 @@ func (t *Telegram) buildMessage(req Request) string {
 		}
 	}
 
-	if req.Comment.PostTitle != "" {
+	// a held comment's title is not shown, as the commenter can set it and it is held with the text
+	if req.Comment.PostTitle != "" && !req.Comment.PendingApproval {
 		msg += fmt.Sprintf("\n\n↦  <a href=%q>%s</a>", html.EscapeString(req.Comment.Locator.URL), ntf.EscapeTelegramText(shortenTitle(req.Comment.PostTitle)))
 	}
 

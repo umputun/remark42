@@ -19,6 +19,7 @@ import styles from './comment-actions.module.css';
  * @property {boolean | undefined} copied
  * @property {boolean | undefined} pendingApproval  the comment waits for an admin to approve it
  * @property {boolean} [premoderation]  comments may be held for approval, so the approval action is offered
+ *   on every comment; without it only a comment held before premoderation was turned off offers it
  * @property {boolean | undefined} deleted  the comment is deleted, so it can't be approved
  * @property {boolean | undefined} bannedUser  its author is blocked
  * @property {boolean | undefined} readOnly
@@ -157,7 +158,7 @@ export function mountActions(root, initial) {
     }
     if (admin) {
       more.push(copy, pin);
-      if (!deleted && premoderation) {
+      if (!deleted && (premoderation || pendingApproval)) {
         more.push(approve);
       }
       more.push(bannedUser || !block ? unblock : block.root);

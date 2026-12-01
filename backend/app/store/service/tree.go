@@ -30,9 +30,10 @@ type recurData struct {
 }
 
 // MakeTree gets unsorted list of comments and produces Tree. isAdmin tells whether the viewer is an admin
-// of the site the comments belong to, which the caller resolves, as admin status is per site
-func MakeTree(comments []store.Comment, sortType string, limit int, offsetID string, user store.User,
-	isAdmin, premoderationActive bool) *Tree {
+// of the site the comments belong to, which the caller resolves, as admin status is per site. A held comment
+// is shown to its author and the admins only, whatever the premoderation mode is, as one held before the mode
+// changed to none stays held until an admin approves it
+func MakeTree(comments []store.Comment, sortType string, limit int, offsetID string, user store.User, isAdmin bool) *Tree {
 	if len(comments) == 0 {
 		return &Tree{}
 	}
@@ -49,25 +50,18 @@ func MakeTree(comments []store.Comment, sortType string, limit int, offsetID str
 	for _, rootPtr := range byParent[""] {
 		rootComment := *rootPtr // a copy, so masking below leaves the caller's slice intact
 
-		// mask text
 		authorOrAdmin := isAdmin || rootComment.User.ID == user.ID
-		if premoderationActive && rootComment.PendingApproval {
-			if !authorOrAdmin {
-				rootComment.Text = ""
-				rootComment.Orig = ""
-			}
+		if rootComment.PendingApproval && !authorOrAdmin {
+			rootComment = maskHeld(rootComment)
 		}
 
 		node := Node{Comment: rootComment}
 
 		rd := recurData{visible: true}
-		commentsTree := res.proc(byParent, &node, &rd, user, isAdmin, premoderationActive)
+		commentsTree := res.proc(byParent, &node, &rd, user, isAdmin)
 
-		// skip deleted with no sub-comments and all sub-comments deleted and unapproved comments, if premodaration is active
-		hide := rootComment.Deleted
-		if premoderationActive && !authorOrAdmin {
-			hide = hide || rootComment.PendingApproval
-		}
+		// skip deleted with no sub-comments and all sub-comments deleted, and held ones the viewer may not see
+		hide := rootComment.Deleted || (!authorOrAdmin && rootComment.PendingApproval)
 
 		if (hide && len(commentsTree.Replies) == 0) || !rd.visible {
 			continue
@@ -91,9 +85,19 @@ func (t *Tree) LastComment() string {
 	return t.lastLimitedComment
 }
 
+// maskHeld clears what the author of a held comment wrote, for a reader who sees the comment only as the parent
+// of a reply: its text, the summary of its edit and the post title it carries
+func maskHeld(c store.Comment) store.Comment {
+	c.Text, c.Orig, c.PostTitle = "", "", ""
+	if c.Edit != nil {
+		c.Edit = &store.Edit{Timestamp: c.Edit.Timestamp} // a copy, as the comment shares the edit with the caller's
+	}
+	return c
+}
+
 // proc makes tree for one top-level comment recursively
 func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurData, user store.User,
-	isAdmin, premoderationActive bool) (result *Node) {
+	isAdmin bool) (result *Node) {
 	if rd.tsModified.IsZero() {
 		rd.tsModified = node.Comment.Timestamp
 	}
@@ -101,13 +105,9 @@ func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurD
 	for _, rcPtr := range byParent[node.Comment.ID] {
 		rc := *rcPtr // a copy, so masking below leaves the caller's slice intact
 
-		// mask text
 		authorOrAdmin := isAdmin || rc.User.ID == user.ID
-		if premoderationActive && rc.PendingApproval {
-			if !authorOrAdmin {
-				rc.Text = ""
-				rc.Orig = ""
-			}
+		if rc.PendingApproval && !authorOrAdmin {
+			rc = maskHeld(rc)
 		}
 
 		if !rc.Deleted {
@@ -117,13 +117,10 @@ func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurD
 
 		node.Replies = append(node.Replies, rnode)
 
-		t.proc(byParent, rnode, rd, user, isAdmin, premoderationActive)
+		t.proc(byParent, rnode, rd, user, isAdmin)
 
-		shouldHide := false
 		// if the comment is not approved AND the user is not admin AND it's a leaf, hide it
-		if premoderationActive {
-			shouldHide = !authorOrAdmin && len(rnode.Replies) == 0 && rc.PendingApproval
-		}
+		shouldHide := !authorOrAdmin && len(rnode.Replies) == 0 && rc.PendingApproval
 
 		if shouldHide || !rd.visible || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
 			node.Replies = node.Replies[:len(node.Replies)-1]

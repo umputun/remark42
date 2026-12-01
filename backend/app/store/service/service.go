@@ -292,8 +292,9 @@ func (s *DataStore) ResubmitStagingImages(sites []string) error {
 	}
 	var errs []error
 	for _, site := range sites {
-		locator := store.Locator{SiteID: site}
-		comments, err := s.FindSince(locator, "time", store.User{}, since)
+		// the comments as stored, held ones included, as their pictures have to be kept as well
+		req := engine.FindRequest{Locator: store.Locator{SiteID: site}, Sort: "time", Since: since, AdminRequest: true}
+		comments, err := s.Engine.Find(req)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("problem finding comments for site %s: %w", site, err))
 		}
@@ -579,12 +580,15 @@ func (s *DataStore) controversy(ups, downs int) float64 {
 
 // EditRequest contains fields needed for comment update
 type EditRequest struct {
-	Text           string
-	Orig           string
-	Summary        string
-	Delete         bool
-	Admin          bool
-	ApprovalStatus bool
+	Text    string
+	Orig    string
+	Summary string
+	Delete  bool
+	Admin   bool
+	// NeedApproval decides whether the edited comment is held for approval, from the comment as stored, read
+	// under the lock of the post, so an approval made after the caller read the comment is not undone. Without
+	// it the comment keeps its approval status
+	NeedApproval func(stored store.Comment) (bool, error)
 }
 
 // EditComment to edit text and update Edit info
@@ -680,11 +684,18 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 		return comment, res, s.Engine.Delete(delReq)
 	}
 
+	if req.NeedApproval != nil {
+		pending, e := req.NeedApproval(comment)
+		if e != nil {
+			return comment, res, fmt.Errorf("can't decide the approval of %s: %w", commentID, e)
+		}
+		comment.PendingApproval = pending
+	}
+
 	res.oldText = comment.Text
 	comment.Text = req.Text
 	comment.Orig = req.Orig
 	comment.Edit = &store.Edit{Timestamp: time.Now(), Summary: req.Summary}
-	comment.PendingApproval = req.ApprovalStatus
 	comment.Sanitize()
 	comment.Locator = locator // the post the comment is stored under, whether sanitizing its url changes it or not
 
@@ -811,63 +822,74 @@ func (s *DataStore) SetTitle(locator store.Locator, commentID string) (comment s
 
 // ApproveComments sets the approved status on comments. The boolean approvePrevious defines
 // whether or not previous message should be approved as well.
-// Returns the approved message and the comments it released from premoderation, the approved one included
-// when it changed; nothing is returned when no comment changed, as for a repeated approval.
+// Returns the approved message and the comments it released from premoderation for the first time, the approved
+// one included, which are the ones to announce: a comment released once, rejected and approved again was announced
+// at its first release. Nothing is returned when no comment changed, as for a repeated approval. The other comments
+// are released only by the approval that releases this one, so a repeated approval does not undo a rejection
+// of one of them. On an error the comments released before it are returned with it, as they stay released.
 func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus, approvePrevious bool) (
 	comment store.Comment, released []store.Comment, err error) {
-	comment, err = s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
+	comment, changed, first, err := s.setApproval(locator, commentID, approveStatus)
 	if err != nil {
 		return comment, nil, err
 	}
-
-	if comment.Deleted {
+	if comment.Deleted || !changed {
 		return comment, nil, nil
 	}
-
-	wasPending := comment.PendingApproval
-	comment.PendingApproval = !approveStatus
-	err = s.Engine.Update(comment)
-	if err != nil {
-		return comment, nil, err
+	if !approveStatus {
+		return comment, nil, nil
 	}
-	if approveStatus && wasPending {
+	if first {
 		released = append(released, comment)
 	}
-
-	if !approvePrevious || !approveStatus {
+	if !approvePrevious {
 		return comment, released, nil
 	}
 
-	// grab the user and all his messages, pending ones included, as they are the ones to release.
-	user := comment.User
-	comments, err := s.Engine.Find(engine.FindRequest{
-		Locator: store.Locator{SiteID: locator.SiteID}, UserID: user.ID, Sort: "-time", AdminRequest: true,
+	// all the author's comments, page by page and held ones included, as the held ones are those to release
+	held := []store.Comment{}
+	err = s.eachUserComment(locator.SiteID, comment.User.ID, func(c store.Comment) {
+		if c.User.ID == comment.User.ID && c.PendingApproval && (c.ID != commentID || c.Locator.URL != comment.Locator.URL) {
+			held = append(held, c)
+		}
 	})
 	if err != nil {
-		return comment, nil, err
+		return comment, released, err
 	}
 
-	// approve the unapproved ones including the one this method was called against
-	for _, c := range comments {
-		// ignore messages from other users
-		if c.User.ID != user.ID {
-			continue
+	// approve the other unapproved ones, each read again under the lock of its own post
+	for _, c := range held {
+		rc, _, rcFirst, e := s.setApproval(c.Locator, c.ID, true)
+		if e != nil {
+			return comment, released, e
 		}
-		if c.PendingApproval {
-			c.PendingApproval = false
-			err = s.Engine.Update(c)
-			if err != nil {
-				return store.Comment{}, nil, err // perf: we might want to ignore/collect errors?
-			}
-			// send back the new modified comment
-			if c.ID == commentID {
-				comment = c
-			} else {
-				released = append(released, c)
-			}
+		if rcFirst {
+			released = append(released, rc)
 		}
 	}
 	return comment, released, nil
+}
+
+// setApproval approves the comment or holds it again, and reports whether its status changed and whether the
+// approval released it for the first time. It holds the lock of the post that edits, votes and pins take, as the
+// whole comment is written back, see EditComment. A deleted comment is returned as it is
+func (s *DataStore) setApproval(locator store.Locator, commentID string, approve bool) (
+	comment store.Comment, changed, firstRelease bool, err error) {
+	unlock := s.lockScope(locator.URL)
+	defer unlock()
+
+	comment, err = s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
+	if err != nil || comment.Deleted || comment.PendingApproval == !approve {
+		return comment, false, false, err
+	}
+	firstRelease = approve && !comment.Released
+	comment.PendingApproval = !approve
+	comment.Released = comment.Released || approve
+	comment.Locator = locator
+	if e := s.Engine.Update(comment); e != nil {
+		return comment, false, false, e
+	}
+	return comment, true, firstRelease, nil
 }
 
 // Counts returns postID+count list for given comments
@@ -1169,13 +1191,14 @@ func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, auth
 	}
 }
 
-// eachUserComment calls fn for every comment of the user on the site, reading them page by page and keeping
-// no page once it is passed on. It stops on a page with nothing new, as an engine may ignore Skip. For a
-// user with no comments fn is never called
+// eachUserComment calls fn for every comment of the user on the site, held ones included, reading them page by
+// page and keeping no page once it is passed on. It stops on a page with nothing new, as an engine may ignore
+// Skip. For a user with no comments fn is never called
 func (s *DataStore) eachUserComment(siteID, userID string, fn func(c store.Comment)) error {
 	seen := map[string]bool{}
 	for skip := 0; ; {
-		comments, err := s.Engine.Find(engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID, Skip: skip})
+		comments, err := s.Engine.Find(engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID, Skip: skip,
+			AdminRequest: true})
 		if err != nil {
 			return err
 		}
@@ -1368,10 +1391,11 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 	return errors.Join(errs...)
 }
 
-// User gets comment for given userID on siteID
+// User gets comment for given userID on siteID. The held comments are included for the site's admins and for
+// the user reading their own comments
 func (s *DataStore) User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error) {
 	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID,
-		Limit: limit, Skip: skip, Sort: "-time", AdminRequest: s.AdminForSite(siteID, user)}
+		Limit: limit, Skip: skip, Sort: "-time", AdminRequest: s.ownOrAdmin(siteID, userID, user)}
 	comments, err := s.Engine.Find(req)
 	if err != nil {
 		return comments, err
@@ -1379,10 +1403,16 @@ func (s *DataStore) User(siteID, userID string, limit, skip int, user store.User
 	return s.alterComments(comments, user), nil
 }
 
-// UserCount is comments count by user
-func (s *DataStore) UserCount(siteID, userID string) (int, error) {
-	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID}
+// UserCount is comments count by user, the held ones included for the readers User lists them for, so the count
+// tells such a reader how many comments they can page through
+func (s *DataStore) UserCount(siteID, userID string, user store.User) (int, error) {
+	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID, AdminRequest: s.ownOrAdmin(siteID, userID, user)}
 	return s.Engine.Count(req)
+}
+
+// ownOrAdmin reports whether the reader sees the held comments of the user: they are the user, or an admin of the site
+func (s *DataStore) ownOrAdmin(siteID, userID string, user store.User) bool {
+	return (user.ID != "" && user.ID == userID) || s.AdminForSite(siteID, user)
 }
 
 // Last gets last comments for site, cross-post. Limited by count and optional since ts

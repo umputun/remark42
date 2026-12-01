@@ -233,6 +233,7 @@ func TestComment_PrepareUntrusted(t *testing.T) {
 		Votes:       map[string]bool{"uu": true},
 		Controversy: 123,
 		Imported:    true,
+		Released:    true,
 	}
 
 	comment.PrepareUntrusted()
@@ -248,6 +249,7 @@ func TestComment_PrepareUntrusted(t *testing.T) {
 	assert.Equal(t, User{ID: "username"}, comment.User)
 	assert.Equal(t, 0., comment.Controversy)
 	assert.Equal(t, false, comment.Imported)
+	assert.False(t, comment.Released, "a new comment has not been released, whatever the client sends")
 }
 
 func TestComment_SetDeleted(t *testing.T) {
@@ -482,6 +484,11 @@ func TestComment_Hrefs(t *testing.T) {
 		{name: "first stops at one", text: `<a href="https://a.com">x</a> <a href="https://b.com">y</a>`, first: true,
 			want: map[string]bool{"https://a.com": true}},
 		{name: "first with no links", text: "no links here", first: true, want: map[string]bool{}},
+		{name: "case kept", text: `<a href="https://a.com/Path?Q=1">x</a>`, want: map[string]bool{"https://a.com/Path?Q=1": true}},
+		{name: "image map link", text: `<img src="x.png" usemap="#m"><map name="m"><area href="https://a.com" alt="a"></map>`,
+			want: map[string]bool{"https://a.com": true}},
+		{name: "image map link first", text: `<map name="m"><area href="https://a.com" alt="a"></map>`, first: true,
+			want: map[string]bool{"https://a.com": true}},
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {

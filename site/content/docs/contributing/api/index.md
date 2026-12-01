@@ -94,6 +94,7 @@ type Comment struct {
     Deleted     bool      `json:"delete,omitempty"`      // delete status, read only
     Imported    bool      `json:"imported,omitempty"`    // imported from a backup, read only
     PostTitle   string    `json:"title,omitempty"`       // post title
+    Released    bool      `json:"released,omitempty"`    // released from premoderation once, read only
 }
 
 type Locator struct {
@@ -153,7 +154,7 @@ type EditRequest struct {
 
 - `GET /api/v1/last/{max}?site=site-id&since=ts-msec` - get up to `{max}` last comments, newest first, `since` (epoch time, milliseconds) is optional. `{max}` is 1000 at most, and `0` means 1000. Deleted comments are left out
 - `GET /api/v1/id/{id}?site=site-id&url=post-url` - get comment by `comment id`. `url` is required: the comment is looked up among the post's comments, and without `url` the answer is 400
-- `GET /api/v1/comments?site=site-id&user=id&limit=N&skip=M` - get comments by `user id`, newest first, returns `userComments` object. `limit` is 500 at most, and `0` means 500; `skip` skips that many comments. Deleted comments are left out of the list and of `count`.
+- `GET /api/v1/comments?site=site-id&user=id&limit=N&skip=M` - get comments by `user id`, newest first, returns `userComments` object. `limit` is 500 at most, and `0` means 500; `skip` skips that many comments. Deleted comments are left out of the list and of `count`. Comments held for premoderation are listed, and counted in `count`, for the user themselves and the site's admins only.
 
 **Important**: original comment text in Markdown in the `orig` field should never be rendered as HTML as-is, only `text` containing HTML is sanitized and safe for render.
 
@@ -198,7 +199,7 @@ type User struct {
 ```
 
 - `PUT /api/v1/vote/{id}?site=site-id&url=post-url&vote=1` - vote for comment, _auth required_. `vote=1` increases the score, and any other value, a missing one included, decreases it. A vote opposite to the user's earlier one cancels it, and a second one casts the opposite vote. Returns `{"id": "comment-id", "score": N}`. A vote for one's own comment, a repeated vote in the same direction, and a vote refused by `MAX_VOTES`, `POSITIVE_SCORE` or `VOTES_IP` get 400; a blocked user or a read-only post gets 403
-- `GET /api/v1/userdata?site=site-id` - export user data to gz stream, _auth required_. The document is `{"info": {...}, "details": {...}, "comments": [...]}`: user info, notification email and Telegram (`details` is left out when neither is stored), and up to 10,000 of the user's comments, newest first. Deleted comments are left out
+- `GET /api/v1/userdata?site=site-id` - export user data to gz stream, _auth required_. The document is `{"info": {...}, "details": {...}, "comments": [...]}`: user info, notification email and Telegram (`details` is left out when neither is stored), and up to 10,000 of the user's comments, newest first, the ones held for premoderation included. Deleted comments are left out
 - `POST /api/v1/deleteme?site=site-id` - request deletion of user data, _auth required_. The call deletes nothing itself. It returns `{"site": "site-id", "user_id": "user-id", "token": "token", "link": "url"}`, and the data is deleted when an admin opens `link` within three months
 - `GET /api/v1/config?site=site-id` - returns configuration (parameters) for given site. `edit_duration` is in seconds, and `premoderation` reports whether comments can be held for approval
 
@@ -333,7 +334,7 @@ http://oldsite.com/from-old-page/1 https://newsite.com/to-new-page/1
 
 - `GET /api/v1/admin/wait?site=site-id&timeout=15m` - wait for completion for any async migration ops (import or remap). `timeout` is a Go duration, `15m` by default; when it runs out, the answer is 504. `"status": "completed"` means the operation has stopped, not that it succeeded; failures are reported in the server log
 - `PUT /api/v1/admin/pin/{id}?site=site-id&url=post-url&pin=1` - pin (`pin=1`) or unpin (any other value) comment
-- `PUT /api/v1/admin/comment/{id}/approve?site=site-id&url=post-url&approved=1` - approve (`approved=1`) or reject (any other value) a comment held for premoderation. Under `PREMODERATION=first`, approving also releases the author's other held comments. A deleted comment is left as it is. With `PREMODERATION=none` the call gets 400 and changes nothing. Returns `{"id": "...", "locator": {"site": "...", "url": "..."}, "approved": true}`
+- `PUT /api/v1/admin/comment/{id}/approve?site=site-id&url=post-url&approved=1` - approve (`approved=1`) or reject (any other value) a comment held for premoderation. Under `PREMODERATION=first`, approving a held comment also releases the author's other held comments. A deleted comment is left as it is. With `PREMODERATION=none` a rejection gets 400 and changes nothing, while an approval is accepted, for a comment held before premoderation was turned off. Returns `{"id": "...", "locator": {"site": "...", "url": "..."}, "approved": true}`
 - `GET /api/v1/admin/user/{userid}?site=site-id` - get user's info, taken from the user's latest comment that is not deleted; a user without one gets 400
 - `DELETE /api/v1/admin/user/{userid}?site=site-id` - delete the user's comments and stored details; succeeds even if the user has no comments or is already absent. The comments stay as deleted placeholders without the text and the user's name. The pictures the user uploaded that the user's comments show are removed too, except those that another user's comment on the same posts shows. The avatar is removed when a comment that is not deleted gives its URL
 - `PUT /api/v1/admin/readonly?site=site-id&url=post-url&ro=1` - set (`ro=1`) or clear (any other value) read-only status. A post that is read-only by `READONLY_AGE` cannot be cleared and gets 403

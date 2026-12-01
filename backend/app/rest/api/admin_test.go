@@ -4,13 +4,16 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -310,8 +313,10 @@ func TestAdmin_DeleteUserPictures(t *testing.T) {
 }
 
 func TestAdmin_DeleteUserAvatar(t *testing.T) {
-	for _, avatarExists := range []bool{true, false} {
-		t.Run(fmt.Sprintf("avatar exists %v", avatarExists), func(t *testing.T) {
+	for _, tt := range []struct{ avatarExists, held bool }{{true, false}, {false, false}, {true, true}} {
+		avatarExists := tt.avatarExists
+		// a held comment, the only one the user has, gives the avatar as well
+		t.Run(fmt.Sprintf("avatar exists %v, held %v", avatarExists, tt.held), func(t *testing.T) {
 			ts, srv := startupT(t)
 
 			avatarFile := testAvatarDir(srv) + "/42/pic.image"
@@ -320,7 +325,8 @@ func TestAdmin_DeleteUserAvatar(t *testing.T) {
 				require.NoError(t, os.WriteFile(avatarFile, []byte("some image data"), 0o600))
 			}
 			c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
-				User: store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/pic.image"}}
+				User:            store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/pic.image"},
+				PendingApproval: tt.held}
 			_, err := srv.DataService.Create(c)
 			require.NoError(t, err)
 
@@ -1245,21 +1251,26 @@ func TestAdmin_ApproveComments(t *testing.T) {
 
 // with premoderation off nothing can be held, so approving or disapproving is rejected and leaves
 // the comment as it is
+// with premoderation off a comment can't be held, so a rejection is refused, while an approval is accepted for
+// a comment held before premoderation was turned off
 func TestAdmin_ApproveCommentsDisabled(t *testing.T) {
 	ts, srv := startupT(t)
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
 	id := addComment(t, store.Comment{Text: "not held", Locator: locator}, ts)
 
-	for _, approved := range []string{"1", "0"} {
-		body, code := callAdminOnly(t, http.MethodPut,
-			ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+locator.URL+"&approved="+approved,
-			adminUmputunToken)
-		assert.Equal(t, http.StatusBadRequest, code, body)
-	}
-
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+locator.URL+"&approved=0", adminUmputunToken)
+	assert.Equal(t, http.StatusBadRequest, code, body)
 	comment, err := srv.DataService.Get(locator, id, store.User{})
 	require.NoError(t, err)
 	assert.False(t, comment.PendingApproval, "the rejected request changed nothing")
+
+	body, code = callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+locator.URL+"&approved=1", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code, body)
+	comment, err = srv.DataService.Get(locator, id, store.User{})
+	require.NoError(t, err)
+	assert.False(t, comment.PendingApproval, "the approval of an approved comment changed nothing")
 }
 
 func TestAdmin_ApprovePreviousComments(t *testing.T) {
@@ -1418,6 +1429,201 @@ func TestAdmin_ApproveCommentsNotifications(t *testing.T) {
 
 // under PREMODERATION=first, approving one comment releases the other held comments of its author, and each
 // released comment is announced to its readers alone
+// a release in "first" mode that fails part-way answers with an error, and still announces the comments it
+// released before the failure, as they stay released
+func TestAdmin_ApproveCommentsNotificationsFirstFailed(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	var eng *failUpdateEngine
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("first", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
+		srv.DataService.Engine = eng
+	})
+	defer srv.NotifyService.Close()
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	failingID := addComment(t, store.Comment{Text: "held, its release fails", Locator: locator}, ts)
+	targetID := addComment(t, store.Comment{Text: "held, approved", Locator: locator}, ts)
+	waitForCount(t, 2, func() int { return len(mockDestination.Get()) })
+	eng.fail(failingID)
+
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+targetID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusBadRequest, code, body)
+	waitForCount(t, 3, func() int { return len(mockDestination.Get()) })
+	r := mockDestination.Get()[2]
+	assert.Equal(t, targetID, r.Comment.ID, "the comment released before the failure is announced")
+	assert.Equal(t, notify.AudienceUsers, r.Audience)
+}
+
+// an approval that fails part-way flushes the cache also when it changed only comments released before, which it
+// does not announce, so readers see the comment it released again
+func TestAdmin_ApproveCommentsFailedReleaseFlushesCache(t *testing.T) {
+	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+	require.NoError(t, err)
+	var eng *failUpdateEngine
+	ts, _ := startupT(t, func(srv *Rest) {
+		p, e := NewPremoderator("first", srv.DataService)
+		require.NoError(t, e)
+		srv.Premoderator = p
+		srv.Cache = cache.NewScache[[]byte](lru)
+		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
+		srv.DataService.Engine = eng
+	})
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	aID := addComment(t, store.Comment{Text: "held a", Locator: locator}, ts)
+	bID := addComment(t, store.Comment{Text: "held b", Locator: locator}, ts)
+	approve := func(id, status string) int {
+		_, code := callAdminOnly(t, http.MethodPut,
+			ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url=https://radio-t.com/blah1&approved="+status,
+			adminUmputunToken)
+		return code
+	}
+	require.Equal(t, http.StatusOK, approve(aID, "1"), "releases both")
+	require.Equal(t, http.StatusOK, approve(aID, "0"))
+	require.Equal(t, http.StatusOK, approve(bID, "0"))
+	guestIDs := func() (ids []string) {
+		res := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?site=remark42&url="+locator.URL, "", "")
+		for _, c := range res.Comments {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+	require.Empty(t, guestIDs(), "both held again, and the answer cached")
+
+	// the approval releases a again, which was announced at its first release, and fails on b
+	eng.fail(bID)
+	require.Equal(t, http.StatusBadRequest, approve(aID, "1"))
+	assert.Equal(t, []string{aID}, guestIDs(), "the cache is flushed, so a guest sees the comment released again")
+}
+
+// failUpdateEngine fails every Update of the comment set with fail
+type failUpdateEngine struct {
+	engine.Interface
+	mu     sync.Mutex
+	failID string
+}
+
+func (e *failUpdateEngine) fail(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.failID = id
+}
+
+func (e *failUpdateEngine) Update(c store.Comment) error {
+	e.mu.Lock()
+	failID := e.failID
+	e.mu.Unlock()
+	if c.ID == failID {
+		return errors.New("update failed")
+	}
+	return e.Interface.Update(c)
+}
+
+// an approval announces a comment to its readers once: approved again after a rejection, it is not announced again
+func TestAdmin_ApproveCommentsAnnouncedOnce(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+	})
+	defer srv.NotifyService.Close()
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	id := addComment(t, store.Comment{Text: "held", Locator: locator}, ts)
+	approve := func(status string) {
+		body, code := callAdminOnly(t, http.MethodPut,
+			ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url=https://radio-t.com/blah1&approved="+status,
+			adminUmputunToken)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+	approve("1")
+	approve("0")
+	approve("1")
+
+	// a comment on another post goes through the ordinary queue, while a release is delivered separately, so the
+	// order between the two is not fixed: wait for all expected announcements, then check that no more arrive
+	otherID := addComment(t, store.Comment{Text: "another", Locator: store.Locator{SiteID: "remark42",
+		URL: "https://radio-t.com/blah2"}}, ts)
+	announced := func() (res []string) {
+		for _, r := range mockDestination.Get() {
+			res = append(res, fmt.Sprintf("%s:%d", r.Comment.ID, r.Audience))
+		}
+		return res
+	}
+	expected := []string{
+		fmt.Sprintf("%s:%d", id, notify.AudienceAdmins),      // held when created
+		fmt.Sprintf("%s:%d", id, notify.AudienceUsers),       // the first release
+		fmt.Sprintf("%s:%d", otherID, notify.AudienceAdmins), // the comment on another post
+	}
+	require.Eventually(t, func() bool {
+		got := announced()
+		for _, e := range expected {
+			if !slices.Contains(got, e) {
+				return false
+			}
+		}
+		return true
+	}, waitTimeout, pollInterval)
+	assert.Never(t, func() bool { return len(announced()) > len(expected) }, 300*time.Millisecond, pollInterval,
+		"the second release is not announced")
+	assert.ElementsMatch(t, expected, announced())
+}
+
+// gatedDestination records requests as fakeDestination does, each only once the gate is open
+type gatedDestination struct {
+	fakeDestination
+	gate chan struct{}
+}
+
+func (g *gatedDestination) Send(ctx context.Context, r notify.Request) error {
+	<-g.gate
+	return g.fakeDestination.Send(ctx, r)
+}
+
+// a release under first that is larger than the notification queue announces every released comment: none is
+// dropped for a full queue while the destinations are busy, and the approval answers without waiting for them
+func TestAdmin_ApproveCommentsNotificationsFirstBeyondQueue(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("first", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	ids := make([]string, 0, 6)
+	for i := range 6 {
+		ids = append(ids, addComment(t, store.Comment{Text: fmt.Sprintf("held %d", i), Locator: locator}, ts))
+	}
+
+	// a queue of one and a destination that delivers nothing until the gate opens
+	dest := &gatedDestination{gate: make(chan struct{})}
+	srv.adminRest.notifyService = notify.NewService(srv.DataService, 1, dest)
+	defer srv.adminRest.notifyService.Close()
+
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+ids[0]+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	close(dest.gate)
+
+	waitForCount(t, len(ids), func() int { return len(dest.Get()) }, "every released comment is announced")
+	delivered := dest.Get()
+	announced := make([]string, 0, len(delivered))
+	for _, r := range delivered {
+		assert.Equal(t, notify.AudienceUsers, r.Audience)
+		announced = append(announced, r.Comment.ID)
+	}
+	assert.ElementsMatch(t, ids, announced)
+}
+
 func TestAdmin_ApproveCommentsNotificationsFirst(t *testing.T) {
 	mockDestination := &fakeDestination{}
 	ts, srv := startupT(t, func(srv *Rest) {

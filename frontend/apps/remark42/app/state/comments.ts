@@ -48,10 +48,28 @@ export async function setPinState(id: Comment['id'], value: boolean): Promise<vo
   change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], pin: value, edit: edited() }));
 }
 
-/** approves a held comment, or takes the approval back, as an admin does from the actions under it */
+/**
+ * approves a held comment, or takes the approval back, as an admin does from the actions under it. Under
+ * PREMODERATION=first an approval releases the other held comments of the author as well, which the answer does
+ * not list, so when the thread shows another one the loaded part is read again. A release that fails part-way
+ * answers with an error after releasing some comments, so the loaded part is read again on an error too
+ */
 export async function approveComment(id: Comment['id'], text: string, approved: boolean): Promise<void> {
-  const res = await api.approveComment({ id, text, approved: Number(approved) });
+  let res: Awaited<ReturnType<typeof api.approveComment>>;
+  try {
+    res = await api.approveComment({ id, text, approved: Number(approved) });
+  } catch (e) {
+    await reloadComments().catch(() => undefined);
+    throw e;
+  }
+  const author = state.comments.allComments[res.id]?.user?.id;
   change((s) => patch(s.comments, { id: res.id, pendingApproval: !res.approved }));
+  const othersHeld = Object.values(state.comments.allComments).some(
+    (c) => c.id !== res.id && c.pendingApproval && !c.delete && author !== undefined && c.user?.id === author
+  );
+  if (res.approved && othersHeld) {
+    await reloadComments();
+  }
 }
 
 export async function removeComment(id: Comment['id']): Promise<void> {

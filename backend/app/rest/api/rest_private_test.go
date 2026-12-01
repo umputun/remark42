@@ -903,6 +903,91 @@ func TestRest_UpdateSetPendingApproval(t *testing.T) {
 	})
 }
 
+// an edit decides whether the comment is held from the comment as stored when the edit is written, so an approval
+// or a rejection made after the edit read the comment stays. The approval is made right after that read
+func TestRest_UpdateKeepsApprovalMadeDuringEdit(t *testing.T) {
+	tbl := []struct {
+		name     string
+		approved bool // whether the admin approves or rejects the comment during the edit
+		pending  bool // how the comment is stored after the edit
+	}{
+		{name: "approved during the edit", approved: true, pending: false},
+		{name: "rejected during the edit", approved: false, pending: true},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			var eng *afterGetEngine
+			ts, srv := startupT(t, func(srv *Rest) {
+				p, err := NewPremoderator("links", srv.DataService)
+				require.NoError(t, err)
+				srv.Premoderator = p
+				eng = &afterGetEngine{Interface: srv.DataService.Engine}
+				srv.DataService.Engine = eng
+			})
+
+			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+			id := addComment(t, store.Comment{Text: "check [this](https://example.com) out", Locator: locator}, ts)
+			if !tt.approved { // the admin rejects an approved comment
+				_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
+				require.NoError(t, err)
+			}
+
+			eng.afterGet(id, func() {
+				_, _, err := srv.DataService.ApproveComments(locator, id, tt.approved, false)
+				assert.NoError(t, err)
+			})
+			// the link stays, so the comment keeps the approval status it has when the edit is written
+			body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+				`{"text":"check [this](https://example.com) out, edited", "summary":"edit"}`, devToken)
+			require.Equal(t, http.StatusOK, code, body)
+			require.True(t, eng.called(), "the approval was made during the edit")
+
+			stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+			require.NoError(t, err)
+			assert.Contains(t, stored.Text, "edited", "the edit is stored")
+			assert.Equal(t, tt.pending, stored.PendingApproval, "the approval made during the edit is kept")
+		})
+	}
+}
+
+// afterGetEngine calls fn once, after the first Get of the comment set with afterGet has read it
+type afterGetEngine struct {
+	engine.Interface
+	mu   sync.Mutex
+	id   string
+	fn   func()
+	done bool
+}
+
+func (e *afterGetEngine) afterGet(id string, fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.id, e.fn = id, fn
+}
+
+func (e *afterGetEngine) called() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.done
+}
+
+func (e *afterGetEngine) Get(req engine.GetRequest) (store.Comment, error) {
+	c, err := e.Interface.Get(req)
+	e.mu.Lock()
+	fn := e.fn
+	if fn != nil && req.CommentID == e.id {
+		e.fn, e.done = nil, true
+	} else {
+		fn = nil
+	}
+	e.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	return c, err
+}
+
 func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
 	for _, tc := range []struct {
 		strategy string
@@ -959,9 +1044,180 @@ func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
 	}
 }
 
+// an edit that puts a published comment on hold again is announced to the admins, as a new held comment is, since
+// the comment disappears from the page until one of them approves it. An edit that keeps the comment published,
+// an edit of a comment already held and a delete send nothing
+func TestRest_UpdateHoldingAgainNotifiesAdmins(t *testing.T) {
+	for _, tc := range []struct {
+		strategy        string
+		published, held string // the text of an edit that keeps the comment published, and of one that holds it
+	}{
+		{strategy: "all", published: "hello world", held: "hello changed world"},
+		{strategy: "links", published: "hello again", held: "hello [link](https://example.com)"},
+	} {
+		t.Run(tc.strategy, func(t *testing.T) {
+			mockDestination := &fakeDestination{}
+			ts, srv := startupT(t, func(srv *Rest) {
+				p, err := NewPremoderator(tc.strategy, srv.DataService)
+				require.NoError(t, err)
+				srv.Premoderator = p
+				srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+			})
+			defer srv.NotifyService.Close()
+
+			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+			id := addComment(t, store.Comment{Text: "hello world", Locator: locator}, ts)
+			waitForCount(t, 1, func() int { return len(mockDestination.Get()) }, "the new comment is announced")
+			_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
+			require.NoError(t, err)
+
+			edit := func(text string, del bool) {
+				body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+					fmt.Sprintf(`{"text": %q, "summary": "edit", "delete": %t}`, text, del), devToken)
+				require.Equal(t, http.StatusOK, code, body)
+			}
+			// the next announcement, made after the calls that send nothing, is that of a comment by another user
+			nextIsOther := func(want int, msg string) {
+				otherID := addComment(t, store.Comment{Text: "another comment", Locator: store.Locator{SiteID: "remark42",
+					URL: "https://radio-t.com/blah2"}}, ts)
+				waitForCount(t, want, func() int { return len(mockDestination.Get()) })
+				assert.Equal(t, otherID, mockDestination.Get()[want-1].Comment.ID, msg)
+			}
+
+			edit(tc.published, false)
+			nextIsOther(2, "an edit that keeps the comment published sends nothing")
+
+			edit(tc.held, false)
+			waitForCount(t, 3, func() int { return len(mockDestination.Get()) }, "the edit that holds the comment is announced")
+			r := mockDestination.Get()[2]
+			assert.Equal(t, id, r.Comment.ID)
+			assert.Equal(t, notify.AudienceAdmins, r.Audience, "to the admins only")
+			assert.True(t, r.Comment.PendingApproval, "as a held comment")
+			assert.Contains(t, r.Comment.Orig, tc.held, "with the new text")
+
+			edit(tc.held+" more", false)
+			edit("", true)
+			nextIsOther(4, "an edit of a held comment and a delete send nothing")
+		})
+	}
+}
+
+// deleteRepliesOnCreate stores a reply and deletes it at once, as a permanent block of its author does when it lands
+// between the store's write of a new comment and the create handler's read of it
+type deleteRepliesOnCreate struct {
+	engine.Interface
+}
+
+func (e deleteRepliesOnCreate) Create(c store.Comment) (string, error) {
+	id, err := e.Interface.Create(c)
+	if err != nil || c.ParentID == "" {
+		return id, err
+	}
+	return id, e.Delete(engine.DeleteRequest{Locator: c.Locator, CommentID: id, DeleteMode: store.SoftDelete})
+}
+
+// a comment deleted before the create handler reads it back is not announced to anyone: a delete ends its hold,
+// so under premoderation it would otherwise go to the readers without having been approved
+func TestRest_CreateDeletedMeanwhileNotAnnounced(t *testing.T) {
+	for _, strategy := range []string{"all", "none"} {
+		t.Run(strategy, func(t *testing.T) {
+			mockDestination := &fakeDestination{}
+			ts, srv := startupT(t, func(srv *Rest) {
+				p, err := NewPremoderator(strategy, srv.DataService)
+				require.NoError(t, err)
+				srv.Premoderator = p
+				srv.DataService.Engine = deleteRepliesOnCreate{Interface: srv.DataService.Engine}
+				srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+			})
+			defer srv.NotifyService.Close()
+
+			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+			parentID := addComment(t, store.Comment{Text: "parent", Locator: locator}, ts)
+			waitForCount(t, 1, func() int { return len(mockDestination.Get()) }, "the parent is announced")
+
+			replyID := addComment(t, store.Comment{Text: "reply", ParentID: parentID, Locator: locator}, ts)
+			reply, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: replyID})
+			require.NoError(t, err)
+			require.True(t, reply.Deleted, "the reply is deleted before the handler reads it")
+			require.False(t, reply.PendingApproval, "and no longer held")
+
+			// a comment on another post, created after the reply, is announced after the reply would be, as the
+			// notifications go out in order
+			otherID := addComment(t, store.Comment{Text: "another comment", Locator: store.Locator{SiteID: "remark42",
+				URL: "https://radio-t.com/blah2"}}, ts)
+			announced := func() (ids []string) {
+				for _, r := range mockDestination.Get() {
+					ids = append(ids, r.Comment.ID)
+				}
+				return ids
+			}
+			require.Eventually(t, func() bool { return slices.Contains(announced(), otherID) }, waitTimeout, pollInterval)
+			assert.Equal(t, []string{parentID, otherID}, announced(), "the deleted reply is not announced")
+		})
+	}
+}
+
 // TestRest_UpdatePremoderationLinks verifies the PremoderationLinks strategy on edit:
 // removing links auto-approves, verified/admin bypass link changes, and unchanged links keep status.
 func TestRest_UpdatePremoderationLinks(t *testing.T) {
+	// a rejection keeps the comment held whatever the author does to the text, and so does an edit of a comment
+	// that waits for its first approval
+	// the sanitizer keeps the links of an image map, so they hold a comment as any other link does, on posting and
+	// on an edit that changes one
+	t.Run("image map link", func(t *testing.T) {
+		ts, srv := startupT(t, func(srv *Rest) {
+			p, err := NewPremoderator("links", srv.DataService)
+			require.NoError(t, err)
+			srv.Premoderator = p
+		})
+		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+		imageMap := func(href string) string {
+			return `<img src=\"https://radio-t.com/x.png\" usemap=\"#m\"><map name=\"m\"><area href=\"` + href +
+				`\" alt=\"a\"></map>`
+		}
+		stored := func(id string) store.Comment {
+			c, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+			require.NoError(t, err)
+			return c
+		}
+
+		id := addComment(t, store.Comment{Text: strings.ReplaceAll(imageMap("https://example.com"), `\`, ""), Locator: locator}, ts)
+		require.Contains(t, stored(id).Text, `<area href="https://example.com"`, "the sanitizer keeps the link")
+		assert.True(t, stored(id).PendingApproval, "a comment whose only link is in an image map is held")
+
+		_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
+		require.NoError(t, err)
+		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+			`{"text":"`+imageMap("https://other.com")+`", "summary":"edit"}`, devToken)
+		require.Equal(t, http.StatusOK, code, body)
+		assert.True(t, stored(id).PendingApproval, "changing the image map link holds the comment again")
+	})
+
+	t.Run("held comments stay held after an edit without links", func(t *testing.T) {
+		ts, srv := startupT(t, func(srv *Rest) {
+			p, err := NewPremoderator("links", srv.DataService)
+			require.NoError(t, err)
+			srv.Premoderator = p
+		})
+		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+		edit := func(id, text string) store.Comment {
+			body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+				`{"text":"`+text+`", "summary":"edit"}`, devToken)
+			require.Equal(t, http.StatusOK, code, body)
+			stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+			require.NoError(t, err)
+			return stored
+		}
+
+		held := addComment(t, store.Comment{Text: "check [this](https://example.com) out", Locator: locator}, ts)
+		assert.True(t, edit(held, "check this out").PendingApproval, "a held comment losing its link stays held")
+
+		rejected := addComment(t, store.Comment{Text: "no links here", Locator: locator}, ts)
+		_, _, err := srv.DataService.ApproveComments(locator, rejected, false, false)
+		require.NoError(t, err)
+		assert.True(t, edit(rejected, "still no links").PendingApproval, "a rejected comment stays held")
+	})
+
 	t.Run("remove links from approved stays approved", func(t *testing.T) {
 		ts, _ := startupT(t, func(srv *Rest) {
 			p, err := NewPremoderator("links", srv.DataService)
@@ -1152,7 +1408,8 @@ func TestRest_UpdatePremoderationLinks(t *testing.T) {
 // TestRest_UpdatePremoderationAll verifies the PremoderationAll strategy on edit:
 // casing-only changes keep status, any actual change puts the comment back to pending.
 func TestRest_UpdatePremoderationAll(t *testing.T) {
-	t.Run("casing-only change on approved stays approved", func(t *testing.T) {
+	// a change of case is a change of the text, which "all" holds again
+	t.Run("casing-only change on approved is held again", func(t *testing.T) {
 		ts, _ := startupT(t, func(srv *Rest) {
 			p, err := NewPremoderator("all", srv.DataService)
 			require.NoError(t, err)
@@ -1189,7 +1446,28 @@ func TestRest_UpdatePremoderationAll(t *testing.T) {
 
 		updated := store.Comment{}
 		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.False(t, updated.PendingApproval, "casing-only change on approved should stay approved")
+		assert.True(t, updated.PendingApproval, "casing-only change on approved is held again")
+	})
+
+	// the stored text of a link carries rel="nofollow ugc", the text of the edit only rel="nofollow", so the
+	// text as written is what is compared
+	t.Run("unchanged save of an approved comment with a link stays approved", func(t *testing.T) {
+		ts, srv := startupT(t, func(srv *Rest) {
+			p, err := NewPremoderator("all", srv.DataService)
+			require.NoError(t, err)
+			srv.Premoderator = p
+		})
+		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+		id := addComment(t, store.Comment{Text: "see [this](https://example.com)", Locator: locator}, ts)
+		_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
+		require.NoError(t, err)
+
+		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+			`{"text":"see [this](https://example.com)", "summary":"edit"}`, devToken)
+		require.Equal(t, http.StatusOK, code, body)
+		stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+		require.NoError(t, err)
+		assert.False(t, stored.PendingApproval, "an unchanged save stays approved")
 	})
 
 	t.Run("casing-only change on pending stays pending", func(t *testing.T) {
@@ -2386,8 +2664,9 @@ func TestRest_UserAllData(t *testing.T) {
 	user := store.User{ID: "provider1_dev", Name: "user name 1"}
 	c1 := store.Comment{User: user, Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah1"}, Timestamp: time.Date(2018, 5, 27, 1, 14, 10, 0, time.Local)}
+	// held for approval, which the user's own export includes
 	c2 := store.Comment{User: user, Text: "test test #2", ParentID: "p1", Locator: store.Locator{SiteID: "remark42",
-		URL: "https://radio-t.com/blah1"}, Timestamp: time.Date(2018, 5, 27, 1, 14, 20, 0, time.Local)}
+		URL: "https://radio-t.com/blah1"}, Timestamp: time.Date(2018, 5, 27, 1, 14, 20, 0, time.Local), PendingApproval: true}
 	c3 := store.Comment{User: user, Text: "test test #3", ParentID: "p1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah1"}, Timestamp: time.Date(2018, 5, 27, 1, 14, 25, 0, time.Local)}
 	_, err := srv.DataService.Create(c1)

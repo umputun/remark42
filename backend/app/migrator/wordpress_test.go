@@ -557,7 +557,7 @@ func checkSameSecondComments(t *testing.T, dataStore *service.DataStore, lastIDs
 	comments, err := dataStore.User("testWP", alice, 10, 0, adminUser)
 	require.NoError(t, err)
 	assert.Len(t, comments, aliceCount, "alice's comments")
-	count, err := dataStore.UserCount("testWP", alice)
+	count, err := dataStore.UserCount("testWP", alice, store.User{})
 	require.NoError(t, err)
 	assert.Equal(t, aliceCount, count, "alice's count")
 }

@@ -324,6 +324,18 @@ func (s suite) findForUserPendingDoesNotConsumeLimit(t *testing.T) {
 	res, err = e.Find(engine.FindRequest{Locator: site, Sort: "-time", UserID: "user1", Limit: 2, AdminRequest: true})
 	require.NoError(t, err)
 	require.Len(t, res, 2, "admin limit=2 should return 2 comments")
+
+	// the held comments, the newest ones, use up no skip either, so pages of one go through the approved
+	// comments once each
+	ids := []string{}
+	for skip := 0; skip < 3; skip++ {
+		res, err = e.Find(engine.FindRequest{Locator: site, Sort: "-time", UserID: "user1", Limit: 1, Skip: skip})
+		require.NoError(t, err)
+		for _, c := range res {
+			ids = append(ids, c.ID)
+		}
+	}
+	assert.Equal(t, []string{"id-2", "id-1"}, ids, "non-admin pages repeat or drop no comment")
 }
 
 func (s suite) countUserWithPending(t *testing.T) {
@@ -338,6 +350,11 @@ func (s suite) countUserWithPending(t *testing.T) {
 	c, err := e.Count(engine.FindRequest{Locator: site, UserID: "user1"})
 	require.NoError(t, err)
 	assert.Equal(t, 2, c, "count should exclude pending comments")
+
+	// an admin request lists the pending comments, so it counts them as well
+	c, err = e.Count(engine.FindRequest{Locator: site, UserID: "user1", AdminRequest: true})
+	require.NoError(t, err)
+	assert.Equal(t, 3, c, "an admin count includes pending comments")
 }
 
 // a held comment is kept out of the post's count and info until it is approved, and taken out again when

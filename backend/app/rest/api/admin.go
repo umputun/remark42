@@ -75,7 +75,8 @@ func (a *admin) deleteUserCtrl(w http.ResponseWriter, r *http.Request) {
 	// hard delete clears the comments: if the removal fails, nothing is deleted yet and a retry still
 	// finds the avatar, and a retry after a failed DeleteUser meets avatar.ErrNotFound, which is tolerated
 	picture := ""
-	comments, err := a.dataService.User(siteID, userID, 1, 0, store.User{})
+	// read as the user, so a held comment, which may be all they have, gives the avatar as well
+	comments, err := a.dataService.User(siteID, userID, 1, 0, store.User{ID: userID})
 	switch {
 	case err == nil && len(comments) > 0:
 		picture = comments[0].User.Picture
@@ -377,24 +378,27 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	approveStatus := r.URL.Query().Get("approved") == "1"
 
 	comment, released, err := a.premoderator.ApproveComment(locator, id, approveStatus)
-
-	if err != nil {
-		if errors.Is(err, errPremoderationDisabled) {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "premoderation is disabled", rest.ErrActionRejected)
-			return
-		}
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
+	if errors.Is(err, errPremoderationDisabled) {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "premoderation is disabled", rest.ErrActionRejected)
 		return
 	}
 
 	// admins were told when the comments were created, so a release from premoderation goes to the users
-	// the comments belong to, and only for the comments that actually changed
+	// the comments belong to, and only for the comments released for the first time. The comments released
+	// before an error stay released, so they are announced, and the cache flushed, whether the call failed or not.
+	// A release under first can be larger than the notification queue, so none of it is dropped for a full queue
 	if a.notifyService != nil {
+		reqs := make([]notify.Request, 0, len(released))
 		for _, c := range released {
-			a.notifyService.Submit(notify.Request{Comment: c, Audience: notify.AudienceUsers})
+			reqs = append(reqs, notify.Request{Comment: c, Audience: notify.AudienceUsers})
 		}
+		a.notifyService.SubmitAll(reqs)
+	}
+	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
+	if err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
+		return
 	}
 
-	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
 	R.RenderJSON(w, R.JSON{"id": id, "locator": locator, "approved": !comment.PendingApproval})
 }
