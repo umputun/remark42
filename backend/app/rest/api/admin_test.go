@@ -1548,7 +1548,8 @@ func TestAdmin_ApproveCommentsAnnouncedOnce(t *testing.T) {
 	approve("0")
 	approve("1")
 
-	// a comment on another post, created after the approvals, is announced after anything they sent
+	// a comment on another post goes through the ordinary queue, while a release is delivered separately, so the
+	// order between the two is not fixed: wait for all expected announcements, then check that no more arrive
 	otherID := addComment(t, store.Comment{Text: "another", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah2"}}, ts)
 	announced := func() (res []string) {
@@ -1557,13 +1558,23 @@ func TestAdmin_ApproveCommentsAnnouncedOnce(t *testing.T) {
 		}
 		return res
 	}
-	require.Eventually(t, func() bool { return slices.Contains(announced(), fmt.Sprintf("%s:%d", otherID, notify.AudienceAdmins)) },
-		waitTimeout, pollInterval)
-	assert.Equal(t, []string{
+	expected := []string{
 		fmt.Sprintf("%s:%d", id, notify.AudienceAdmins),      // held when created
 		fmt.Sprintf("%s:%d", id, notify.AudienceUsers),       // the first release
-		fmt.Sprintf("%s:%d", otherID, notify.AudienceAdmins), // and nothing for the second
-	}, announced())
+		fmt.Sprintf("%s:%d", otherID, notify.AudienceAdmins), // the comment on another post
+	}
+	require.Eventually(t, func() bool {
+		got := announced()
+		for _, e := range expected {
+			if !slices.Contains(got, e) {
+				return false
+			}
+		}
+		return true
+	}, waitTimeout, pollInterval)
+	assert.Never(t, func() bool { return len(announced()) > len(expected) }, 300*time.Millisecond, pollInterval,
+		"the second release is not announced")
+	assert.ElementsMatch(t, expected, announced())
 }
 
 // gatedDestination records requests as fakeDestination does, each only once the gate is open
