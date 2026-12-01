@@ -972,9 +972,9 @@ func TestHandoff_RedeemFromAnotherEmbeddedSession(t *testing.T) {
 	assert.Equal(t, "fake_bob", id)
 }
 
-// TestEmbeddingWriter_ResetKeepsTheSitesSession covers the expiries of a response: a reset by the
+// TestEmbedCookies_ResetKeepsTheSitesSession covers the expiries of a response: a reset by the
 // auth library expires the session it was served from alone, a sign-out both
-func TestEmbeddingWriter_ResetKeepsTheSitesSession(t *testing.T) {
+func TestEmbedCookies_ResetKeepsTheSitesSession(t *testing.T) {
 	expire := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: authJWTCookie, Path: "/", MaxAge: -1, HttpOnly: true})
 		http.SetCookie(w, &http.Cookie{Name: authXSRFCookie, Path: "/", MaxAge: -1})
@@ -990,7 +990,8 @@ func TestEmbeddingWriter_ResetKeepsTheSitesSession(t *testing.T) {
 		{on: false, logout: true, ordinary: true, embedded: true},
 	} {
 		rec := httptest.NewRecorder()
-		w := &embeddingWriter{ResponseWriter: rec, st: &frameState{on: tc.on, logout: tc.logout}}
+		st := &frameState{on: tc.on, logout: tc.logout}
+		w := &headerHook{ResponseWriter: rec, before: func(int) { embedCookies(st, rec.Header()) }}
 		expire.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
 		lines := rec.Result().Header.Values("Set-Cookie")
 		names := make([]string, 0, len(lines))

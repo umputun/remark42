@@ -972,6 +972,66 @@ func TestPartitionedAuthCookies(t *testing.T) {
 	}
 }
 
+// TestHeaderHook covers the hook on its own: before runs once, ahead of the headers, with the status
+// they go out with, whichever of WriteHeader, Write and Flush comes first
+func TestHeaderHook(t *testing.T) {
+	flush := func(w http.ResponseWriter) { assert.NoError(t, http.NewResponseController(w).Flush()) }
+	tbl := []struct {
+		name   string
+		write  func(w http.ResponseWriter)
+		status int
+	}{
+		{name: "WriteHeader first", status: http.StatusFound, write: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusFound)
+			_, _ = w.Write([]byte("body"))
+			flush(w)
+		}},
+		{name: "Write first", status: http.StatusOK, write: func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte("body"))
+			w.WriteHeader(http.StatusFound)
+			flush(w)
+		}},
+		{name: "Flush first", status: http.StatusOK, write: func(w http.ResponseWriter) {
+			flush(w)
+			_, _ = w.Write([]byte("body"))
+			flush(w)
+		}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			var codes []int
+			hook := &headerHook{ResponseWriter: rec, before: func(code int) {
+				codes = append(codes, code)
+				rec.Header().Set("X-Before", strconv.Itoa(code))
+			}}
+			tt.write(hook)
+			assert.Equal(t, []int{tt.status}, codes, "before runs once, with the status")
+			assert.Equal(t, tt.status, rec.Code)
+			assert.Equal(t, strconv.Itoa(tt.status), rec.Result().Header.Get("X-Before"), "before runs ahead of the headers")
+			assert.True(t, rec.Flushed, "flush reaches the writer below")
+		})
+	}
+
+	t.Run("response controller reaches the writer below", func(t *testing.T) {
+		dw := &deadlineWriter{ResponseWriter: httptest.NewRecorder()}
+		hook := &headerHook{ResponseWriter: dw, before: func(int) {}}
+		require.NoError(t, http.NewResponseController(hook).SetWriteDeadline(time.Now().Add(time.Minute)))
+		assert.True(t, dw.set)
+	})
+}
+
+// deadlineWriter is a response writer that supports a write deadline
+type deadlineWriter struct {
+	http.ResponseWriter
+	set bool
+}
+
+func (d *deadlineWriter) SetWriteDeadline(time.Time) error {
+	d.set = true
+	return nil
+}
+
 // TestRest_ThirdPartyFrameCookies drives the real routes, since the cookies are only worth anything
 // where the auth library writes them: at sign-in, when the auth middleware renews an expired token
 // on an api route, and at sign-out. A widget framed by another host is given the embedded pair, in

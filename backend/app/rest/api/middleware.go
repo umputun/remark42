@@ -654,55 +654,58 @@ const partitionedCookieHeader = "X-Remark42-Partitioned-Cookie"
 func partitionedAuthCookies(names ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(&partitioningWriter{ResponseWriter: w, names: names}, r)
+			next.ServeHTTP(&headerHook{ResponseWriter: w, before: func(int) { addPartitionedCopies(w.Header(), names) }}, r)
 		})
 	}
 }
 
-// partitioningWriter adds the partitioned expiries just before the headers are sent
-type partitioningWriter struct {
+// headerHook runs before once, just before the headers of a response are sent, with the status they go out with
+type headerHook struct {
 	http.ResponseWriter
-	names []string
-	done  bool
+	before func(code int)
+	done   bool
 }
 
-func (p *partitioningWriter) WriteHeader(code int) {
-	p.addCopies()
-	p.ResponseWriter.WriteHeader(code)
+func (h *headerHook) run(code int) {
+	if !h.done {
+		h.done = true
+		h.before(code)
+	}
 }
 
-func (p *partitioningWriter) Write(b []byte) (int, error) {
-	p.addCopies()
-	return p.ResponseWriter.Write(b)
+func (h *headerHook) WriteHeader(code int) {
+	h.run(code)
+	h.ResponseWriter.WriteHeader(code)
 }
 
-// Flush sends the headers when nothing was written before it, so the copies have to be in by then
-func (p *partitioningWriter) Flush() {
-	p.addCopies()
-	_ = http.NewResponseController(p.ResponseWriter).Flush()
+func (h *headerHook) Write(b []byte) (int, error) {
+	h.run(http.StatusOK)
+	return h.ResponseWriter.Write(b)
+}
+
+// Flush sends the headers when nothing was written before it, so before has to have run by then
+func (h *headerHook) Flush() {
+	h.run(http.StatusOK)
+	_ = http.NewResponseController(h.ResponseWriter).Flush()
 }
 
 // Unwrap lets http.ResponseController reach the writer below
-func (p *partitioningWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
+func (h *headerHook) Unwrap() http.ResponseWriter { return h.ResponseWriter }
 
-func (p *partitioningWriter) addCopies() {
-	if p.done {
-		return
-	}
-	p.done = true
-
-	lines := p.Header().Values("Set-Cookie")
+// addPartitionedCopies adds the partitioned form of every expiry of one of the named cookies
+func addPartitionedCopies(hdr http.Header, names []string) {
+	lines := hdr.Values("Set-Cookie")
 	out := make([]string, 0, len(lines)*2)
 	for _, line := range lines {
 		c, err := http.ParseSetCookie(line)
-		if err == nil && slices.Contains(p.names, c.Name) && !c.Partitioned && c.MaxAge < 0 {
+		if err == nil && slices.Contains(names, c.Name) && !c.Partitioned && c.MaxAge < 0 {
 			c.Partitioned, c.Secure, c.SameSite = true, true, http.SameSiteNoneMode
 			out = append(out, c.String())
 		}
 		out = append(out, line)
 	}
 	if len(out) > len(lines) {
-		p.Header()["Set-Cookie"] = out
+		hdr["Set-Cookie"] = out
 	}
 }
 
