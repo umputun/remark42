@@ -7,11 +7,11 @@ import { keyedParts } from '../../common/list.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
-import { maxShownComments, noFooter, url } from '../../common/settings.ts';
+import { maxShownComments, noFooter, siteId, url } from '../../common/settings.ts';
 import { getComment } from '../../common/api.ts';
 import { setRedraw, state } from '../../state/state.ts';
 import { fetchBlockedUsers, fetchUser, signout } from '../../state/user.ts';
-import { addComment, fetchComments, loadMoreComments } from '../../state/comments.ts';
+import { addComment, fetchComments, loadMoreComments, threadSettled } from '../../state/comments.ts';
 import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
@@ -141,7 +141,9 @@ export function mountRoot(node: HTMLElement) {
   const settings = slot(blank('div'), (root) => mountSettings(root, settingsProps()));
 
   const formProps = (): Parameters<typeof mountCommentForm>[1] => ({
-    id: encodeURI(url || ''),
+    // the drafts of every widget on this origin share one record, and two sites can show the same
+    // url; the escaped site id has no '/', and reply drafts are keyed by comment ids, which have none
+    id: `${encodeURIComponent(siteId)}/${encodeURI(url || '')}`,
     user: state.user,
     mix: styles.input,
     mode: 'main',
@@ -393,8 +395,13 @@ export function mountRoot(node: HTMLElement) {
     window.setTimeout(() => comment.classList.remove('comment_highlighting'), 5e3);
   }
 
-  /** `restLoaded` is set when the thread was loaded to its end for this link, which happens once */
-  function checkUrlHash(e?: (Event & { newURL: string }) | undefined, restLoaded: boolean = false) {
+  /**
+   * `restTries` counts the loads of the rest of the thread made for this link, up to two. A load of
+   * the thread from its start, made by a change of sort or a reload, drops or replaces the threads
+   * loaded meanwhile, so a link whose comment is not drawn is followed once no such load is on its
+   * way, which `settled` says
+   */
+  function checkUrlHash(e?: (Event & { newURL: string }) | undefined, restTries: number = 0, settled: boolean = false) {
     const hash = e ? `#${e.newURL.split('#')[1]}` : window.location.hash;
 
     if (hash.indexOf(`#${COMMENT_NODE_CLASSNAME_PREFIX}`) !== 0) {
@@ -406,9 +413,13 @@ export function mountRoot(node: HTMLElement) {
       toMessage(hash);
       return;
     }
+    if (!settled) {
+      void threadSettled().then(() => checkUrlHash(undefined, restTries, true));
+      return;
+    }
     const id = getCollapsedParent(hash);
     const topComments = threadIds();
-    if (!restLoaded && topComments.indexOf(id) === -1 && state.comments.page.countLeft > 0) {
+    if (restTries < 2 && topComments.indexOf(id) === -1 && state.comments.page.countLeft > 0) {
       // the comment is on a page not loaded yet: the rest of the thread comes first, and then the
       // link is followed again from the location, which holds the same hash. Only for a comment of
       // this thread: with several widgets on the page the link reaches all of them, and the others
@@ -416,7 +427,7 @@ export function mountRoot(node: HTMLElement) {
       getComment(hash.slice(COMMENT_NODE_CLASSNAME_PREFIX.length + 1)).then(
         () =>
           loadMoreComments({ rest: true }).then(
-            () => checkUrlHash(undefined, true),
+            () => checkUrlHash(undefined, restTries + 1),
             (err) => console.error('Remark42: failed to load the linked comment', err)
           ),
         () => undefined

@@ -322,7 +322,7 @@ func outputs(outDir string, produced []api.OutputFile) (map[string][]byte, error
 }
 
 // renameClasses gives every CSS module class and animation its shipped name: the module's letters,
-// an underscore, the name's letters, as in "c_B". The names mean nothing on purpose, since they
+// an underscore, the name's letters, as in "c_b". The names mean nothing on purpose, since they
 // are not an interface and move whenever a class or a module is added. The underscore is what
 // keeps them apart from everything else a page carries: the single words a code highlighter marks
 // tokens with, which arrive inside comments, and the class names of the host page, which

@@ -3,8 +3,8 @@
 // the caller owns; update() redraws it in place and destroy() stops every timer and listener.
 //
 // The dropdown and the form inside it are built when the dropdown opens and dropped when it
-// closes, and the token and Telegram steps each time they are entered, as the preact component
-// mounted them; within one of them every node stays, so a field keeps its focus and caret.
+// closes, and the token and Telegram steps each time they are entered; within one of them every
+// node stays, so a field keeps its focus and caret.
 
 import { getSignedInUser, getUser } from '../../common/api.ts';
 import { classes, element, placeChildren, svgElement, SVG_NS } from '../../common/dom.ts';

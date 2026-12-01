@@ -64,7 +64,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   let rendering = false;
   let again = false;
 
-  // what the preact component kept as its state
+  // the comment's own state, kept across redraws
   let isCopied = false;
   let editDeadline: number | undefined = deadlineFor(props);
   let watchedDeadline: number | undefined;
@@ -533,7 +533,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       props.collapsed && styles.collapsed,
       props.mix
     );
-    // only when it differs, as preact wrote it: the thread adds a class of its own to highlight the
+    // only when it differs: the thread adds a class of its own to highlight the
     // comment a link points at, and a redraw must leave it on
     if (rootClass !== drawnClass) {
       root.className = rootClass;

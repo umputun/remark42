@@ -24,14 +24,12 @@ export const COMMENTS_PAGE_SIZE = 100;
  * - reloadComments: the loaded part again, kept on screen until the new tree replaces it
  * - loadMoreComments: the threads after the loaded ones: a page of them, or with `rest` all that are left
  */
-export const { fetchComments, reloadComments, loadMoreComments } = createThreadLoading({
+export const { fetchComments, reloadComments, loadMoreComments, threadSettled } = createThreadLoading({
   getPostComments: (sort, params) => api.getPostComments(sort, params),
   pageSize: COMMENTS_PAGE_SIZE,
   state,
   change,
 });
-
-const edited = () => ({ summary: '', time: new Date().toISOString() });
 
 export async function addComment(text: string, title: string, pid?: Comment['id']): Promise<void> {
   const comment = await api.addComment({ text, title, pid });
@@ -45,7 +43,7 @@ export async function updateComment(id: Comment['id'], text: string): Promise<vo
 
 export async function setPinState(id: Comment['id'], value: boolean): Promise<void> {
   await (value ? api.pinComment(id) : api.unpinComment(id));
-  change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], pin: value, edit: edited() }));
+  change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], pin: value }));
 }
 
 /**
@@ -75,7 +73,7 @@ export async function approveComment(id: Comment['id'], text: string, approved: 
 export async function removeComment(id: Comment['id']): Promise<void> {
   if (!state.user) return;
   await (state.user.admin ? api.removeComment(id) : api.removeMyComment(id));
-  change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], delete: true, edit: edited() }));
+  change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], delete: true }));
 }
 
 /** some fields of one comment, as a vote changes its score */

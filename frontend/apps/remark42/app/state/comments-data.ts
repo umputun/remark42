@@ -101,11 +101,10 @@ export function patchComments(
   ids: Comment['id'][],
   patch: Partial<Pick<Comment, 'user' | 'hidden'>>
 ): void {
-  const edit = { summary: '', time: new Date().toISOString() };
   let changed = false;
   for (const id of ids) {
     if (!Object.prototype.hasOwnProperty.call(c.allComments, id)) continue;
-    c.allComments[id] = { ...c.allComments[id], edit, ...patch };
+    c.allComments[id] = { ...c.allComments[id], ...patch };
     changed = true;
   }
   if (changed) c.revision++;

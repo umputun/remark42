@@ -108,6 +108,9 @@ function createInstance(config: typeof window.remark_config, auto = false): Hand
   }
 
   config.url = (config.url || `${window.location.origin}${window.location.pathname}`).split('#')[0];
+  // a copy of its own: the widget the script mounts gets window.remark_config itself, which another
+  // widget's changeTheme writes to as the default for later mounts
+  config = { ...config };
 
   const key = mountKey(config);
   const current = instances.get(root);

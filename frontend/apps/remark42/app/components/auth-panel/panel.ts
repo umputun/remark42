@@ -157,8 +157,7 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
 }
 
 /**
- * A button drawn as a link, working from the keyboard as a link does, as the panel's preact
- * buttons were.
+ * A button drawn as a link, working from the keyboard as a link does.
  */
 function linkButton(onPress: () => void) {
   const button = buttonElement({ kind: 'link', className: styles.adminAction });

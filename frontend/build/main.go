@@ -25,7 +25,7 @@ const (
 func main() {
 	log.SetFlags(0)
 
-	app := flag.String("app", "../apps/remark42", "the widget's directory, holding app, tsconfig.json and node_modules")
+	app := flag.String("app", "../apps/remark42", "the widget's directory, holding app and tsconfig.json")
 	serving := flag.Bool("serve", false, "serve a development build on -addr, rebuilt on change: unminified, with source maps")
 	addr := flag.String("addr", "", "address the development server listens on (default 127.0.0.1:$PORT, port "+defaultPort+")")
 	apiBase := flag.String("api-base", "", "backend the development server proxies /api and /auth to (default $REMARK_API_BASE_URL, "+defaultAPIBase+")")

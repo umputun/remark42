@@ -1,6 +1,6 @@
 // The Telegram sign-in step in plain TypeScript: how to start the bot, the QR code on a wide
 // screen, the error and the Check button. The nodes sit side by side in the caller's element,
-// as the preact TelegramLink's fragment did; nodes() lists them in order after each update.
+// without a wrapper of their own; nodes() lists them in order after each update.
 
 import { classes, element } from '../../common/dom.ts';
 import { API_BASE, BASE_URL } from '../../common/constants.config.ts';
