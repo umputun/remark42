@@ -31,8 +31,7 @@ import (
 )
 
 func TestService_ReplyDepth(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	loc := store.Locator{URL: "https://radio-t.com/depth", SiteID: "radio-t"}
 
@@ -73,8 +72,7 @@ func TestService_ReplyDepth(t *testing.T) {
 
 func TestService_CreateFromEmpty(t *testing.T) {
 	ks := admin.NewStaticKeyStore("secret 123")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: ks}
 	comment := store.Comment{
 		Text:    "text",
@@ -100,8 +98,7 @@ func TestService_CreateFromEmpty(t *testing.T) {
 
 func TestService_CreateSiteDisabled(t *testing.T) {
 	ks := admin.NewStaticStore("secret 123", []string{"xxx"}, nil, "email")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: ks}
 	comment := store.Comment{
 		Text:    "text",
@@ -114,8 +111,7 @@ func TestService_CreateSiteDisabled(t *testing.T) {
 
 func TestService_CreateFromPartial(t *testing.T) {
 	ks := admin.NewStaticKeyStore("secret 123")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: ks}
 	comment := store.Comment{
 		Text:      "text",
@@ -144,8 +140,7 @@ func TestService_CreateFromPartial(t *testing.T) {
 
 func TestService_CreateWithQuotesInTitle(t *testing.T) {
 	ks := admin.NewStaticKeyStore("secret 123")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: ks}
 	comment := store.Comment{
 		Text:      "text",
@@ -174,8 +169,7 @@ func TestService_CreateWithQuotesInTitle(t *testing.T) {
 
 func TestService_CreateFromPartialWithTitle(t *testing.T) {
 	ks := admin.NewStaticKeyStore("secret 123")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: ks,
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{"127.0.0.1"})}
 	defer b.Close()
@@ -311,8 +305,7 @@ func TestService_CreateBlockedDuringTitleFetch(t *testing.T) {
 
 func TestService_Put(t *testing.T) {
 	ks := admin.NewStaticKeyStore("secret 123")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: ks}
 
 	comment := store.Comment{
@@ -374,8 +367,7 @@ func TestService_SetTitle(t *testing.T) {
 	defer tss.Close()
 
 	ks := admin.NewStaticKeyStore("secret 123")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: ks,
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{"127.0.0.1"})}
 	defer b.Close()
@@ -417,8 +409,7 @@ func TestService_CreateOnUnreadablePage(t *testing.T) {
 	}))
 	defer tss.Close()
 
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"),
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{"127.0.0.1"})}
 	defer b.Close()
@@ -436,8 +427,7 @@ func TestService_CreateOnUnreadablePage(t *testing.T) {
 }
 
 func TestService_Vote(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 
 	comment := store.Comment{
@@ -542,8 +532,7 @@ func TestService_Vote(t *testing.T) {
 }
 
 func TestService_VoteLimit(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: 2}
 
 	_, err := b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1",
@@ -565,8 +554,7 @@ func TestService_VoteLimit(t *testing.T) {
 }
 
 func TestService_VotesDisabled(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: 0}
 
 	_, err := b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1",
@@ -575,8 +563,7 @@ func TestService_VotesDisabled(t *testing.T) {
 }
 
 func TestService_VoteAggressive(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 
 	comment := store.Comment{
@@ -635,8 +622,7 @@ func TestService_VoteAggressive(t *testing.T) {
 }
 
 func TestService_VoteConcurrent(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 
 	comment := store.Comment{
@@ -667,8 +653,7 @@ func TestService_VoteConcurrent(t *testing.T) {
 }
 
 func TestService_VoteReleasesScopedLocks(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 
 	_, err := b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1",
@@ -830,8 +815,7 @@ func TestService_PostLockKeepsConcurrentChanges(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			eng, teardown := prepStoreEngine(t)
-			defer teardown()
+			eng := prepStoreEngine(t)
 			held := &heldGetEngine{Interface: eng, reading: make(chan struct{}), release: make(chan struct{})}
 			b := DataStore{Engine: held, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 			defer b.Close()
@@ -941,8 +925,7 @@ func TestService_SetTitleKeepsConcurrentVote(t *testing.T) {
 	defer ts.Close()
 	defer releaseFetch() // a failed wait must not leave the handler, and with it ts.Close, waiting
 
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1,
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 30 * time.Second}, []string{"127.0.0.1"})}
 	defer b.Close()
@@ -984,8 +967,7 @@ func TestService_SetTitleWriteWaitsForPostLock(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	held := &heldGetEngine{Interface: eng, holdCall: 2, reading: make(chan struct{}), release: make(chan struct{})}
 	b := DataStore{Engine: held, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1,
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 30 * time.Second}, []string{"127.0.0.1"})}
@@ -1028,8 +1010,7 @@ func TestService_SetTitleWriteWaitsForPostLock(t *testing.T) {
 // TestService_SetTitleSkipsCommentDeletedDuringFetch deletes the comment while its page is fetched: the title update
 // leaves it deleted and reports no error, as it does for a comment deleted before the fetch
 func TestService_SetTitleSkipsCommentDeletedDuringFetch(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	var locator store.Locator
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		assert.NoError(t, eng.Delete(engine.DeleteRequest{Locator: locator, CommentID: "id-title", DeleteMode: store.SoftDelete}))
@@ -1077,8 +1058,7 @@ func TestService_SetTitleSkipsCommentDeletedBeforeUpdate(t *testing.T) {
 		_, _ = w.Write([]byte("<html><title>post title</title><body>text</body></html>"))
 	}))
 	defer ts.Close()
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: &deleteBeforeUpdate{Interface: eng}, AdminStore: admin.NewStaticKeyStore("secret 123"),
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 30 * time.Second}, []string{"127.0.0.1"})}
 	defer b.Close()
@@ -1109,8 +1089,7 @@ func TestService_SetTitleReturnsUpdateError(t *testing.T) {
 		_, _ = w.Write([]byte("<html><title>post title</title><body>text</body></html>"))
 	}))
 	defer ts.Close()
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: failingUpdate{Interface: eng}, AdminStore: admin.NewStaticKeyStore("secret 123"),
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 30 * time.Second}, []string{"127.0.0.1"})}
 	defer b.Close()
@@ -1145,8 +1124,7 @@ func TestService_DeleteHoldsPostLock(t *testing.T) {
 			mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }}
 			imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
 			defer imgSvc.Close(context.TODO())
-			eng, teardown := prepStoreEngine(t)
-			defer teardown()
+			eng := prepStoreEngine(t)
 			locator := store.Locator{URL: "https://radio-t.com/post", SiteID: "radio-t"}
 			_, err := eng.Create(store.Comment{ID: "c1", Text: "text", Locator: locator, Timestamp: time.Now(),
 				User: store.User{ID: "user1", Name: "user name"}})
@@ -1192,8 +1170,7 @@ func TestService_DeleteHoldsPostLock(t *testing.T) {
 }
 
 func TestService_VotePositive(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"),
 		MaxVotes: -1, PositiveScore: true} // allow positive voting only
 
@@ -1242,8 +1219,7 @@ func TestService_VotePositive(t *testing.T) {
 }
 
 func TestService_VoteControversy(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 
 	c, err := b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-2",
@@ -1273,8 +1249,7 @@ func TestService_VoteControversy(t *testing.T) {
 
 func TestService_RestrictedWords(t *testing.T) {
 	ks := admin.NewStaticKeyStore("secret 123")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	restictedWordLister := StaticRestrictedWordsLister{Words: []string{"restricted"}}
 	b := DataStore{Engine: eng, AdminStore: ks, RestrictedWordsMatcher: NewRestrictedWordsMatcher(restictedWordLister)}
 
@@ -1299,8 +1274,7 @@ func TestService_RestrictedWords(t *testing.T) {
 }
 
 func TestService_EditCommentRestrictedWords(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"),
 		RestrictedWordsMatcher: NewRestrictedWordsMatcher(StaticRestrictedWordsLister{Words: []string{"restricted"}})}
 	defer b.Close()
@@ -1348,8 +1322,7 @@ func TestDataStore_AdminStoreErrors(t *testing.T) {
 		},
 		AdminsFunc: func(string) ([]string, error) { return nil, errors.New("mock admins err") },
 	}
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: &as, MaxVotes: -1}
 	comment := store.Comment{
 		ID:        "c-1",
@@ -1414,8 +1387,7 @@ func TestDataStore_AdminStoreErrors(t *testing.T) {
 }
 
 func TestService_VoteSameIP(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 	b.RestrictSameIPVotes.Enabled = true
 
@@ -1453,8 +1425,7 @@ func TestService_VoteSameIP(t *testing.T) {
 
 // an IPv6 visitor holds a whole /64 network, so its addresses count as one for the same-ip check
 func TestService_VoteSameIPv6Network(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 	b.RestrictSameIPVotes.Enabled = true
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -1505,8 +1476,7 @@ func TestService_voterNetwork(t *testing.T) {
 // several users on one address must not add up: each used to vote against the standing vote and then change
 // their vote, which freed the address for the next one
 func TestService_VoteSameIPManyUsers(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 	b.RestrictSameIPVotes.Enabled = true
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -1541,8 +1511,7 @@ func TestService_VoteSameIPRecordBelongsToVoter(t *testing.T) {
 		return b.Vote(VoteReq{Locator: locator, CommentID: "id-2", UserID: user, UserIP: ip, Val: val})
 	}
 	prep := func(t *testing.T) *DataStore {
-		eng, teardown := prepStoreEngine(t)
-		t.Cleanup(teardown)
+		eng := prepStoreEngine(t)
 		b := &DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
 		b.RestrictSameIPVotes.Enabled = true
 		return b
@@ -1710,8 +1679,7 @@ func TestService_VoteSameIPRecordBelongsToVoter(t *testing.T) {
 
 func TestService_VoteSameIPWithDuration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		eng, teardown := prepStoreEngine(t)
-		defer teardown()
+		eng := prepStoreEngine(t)
 		b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"),
 			MaxVotes: -1}
 		b.RestrictSameIPVotes.Enabled = true
@@ -1771,8 +1739,7 @@ func TestService_VotePrunesExpiredIPs(t *testing.T) {
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				eng, teardown := prepStoreEngine(t)
-				defer teardown()
+				eng := prepStoreEngine(t)
 				b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore(secret), MaxVotes: -1}
 				b.RestrictSameIPVotes.Enabled = tt.enabled
 				b.RestrictSameIPVotes.Duration = tt.duration
@@ -1837,8 +1804,7 @@ func TestService_Controversy(t *testing.T) {
 }
 
 func TestService_Pin(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
 
 	res, err := b.Last("radio-t", 0, time.Time{}, store.User{})
@@ -1862,8 +1828,7 @@ func TestService_Pin(t *testing.T) {
 }
 
 func TestService_EditComment(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
@@ -1891,8 +1856,7 @@ func TestService_EditComment(t *testing.T) {
 }
 
 func TestService_EditCommentKeepsStoredPostURL(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
@@ -1914,8 +1878,7 @@ func TestService_EditCommentKeepsStoredPostURL(t *testing.T) {
 }
 
 func TestService_EditCommentSanitizesSummary(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
@@ -1941,8 +1904,7 @@ func TestService_EditCommentSanitizesSummary(t *testing.T) {
 }
 
 func TestService_ReadSanitizesStoredSummary(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
@@ -1990,8 +1952,7 @@ func TestService_ReadSanitizesStoredSummary(t *testing.T) {
 }
 
 func TestService_DeleteComment(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
@@ -2011,8 +1972,7 @@ func TestService_DeleteComment(t *testing.T) {
 }
 
 func TestService_EditCommentDurationFailed(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticKeyStore("secret 123")}
 
@@ -2030,8 +1990,7 @@ func TestService_EditCommentDurationFailed(t *testing.T) {
 // with a zero edit window the author can neither edit nor delete a comment posted a moment ago, and an admin
 // edits one only with AdminEdits
 func TestService_EditCommentZeroEditWindow(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -2060,8 +2019,7 @@ func TestService_EditCommentZeroEditWindow(t *testing.T) {
 }
 
 func TestService_EditCommentReplyFailed(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	defer b.Close()
 
@@ -2088,8 +2046,7 @@ func TestService_EditCommentReplyFailed(t *testing.T) {
 }
 
 func TestService_EditCommentAdmin(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticKeyStore("secret 123"), AdminEdits: true}
 
@@ -2109,8 +2066,7 @@ func TestService_EditCommentAdmin(t *testing.T) {
 }
 
 func TestService_EditCommentDeleted(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123"), AdminEdits: true}
 	defer b.Close()
 
@@ -2148,8 +2104,7 @@ func TestService_SetTitleDeleted(t *testing.T) {
 	}))
 	defer tss.Close()
 
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"),
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{"127.0.0.1"})}
 	defer b.Close()
@@ -2204,8 +2159,7 @@ func TestService_ChangeDoesNotUndoDelete(t *testing.T) {
 	for _, tt := range tbl {
 		for _, mode := range []store.DeleteMode{store.SoftDelete, store.HardDelete} {
 			t.Run(fmt.Sprintf("%s, delete mode %v", tt.name, mode), func(t *testing.T) {
-				eng, teardown := prepStoreEngine(t)
-				defer teardown()
+				eng := prepStoreEngine(t)
 				// the delete lands right after the change has read the comment, before it writes it back
 				hooked := &deleteAfterGet{Interface: eng,
 					req: engine.DeleteRequest{Locator: locator, CommentID: "id-1", DeleteMode: mode}}
@@ -2268,8 +2222,7 @@ func TestService_ValidateComment(t *testing.T) {
 }
 
 func TestService_Counts(t *testing.T) {
-	b, teardown := prepStoreEngine(t) // two comments for https://radio-t.com
-	defer teardown()
+	b := prepStoreEngine(t) // two comments for https://radio-t.com
 
 	// add one more for https://radio-t.com/2
 	comment := store.Comment{
@@ -2298,8 +2251,7 @@ func TestService_Counts(t *testing.T) {
 
 func TestService_GetMetas(t *testing.T) {
 	// two comments for https://radio-t.com
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticKeyStore("secret 123")}
 
@@ -2344,8 +2296,7 @@ func TestService_GetMetas(t *testing.T) {
 
 func TestService_SetMetas(t *testing.T) {
 	// two comments for https://radio-t.com
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticKeyStore("secret 123")}
 	umetas := []UserMetaData{}
@@ -2374,8 +2325,7 @@ func TestService_SetMetas(t *testing.T) {
 }
 
 func TestService_SetMetasExpiredBlock(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
 
 	expired := UserMetaData{ID: "user1"}
@@ -2394,8 +2344,7 @@ func TestService_SetMetasExpiredBlock(t *testing.T) {
 }
 
 func TestService_UserDetailsOperations(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticKeyStore("secret 123")}
 
@@ -2473,8 +2422,7 @@ func TestService_UserDetailsOperations(t *testing.T) {
 
 func TestService_IsAdmin(t *testing.T) {
 	// two comments for https://radio-t.com
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 
@@ -2530,8 +2478,7 @@ func TestService_AdminForSite(t *testing.T) {
 
 func TestService_HasReplies(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow,
 		AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 	defer b.Close()
@@ -2623,8 +2570,7 @@ func TestService_HasRepliesAfterUserDelete(t *testing.T) {
 	// deleting the author of the only reply leaves the parent without replies straight away
 	for name, mode := range map[string]store.DeleteMode{"soft": store.SoftDelete, "hard": store.HardDelete} {
 		t.Run(name, func(t *testing.T) {
-			eng, teardown := prepStoreEngine(t)
-			defer teardown()
+			eng := prepStoreEngine(t)
 			b := DataStore{Engine: eng, EditDuration: fixtureEditWindow,
 				AdminStore: admin.NewStaticStore("secret 123", []string{"radio-t"}, []string{"user2"}, "user@email.com")}
 			defer b.Close()
@@ -2648,8 +2594,7 @@ func TestService_HasRepliesAfterUserDelete(t *testing.T) {
 func TestService_UserReplies(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// two comments for https://radio-t.com, no reply
-		eng, teardown := prepStoreEngine(t)
-		defer teardown()
+		eng := prepStoreEngine(t)
 		b := DataStore{Engine: eng,
 			AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -2739,8 +2684,7 @@ func TestService_UserReplies(t *testing.T) {
 }
 
 func TestService_UserRepliesLimit(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{}, "user@email.com")}
 
 	loc := store.Locator{URL: "https://radio-t.com/limit", SiteID: "radio-t"}
@@ -2761,8 +2705,7 @@ func TestService_UserRepliesLimit(t *testing.T) {
 }
 
 func TestService_UserRepliesSkipsOrphanReply(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{}, "user@email.com")}
 
 	loc := store.Locator{URL: "https://radio-t.com/orphan", SiteID: "radio-t"}
@@ -2834,8 +2777,7 @@ func (f *failingReads) Find(req engine.FindRequest) ([]store.Comment, error) {
 }
 
 func TestService_UserRepliesBackslashInURL(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{}, "user@email.com")}
 
 	// the url is sanitized on create and again on every read, both passes give the same url
@@ -2867,8 +2809,7 @@ func TestService_UserRepliesBackslashInURL(t *testing.T) {
 }
 
 func TestService_UserRepliesBackslashInStoredURL(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{}, "user@email.com")}
 
 	// older versions stored a url with a single backslash in the query with the backslash doubled, and a reply
@@ -2900,8 +2841,7 @@ func TestService_UserRepliesBackslashInStoredURL(t *testing.T) {
 
 func TestService_Find(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -2938,8 +2878,7 @@ func TestService_Find(t *testing.T) {
 
 // comments stored by a release that marked links nofollow only are read back with ugc added
 func TestService_ReadMarksStoredLinksUGC(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
@@ -2966,8 +2905,7 @@ func (f signerFunc) SignURLs(commentHTML string) string { return f(commentHTML) 
 
 // every read of comments passes their text through ImageURLSigner, and the text stays as stored
 func TestService_ReadSignsImageURLs(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	const stored = `<img src="https://remark42.example.com/api/v1/img?src=aHR0cDovL3gueS9wLnBuZw=="/>`
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com"),
 		ImageURLSigner: signerFunc(func(text string) string { return strings.ReplaceAll(text, `=="`, `==&amp;sig=s"`) })}
@@ -3012,8 +2950,7 @@ func TestService_ReadSignsImageURLs(t *testing.T) {
 
 func TestService_FindSince(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3031,8 +2968,7 @@ func TestService_FindSince(t *testing.T) {
 
 func TestService_Info(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3088,8 +3024,7 @@ func TestService_Info(t *testing.T) {
 
 func TestService_Delete(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3123,8 +3058,7 @@ func TestService_deleteImagesOnCommentDelete(t *testing.T) {
 		defer imgSvc.Close(context.TODO())
 
 		// two comments for https://radio-t.com
-		eng, teardown := prepStoreEngine(t)
-		defer teardown()
+		eng := prepStoreEngine(t)
 		b := DataStore{Engine: eng, EditDuration: 50 * time.Millisecond,
 			AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 
@@ -3188,8 +3122,7 @@ func TestService_DeleteCommentPictures(t *testing.T) {
 		mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }}
 		imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
 		t.Cleanup(func() { imgSvc.Close(context.TODO()) })
-		eng, teardown := prepStoreEngine(t)
-		t.Cleanup(teardown)
+		eng := prepStoreEngine(t)
 		b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 		for _, c := range []store.Comment{
 			// user1 shows their own upload, user2's upload and a cached external image
@@ -3237,8 +3170,7 @@ func TestService_EditCommentPictures(t *testing.T) {
 		mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }}
 		imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
 		t.Cleanup(func() { imgSvc.Close(context.TODO()) })
-		eng, teardown := prepStoreEngine(t)
-		t.Cleanup(teardown)
+		eng := prepStoreEngine(t)
 		b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 		now := time.Now()
 		for _, c := range []store.Comment{
@@ -3289,8 +3221,7 @@ func TestService_EditCommentPicturesUsedOnAnotherPage(t *testing.T) {
 		mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }}
 		imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
 		t.Cleanup(func() { imgSvc.Close(context.TODO()) })
-		eng, teardown := prepStoreEngine(t)
-		t.Cleanup(teardown)
+		eng := prepStoreEngine(t)
 		b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 		now := time.Now()
 		for _, c := range []store.Comment{
@@ -3341,8 +3272,7 @@ func TestService_DeletePicturesUsedOnAnotherPage(t *testing.T) {
 			mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }}
 			imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
 			defer imgSvc.Close(context.TODO())
-			eng, teardown := prepStoreEngine(t)
-			defer teardown()
+			eng := prepStoreEngine(t)
 			b := &DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 			now := time.Now()
 			for _, c := range []store.Comment{
@@ -3398,8 +3328,7 @@ func TestService_PicturesOfHeldComments(t *testing.T) {
 			mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }}
 			imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
 			defer imgSvc.Close(context.TODO())
-			eng, teardown := prepStoreEngine(t)
-			defer teardown()
+			eng := prepStoreEngine(t)
 			b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"),
 				ImageService: imgSvc}
 			now := time.Now()
@@ -3524,8 +3453,7 @@ func TestService_EditCommentPicturesEngineError(t *testing.T) {
 func TestService_EditCommentPicturesStaged(t *testing.T) {
 	fs := &image.FileSystem{Location: t.TempDir(), Staging: t.TempDir()}
 	imgSvc := image.NewService(fs, image.ServiceParams{EditDuration: time.Hour, ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 
 	for _, id := range []string{"user1/gone.png", "user1/kept.png"} {
@@ -3569,8 +3497,7 @@ func TestService_CommentExternalPictures(t *testing.T) {
 				return pic, nil
 			}})
 		t.Cleanup(func() { imgSvc.Close(context.Background()) })
-		eng, teardown := prepStoreEngine(t)
-		t.Cleanup(teardown)
+		eng := prepStoreEngine(t)
 		b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 		return b, fs, func() []string {
 			mu.Lock()
@@ -3609,8 +3536,7 @@ func TestService_CommentExternalPictures(t *testing.T) {
 // DeleteUser removes all comments from user
 func TestService_DeleteUser(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3645,8 +3571,7 @@ func TestService_DeleteUserPictures(t *testing.T) {
 			imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
 			defer imgSvc.Close(context.TODO())
 
-			eng, teardown := prepStoreEngine(t)
-			defer teardown()
+			eng := prepStoreEngine(t)
 			b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 
 			ts := time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC)
@@ -3692,8 +3617,7 @@ func TestService_DeleteUserPicturesNoComments(t *testing.T) {
 	imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
 	defer imgSvc.Close(context.TODO())
 
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 
 	require.NoError(t, b.DeleteUser("radio-t", "no-such-user", store.HardDelete))
@@ -3798,8 +3722,7 @@ func deletedImages(m *image.StoreMock) []string {
 
 func TestService_List(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3830,8 +3753,7 @@ func TestService_List(t *testing.T) {
 
 func TestService_Count(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3861,8 +3783,7 @@ func TestService_Count(t *testing.T) {
 
 func TestService_UserComments(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3886,8 +3807,7 @@ func TestService_UserComments(t *testing.T) {
 
 func TestService_UserCount(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3917,8 +3837,7 @@ func TestService_UserCount(t *testing.T) {
 
 func TestService_DeleteAll(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
 		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
@@ -3958,8 +3877,7 @@ func TestService_submitImages(t *testing.T) {
 		defer imgSvc.Close(context.TODO())
 
 		// two comments for https://radio-t.com
-		eng, teardown := prepStoreEngine(t)
-		defer teardown()
+		eng := prepStoreEngine(t)
 		b := DataStore{Engine: eng, EditDuration: 50 * time.Millisecond,
 			AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 
@@ -3998,8 +3916,7 @@ func TestService_ResubmitStagingImagesHeldComment(t *testing.T) {
 			ImageAPI: "http://127.0.0.1:8080/api/v1/picture/", ProxyAPI: "http://127.0.0.1:8080/api/v1/img"})
 		defer imgSvc.Close(context.TODO())
 
-		eng, teardown := prepStoreEngine(t)
-		defer teardown()
+		eng := prepStoreEngine(t)
 		b := DataStore{Engine: eng, EditDuration: 10 * time.Millisecond, ImageService: imgSvc}
 		_, err := b.Engine.Create(store.Comment{
 			ID: "held", PendingApproval: true,
@@ -4042,8 +3959,7 @@ func TestService_ResubmitStagingImages(t *testing.T) {
 			})
 		defer imgSvc.Close(context.TODO())
 
-		eng, teardown := prepStoreEngine(t)
-		defer teardown()
+		eng := prepStoreEngine(t)
 		b := DataStore{Engine: eng, EditDuration: 10 * time.Millisecond, ImageService: imgSvc}
 
 		// create comment with three images without preparing it properly
@@ -4127,8 +4043,7 @@ func TestService_ResubmitStagingImages_StagedAfterComment(t *testing.T) {
 	// time is stagedAfter after the comment's, and a check whether that picture is committed
 	prep := func(t *testing.T, age, stagedAfter time.Duration) (b *DataStore, imgSvc *image.Service, committed func() bool) {
 		t.Helper()
-		eng, teardown := prepStoreEngine(t)
-		t.Cleanup(teardown)
+		eng := prepStoreEngine(t)
 		dir := t.TempDir()
 		fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
 		imgSvc = image.NewService(fsStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: imageAPI})
@@ -4182,8 +4097,7 @@ func TestService_ResubmitStagingImages_StagedAfterComment(t *testing.T) {
 // restart is committed, although nothing was staged when the server started, as after a graceful stop
 func TestService_ResubmitStagingImages_EditAfterRestart(t *testing.T) {
 	const imageAPI = "http://127.0.0.1:8080/api/v1/picture/"
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	dir := t.TempDir()
 	fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
 	imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: 5 * time.Minute, ImageAPI: imageAPI})
@@ -4506,8 +4420,7 @@ func TestService_DoubleClose_Bolt(t *testing.T) {
 
 func TestService_DoubleClose_Static(t *testing.T) {
 	ks := admin.NewStaticKeyStore("secret 123")
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: ks,
 		TitleExtractor: NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{})}
 	assert.NoError(t, b.Close())
@@ -4568,7 +4481,7 @@ func TestService_ApproveComments(t *testing.T) {
 const fixtureEditWindow = 100 * 365 * 24 * time.Hour
 
 // makes new boltdb, put two records
-func prepStoreEngine(t *testing.T) (e engine.Interface, teardown func()) {
+func prepStoreEngine(t *testing.T) engine.Interface {
 	testDB := path.Join(t.TempDir(), "test.db")
 
 	st := time.Now()
@@ -4595,9 +4508,8 @@ func prepStoreEngine(t *testing.T) (e engine.Interface, teardown func()) {
 	_, err = boltStore.Create(comment)
 	assert.NoError(t, err)
 	t.Logf("prepared store engine in %v", time.Since(st))
-	return boltStore, func() {
-		assert.NoError(t, boltStore.Close())
-	}
+	t.Cleanup(func() { assert.NoError(t, boltStore.Close()) })
+	return boltStore
 }
 
 func getReq(locator store.Locator, commentID string) engine.GetRequest {
@@ -4611,8 +4523,7 @@ func getReq(locator store.Locator, commentID string) engine.GetRequest {
 func TestService_ApproveCommentsDeleted(t *testing.T) {
 	for _, held := range []bool{true, false} {
 		t.Run(fmt.Sprintf("held before the delete %v", held), func(t *testing.T) {
-			eng, teardown := prepStoreEngine(t)
-			defer teardown()
+			eng := prepStoreEngine(t)
 			svc := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
 			locator := store.Locator{URL: "https://radio-t.com/deleted", SiteID: "radio-t"}
 			id, err := svc.Create(store.Comment{Text: "text", Locator: locator, PendingApproval: held,
@@ -4698,8 +4609,7 @@ func TestService_ApproveCommentsReleased(t *testing.T) {
 // a release in "first" mode goes through the author's whole history, past the 500 newest comments a single read
 // of a user's comments returns
 func TestService_ApproveCommentsReleasesWholeHistory(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	svc := DataStore{Engine: eng}
 	locator := store.Locator{URL: "https://radio-t.com/history", SiteID: "radio-t"}
 	user := store.User{ID: "prolific", Name: "prolific user"}
@@ -4728,8 +4638,7 @@ func TestService_ApproveCommentsReleasesWholeHistory(t *testing.T) {
 // a release in "first" mode that fails part-way returns the comments it released before the failure, as they stay
 // released and their readers have to be told
 func TestService_ApproveCommentsFailedReleaseReturnsReleased(t *testing.T) {
-	boltEng, teardown := prepStoreEngine(t)
-	defer teardown()
+	boltEng := prepStoreEngine(t)
 	eng := &failingUpdateEngine{Interface: boltEng, failID: "held-b"}
 	svc := DataStore{Engine: eng}
 	locator := store.Locator{URL: "https://radio-t.com/partial", SiteID: "radio-t"}
@@ -4822,8 +4731,7 @@ func TestService_ApprovalKeepsConcurrentChanges(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			eng, teardown := prepStoreEngine(t)
-			defer teardown()
+			eng := prepStoreEngine(t)
 			user := store.User{ID: "user1", Name: "user name"}
 			now := time.Now()
 			for _, c := range []store.Comment{
@@ -4873,8 +4781,7 @@ func TestService_ApprovalKeepsConcurrentChanges(t *testing.T) {
 // a comment is announced at its first release only: approved, rejected and approved again, it is released again
 // without being returned for an announcement, also when a release under first takes it along
 func TestService_ApproveCommentsReleasedOnce(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	svc := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	locator := store.Locator{URL: "https://radio-t.com/once", SiteID: "radio-t"}
 	user := store.User{ID: "user-once", Name: "user name"}

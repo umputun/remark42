@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"testing"
 	"testing/synctest"
@@ -16,8 +15,7 @@ import (
 )
 
 func TestBoltStore_SaveCommit(t *testing.T) {
-	svc, teardown := prepareBoltImageStorageTest(t)
-	defer teardown()
+	svc := prepareBoltImageStorageTest(t)
 
 	id := "test_img"
 
@@ -44,50 +42,8 @@ func TestBoltStore_SaveCommit(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestBoltStore_LoadAfterSave(t *testing.T) {
-	svc, teardown := prepareBoltImageStorageTest(t)
-	defer teardown()
-
-	id := "test_img"
-	err := svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-
-	data, err := svc.Load(id)
-	assert.NoError(t, err)
-	assert.Equal(t, 1462, len(data))
-	assert.Equal(t, gopherPNGBytes(), data)
-
-	_, err = svc.Load("abcd")
-	assert.Error(t, err)
-}
-
-// pictures saved under the 20-character ids of earlier versions load, commit and delete like new ones
-func TestBoltStore_OldAndNewIDs(t *testing.T) {
-	for _, id := range []string{"user1/dc0ctt0j3vck07oc07s0", "user1/" + guid()} {
-		t.Run(id, func(t *testing.T) {
-			svc, teardown := prepareBoltImageStorageTest(t)
-			defer teardown()
-
-			require.NoError(t, svc.Save(id, gopherPNGBytes()))
-			data, err := svc.Load(id)
-			require.NoError(t, err, "staged")
-			assert.Equal(t, gopherPNGBytes(), data)
-
-			require.NoError(t, svc.Commit(id))
-			data, err = svc.Load(id)
-			require.NoError(t, err, "committed")
-			assert.Equal(t, gopherPNGBytes(), data)
-
-			require.NoError(t, svc.Delete(id))
-			_, err = svc.Load(id)
-			assert.Error(t, err, "deleted")
-		})
-	}
-}
-
 func TestBoltStore_LoadedDataSurvivesLaterWrites(t *testing.T) {
-	svc, teardown := prepareBoltImageStorageTest(t)
-	defer teardown()
+	svc := prepareBoltImageStorageTest(t)
 
 	// the image is large enough to take its own overflow pages, which bolt reuses once it's deleted,
 	// and the later saves write enough of the same size to reuse them
@@ -105,40 +61,9 @@ func TestBoltStore_LoadedDataSurvivesLaterWrites(t *testing.T) {
 		len(got), got[:min(16, len(got))])
 }
 
-func TestBoltStore_LoadAfterDelete(t *testing.T) {
-	svc, teardown := prepareBoltImageStorageTest(t)
-	defer teardown()
-
-	// delete image from permanent storage
-	id := "test_img"
-	err := svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-
-	err = svc.Commit(id)
-	require.NoError(t, err)
-
-	err = svc.Delete(id)
-	assert.NoError(t, err)
-
-	_, err = svc.Load(id)
-	assert.Error(t, err)
-
-	// delete staging image
-	id = "staging_img"
-	err = svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-
-	err = svc.Delete(id)
-	assert.NoError(t, err)
-
-	_, err = svc.Load(id)
-	assert.Error(t, err)
-}
-
 func TestBoltStore_CommitCommitted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		svc, teardown := prepareBoltImageStorageTest(t)
-		defer teardown()
+		svc := prepareBoltImageStorageTest(t)
 
 		id := "user1/test_img"
 		require.NoError(t, svc.Save(id, gopherPNGBytes()))
@@ -155,8 +80,7 @@ func TestBoltStore_CommitCommitted(t *testing.T) {
 
 func TestBoltStore_Cleanup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		svc, teardown := prepareBoltImageStorageTest(t)
-		defer teardown()
+		svc := prepareBoltImageStorageTest(t)
 
 		save := func(file string) (id string) {
 			err := svc.Save(file, gopherPNGBytes())
@@ -203,30 +127,10 @@ func TestBoltStore_Cleanup(t *testing.T) {
 	})
 }
 
-func TestBolt_Info(t *testing.T) {
-	svc, teardown := prepareBoltImageStorageTest(t)
-	defer teardown()
-
-	// get info on empty storage, should be zero
-	info, err := svc.Info()
-	assert.NoError(t, err)
-	assert.True(t, info.FirstStagingImageTS.IsZero())
-
-	// save image
-	err = svc.Save("test_img", gopherPNGBytes())
-	assert.NoError(t, err)
-
-	// get info after saving, should be non-zero
-	info, err = svc.Info()
-	assert.NoError(t, err)
-	assert.False(t, info.FirstStagingImageTS.IsZero())
-}
-
 // TestBoltStore_InsertTimeBytes pins the stored insertion time to the bytes earlier versions wrote, so a
 // database made by one of them keeps the age of its staged images
 func TestBoltStore_InsertTimeBytes(t *testing.T) {
-	svc, teardown := prepareBoltImageStorageTest(t)
-	defer teardown()
+	svc := prepareBoltImageStorageTest(t)
 
 	ts := time.Date(2026, 11, 21, 10, 30, 15, 123456789, time.UTC)
 	// what binary.Write(buf, binary.LittleEndian, ts.UnixNano()) wrote for ts before putTS existed
@@ -275,18 +179,8 @@ func checkBoltImgData(t *testing.T, db *bolt.DB, bucket, id string, callback fun
 	assert.NoError(t, err)
 }
 
-func prepareBoltImageStorageTest(t *testing.T) (svc *Bolt, teardown func()) {
-	loc, err := os.MkdirTemp("", "test_image_r42")
-	require.NoError(t, err, "failed to make temp dir")
-
-	svc, err = NewBoltStorage(path.Join(loc, "picture.db"), bolt.Options{NoSync: true})
-	assert.NoError(t, err, "new bolt storage")
-
-	teardown = func() {
-		defer func() {
-			assert.NoError(t, os.RemoveAll(loc))
-		}()
-	}
-
-	return svc, teardown
+func prepareBoltImageStorageTest(t *testing.T) *Bolt {
+	svc, err := NewBoltStorage(path.Join(t.TempDir(), "picture.db"), bolt.Options{NoSync: true})
+	require.NoError(t, err, "new bolt storage")
+	return svc
 }

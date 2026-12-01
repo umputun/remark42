@@ -23,8 +23,7 @@ import (
 )
 
 func TestNative_Export(t *testing.T) {
-	b, teardown := prep(t) // write 2 comments
-	defer teardown()
+	b := prep(t) // write 2 comments
 	assert.NoError(t, b.SetReadOnly(store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, true))
 	assert.NoError(t, b.SetVerified("radio-t", "user1", true))
 	assert.NoError(t, b.SetBlock("radio-t", "user2", true, time.Hour))
@@ -73,8 +72,7 @@ func TestNative_Export(t *testing.T) {
 }
 
 func TestNative_Import(t *testing.T) {
-	b, teardown := prep(t) // write 2 comments
-	defer teardown()
+	b := prep(t) // write 2 comments
 
 	inp := `{"version":1,"users":[{"id":"user1","blocked":{"status":false,"until":"0001-01-01T00:00:00Z"},"verified":true},{"id":"user2","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"},"verified":false}],"posts":[{"url":"https://radio-t.com","read_only":true}]}
 	{"id":"efbc17f177ee1a1c0ee6e1e025749966ec071adc","pid":"","text":"some text, <a href=\"http://radio-t.com\" rel=\"nofollow\">link</a>","user":{"name":"user name","id":"user1","picture":"","ip":"293ec5b0cf154855258824ec7fac5dc63d176915","admin":false},"locator":{"site":"radio-t","url":"https://radio-t.com"},"score":0,"votes":{},"time":"2017-12-20T15:18:22-06:00"}
@@ -150,8 +148,7 @@ func TestNative_ImportRefusesBackupOfAnotherSite(t *testing.T) {
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			b, teardown := prep(t) // write 2 comments
-			defer teardown()
+			b := prep(t) // write 2 comments
 			readOnly := store.Locator{SiteID: "radio-t", URL: "https://radio-t.com"}
 			other := store.Locator{SiteID: "radio-t", URL: "https://radio-t.com/2"}
 			require.NoError(t, b.SetReadOnly(readOnly, true))
@@ -177,8 +174,7 @@ func TestNative_ImportRefusesBackupOfAnotherSite(t *testing.T) {
 
 func TestNative_ImportOlderBackups(t *testing.T) {
 	t.Run("site of the first comment", func(t *testing.T) {
-		b, teardown := prep(t)
-		defer teardown()
+		b := prep(t)
 		inp := `{"version":1,"users":[{"id":"user3","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"}}],"posts":[]}` + "\n" +
 			`{"id":"c1","text":"own site","user":{"name":"user name","id":"user1"},` +
 			`"locator":{"site":"radio-t","url":"https://radio-t.com/3"},"time":"2017-12-20T15:18:22-06:00"}`
@@ -193,8 +189,7 @@ func TestNative_ImportOlderBackups(t *testing.T) {
 	})
 
 	t.Run("metadata only, no site to compare", func(t *testing.T) {
-		b, teardown := prep(t)
-		defer teardown()
+		b := prep(t)
 		inp := `{"version":1,"users":[{"id":"user3","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"}}],` +
 			`"posts":[{"url":"https://radio-t.com/2","read_only":true}]}`
 		size, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
@@ -208,8 +203,7 @@ func TestNative_ImportOlderBackups(t *testing.T) {
 	})
 
 	t.Run("site of a first comment with a wrong value elsewhere", func(t *testing.T) {
-		b, teardown := prep(t)
-		defer teardown()
+		b := prep(t)
 		inp := `{"version":1,"users":[],"posts":[]}
 	{"id":"c1","locator":{"site":"other","url":42}}`
 		_, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
@@ -229,8 +223,7 @@ func TestNative_ImportOlderBackups(t *testing.T) {
 	}
 	for _, tt := range unknown {
 		t.Run("first comment unreadable, "+tt.name, func(t *testing.T) {
-			b, teardown := prep(t)
-			defer teardown()
+			b := prep(t)
 			_, err := (&Native{DataStore: b}).Import(strings.NewReader(head+tt.first), "radio-t")
 			require.ErrorIs(t, err, ErrSiteUnknown)
 			comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
@@ -242,8 +235,7 @@ func TestNative_ImportOlderBackups(t *testing.T) {
 }
 
 func TestNative_ExportImportKeepsSiteThroughMapper(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 	buf := &bytes.Buffer{}
 	_, err := (&Native{DataStore: b}).Export(buf, "radio-t")
 	require.NoError(t, err)
@@ -271,8 +263,7 @@ func TestNative_ImportWithMapperBadRecord(t *testing.T) {
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			b, teardown := prep(t)
-			defer teardown()
+			b := prep(t)
 			inp := `{"version":1}` + "\n" + good + "\n" + tt.bad + "\n" + strings.ReplaceAll(good, `"c1"`, `"c3"`) + "\n"
 			size, err := (&Native{DataStore: b}).Import(WithMapper(strings.NewReader(inp), mapper), "radio-t")
 			require.Error(t, err, "a record the mapper can't read fails the import")
@@ -282,8 +273,7 @@ func TestNative_ImportWithMapperBadRecord(t *testing.T) {
 }
 
 func TestNative_ImportWithMapper(t *testing.T) {
-	b, teardown := prep(t) // write 2 comments
-	defer teardown()
+	b := prep(t) // write 2 comments
 
 	// want to remap comments to https://rdt.c
 	rules := `https://radio-t.com* https://rdt.c*`
@@ -321,8 +311,7 @@ func TestNative_ImportWithMapper(t *testing.T) {
 }
 
 func TestNative_ImportWrongVersion(t *testing.T) {
-	b, teardown := prep(t) // write 2 comments
-	defer teardown()
+	b := prep(t) // write 2 comments
 
 	inp := `{"version":2,"users":[{"id":"user1","blocked":{"status":false,"until":"0001-01-01T00:00:00Z"},"verified":true},{"id":"user2","blocked":{"status":true,"until":"2018-12-23T02:55:22.472041-06:00"},"verified":false}],"posts":[{"url":"https://radio-t.com","read_only":true}]}
 	{"id":"efbc17f177ee1a1c0ee6e1e025749966ec071adc","pid":"","text":"some text, <a href=\"http://radio-t.com\" rel=\"nofollow\">link</a>","user":{"name":"user name","id":"user1","picture":"","ip":"293ec5b0cf154855258824ec7fac5dc63d176915","admin":false},"locator":{"site":"radio-t","url":"https://radio-t.com"},"score":0,"votes":{},"time":"2017-12-20T15:18:22-06:00"}
@@ -335,8 +324,7 @@ func TestNative_ImportWrongVersion(t *testing.T) {
 	assert.Equal(t, 0, size)
 }
 func TestNative_ImportManyWithError(t *testing.T) {
-	b, teardown := prep(t) // write 2 comments
-	defer teardown()
+	b := prep(t) // write 2 comments
 
 	goodRec := `{"id":"%d","pid":"","text":"some text, <a href=\"http://radio-t.com\" rel=\"nofollow\">link</a>","user":{"name":"user name","id":"user1","picture":"","profile":"","admin":false},"locator":{"site":"radio-t","url":"https://radio-t.com"},"score":0,"votes":{},"time":"2017-12-20T15:18:22-06:00"}` + "\n"
 
@@ -359,7 +347,7 @@ func TestNative_ImportManyWithError(t *testing.T) {
 }
 
 // makes new boltdb, put two records
-func prep(t *testing.T) (ds *service.DataStore, teardown func()) {
+func prep(t *testing.T) *service.DataStore {
 	testDB := filepath.Join(t.TempDir(), "migrator.db")
 
 	boltStore, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{SiteID: "radio-t", FileName: testDB})
@@ -385,9 +373,8 @@ func prep(t *testing.T) (ds *service.DataStore, teardown func()) {
 	_, err = b.Create(comment)
 	assert.NoError(t, err)
 
-	return b, func() {
-		require.NoError(t, b.Close())
-	}
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+	return b
 }
 
 func TestNative_ImportMalformedStream(t *testing.T) {
@@ -399,8 +386,7 @@ func TestNative_ImportMalformedStream(t *testing.T) {
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			b, teardown := prep(t)
-			defer teardown()
+			b := prep(t)
 			inp := `{"version":1,"users":[{"id":"user1","blocked":{"status":false},"verified":true}],"posts":[]}
 	{"id":"c1","text":"some text","user":{"name":"user name","id":"user1"},"locator":{"site":"radio-t","url":"https://radio-t.com"},"time":"2017-12-20T15:18:22-06:00"}
 	` + tt.tail
@@ -435,8 +421,7 @@ func TestNative_ImportMalformedStream(t *testing.T) {
 }
 
 func TestNative_ImportRestoresMetasWhenCommentRejected(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	inp := `{"version":1,"users":[{"id":"user1","blocked":{"status":false},"verified":true},{"id":"user2","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"}}],"posts":[{"url":"https://radio-t.com","read_only":true}]}
 	{"id":"c1","text":"some text","user":{"name":"user name","id":"user1"},"locator":{"site":"radio-t","url":"https://radio-t.com"},"time":"2017-12-20T15:18:22-06:00"}
@@ -452,8 +437,7 @@ func TestNative_ImportRestoresMetasWhenCommentRejected(t *testing.T) {
 }
 
 func TestNative_ImportKeepsCommentsOfReadOnlyPost(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	closed := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
 	require.NoError(t, b.SetReadOnly(closed, true))
@@ -474,8 +458,7 @@ func TestNative_ImportKeepsCommentsOfReadOnlyPost(t *testing.T) {
 }
 
 func TestNative_ImportKeepsCommentsWithRestrictedWords(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	buf := &bytes.Buffer{}
 	_, err := (&Native{DataStore: b}).Export(buf, "radio-t")
@@ -489,8 +472,7 @@ func TestNative_ImportKeepsCommentsWithRestrictedWords(t *testing.T) {
 }
 
 func TestNative_ImportSkipsRecordWithWrongValue(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	inp := `{"version":1,"users":[{"id":"user1","blocked":{"status":false},"verified":true}],"posts":[]}
 	{"id":"c1","text":"text 1","user":{"name":"user name","id":"user1"},"locator":{"site":"radio-t","url":"https://radio-t.com"},"time":"2017-12-20T15:18:22-06:00"}
@@ -514,8 +496,7 @@ func TestNative_ImportSkipsRecordWithWrongValue(t *testing.T) {
 }
 
 func TestNative_ExportKeepsStoredComments(t *testing.T) {
-	b, teardown := prep(t) // write 2 comments
-	defer teardown()
+	b := prep(t) // write 2 comments
 	b.MaxVotes = service.UnlimitedVotes
 	_, err := b.Vote(service.VoteReq{Locator: store.Locator{SiteID: "radio-t", URL: "https://radio-t.com"},
 		CommentID: "efbc17f177ee1a1c0ee6e1e025749966ec071adc", UserID: "user3", UserIP: "1.2.3.4", Val: true})
@@ -540,8 +521,7 @@ func TestNative_ExportKeepsStoredComments(t *testing.T) {
 }
 
 func TestNative_ExportDropsTitleOfDeletedComment(t *testing.T) {
-	b, teardown := prep(t) // write 2 comments
-	defer teardown()
+	b := prep(t) // write 2 comments
 	const deletedID = "efbc17f177ee1a1c0ee6e1e025749966ec071adc"
 
 	// both comments get a title, and the first is stored the way a delete used to leave it: no text, the title kept
@@ -576,8 +556,7 @@ func TestNative_ExportDropsTitleOfDeletedComment(t *testing.T) {
 }
 
 func TestNative_ImportClearsBlockedMarkInComments(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	// backups made by earlier versions carry "block":true inside comments of a user blocked at export time
 	inp := `{"version":1,"users":[],"posts":[]}
@@ -596,8 +575,7 @@ func TestNative_ImportClearsBlockedMarkInComments(t *testing.T) {
 }
 
 func TestNative_ImportRestoresUserDetails(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	inp := `{"version":1,"users":[{"id":"user1","details":{"user_id":"user1","email":"user1@example.com"}},{"id":"user2","details":{"user_id":"user2","telegram":"user2_tg"}}],"posts":[]}
 	{"id":"c1","text":"some text","user":{"name":"user name","id":"user1"},"locator":{"site":"radio-t","url":"https://radio-t.com"},"time":"2017-12-20T15:18:22-06:00"}`
@@ -615,8 +593,7 @@ func TestNative_ImportRestoresUserDetails(t *testing.T) {
 }
 
 func TestNative_ExportImportKeepsEachUsersDetails(t *testing.T) {
-	b, teardown := prep(t)
-	defer teardown()
+	b := prep(t)
 
 	// user1 sorts before user2 in the details bucket, so a value left over from user1's record would reach user2's
 	_, err := b.SetUserTelegram("radio-t", "user1", "user1_tg")
