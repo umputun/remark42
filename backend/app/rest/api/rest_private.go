@@ -235,7 +235,9 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	s.cache.Flush(cache.Flusher(comment.Locator.SiteID).
 		Scopes(comment.Locator.URL, lastCommentsScope, comment.User.ID, comment.Locator.SiteID))
 
-	if s.notifyService != nil {
+	// a comment deleted before the read above, as when a permanent block of its author lands in between, is not
+	// announced: it has no text left, and a delete also ends a hold, so it would go to readers unmoderated
+	if s.notifyService != nil && !finalComment.Deleted {
 		// a comment held for premoderation is announced to admins only, without its text; the readers learn
 		// about it when it is approved
 		audience := notify.AudienceAll

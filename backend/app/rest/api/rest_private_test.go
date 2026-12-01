@@ -1102,6 +1102,61 @@ func TestRest_UpdateHoldingAgainNotifiesAdmins(t *testing.T) {
 	}
 }
 
+// deleteRepliesOnCreate stores a reply and deletes it at once, as a permanent block of its author does when it lands
+// between the store's write of a new comment and the create handler's read of it
+type deleteRepliesOnCreate struct {
+	engine.Interface
+}
+
+func (e deleteRepliesOnCreate) Create(c store.Comment) (string, error) {
+	id, err := e.Interface.Create(c)
+	if err != nil || c.ParentID == "" {
+		return id, err
+	}
+	return id, e.Delete(engine.DeleteRequest{Locator: c.Locator, CommentID: id, DeleteMode: store.SoftDelete})
+}
+
+// a comment deleted before the create handler reads it back is not announced to anyone: a delete ends its hold,
+// so under premoderation it would otherwise go to the readers without having been approved
+func TestRest_CreateDeletedMeanwhileNotAnnounced(t *testing.T) {
+	for _, strategy := range []string{"all", "none"} {
+		t.Run(strategy, func(t *testing.T) {
+			mockDestination := &fakeDestination{}
+			ts, srv := startupT(t, func(srv *Rest) {
+				p, err := NewPremoderator(strategy, srv.DataService)
+				require.NoError(t, err)
+				srv.Premoderator = p
+				srv.DataService.Engine = deleteRepliesOnCreate{Interface: srv.DataService.Engine}
+				srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+			})
+			defer srv.NotifyService.Close()
+
+			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+			parentID := addComment(t, store.Comment{Text: "parent", Locator: locator}, ts)
+			waitForCount(t, 1, func() int { return len(mockDestination.Get()) }, "the parent is announced")
+
+			replyID := addComment(t, store.Comment{Text: "reply", ParentID: parentID, Locator: locator}, ts)
+			reply, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: replyID})
+			require.NoError(t, err)
+			require.True(t, reply.Deleted, "the reply is deleted before the handler reads it")
+			require.False(t, reply.PendingApproval, "and no longer held")
+
+			// a comment on another post, created after the reply, is announced after the reply would be, as the
+			// notifications go out in order
+			otherID := addComment(t, store.Comment{Text: "another comment", Locator: store.Locator{SiteID: "remark42",
+				URL: "https://radio-t.com/blah2"}}, ts)
+			announced := func() (ids []string) {
+				for _, r := range mockDestination.Get() {
+					ids = append(ids, r.Comment.ID)
+				}
+				return ids
+			}
+			require.Eventually(t, func() bool { return slices.Contains(announced(), otherID) }, waitTimeout, pollInterval)
+			assert.Equal(t, []string{parentID, otherID}, announced(), "the deleted reply is not announced")
+		})
+	}
+}
+
 // TestRest_UpdatePremoderationLinks verifies the PremoderationLinks strategy on edit:
 // removing links auto-approves, verified/admin bypass link changes, and unchanged links keep status.
 func TestRest_UpdatePremoderationLinks(t *testing.T) {
