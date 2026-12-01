@@ -21,7 +21,6 @@ import (
 
 	"github.com/go-pkgz/auth/v2/token"
 	R "github.com/go-pkgz/rest"
-	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/umputun/remark42/backend/app/rest"
 )
@@ -576,12 +575,10 @@ func (h *handoffs) redeemCtrl(w http.ResponseWriter, r *http.Request) {
 	// a session of its own: the same account, issued now, with an id, and so an xsrf token, the
 	// session the popup holds does not share
 	claims := token.Claims{
-		User: recorded.User,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:   recorded.Issuer,
-			ID:       hex.EncodeToString(cid),
-			Audience: recorded.Audience,
-		},
+		User:         recorded.User,
+		Issuer:       recorded.Issuer,
+		ID:           hex.EncodeToString(cid),
+		Audience:     recorded.Audience,
 		SessionOnly:  recorded.SessionOnly,
 		NoAva:        recorded.NoAva,
 		AuthProvider: recorded.AuthProvider,

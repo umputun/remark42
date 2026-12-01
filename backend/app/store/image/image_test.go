@@ -89,8 +89,7 @@ func assertImageFits(t *testing.T, data []byte, limitW, limitH int) {
 }
 
 func TestService_SaveTooLarge(t *testing.T) {
-	svc := Service{ImageAPI: "/blah/"}
-	svc.MaxSize = 2000
+	svc := Service{ImageAPI: "/blah/", MaxSize: 2000}
 	_, err := svc.Save("user2", io.MultiReader(gopherPNG(), gopherPNG()))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "is too large")

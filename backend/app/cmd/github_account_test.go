@@ -228,8 +228,8 @@ func TestServerApp_GithubAccount(t *testing.T) {
 		u := token.User{ID: accountID, Name: "octocat"}
 		u.SetStrAttr(githubLoginAttr, "octocat")
 		tkn, tknErr := app.restSrv.Authenticator.TokenService().Token(token.Claims{
-			RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
-			User:             &u,
+			Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute)),
+			User: &u,
 		})
 		require.NoError(t, tknErr)
 		claims, parseErr := app.restSrv.Authenticator.TokenService().Parse(tkn)
@@ -286,8 +286,8 @@ func TestServerApp_GithubAccount(t *testing.T) {
 	blocked := token.User{ID: otherAccountID, Name: "blocked"}
 	blocked.SetStrAttr(githubLoginAttr, "blocked")
 	tkn, err := app.restSrv.Authenticator.TokenService().Token(token.Claims{
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
-		User:             &blocked,
+		Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute)),
+		User: &blocked,
 	})
 	require.NoError(t, err)
 	claims, err := app.restSrv.Authenticator.TokenService().Parse(tkn)
@@ -303,8 +303,8 @@ func TestServerApp_GithubAccount(t *testing.T) {
 	held := token.User{ID: otherAccountID, Name: "heldonly"}
 	held.SetStrAttr(githubLoginAttr, "heldonly")
 	tkn, err = app.restSrv.Authenticator.TokenService().Token(token.Claims{
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
-		User:             &held,
+		Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute)),
+		User: &held,
 	})
 	require.NoError(t, err)
 	claims, err = app.restSrv.Authenticator.TokenService().Parse(tkn)

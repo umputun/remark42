@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"crypto/sha1" //nolint:gosec // reproduces the unsalted anonymous ID the server must no longer issue
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"image/png"
@@ -1386,14 +1386,12 @@ func TestServerApp_BlockEndsSessionWithExpiredToken(t *testing.T) {
 	expiredToken := func(id string, user token.User) string {
 		t.Helper()
 		return signRawToken(t, token.Claims{
-			RegisteredClaims: jwt.RegisteredClaims{
-				ID:        id,
-				Audience:  jwt.ClaimStrings{"remark"},
-				Issuer:    "remark42",
-				ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
-				NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour)),
-			},
-			User: &user,
+			ID:        id,
+			Audience:  jwt.ClaimStrings{"remark"},
+			Issuer:    "remark42",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
+			NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour)),
+			User:      &user,
 		})
 	}
 
@@ -1523,8 +1521,8 @@ func TestServerApp_PatreonPaidStatusPeriod(t *testing.T) {
 			rest.SetPaidSubUntil(&u, until)
 		}
 		return signRawToken(t, token.Claims{
-			RegisteredClaims: jwt.RegisteredClaims{ID: id, Audience: jwt.ClaimStrings{"remark"}, Issuer: "remark42",
-				ExpiresAt: jwt.NewNumericDate(expires), NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour))},
+			ID: id, Audience: jwt.ClaimStrings{"remark"}, Issuer: "remark42",
+			ExpiresAt: jwt.NewNumericDate(expires), NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour)),
 			User: &u,
 		})
 	}
@@ -1598,8 +1596,8 @@ func TestServerApp_PatreonPaidStatusPeriod(t *testing.T) {
 	signIn := token.User{ID: "patreon_6", Name: "subscriber 6"}
 	signIn.SetPaidSub(true)
 	tkn, err := app.restSrv.Authenticator.TokenService().Token(token.Claims{
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(valid)},
-		User:             &signIn,
+		Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(valid),
+		User: &signIn,
 	})
 	require.NoError(t, err)
 	claims, err = app.restSrv.Authenticator.TokenService().Parse(tkn)
@@ -1616,8 +1614,8 @@ func TestServerApp_PatreonPaidStatusWithoutSubscribersOnly(t *testing.T) {
 	u.SetPaidSub(true)
 	u.SetBoolAttr("blocked", false)
 	tkn, err := app.restSrv.Authenticator.TokenService().Token(token.Claims{
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
-		User:             &u,
+		Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute)),
+		User: &u,
 	})
 	require.NoError(t, err)
 	claims, err := app.restSrv.Authenticator.TokenService().Parse(tkn)
@@ -1628,7 +1626,7 @@ func TestServerApp_PatreonPaidStatusWithoutSubscribersOnly(t *testing.T) {
 
 func TestTokenExpired(t *testing.T) {
 	claims := func(exp *jwt.NumericDate) token.Claims {
-		return token.Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: exp}, User: &token.User{ID: "user"}}
+		return token.Claims{ExpiresAt: exp, User: &token.User{ID: "user"}}
 	}
 	svc := token.NewService(token.Opts{SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil })})
 

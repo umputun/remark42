@@ -54,7 +54,7 @@ type FindRequest struct {
 	Since        time.Time     `json:"since"`             // time limit for found results
 	Limit        int           `json:"limit,omitempty"`
 	Skip         int           `json:"skip,omitempty"`
-	AdminRequest bool `json:"admin_request,omitempty"`
+	AdminRequest bool          `json:"admin_request,omitempty"`
 }
 
 // InfoRequest is the input of Info operation used to get meta data about posts
