@@ -1972,3 +1972,36 @@ func TestRest_UserCommentsCountMatchesList(t *testing.T) {
 		})
 	}
 }
+
+// a deleted comment is not held, so with premoderation on a reader still gets it as the parent of its replies: in
+// the plain list of a post, which the widget nests by parent id, and by its id, as a link to it opens
+func TestRest_DeletedParentWithPremoderation(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("links", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	parentID := addComment(t, store.Comment{Text: "parent", Locator: locator}, ts)
+	replyID := addComment(t, store.Comment{Text: "reply", ParentID: parentID, Locator: locator}, ts)
+
+	_, code := callAdminOnly(t, http.MethodDelete,
+		fmt.Sprintf("%s/api/v1/admin/comment/%s?site=remark42&url=%s", ts.URL, parentID, locator.URL), adminUmputunToken)
+	require.Equal(t, http.StatusOK, code)
+
+	res := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?site=remark42&url="+locator.URL, "", "")
+	ids := make([]string, 0, len(res.Comments))
+	for _, c := range res.Comments {
+		ids = append(ids, c.ID)
+		if c.ID == parentID {
+			assert.True(t, c.Deleted, "the parent is listed as deleted")
+		}
+	}
+	assert.ElementsMatch(t, []string{parentID, replyID}, ids, "the deleted parent is listed with its reply")
+
+	body, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=%s", ts.URL, parentID, locator.URL), "", "")
+	require.Equal(t, http.StatusOK, code, body)
+	c := store.Comment{}
+	require.NoError(t, json.Unmarshal([]byte(body), &c))
+	assert.True(t, c.Deleted, "the deleted parent answers by its id")
+}

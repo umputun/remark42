@@ -4607,6 +4607,34 @@ func getReq(locator store.Locator, commentID string) engine.GetRequest {
 	}
 }
 
+// an approval or a rejection leaves a deleted comment as it is, whether it was held or published when deleted
+func TestService_ApproveCommentsDeleted(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		t.Run(fmt.Sprintf("held before the delete %v", held), func(t *testing.T) {
+			eng, teardown := prepStoreEngine(t)
+			defer teardown()
+			svc := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+			locator := store.Locator{URL: "https://radio-t.com/deleted", SiteID: "radio-t"}
+			id, err := svc.Create(store.Comment{Text: "text", Locator: locator, PendingApproval: held,
+				User: store.User{ID: "user1", Name: "user name"}})
+			require.NoError(t, err)
+			require.NoError(t, svc.Delete(locator, id, store.SoftDelete))
+			deleted, err := eng.Get(getReq(locator, id))
+			require.NoError(t, err)
+
+			for _, approve := range []bool{false, true} {
+				c, released, e := svc.ApproveComments(locator, id, approve, true)
+				require.NoError(t, e, "approve %v", approve)
+				assert.True(t, c.Deleted)
+				assert.Empty(t, released, "approve %v releases nothing", approve)
+				res, e := eng.Get(getReq(locator, id))
+				require.NoError(t, e)
+				assert.Equal(t, deleted, res, "approve %v leaves the deleted comment as it was", approve)
+			}
+		})
+	}
+}
+
 func TestService_ApproveCommentsReleased(t *testing.T) {
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
 	user := store.User{ID: "user1", Name: "user name"}

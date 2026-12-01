@@ -287,6 +287,30 @@ func TestService_Nop(t *testing.T) {
 	assert.Equal(t, uint32(1), s.closed.Load())
 }
 
+// a reply to a deleted comment, in any premoderation mode, does not quote its parent as a held comment: deleting a
+// comment ends its hold, and the deleted parent has no text left to quote
+func TestService_ReplyToDeletedParent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		locator := store.Locator{SiteID: "site", URL: "https://example.org/"}
+		parent := store.Comment{ID: "p1", Text: "<p>the parent text</p>", Locator: locator, User: store.User{ID: "u1", Name: "to"}}
+		parent.SetDeleted(store.SoftDelete) // as the engines delete a comment
+		reply := store.Comment{ID: "r1", ParentID: "p1", Text: "<p>the reply text</p>", Locator: locator,
+			User: store.User{ID: "u2", Name: "from"}}
+		d := &MockDest{}
+		s := NewService(&mockStore{data: map[string]store.Comment{"p1": parent}, userDetails: map[string]string{}}, 1, d)
+
+		s.Submit(Request{Comment: reply})
+		synctest.Wait()
+		s.Close()
+
+		require.Len(t, d.Get(), 1)
+		r := d.Get()[0]
+		require.Equal(t, "p1", r.parent.ID, "the request carries the parent")
+		assert.False(t, r.parent.PendingApproval, "the deleted parent is not held")
+		assert.NotContains(t, (&Telegram{}).buildMessage(r), pendingApprovalText, "the parent is not quoted as held")
+	})
+}
+
 type mockStore struct {
 	data        map[string]store.Comment
 	userDetails map[string]string
