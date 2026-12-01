@@ -22,6 +22,7 @@ import {
   literalWords,
   ruleSelectors,
   stylesheets,
+  withoutComments,
   withoutTestIds,
 } from '../tests/class-names.ts';
 
@@ -305,6 +306,30 @@ describe('the stylesheets a widget is joined from', () => {
   it('are the only ones: a list holds nothing but its files', () => {
     for (const list of LISTS) {
       assert.equal(besidesImports(read(list)), '', `${list} has rules of its own`);
+    }
+  });
+
+  // the widget's document loads the instance owner's custom.css after remark.css, and a rule in no
+  // layer wins over every layered one whatever the selectors: that is what lets the owner's
+  // `.comment-username` beat the built-in `.comment-user .comment-username`
+  it('of the comments widget are all in the remark42 layer, so custom.css wins over them', () => {
+    for (const rule of atRules(read('remark.css'))) {
+      assert.match(
+        rule,
+        /^@import url\(''\) layer\(remark42\)$/,
+        `remark.css: "${rule}" puts a file outside the remark42 layer, where it beats custom.css`
+      );
+    }
+  });
+
+  // an important declaration in a layer beats every one outside it, the owner's included
+  it('of the comments widget mark nothing important', () => {
+    for (const path of imported(read('remark.css'))) {
+      const sheet = relative(app, resolve(app, path)).replaceAll('\\', '/');
+      assert.ok(
+        !/!\s*important/i.test(withoutComments(read(sheet))),
+        `${sheet} marks a declaration important, which custom.css could then not override`
+      );
     }
   });
 });

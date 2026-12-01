@@ -11,7 +11,8 @@
 # had just accepted.
 #
 # .dockerignore decides what goes into the image, and the compose files configure the instances
-# the suite talks to, so an edit to either is a different stack too.
+# the suite talks to, so an edit to either is a different stack too, and so is one to e2e/custom.css,
+# the stylesheet the main instance mounts.
 #
 # Tracked content is covered exactly; an untracked file changes the digest when it appears,
 # by name, but later edits to it do not.
@@ -19,7 +20,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-sources="backend frontend Dockerfile docker-init.sh .dockerignore compose-e2e-test.yml compose-e2e-coverage.yml e2e/telegramstub e2e/oauthstub"
+sources="backend frontend Dockerfile docker-init.sh .dockerignore compose-e2e-test.yml compose-e2e-coverage.yml e2e/telegramstub e2e/oauthstub e2e/custom.css"
 
 if command -v sha256sum >/dev/null 2>&1; then
 	sha256=sha256sum

@@ -82,6 +82,9 @@ services:
       - E2E_SOURCE_STAMP=${E2E_STAMP:-unstamped}
     volumes:
       - remark42-e2e-var:/srv/var
+      # an instance owner's own stylesheet, mounted the way the Custom styles page says, so the
+      # widget's document on this instance loads it after its own
+      - ./e2e/custom.css:/srv/web/custom.css:ro
     depends_on:
       mailpit:
         condition: service_healthy

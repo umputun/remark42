@@ -173,12 +173,13 @@ These were deliberately not bumped because each is a config-migration or bundle-
 
 ## `/web` has a second source
 
-`privacy.html`, `markdown-help.html`, `400x400.jpeg`, the ghost avatar `ghost.svg`, the sign-in
+`privacy.html`, `markdown-help.html`, `custom.css`, `400x400.jpeg`, the ghost avatar `ghost.svg`, the sign-in
 provider icons, the emoji table `emoji.json`, the message catalogues `<locale>.json`, the widget's own document `iframe.html` and the pages
 that host the widget (`index.html`, `counter.html`, `last-comments.html`, `deleteme.html`,
 `comments.html`) live in `backend/app/webassets/assets` and are embedded in the Go binary. They are
 plain files: the bundler builds no HTML. `iframe.html` links `remark.css` itself, so the dev server
-extracts CSS to files as the production build does. The three pages that name a site spell it
+extracts CSS to files as the production build does, and after it `custom.css`, an empty file here
+that an instance owner replaces with their own styles. The three pages that name a site spell it
 `site_id:"remark"`, exactly, because the server replaces that text with the first configured site,
 and `comments.html` carries `{% REMARK_URL %}`, which the server fills in too. `counter.mjs`, the
 comment counter for host pages, is a script written by hand in the same directory: no type checking,

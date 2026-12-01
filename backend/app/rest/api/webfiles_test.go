@@ -494,6 +494,55 @@ func TestRest_FileServerEtagFollowsTheWebRootFile(t *testing.T) {
 	assert.NotEqual(t, etag, newEtag)
 }
 
+// TestRest_FileServerCustomStylesheet covers custom.css, which the widget's document links after its
+// own stylesheet: the binary answers it with the empty file it embeds, so the link never fails, and a
+// file the operator puts into the web root replaces it, as a stylesheet with a validator that
+// follows the file, so an edit reaches the next page load without a restart
+func TestRest_FileServerCustomStylesheet(t *testing.T) {
+	t.Run("embedded", func(t *testing.T) {
+		router := routegroup.New(http.NewServeMux())
+		addFileServer(router, fstest.MapFS{}, filepath.Join(t.TempDir(), "absent"), "test-version", "https://remark.example.com", "")
+		ts := httptest.NewServer(router)
+		defer ts.Close()
+
+		resp, err := http.Get(ts.URL + "/web/custom.css")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "text/css; charset=utf-8", resp.Header.Get("Content-Type"))
+		assert.Contains(t, string(body), "custom-styles", "the embedded file points at the documentation")
+		assert.NotContains(t, string(body), "{", "the embedded file holds no rule of its own")
+	})
+
+	t.Run("web root", func(t *testing.T) {
+		webRoot := t.TempDir()
+		sheet := filepath.Join(webRoot, "custom.css")
+		require.NoError(t, os.WriteFile(sheet, []byte(".comment { color: red }"), 0o600))
+
+		router := routegroup.New(http.NewServeMux())
+		addFileServer(router, fstest.MapFS{}, webRoot, "test-version", "https://remark.example.com", "")
+		ts := httptest.NewServer(router)
+		defer ts.Close()
+		url := ts.URL + "/web/custom.css"
+
+		code, body, etag := revalidate(t, url, "")
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, ".comment { color: red }", body, "the operator's file replaces the embedded one")
+		require.NotEmpty(t, etag)
+
+		code, _, _ = revalidate(t, url, etag)
+		assert.Equal(t, http.StatusNotModified, code, "an unchanged file keeps its validator")
+
+		require.NoError(t, os.WriteFile(sheet, []byte(".comment { color: tan }"), 0o600))
+		code, body, newEtag := revalidate(t, url, etag)
+		assert.Equal(t, http.StatusOK, code, "an edited file reaches a browser that holds the old one")
+		assert.Equal(t, ".comment { color: tan }", body)
+		assert.NotEqual(t, etag, newEtag)
+	})
+}
+
 // TestWebFingerprint covers the name resolution: the fingerprint has to come from the file the
 // file server answers with, which for the directory is its index page and for a legacy .js name
 // the .mjs sibling, and there is none where no file answers
