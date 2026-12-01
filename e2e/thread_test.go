@@ -638,3 +638,77 @@ func TestThread_RetryFollowsALinkToAComment(t *testing.T) {
 	waitVisible(t, comment(frame, text))
 	waitVisible(t, frame.Locator("#"+id+".comment_highlighting"))
 }
+
+// regression: a sort change during a link's rest-of-thread load left the link unfollowed
+func TestThread_LinkFollowedAfterASortDropsItsPage(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	text := func(i int) string { return fmt.Sprintf("sorted link %d %s", i, runID) }
+	ids := make([]string, 3)
+	for i := range ids {
+		ids[i] = seedComment(t, thread, text(i), "")
+	}
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	held := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	var rests atomic.Int32
+	var secondOffset atomic.Value
+	require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+		u, err := neturl.Parse(route.Request().URL())
+		if err != nil {
+			_ = route.Continue()
+			return
+		}
+		q := u.Query()
+		switch {
+		case q.Has("limit"):
+			q.Set("limit", "1")
+			u.RawQuery = q.Encode()
+			_ = route.Continue(playwright.RouteContinueOptions{URL: new(u.String())})
+		case q.Has("offset_id") && rests.Add(1) == 1:
+			close(held)
+			go func() {
+				<-release
+				_ = route.Continue()
+			}()
+		case q.Has("offset_id"):
+			secondOffset.CompareAndSwap(nil, q.Get("offset_id"))
+			_ = route.Continue()
+		default:
+			_ = route.Continue()
+		}
+	}))
+
+	embedConfigOn(t, page, "/web/privacy.html#remark42__comment-"+ids[1],
+		map[string]any{"url": thread, "default_sort": sortNewestFirst})
+	frame := widget(t, page)
+	select {
+	case <-held:
+	case <-time.After(waitTimeout):
+		require.FailNow(t, "the widget did not ask for the rest of the thread for the link")
+	}
+	waitVisible(t, comment(frame, text(2)))
+	setSort(t, frame, sortOldestFirst)
+	waitVisible(t, comment(frame, text(0)))
+	close(release)
+
+	eventually(t, waitTimeout, "the widget did not ask for the rest of the thread after the new first page", func() bool {
+		v, _ := secondOffset.Load().(string)
+		return v == ids[0]
+	})
+	target := frame.Locator("#remark42__comment-" + ids[1])
+	eventually(t, waitTimeout, "the linked comment was not highlighted", func() bool {
+		class, cerr := pollAttr(target, "class")
+		return cerr == nil && strings.Contains(class, "comment_highlighting")
+	})
+}
