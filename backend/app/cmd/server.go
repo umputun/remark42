@@ -1705,6 +1705,8 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 			return true
 		}),
 		JWTQuery:            api.QueryTokenParam, // not the default "token", which carries the delete-me token
+		DisableJWTQuery:     true,                // a token is never taken from a URL, where somebody else can put one
+		AuthRoutePath:       "/auth",             // endpoints answer at one path, sign-out also per provider, see api.Rest.routes
 		AvatarStore:         avas,
 		AvatarResizeLimit:   s.Avatar.RszLmt,
 		AvatarIdenticonSize: identiconSize,

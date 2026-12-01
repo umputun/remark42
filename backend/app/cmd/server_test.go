@@ -1719,6 +1719,29 @@ func TestServerApp_QueryTokenIgnored(t *testing.T) {
 	assert.Empty(t, cookies, "a sign-out request without the reader's XSRF header must not end the session")
 }
 
+// the auth handler takes the provider and the action from the end of the path unless it is told where it is
+// mounted, and the auth routes' rate limiter and email checks go by the path, so each endpoint must answer at
+// one path only
+func TestServerApp_AuthEndpointsAtOnePath(t *testing.T) {
+	app := startServerApp(t, nil)
+
+	client := http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+	get := func(path string) int {
+		t.Helper()
+		resp, err := client.Get(fmt.Sprintf("http://localhost:%d%s", app.Port, path))
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		return resp.StatusCode
+	}
+
+	assert.Equal(t, http.StatusOK, get("/auth/status"))
+	for _, path := range []string{"/auth/x/status", "/auth/x/github/login?site=remark", "/auth/nosuch/login?site=remark",
+		"/auth/nosuch/logout"} {
+		assert.Equal(t, http.StatusNotFound, get(path), path)
+	}
+}
+
 func TestServerCommand_parseSameSite(t *testing.T) {
 	tbl := []struct {
 		inp string

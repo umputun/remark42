@@ -81,6 +81,7 @@ type Opts struct {
 	XSRFHeaderKey     string
 	XSRFIgnoreMethods []string
 	JWTQuery          string
+	DisableJWTQuery   bool          // never read a token from the query, JWTQuery is then unused
 	AudienceReader    Audience      // allowed aud values
 	Issuer            string        // optional value for iss claim, usually application name
 	AudSecrets        bool          // uses different secret for differed auds. important: adds pre-parsing of unverified token
@@ -323,18 +324,20 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 	return claims, nil
 }
 
-// Get token from url, header or cookie. When a user token is read from a cookie,
-// XSRF protection requires the request header to match the token claim ID (the
-// value Set also writes to the XSRF cookie), unless DisableXSRF is set, the request
-// method is in XSRFIgnoreMethods, or the claims carry no user.
+// Get token from url, header or cookie, in that order; the url is skipped with DisableJWTQuery.
+// When a user token is read from a cookie, XSRF protection requires the request header to match
+// the token claim ID (the value Set also writes to the XSRF cookie), unless DisableXSRF is set,
+// the request method is in XSRFIgnoreMethods, or the claims carry no user.
 func (j *Service) Get(r *http.Request) (Claims, string, error) {
 
 	fromCookie := false
 	tokenString := ""
 
 	// try to get from "token" query param
-	if tkQuery := r.URL.Query().Get(j.JWTQuery); tkQuery != "" {
-		tokenString = tkQuery
+	if !j.DisableJWTQuery {
+		if tkQuery := r.URL.Query().Get(j.JWTQuery); tkQuery != "" {
+			tokenString = tkQuery
+		}
 	}
 
 	// try to get from JWT header

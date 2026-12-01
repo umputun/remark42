@@ -7,13 +7,13 @@ require (
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/alecthomas/chroma/v3 v3.0.0
 	github.com/didip/tollbooth/v8 v8.0.1
-	github.com/go-pkgz/auth/v2 v2.6.2
+	github.com/go-pkgz/auth/v2 v2.7.0
 	github.com/go-pkgz/jrpc v0.5.0
 	github.com/go-pkgz/lcw/v2 v2.1.3
 	github.com/go-pkgz/lgr v0.14.0
 	github.com/go-pkgz/notify v1.6.1
 	github.com/go-pkgz/repeater/v2 v2.3.0
-	github.com/go-pkgz/rest v1.25.0
+	github.com/go-pkgz/rest v1.26.0
 	github.com/go-pkgz/routegroup v1.6.3
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0

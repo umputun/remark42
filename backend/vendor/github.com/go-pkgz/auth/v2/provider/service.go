@@ -132,6 +132,15 @@ func sessionOnlyFromRequest(r *http.Request) bool {
 	return false
 }
 
+// withoutQuery returns a copy of r without the query, to log a request whose query can carry a token
+func withoutQuery(r *http.Request) *http.Request {
+	cr := *r
+	u := *r.URL
+	u.RawQuery = ""
+	cr.URL = &u
+	return &cr
+}
+
 // handshakeFromCookie reads the handshake token from the JWT cookie only, ignoring the JWT query
 // parameter and header that TokenService.Get would otherwise prefer. Get skips the expiry check for
 // cookies, so an expired token is rejected here; a token without exp is accepted.

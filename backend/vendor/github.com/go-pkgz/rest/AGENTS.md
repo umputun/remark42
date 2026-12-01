@@ -20,7 +20,7 @@ Dependencies are deliberately tiny: only `stretchr/testify` (tests) and `golang.
 Three public packages and one internal:
 - **`rest`** (root) — all middlewares plus JSON/error/file-server helpers.
 - **`logger`** — request-logging middleware, split out so it can be wired to any backend via the `logger.Backend` interface (`Logf(format, args...)`). Configured with functional options (`logger.New(logger.Prefix(...), logger.WithBody, ...)`).
-- **`realip`** — `realip.Get(r)` extracts the client IP from proxy headers. Used by both `rest.RealIP` and the `logger` package. Only public IPs are accepted from headers.
+- **`realip`** — `realip.Get(r)` extracts the client IP from proxy headers. Used by `rest.RealIP`, `OnlyFrom` and the `logger` package. Only public IPs are accepted from headers. `realip.GetTrusted(r, trusted)` reads `X-Forwarded-For` (and with `realip.PreferXRealIP()` first `X-Real-IP`) only from a peer in the trusted list; `rest.RealIPWithTrustedProxies` sets `RemoteAddr` from it and removes the forwarding headers, so the later `realip.Get` calls agree with it.
 - **`internal/requestid`**: the request ID that `Trace` keeps in the request context, shared with the `logger` package, which can't import `rest` because `rest` imports it.
 
 ### Middleware conventions
