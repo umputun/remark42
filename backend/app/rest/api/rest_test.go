@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -736,6 +738,242 @@ func TestRest_Shutdown(t *testing.T) {
 	case <-done:
 	case <-time.After(serverStopTimeout):
 		t.Fatal("rest server did not stop after Shutdown")
+	}
+}
+
+// a handler still running when the servers report a clean drain is waited for: an http/2 handler can outlive
+// its connection. Here no server runs at all, which drains at once, and the handler is tracked directly
+func TestRest_ShutdownWaitsAfterCleanDrain(t *testing.T) {
+	srv := &Rest{requestStopWait: time.Hour}
+	started, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	h := srv.requests.track(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-release
+	}))
+	go func() {
+		defer close(finished)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	}()
+	<-started
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		srv.Shutdown()
+	}()
+	require.Eventually(t, func() bool {
+		buf := make([]byte, 8<<20)
+		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*inflight).wait")
+	}, waitTimeout, pollInterval, "Shutdown does not wait for the handler after a clean drain")
+	select {
+	case <-shutdownDone:
+		t.Fatal("Shutdown returned while the handler was still running")
+	default:
+	}
+	close(release)
+	<-finished
+	select {
+	case <-shutdownDone:
+	case <-time.After(serverStopTimeout):
+		t.Fatal("Shutdown did not return after the handler ended")
+	}
+}
+
+// a handler behind R.Timeout keeps running on its own goroutine after its request is canceled, while the
+// middleware returns at once; Shutdown waits for that handler too, as it may be writing to a store
+func TestRest_ShutdownWaitsForHandlerBehindTimeout(t *testing.T) {
+	srv := &Rest{requestStopWait: time.Hour}
+	started, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	h := srv.requests.track(srv.timeout(time.Hour)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-release // a store call that does not check the request's context
+	})))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	go func() {
+		defer close(finished)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost, "/", http.NoBody))
+	}()
+	<-started
+	cancel()
+	<-finished // the middleware returned; the handler behind it still runs
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		srv.Shutdown()
+	}()
+	require.Eventually(t, func() bool {
+		buf := make([]byte, 8<<20)
+		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*inflight).wait")
+	}, waitTimeout, pollInterval, "Shutdown does not wait for the handler behind R.Timeout")
+	close(release)
+	select {
+	case <-shutdownDone:
+	case <-time.After(serverStopTimeout):
+		t.Fatal("Shutdown did not return after the handler ended")
+	}
+}
+
+// a request that reaches the handler after Shutdown has waited for the others is refused, so it cannot use a
+// store that is being closed
+func TestRest_ShutdownRefusesLateRequests(t *testing.T) {
+	srv := &Rest{requestStopWait: time.Millisecond}
+	called := false
+	h := srv.requests.track(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	srv.Shutdown()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.False(t, called, "a request after Shutdown reached the handler")
+}
+
+// an http/1 request whose body the handler leaves unread is not canceled by closing its connection, as the
+// server does not read from it; Shutdown cancels it through the base context of its requests
+func TestRest_ShutdownCancelsRequestWithUnreadBody(t *testing.T) {
+	started, canceled := make(chan struct{}), make(chan struct{})
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(canceled)
+		case <-time.After(serverStopTimeout):
+		}
+	})
+	srv := &Rest{requestStopWait: time.Hour}
+	srv.httpServer = srv.makeHTTPServer("127.0.0.1", 0, handler)
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = srv.httpServer.Serve(ln)
+	}()
+	defer func() { <-served }()
+	defer srv.httpServer.Close()
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ln.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+	body := strings.Repeat("x", 1<<20)
+	_, err = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s", len(body), body[:1<<10])
+	require.NoError(t, err)
+	select {
+	case <-started:
+	case <-time.After(waitTimeout):
+		t.Fatal("the request did not start")
+	}
+
+	srv.Shutdown()
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("Shutdown returned and the request with an unread body was not canceled")
+	}
+}
+
+// TestRest_ShutdownWaitsForCanceledRequests checks that a request still running when the drain deadline passes
+// has its context canceled, and that Shutdown returns once the request ends, or after requestStopWait for one
+// that keeps running
+func TestRest_ShutdownWaitsForCanceledRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ends bool // the request ends once released after its cancel; otherwise only after Shutdown returns
+	}{{name: "request ends after its cancel", ends: true}, {name: "request keeps running", ends: false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			started, canceled, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(finished)
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				close(started)
+				<-r.Context().Done()
+				close(canceled)
+				<-release
+			})
+			srv := &Rest{requestStopWait: time.Hour}
+			if !tc.ends {
+				srv.requestStopWait = time.Millisecond
+			}
+			srv.httpServer = srv.makeHTTPServer("127.0.0.1", 0, handler)
+			lc := net.ListenConfig{}
+			ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			served := make(chan struct{})
+			go func() {
+				defer close(served)
+				_ = srv.httpServer.Serve(ln)
+			}()
+			clientDone := make(chan struct{})
+			go func() {
+				defer close(clientDone)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ln.Addr().String(), http.NoBody)
+				if err != nil {
+					return
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					return
+				}
+				_, _ = io.Copy(io.Discard, resp.Body) // until Shutdown closes the connection
+				_ = resp.Body.Close()
+			}()
+			defer func() {
+				<-served
+				<-clientDone
+			}()
+			defer srv.httpServer.Close() // a failed wait below must not leave the server behind for goleak
+			defer func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			}()
+			select {
+			case <-started:
+			case <-time.After(waitTimeout):
+				t.Fatal("the request did not start")
+			}
+
+			shutdownDone := make(chan struct{})
+			go func() {
+				defer close(shutdownDone)
+				srv.Shutdown()
+			}()
+			select {
+			case <-canceled:
+			case <-time.After(waitTimeout):
+				t.Fatal("the request was not canceled after the drain deadline")
+			}
+
+			if tc.ends {
+				require.Eventually(t, func() bool {
+					buf := make([]byte, 8<<20)
+					return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*inflight).wait")
+				}, waitTimeout, pollInterval, "Shutdown does not wait for the canceled request")
+				close(release)
+			}
+			select {
+			case <-shutdownDone:
+			case <-time.After(serverStopTimeout):
+				t.Fatal("Shutdown did not return")
+			}
+			select {
+			case <-finished:
+				assert.True(t, tc.ends, "Shutdown waits for the request only up to requestStopWait")
+			default:
+				assert.False(t, tc.ends, "Shutdown returned before the canceled request ended")
+			}
+		})
 	}
 }
 

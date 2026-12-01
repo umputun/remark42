@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"crypto/sha1" //nolint:gosec // reproduces the unsalted anonymous ID the server must no longer issue
 	"crypto/tls"
 	"encoding/base64"
@@ -717,6 +718,79 @@ func TestServerApp_RunWaitsForHTTPShutdown(t *testing.T) {
 	buf := make([]byte, 8<<20)
 	stacks := string(buf[:runtime.Stack(buf, true)])
 	assert.NotContains(t, stacks, "(*Rest).Shutdown", "run returned while the http server was still shutting down")
+}
+
+// loopingExporter exports the site again and again, as an export of a large site reads one topic after another,
+// until an export fails. It closes started on the first call and sends the error the loop ended with to done
+type loopingExporter struct {
+	migrator.Exporter
+	started chan struct{}
+	done    chan error
+}
+
+func (l loopingExporter) Export(w io.Writer, siteID string) (int, error) {
+	close(l.started)
+	for {
+		if _, err := l.Exporter.Export(w, siteID); err != nil {
+			l.done <- err
+			return 0, err
+		}
+	}
+}
+
+// TestServerApp_ShutdownStopsExportBeforeStoresClose checks that an export still running when the http drain
+// deadline passes is stopped at its next write, and that run waits for it before closing the stores it reads.
+// A streamed export writes to the connection, a file export to a buffer in memory
+func TestServerApp_ShutdownStopsExportBeforeStoresClose(t *testing.T) {
+	for _, mode := range []string{"stream", "file"} {
+		t.Run(mode, func(t *testing.T) {
+			app, ctx, cancel := prepServerApp(t, nil)
+			defer cancel()
+			exporter := loopingExporter{Exporter: app.restSrv.Migrator.NativeExporter, started: make(chan struct{}), done: make(chan error, 1)}
+			app.restSrv.Migrator.NativeExporter = exporter
+			errCh := make(chan error, 1)
+			go func() { errCh <- app.run(ctx) }()
+			waitForHTTPServerStart(t, app.Port)
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+				fmt.Sprintf("http://localhost:%d/api/v1/admin/export?site=remark&mode=%s", app.Port, mode), http.NoBody)
+			require.NoError(t, err)
+			req.SetBasicAuth("admin", "password")
+			clientDone := make(chan struct{})
+			defer func() { <-clientDone }()
+			go func() {
+				defer close(clientDone)
+				resp, doErr := http.DefaultClient.Do(req)
+				if doErr != nil {
+					return
+				}
+				_, _ = io.Copy(io.Discard, resp.Body) // reads until the server ends the response or drops the connection
+				_ = resp.Body.Close()
+			}()
+			select {
+			case <-exporter.started:
+			case <-time.After(serverStopTimeout):
+				t.Fatal("the export did not start")
+			}
+			cancel()
+
+			select {
+			case err = <-errCh:
+				require.NoError(t, err)
+			case <-time.After(serverStopTimeout):
+				t.Fatal("server app did not stop after context cancel")
+			}
+			select {
+			case err = <-exporter.done:
+				// a streamed export can lose the race between its context check and the closed connection
+				stopped := errors.Is(err, context.Canceled) || mode == "stream" && errors.Is(err, net.ErrClosed)
+				assert.True(t, stopped, "the export is stopped by its canceled request, not by a closed store: %v", err)
+			default:
+				assert.Fail(t, "the export was still running when run returned and its stores were closed")
+				<-exporter.done // the closed store ends it
+			}
+		})
+	}
 }
 
 // TestServerApp_RunStopsHTTPWhenHTTPSCannotStart checks that with ssl, when the https server fails to start

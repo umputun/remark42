@@ -86,6 +86,9 @@ type Rest struct {
 	handoffs         *handoffs     // set by routes
 	// writeStallTimeout is how long a chunk of a response may wait for the client to read it
 	writeStallTimeout time.Duration
+	// requestStopWait is how long Shutdown waits for the requests it cancels to end, requestStopWait when unset
+	requestStopWait time.Duration
+	requests        inflight // the requests the servers are handling
 }
 
 // LoadingCache defines interface for caching
@@ -184,16 +187,25 @@ func (s *Rest) Run(address string, port int) {
 	log.Printf("[WARN] https server terminated, %s", err)
 }
 
-// Shutdown rest http server
+// requestStopWait is how long Shutdown waits, after the drain, for the requests it cancels to end. A canceled
+// export stops at its next write; the wait is bounded, as a container is killed some seconds after it is told to stop
+const requestStopWait = 5 * time.Second
+
+// Shutdown rest http server. It gives the requests in progress a second to finish, then closes the connections
+// of the ones still running, which cancels them, and waits up to requestStopWait for them to return, so the
+// stores they read can be closed after it
 func (s *Rest) Shutdown() {
 	log.Print("[WARN] shutdown rest server")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	s.lock.Lock()
+	defer s.lock.Unlock()
 	s.shutdownRequested = true
+	drained := true
 	if s.httpServer != nil {
 		if err := s.httpServer.Shutdown(ctx); err != nil {
 			log.Printf("[DEBUG] http shutdown error, %s", err)
+			drained = false
 		}
 		log.Print("[DEBUG] shutdown http server completed")
 	}
@@ -202,16 +214,118 @@ func (s *Rest) Shutdown() {
 		log.Print("[WARN] shutdown https server")
 		if err := s.httpsServer.Shutdown(ctx); err != nil {
 			log.Printf("[DEBUG] https shutdown error, %s", err)
+			drained = false
 		}
 		log.Print("[DEBUG] shutdown https server completed")
 	}
-	s.lock.Unlock()
+	if !drained {
+		// the drain deadline passed with requests still running: canceling their contexts stops the ones that
+		// check it, and closing their connections fails a write blocked on a client
+		s.requests.cancel()
+		for _, srv := range []*http.Server{s.httpServer, s.httpsServer} {
+			if srv != nil {
+				_ = srv.Close()
+			}
+		}
+	}
+	// waited for after a clean drain too: an http/2 handler can outlive its connection, which the drain counts
+	wait := cmp.Or(s.requestStopWait, requestStopWait)
+	if !s.requests.wait(wait) {
+		log.Printf("[WARN] requests still running %s after they were canceled, shutdown goes on without them", wait)
+	}
+}
+
+// timeout is R.Timeout with the handler it runs counted by Shutdown's wait as well. R.Timeout runs the handler
+// on a goroutine of its own and returns once the request is canceled, so counting only the outer request would
+// let the stores close under a store write still in progress behind it
+func (s *Rest) timeout(d time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return R.Timeout(d)(s.requests.track(next))
+	}
+}
+
+// inflight counts the requests the servers are handling, so Shutdown can wait for them to end, and holds the
+// context they derive from, so Shutdown can cancel them
+type inflight struct {
+	mu       sync.Mutex
+	n        int           // requests being handled
+	idle     chan struct{} // closed when n drops to zero
+	closed   bool          // set by wait: a request arriving after it is refused
+	ctx      context.Context
+	cancelFn context.CancelFunc
+}
+
+// baseContext is the context every request of the servers derives from
+func (f *inflight) baseContext(net.Listener) context.Context {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctx == nil {
+		f.ctx, f.cancelFn = context.WithCancel(context.Background())
+	}
+	return f.ctx
+}
+
+// cancel cancels the context of every request, including one whose connection close would not cancel it, as an
+// http/1 request with a body left unread
+func (f *inflight) cancel() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cancelFn != nil {
+		f.cancelFn()
+	}
+}
+
+// track counts the requests h handles, and refuses the ones that arrive once Shutdown has stopped waiting
+func (f *inflight) track(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		if f.closed {
+			f.mu.Unlock()
+			http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
+			return
+		}
+		if f.n == 0 {
+			f.idle = make(chan struct{})
+		}
+		f.n++
+		f.mu.Unlock()
+		defer func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.n--
+			if f.n == 0 {
+				close(f.idle)
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
+
+// wait refuses new requests, waits for up to d for the requests in progress to end and reports whether they did
+func (f *inflight) wait(d time.Duration) bool {
+	f.mu.Lock()
+	f.closed = true
+	if f.n == 0 {
+		f.mu.Unlock()
+		return true
+	}
+	idle := f.idle
+	f.mu.Unlock()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-idle:
+		return true
+	case <-timer.C:
+		return false
+	}
 }
 
 func (s *Rest) makeHTTPServer(address string, port int, router http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", address, port),
-		Handler:           router,
+		Handler:           s.requests.track(router), // Shutdown waits for the requests still running after its drain
+		BaseContext:       s.requests.baseContext,   // and cancels them when the drain deadline passes
 		ReadHeaderTimeout: 5 * time.Second,
 		// no WriteTimeout, as a long export would hit it; stalledWriteLimit cuts a response the client stops reading
 		IdleTimeout: 30 * time.Second,
@@ -297,7 +411,7 @@ func (s *Rest) routes() http.Handler {
 	// the auth group's timeout
 	router.Mount(strings.TrimSuffix(handoffRoutePrefix, "/")).Route(func(r *routegroup.Bundle) {
 		r.Use(noCORS, authCookies)
-		r.Use(R.Timeout(handoffStatusWait + 10*time.Second))
+		r.Use(s.timeout(handoffStatusWait + 10*time.Second))
 		// without the body, which carries the verifier that redeems a sign-in
 		r.Use(logger.New(reqLog, logger.IPfn(ipFn), logger.Prefix("[INFO]")).Handler, rejectEmbedded, rateLimiter(2), R.NoCache)
 		r.HandleFunc("GET /start", ho.startCtrl)
@@ -312,7 +426,7 @@ func (s *Rest) routes() http.Handler {
 		// outside the timeout, so it sees the response the popup gets: a callback that runs past the
 		// deadline answers 504 without its session, and must not complete the frame's sign-in either
 		r.Use(ho.recordHandoff)
-		r.Use(R.Timeout(cmp.Or(s.authTimeout, 5*time.Second)))
+		r.Use(s.timeout(cmp.Or(s.authTimeout, 5*time.Second)))
 		// sign-in and sign-out are not for an image or another embedded resource. Refused ahead of
 		// the limiter, so such requests do not use up what it allows the reader's own. singleAuthPath
 		// also goes ahead of the limiter and of validEmailAuth, which both go by the path
@@ -323,7 +437,7 @@ func (s *Rest) routes() http.Handler {
 
 	// avatars are served at the root, where pictures stored by older versions point, and under the api
 	avatarRoutes := func(r *routegroup.Bundle) {
-		r.Use(R.Timeout(5 * time.Second))
+		r.Use(s.timeout(5 * time.Second))
 		r.Use(rateLimiter(100))
 		r.Handle(LegacyAvatarRoutePath+"/", avatarHandler)
 	}
@@ -339,7 +453,7 @@ func (s *Rest) routes() http.Handler {
 
 	// open routes
 	rapi.Group().Route(func(ropen *routegroup.Bundle) {
-		ropen.Use(R.Timeout(30 * time.Second))
+		ropen.Use(s.timeout(30 * time.Second))
 		// every widget loads its configuration and its thread as it starts
 		ropen.Use(widgetLoadLimiter(s.openRouteLimiter, apiRoutePath+"/config", apiRoutePath+"/find"))
 		ropen.Use(authMiddleware.Trace, R.NoCache, logInfoWithBody)
@@ -367,7 +481,7 @@ func (s *Rest) routes() http.Handler {
 	// invalidation on revalidation); error responses get Cache-Control: no-store
 	// so transient failures aren't pinned in the cache.
 	rapi.Group().Route(func(ropen *routegroup.Bundle) {
-		ropen.Use(R.Timeout(30 * time.Second))
+		ropen.Use(s.timeout(30 * time.Second))
 		ropen.Use(rateLimiter(10))
 		ropen.Use(authMiddleware.Trace, logInfoWithBody)
 		ropen.HandleFunc("GET /img", s.ImageProxy.Handler)
@@ -387,7 +501,7 @@ func (s *Rest) routes() http.Handler {
 		rauth.HandleFunc("GET /userdata", s.privRest.userAllDataCtrl)
 
 		rauth.Group().Route(func(r *routegroup.Bundle) {
-			r.Use(R.Timeout(30 * time.Second))
+			r.Use(s.timeout(30 * time.Second))
 			r.HandleFunc("GET /user", s.privRest.userInfoCtrl)
 			// a read, which the comment form repeats while it waits for the confirmation link. Under the
 			// update limit it would share a bucket with DELETE /email and refuse the reader's Unsubscribe
@@ -403,7 +517,7 @@ func (s *Rest) routes() http.Handler {
 
 		// bounded admin operations return small responses and get the enforcing request timeout
 		radmin.Group().Route(func(r *routegroup.Bundle) {
-			r.Use(R.Timeout(30 * time.Second))
+			r.Use(s.timeout(30 * time.Second))
 			r.HandleFunc("DELETE /comment/{id}", s.adminRest.deleteCommentCtrl)
 			r.HandleFunc("PUT /user/{userid}", s.adminRest.setBlockCtrl)
 			r.HandleFunc("DELETE /user/{userid}", s.adminRest.deleteUserCtrl)
@@ -431,7 +545,7 @@ func (s *Rest) routes() http.Handler {
 	// protected routes, throttled per client address to UpdateLimiter requests a second, 10 if it is not set;
 	// the server sets it from --update-limit, 0.5 by default
 	rapi.Group().Route(func(rauth *routegroup.Bundle) {
-		rauth.Use(R.Timeout(10 * time.Second))
+		rauth.Use(s.timeout(10 * time.Second))
 		rauth.Use(rateLimiter(s.updateLimiter()))
 		rauth.Use(authMiddleware.Auth, matchSiteID, subscribersOnly(s.SubscribersOnly))
 		rauth.Use(R.NoCache, logInfoWithBody)
@@ -454,7 +568,7 @@ func (s *Rest) routes() http.Handler {
 
 	// protected routes, anonymous rejected
 	rapi.Group().Route(func(rauth *routegroup.Bundle) {
-		rauth.Use(R.Timeout(10 * time.Second))
+		rauth.Use(s.timeout(10 * time.Second))
 		rauth.Use(rateLimiter(s.updateLimiter()))
 		rauth.Use(authMiddleware.Auth, rejectAnonUser, matchSiteID, subscribersOnly(s.SubscribersOnly))
 		rauth.Use(logger.New(reqLog, logger.Prefix("[DEBUG]"), logger.IPfn(ipFn)).Handler)
@@ -463,7 +577,7 @@ func (s *Rest) routes() http.Handler {
 
 	// open routes on root level
 	router.Route(func(rroot *routegroup.Bundle) {
-		rroot.Use(R.Timeout(10 * time.Second))
+		rroot.Use(s.timeout(10 * time.Second))
 		rroot.Use(rateLimiter(50))
 		rroot.HandleFunc("GET /robots.txt", s.pubRest.robotsCtrl)
 		rroot.With(rejectHead("GET, POST")).HandleFunc("GET /email/unsubscribe.html", s.privRest.emailUnsubscribeCtrl)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -817,6 +818,44 @@ func TestMigrator_RemapPanicKeepsServer(t *testing.T) {
 
 	res, _ = get(t, ts.URL+"/api/v1/find?site=remark42&url="+postURL)
 	assert.NotContains(t, res, "existing comment", "the cached listing is dropped after the remap importer panics")
+}
+
+// unreadImporter reads one byte of its input and stops, failing or panicking as an importer bug can.
+// The byte it reads means the remap mapper has started writing into its pipe and waits for the rest to be read
+type unreadImporter struct{ panics bool }
+
+func (u unreadImporter) Import(r io.Reader, _ string) (int, error) {
+	if _, err := r.Read(make([]byte, 1)); err != nil {
+		return 0, err
+	}
+	if u.panics {
+		panic("importer bug")
+	}
+	return 0, errors.New("import broke off")
+}
+
+// TestMigrator_RemapStopsMapperWhenImportEnds checks the goroutine that maps the remapped records ends with the
+// import, also when the importer stops before reading them all
+func TestMigrator_RemapStopsMapperWhenImportEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		panics bool
+	}{{name: "returns without reading"}, {name: "panics without reading", panics: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, _ := startupT(t, func(srv *Rest) { srv.Migrator.NativeImporter = unreadImporter{panics: tc.panics} })
+			addComment(t, store.Comment{Text: "existing comment", Locator: store.Locator{SiteID: "remark42", URL: "https://remark42.com/demo/"}}, ts)
+
+			_, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/remap?site=remark42",
+				"https://remark42.com/* https://www.remark42.com/*", adminPasswd)
+			require.Equal(t, http.StatusAccepted, code)
+			waitForMigrationCompletion(t, ts)
+
+			assert.Eventually(t, func() bool {
+				buf := make([]byte, 8<<20)
+				return !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "migrator.WithMapper")
+			}, waitTimeout, pollInterval, "the mapper goroutine is still running after the remap ended")
+		})
+	}
 }
 
 func TestMigrator_RemapReject(t *testing.T) {

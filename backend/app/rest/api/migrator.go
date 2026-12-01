@@ -160,7 +160,7 @@ func (m *Migrator) exportCtrl(w http.ResponseWriter, r *http.Request) {
 		// buffer to memory to handle errors before committing to response
 		var buf bytes.Buffer
 		gzWriter := gzip.NewWriter(&buf)
-		if _, err := m.NativeExporter.Export(gzWriter, siteID); err != nil {
+		if _, err := m.NativeExporter.Export(ctxWriter{ctx: r.Context(), w: gzWriter}, siteID); err != nil {
 			code, errCode := exportErrStatus(err)
 			rest.SendErrorJSON(w, r, code, err, "export failed", errCode)
 			return
@@ -181,10 +181,24 @@ func (m *Migrator) exportCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// stream mode - write directly to response
-	if _, err := m.NativeExporter.Export(w, siteID); err != nil {
+	if _, err := m.NativeExporter.Export(ctxWriter{ctx: r.Context(), w: w}, siteID); err != nil {
 		code, errCode := exportErrStatus(err)
 		rest.SendErrorJSON(w, r, code, err, "export failed", errCode)
 	}
+}
+
+// ctxWriter fails every write once ctx is done, which stops an export of a canceled request at its next write,
+// as the Exporter takes no context
+type ctxWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (cw ctxWriter) Write(p []byte) (int, error) {
+	if err := cw.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return cw.w.Write(p)
 }
 
 // exportErrStatus maps an export failure to an HTTP status and error code: an unknown
@@ -234,7 +248,13 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 			return 0, fmt.Errorf("can't seek temp file: %w", err)
 		}
 		log.Printf("[DEBUG] start import for site=%s", siteID)
-		size, err := m.NativeImporter.Import(migrator.WithMapper(fh, mapper), siteID)
+		mapped := migrator.WithMapper(fh, mapper)
+		defer func() { // an importer that stops before the end of its input leaves the mapper writing to it
+			if c, ok := mapped.(io.Closer); ok {
+				_ = c.Close()
+			}
+		}()
+		size, err := m.NativeImporter.Import(mapped, siteID)
 		m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
 		return size, err
 	})
@@ -320,6 +340,8 @@ func (m *Migrator) runImport(siteID, provider, tmpfile string) {
 
 // runInBackground runs an import or a remap that holds the site's migration slot, releases the slot when it ends and logs
 // how it went. A panic is logged and flushes the site's cache, so an importer bug does not stop the server.
+// Known limitation, left on purpose: shutdown does not wait for this work, so an import or remap stopped after clearing
+// the site leaves only the comments written so far and can lose the users' email, Telegram and GitHub details.
 func (m *Migrator) runInBackground(what, siteID string, work func() (int, error)) {
 	defer m.clearBusy(siteID)
 	defer func() {
