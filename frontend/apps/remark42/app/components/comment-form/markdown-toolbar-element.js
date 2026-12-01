@@ -1,8 +1,9 @@
 // The markdown toolbar above the comment field, in plain JavaScript. It draws the markup the
 // preact toolbar drew with the toolbar package's elements, and does what that package did for the
 // buttons the form has: a button applies its markdown to the field's selection on a click, Space
-// or Enter, and the arrow keys, Home and End move between the buttons. The elements are not
-// registered as custom elements; their tag names stay for the pages that style them.
+// or Enter, and the arrow keys, Home and End move between the buttons. The toolbar is a div; the
+// buttons are not registered as custom elements, and their tag names stay for the pages that
+// style them.
 
 import { defineMessages } from '../../common/intl-message.ts';
 import { insertText } from './insert-text.js';
@@ -49,7 +50,6 @@ const GROUPS = [
 
 /**
  * @typedef {object} ToolbarProps
- * @property {string} textareaId  the field the toolbar edits, named in its `for` attribute
  * @property {boolean} allowUpload  whether the toolbar offers to attach an image
  */
 
@@ -87,9 +87,8 @@ export function markdownToolbar(initial, initialDeps) {
   let props = initial;
   let deps = initialDeps;
 
-  const root = document.createElement('markdown-toolbar');
+  const root = document.createElement('div');
   root.className = styles.toolbar;
-  root.setAttribute('for', props.textareaId);
   root.setAttribute('role', 'toolbar');
   root.setAttribute('tabindex', '0');
 
@@ -213,7 +212,6 @@ export function markdownToolbar(initial, initialDeps) {
     update(next, nextDeps) {
       props = next;
       deps = nextDeps;
-      root.setAttribute('for', props.textareaId);
       render();
     },
     destroy() {

@@ -19,7 +19,6 @@ const openTopLevel = new Set();
  * @typedef {object} DropdownProps
  * @property {string} title
  * @property {string} [buttonTitle]
- * @property {'light' | 'dark'} theme
  * @property {boolean} [disabled]
  * @property {string} [mix]  an extra class for the root
  */
@@ -55,7 +54,7 @@ export function dropdownElement(root, initial, openContent) {
   let storedHeight = null;
   let heightStored = false;
 
-  const title = buttonElement({ kind: 'link', theme: props.theme, mix: styles.title });
+  const title = buttonElement({ kind: 'link', mix: styles.title });
   title.setAttribute('aria-haspopup', 'listbox');
   title.setAttribute('aria-expanded', 'false');
   const panel = document.createElement('div');
@@ -84,15 +83,10 @@ export function dropdownElement(root, initial, openContent) {
   render();
 
   function render() {
-    root.className = classes(
-      styles.root,
-      active && styles.active,
-      props.theme === 'dark' ? styles.themeDark : styles.themeLight,
-      props.mix
-    );
+    root.className = classes(styles.root, active && styles.active, props.mix);
     // the data attribute after the class, as the preact component wrote them
     root.dataset.dropdown = 'true';
-    title.className = buttonClassName({ kind: 'link', theme: props.theme, mix: styles.title });
+    title.className = buttonClassName({ kind: 'link', mix: styles.title });
     // written out as false while closed, as preact writes an aria attribute given false
     title.setAttribute('aria-expanded', active ? 'true' : 'false');
     title.disabled = Boolean(props.disabled);

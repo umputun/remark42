@@ -96,7 +96,11 @@ func (p *fileParser) parse(now time.Time) (string, error) {
 		fname = filepath.Join(p.path, p.file)
 	}
 
-	if err := template.Must(template.New("bb").Parse(fname)).Execute(&bb, fileTemplate); err != nil {
+	tmpl, err := template.New("bb").Parse(fname)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse %q: %w", fname, err)
+	}
+	if err = tmpl.Execute(&bb, fileTemplate); err != nil {
 		return "", fmt.Errorf("failed to parse %q: %w", fname, err)
 	}
 	return bb.String(), nil

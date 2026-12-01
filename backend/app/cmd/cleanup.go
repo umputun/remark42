@@ -161,14 +161,24 @@ func (cc *CleanupCommand) postsInRange(ctx context.Context, fromS, toS string) (
 	return filteredList, nil
 }
 
-// get all posts via GET /list?site=siteID&limit=50&skip=10
+// listPostsPage is how many posts listPosts asks for in one request. A storage engine may answer a request
+// without a limit with only its default page, the example memory store with 1000 posts, so the limit is explicit
+const listPostsPage = 1000
+
+// get all posts via GET /list?site=siteID&limit=1000&skip=N, a page at a time until a page comes back short
 func (cc *CleanupCommand) listPosts(ctx context.Context) ([]store.PostInfo, error) {
-	listURL := fmt.Sprintf("%s/api/v1/list?site=%s&limit=10000", cc.RemarkURL, url.QueryEscape(cc.Site))
 	list := []store.PostInfo{}
-	if err := getJSON(ctx, listURL, &list); err != nil {
-		return nil, fmt.Errorf("can't get list of posts for site %s: %w", cc.Site, err)
+	for {
+		listURL := fmt.Sprintf("%s/api/v1/list?site=%s&limit=%d&skip=%d", cc.RemarkURL, url.QueryEscape(cc.Site), listPostsPage, len(list))
+		page := []store.PostInfo{}
+		if err := getJSON(ctx, listURL, &page); err != nil {
+			return nil, fmt.Errorf("can't get list of posts for site %s: %w", cc.Site, err)
+		}
+		list = append(list, page...)
+		if len(page) < listPostsPage {
+			return list, nil
+		}
 	}
-	return list, nil
 }
 
 // get all comments for post url via /find?site=siteID&url=post-url&format=[tree|plain]

@@ -119,7 +119,7 @@ func TestDisqus_Convert(t *testing.T) {
 	fh, err := os.Open("testdata/disqus.xml")
 	require.NoError(t, err)
 	res := make([]store.Comment, 0, 4)
-	err = d.convert(fh, "test", func(c store.Comment) error {
+	err = d.convert(fh, "test", nil, func(c store.Comment) error {
 		res = append(res, c)
 		return nil
 	})
@@ -183,7 +183,7 @@ func TestDisqus_ConvertThreadWithUnreadFields(t *testing.T) {
     </post>
 </disqus>`
 			var res []store.Comment
-			err := (&Disqus{}).convert(strings.NewReader(export), "test", func(c store.Comment) error {
+			err := (&Disqus{}).convert(strings.NewReader(export), "test", nil, func(c store.Comment) error {
 				res = append(res, c)
 				return nil
 			})

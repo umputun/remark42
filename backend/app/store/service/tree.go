@@ -39,10 +39,15 @@ func MakeTree(comments []store.Comment, sortType string, limit int, offsetID str
 
 	res := Tree{}
 
-	topComments := res.filter(comments, func(c store.Comment) bool { return c.ParentID == "" })
+	// index replies by parent once, keeping input order within each parent
+	byParent := make(map[string][]*store.Comment)
+	for i := range comments {
+		byParent[comments[i].ParentID] = append(byParent[comments[i].ParentID], &comments[i])
+	}
 
 	res.Nodes = []*Node{}
-	for _, rootComment := range topComments {
+	for _, rootPtr := range byParent[""] {
+		rootComment := *rootPtr // a copy, so masking below leaves the caller's slice intact
 
 		// mask text
 		authorOrAdmin := isAdmin || rootComment.User.ID == user.ID
@@ -56,7 +61,7 @@ func MakeTree(comments []store.Comment, sortType string, limit int, offsetID str
 		node := Node{Comment: rootComment}
 
 		rd := recurData{visible: true}
-		commentsTree := res.proc(comments, &node, &rd, rootComment.ID, user, isAdmin, premoderationActive)
+		commentsTree := res.proc(byParent, &node, &rd, user, isAdmin, premoderationActive)
 
 		// skip deleted with no sub-comments and all sub-comments deleted and unapproved comments, if premodaration is active
 		hide := rootComment.Deleted
@@ -87,14 +92,14 @@ func (t *Tree) LastComment() string {
 }
 
 // proc makes tree for one top-level comment recursively
-func (t *Tree) proc(comments []store.Comment, node *Node, rd *recurData, parentID string, user store.User,
+func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurData, user store.User,
 	isAdmin, premoderationActive bool) (result *Node) {
 	if rd.tsModified.IsZero() {
 		rd.tsModified = node.Comment.Timestamp
 	}
 
-	repComments := t.filter(comments, func(comment store.Comment) bool { return comment.ParentID == parentID })
-	for _, rc := range repComments {
+	for _, rcPtr := range byParent[node.Comment.ID] {
+		rc := *rcPtr // a copy, so masking below leaves the caller's slice intact
 
 		// mask text
 		authorOrAdmin := isAdmin || rc.User.ID == user.ID
@@ -115,7 +120,7 @@ func (t *Tree) proc(comments []store.Comment, node *Node, rd *recurData, parentI
 
 		node.Replies = append(node.Replies, rnode)
 
-		t.proc(comments, rnode, rd, rc.ID, user, isAdmin, premoderationActive)
+		t.proc(byParent, rnode, rd, user, isAdmin, premoderationActive)
 
 		shouldHide := false
 		// if the comment is not approved AND the user is not admin AND it's a leaf, hide it
@@ -133,17 +138,6 @@ func (t *Tree) proc(comments []store.Comment, node *Node, rd *recurData, parentI
 	})
 	node.tsModified = rd.tsModified
 	return node
-}
-
-// filter returns comments for parentID
-func (t *Tree) filter(comments []store.Comment, fn func(comment store.Comment) bool) []store.Comment {
-	f := []store.Comment{}
-	for _, c := range comments {
-		if fn(c) {
-			f = append(f, c)
-		}
-	}
-	return f
 }
 
 // sort list of nodes, i.e. top-level comments
@@ -200,34 +194,21 @@ func (t *Tree) limit(limit int, offsetID string) {
 		return
 	}
 
-	// traverse and limit the number of top-level nodes, including their replies
-	limitedNodes := []*Node{}
-	commentsCount := 0
-
-	for _, node := range t.Nodes {
-		repliesCount := countReplies(node) + 1 // count this node and its replies
-
-		// if the limit is already reached or exceeded, calculate countLeft and move to the next node
-		if commentsCount >= limit {
-			t.countLeft += repliesCount
+	// keep the longest prefix of top-level nodes whose subtrees fit the limit, counting each node with its replies;
+	// a subtree that fits exactly is still included, and the first node is always returned in full.
+	// everything after the first node that does not fit counts as left.
+	keep, used := 0, 0
+	for i, node := range t.Nodes {
+		size := countReplies(node) + 1
+		if i == 0 || (i == keep && used+size <= limit) {
+			keep++
+			used += size
 			continue
 		}
-
-		// stop once adding this subtree would exceed the limit, as long as we already have a node;
-		// a subtree that fits exactly is still included, and the first node is always returned in full.
-		if commentsCount+repliesCount > limit && len(limitedNodes) > 0 {
-			t.countLeft += repliesCount
-			commentsCount = limit // adjust commentsCount to stop checking limit for the next nodes
-			continue
-		}
-
-		// add the node and its replies to the list
-		limitedNodes = append(limitedNodes, node)
-		commentsCount += repliesCount
+		t.countLeft += size
 	}
-
-	t.lastLimitedComment = limitedNodes[len(limitedNodes)-1].Comment.ID
-	t.Nodes = limitedNodes
+	t.Nodes = t.Nodes[:keep]
+	t.lastLimitedComment = t.Nodes[keep-1].Comment.ID
 }
 
 // countReplies counts the total number of replies recursively for a given node.

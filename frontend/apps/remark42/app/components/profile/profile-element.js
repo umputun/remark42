@@ -31,7 +31,6 @@ const GRAVATAR_AVATARS_URL = 'https://gravatar.com/profile/avatars';
 /** @typedef {import('../../common/types.ts').Comment} CommentData */
 /** @typedef {import('../../common/types.ts').Profile} ProfileUser */
 /** @typedef {import('../../common/types.ts').User} User */
-/** @typedef {import('../../common/types.ts').Theme} Theme */
 
 /**
  * @typedef {object} ProfileDeps
@@ -63,7 +62,6 @@ export function mountProfile(anchor, initialDeps) {
   let deps = initialDeps;
   let destroyed = false;
   const query = parseQuery();
-  const theme = /** @type {Theme} */ (query.theme || 'light');
 
   // the author whose name was clicked, or, when readers open their own profile, whoever the widget
   // frame answers is signed in
@@ -78,6 +76,9 @@ export function mountProfile(anchor, initialDeps) {
   let commentsAmount = 0;
   let skip = 0;
   let isSigningOut = false;
+  // the request to delete the reader's data failed; its own flag, since the list's error comes
+  // with a Retry that loads comments
+  let deletionFailed = false;
 
   /** @type {HTMLDivElement | undefined} */
   let root;
@@ -104,7 +105,7 @@ export function mountProfile(anchor, initialDeps) {
     const avatar = avatarElement(avatarProps());
     avatarBox.append(avatar.img);
     const info = document.createElement('div');
-    info.className = classes('profile-content', styles.info);
+    info.className = styles.info;
     const name = document.createElement('div');
     name.className = classes('profile-title', styles.name);
     const id = document.createElement('div');
@@ -129,7 +130,7 @@ export function mountProfile(anchor, initialDeps) {
     editAvatar.append(editAvatarLink, editAvatarHint);
 
     const content = document.createElement('section');
-    content.className = classes('profile-content', styles.content);
+    content.className = styles.content;
     const errorContent = document.createElement('div');
     errorContent.className = styles.errorContent;
     const errorText = document.createElement('p');
@@ -137,7 +138,7 @@ export function mountProfile(anchor, initialDeps) {
     const retry = buttonElement({ kind: 'link', size: 'sm' });
     retry.addEventListener('click', () => fetchComments());
     errorContent.append(errorText, retry);
-    const preloader = preloaderElement(styles.preloader);
+    const preloader = preloaderElement(deps.intl, styles.preloader);
 
     const titleWrapper = document.createElement('div');
     titleWrapper.className = styles.titleWrapper;
@@ -158,9 +159,11 @@ export function mountProfile(anchor, initialDeps) {
 
     const footer = document.createElement('footer');
     footer.className = classes('profile-footer', styles.footer);
+    const deletionError = document.createElement('p');
+    deletionError.className = classes('profile-error', styles.error);
+    deletionError.setAttribute('role', 'alert');
     const removeData = buttonElement({ kind: 'hollow', size: 'sm' });
     removeData.addEventListener('click', () => handleClickRequestRemoveData());
-    footer.append(removeData);
 
     return {
       closeWrapper,
@@ -200,6 +203,7 @@ export function mountProfile(anchor, initialDeps) {
       loadMoreSpinner: () => (loadMoreSpinner ??= spinnerElement(deps.intl, 'gray')),
       emptyState,
       footer,
+      deletionError,
       removeData,
     };
   }
@@ -242,9 +246,12 @@ export function mountProfile(anchor, initialDeps) {
     }
     root.classList.remove(styles.rootAppear);
     root.classList.add(styles.rootDisappear);
-    // the page removes the frame on the message, so the listener goes with it
-    root.addEventListener('transitionend', () => {
-      postMessageToParent({ profile: null });
+    // the page removes the frame on the message, so the listener goes with it. transitionend
+    // bubbles, and the close button's own transition ends first
+    root.addEventListener('transitionend', (evt) => {
+      if (evt.target === root) {
+        postMessageToParent({ profile: null });
+      }
     });
   }
 
@@ -255,7 +262,16 @@ export function mountProfile(anchor, initialDeps) {
   }
 
   async function handleClickRequestRemoveData() {
-    await deps.requestDeletion();
+    deletionFailed = false;
+    render();
+    try {
+      await deps.requestDeletion();
+    } catch {
+      // the reader stays signed in, so the request can be made again
+      deletionFailed = true;
+      render();
+      return;
+    }
     if (!destroyed) {
       signout();
     }
@@ -276,7 +292,6 @@ export function mountProfile(anchor, initialDeps) {
       data,
       level: 0,
       view: 'user',
-      theme,
     });
   }
 
@@ -371,6 +386,10 @@ export function mountProfile(anchor, initialDeps) {
 
     if (isCurrent && !isUserAnonymous(/** @type {User} */ (/** @type {unknown} */ (user)))) {
       p.removeData.textContent = say('requestDeletion');
+      if (deletionFailed) {
+        p.deletionError.textContent = say('error');
+      }
+      placeChildren(p.footer, deletionFailed ? [p.deletionError, p.removeData] : [p.removeData]);
       sidebarParts.push(p.footer);
     }
     placeChildren(p.sidebar, sidebarParts);

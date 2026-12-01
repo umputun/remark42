@@ -171,24 +171,16 @@ func (t *TitleExtractor) Close() error {
 	return t.cache.Close()
 }
 
-// get title from body reader, traverse recursively
+// get title from body reader, the first non-empty <title> in document order
 func (t *TitleExtractor) getTitle(r io.Reader) (string, bool) {
 	doc, err := html.Parse(r)
 	if err != nil {
 		log.Printf("[WARN] can't get header, %+v", err)
 		return "", false
 	}
-	return t.traverse(doc)
-}
-
-func (t *TitleExtractor) isTitleElement(n *html.Node) bool {
-	return n.Type == html.ElementNode && n.Data == "title"
-}
-
-func (t *TitleExtractor) traverse(n *html.Node) (string, bool) {
-	if t.isTitleElement(n) {
-		if n.FirstChild == nil { // empty <title></title>, same as no title
-			return "", false
+	for n := range doc.Descendants() {
+		if n.Type != html.ElementNode || n.Data != "title" || n.FirstChild == nil { // empty <title></title> is no title
+			continue
 		}
 		title := n.FirstChild.Data
 		title = strings.ReplaceAll(title, "\n", "")
@@ -203,13 +195,6 @@ func (t *TitleExtractor) traverse(n *html.Node) (string, bool) {
 			runes++
 		}
 		return strings.Clone(title), true
-	}
-
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		result, ok := t.traverse(c)
-		if ok {
-			return result, ok
-		}
 	}
 	return "", false
 }

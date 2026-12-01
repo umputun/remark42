@@ -33,7 +33,6 @@
 // or a click puts the emoji's `:name:` and a space in place of what was typed, and Escape or
 // moving the focus away closes the list.
 
-import { classes } from '../../common/dom.js';
 import { searchEmoji } from './emoji-search.ts';
 import { insertText } from './insert-text.js';
 import styles from './text-expander.module.css';
@@ -155,26 +154,19 @@ function visible(element) {
 }
 
 /**
- * @typedef {object} EmojiCompletionProps
- * @property {import('../../common/types.ts').Theme} theme
- */
-
-/**
  * @typedef {object} EmojiCompletionDeps
  * @property {() => Promise<Record<string, string>>} loadEmoji  the name-to-emoji table
  */
 
 /**
- * Adds the completion to a field. The list is drawn inside host, which holds the field, and
- * positioned there under the caret.
+ * Adds the completion to a field. The list is drawn right after the field, in the same parent,
+ * and positioned there under the caret; a parent that sets its children again keeps `openList()`
+ * among them.
  *
- * @param {HTMLElement} host
  * @param {HTMLTextAreaElement} textarea
- * @param {EmojiCompletionProps} initial
  * @param {EmojiCompletionDeps} initialDeps
  */
-export function emojiCompletion(host, textarea, initial, initialDeps) {
-  let props = initial;
+export function emojiCompletion(textarea, initialDeps) {
   let deps = initialDeps;
   // the combobox reads Ctrl+N and Ctrl+P as the arrows on a Mac
   const ctrlBindings = Boolean(navigator.userAgent.match(/Macintosh/));
@@ -194,10 +186,9 @@ export function emojiCompletion(host, textarea, initial, initialDeps) {
    * The list for a name, or null when nothing matches or the table cannot be had.
    *
    * @param {string} text
-   * @param {import('../../common/types.ts').Theme} theme
    * @returns {Promise<HTMLUListElement | null>}
    */
-  async function suggestions(text, theme) {
+  async function suggestions(text) {
     let found;
     try {
       found = searchEmoji(await deps.loadEmoji(), text);
@@ -207,13 +198,12 @@ export function emojiCompletion(host, textarea, initial, initialDeps) {
     if (found.length === 0) {
       return null;
     }
-    const dark = theme === 'dark';
     const list = document.createElement('ul');
-    list.className = classes(styles.suggester, dark && styles.suggesterDark);
+    list.className = styles.suggester;
     for (const { key, emoji } of found.slice(0, LIMIT)) {
       const item = document.createElement('li');
       item.setAttribute('role', 'option');
-      item.className = classes(styles.suggesterItem, dark && styles.suggesterItemDark);
+      item.className = styles.suggesterItem;
       item.dataset.value = key;
       const glyph = document.createElement('span');
       glyph.className = styles.emojiResult;
@@ -310,7 +300,7 @@ export function emojiCompletion(host, textarea, initial, initialDeps) {
     menu = list;
     composing = false;
     list.id = `text-expander-${Math.floor(Math.random() * 100000).toString()}`;
-    host.append(list);
+    textarea.after(list);
     textarea.setAttribute('role', 'combobox');
     textarea.setAttribute('aria-controls', list.id);
     textarea.setAttribute('aria-expanded', 'false');
@@ -379,7 +369,7 @@ export function emojiCompletion(host, textarea, initial, initialDeps) {
       return;
     }
     match = found;
-    const list = await suggestions(found.text, props.theme);
+    const list = await suggestions(found.text);
     if (!match || found.position > textarea.value.length) {
       match = null;
       deactivate();
@@ -473,12 +463,10 @@ export function emojiCompletion(host, textarea, initial, initialDeps) {
   textarea.addEventListener('compositionend', onComposition);
 
   return {
-    /**
-     * @param {EmojiCompletionProps} next
-     * @param {EmojiCompletionDeps} nextDeps
-     */
-    update(next, nextDeps) {
-      props = next;
+    /** the list while it is open */
+    openList: () => menu,
+    /** @param {EmojiCompletionDeps} nextDeps */
+    update(nextDeps) {
       deps = nextDeps;
     },
     destroy() {

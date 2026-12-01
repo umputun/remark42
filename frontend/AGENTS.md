@@ -228,9 +228,9 @@ with tags is formatted with a handler per tag, and the handler returns the node 
 into, as the widget's footer does with its link. `translation:extract` is `tasks/extract-messages.ts`, a node script with no
 dependencies. It reads every `id` written just before its `defaultMessage`, both as plain strings,
 in an object literal, whatever function they are passed to, so
-renaming a helper loses nothing. It has no parser: it tells a key from a ternary, an assignment or a
-destructuring default by prettier's spacing, which eslint enforces, and it reads comments like
-code, so a commented-out message keeps its key. A text given by a variable is not seen at all.
+renaming a helper loses nothing. It has no parser: it tells a key from a ternary by prettier's
+spacing, which eslint enforces, and it reads comments like code, so a commented-out message keeps
+its key. A text given by a variable is not seen at all.
 
 It fails instead of writing in these cases, because `tasks/generateDictionary.js` calls
 `removeAbandonedKeys` and `translation:generate` would otherwise delete the lost keys from every
@@ -238,8 +238,7 @@ catalogue in `backend/app/webassets/assets/`:
 
 - a `defaultMessage` given as a string that it cannot pair with a plain-string `id` (an `id` after
   its text or held in a variable), or a string that goes on into a concatenation or a call
-- a template literal with an expression, or a JSX attribute with a backslash, an entity or a line
-  break
+- a template literal with an expression
 - one `id` is defined twice with different text
 - a key in `en.json` is no longer in the source. When the message was removed on
   purpose, `node ./tasks/extract-messages.ts --allow-removal` writes the file and `translation:generate`

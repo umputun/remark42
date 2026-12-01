@@ -14,7 +14,7 @@
 .tooltip::after {
   position: absolute;
   content: '';
-  border: 6px solid var(--transparent);
+  border: 6px solid transparent;
 }
 
 .root:hover .tooltip {

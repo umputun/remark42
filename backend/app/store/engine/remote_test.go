@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/umputun/remark42/backend/app/store"
+	"github.com/umputun/remark42/backend/app/store/internal/rpccall"
 )
 
 func TestRemote_Create(t *testing.T) {
@@ -286,14 +287,14 @@ func TestRemote_NullResult(t *testing.T) {
 	assert.Empty(t, flags)
 
 	_, err = c.Flag(FlagRequest{Flag: ReadOnly, Locator: loc})
-	require.ErrorIs(t, err, errNoResult)
+	require.ErrorIs(t, err, rpccall.ErrNoResult)
 
 	_, err = c.Count(FindRequest{Locator: loc})
-	require.ErrorIs(t, err, errNoResult)
+	require.ErrorIs(t, err, rpccall.ErrNoResult)
 
 	_, err = c.Get(GetRequest{Locator: loc, CommentID: "id"})
-	require.ErrorIs(t, err, errNoResult, "no comment is not an empty comment")
+	require.ErrorIs(t, err, rpccall.ErrNoResult, "no comment is not an empty comment")
 
 	_, err = c.Create(store.Comment{Locator: loc})
-	require.ErrorIs(t, err, errNoResult, "no ID is not a created comment")
+	require.ErrorIs(t, err, rpccall.ErrNoResult, "no ID is not a created comment")
 }

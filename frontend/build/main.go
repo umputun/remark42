@@ -51,16 +51,8 @@ func main() {
 		return
 	}
 
-	// a local .env may set the two variables read below; one already in the environment wins
-	env, err := readEnvFile(filepath.Join(appDir, ".env"))
-	if err != nil {
-		log.Fatal(err)
-	}
 	lookup := func(name, fallback string) string {
 		if v := os.Getenv(name); v != "" {
-			return v
-		}
-		if v := env[name]; v != "" {
 			return v
 		}
 		return fallback

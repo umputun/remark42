@@ -14,10 +14,8 @@
   box-shadow: 0 1px 5px rgb(var(--shadow-color));
 }
 
-.suggesterDark {
-  background: rgb(var(--primary-background-color));
+:global(.dark) .suggester {
   color: rgb(var(--secondary-text-color));
-  border: 1px solid rgb(var(--line-color));
 }
 
 .suggesterItem {
@@ -25,10 +23,6 @@
   padding: 4px 8px;
   font-size: 14px;
   font-weight: 600;
-  border-bottom: 1px solid rgb(var(--line-color));
-}
-
-.suggesterItemDark {
   border-bottom: 1px solid rgb(var(--line-color));
 }
 

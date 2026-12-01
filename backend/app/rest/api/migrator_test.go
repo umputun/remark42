@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/migrator"
 	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/service"
 )
@@ -408,10 +409,13 @@ func TestMigrator_ImportRefusesBackupOfAnotherSite(t *testing.T) {
 	assert.Equal(t, 1, comments.Info.Count)
 }
 
-// panickingImporter clears the site, as an import does before it writes, then panics
+// panickingImporter reads its input and clears the site, as an import does before it writes, then panics
 type panickingImporter struct{ ds *service.DataStore }
 
-func (p panickingImporter) Import(_ io.Reader, siteID string) (int, error) {
+func (p panickingImporter) Import(r io.Reader, siteID string) (int, error) {
+	if _, err := io.Copy(io.Discard, r); err != nil { // the remap mapper writes into a pipe until it is read
+		return 0, err
+	}
 	if err := p.ds.DeleteAll(siteID); err != nil {
 		return 0, err
 	}
@@ -444,6 +448,41 @@ func TestMigrator_ImportPanicKeepsServer(t *testing.T) {
 	assert.NotContains(t, res, "existing comment", "the cached listing is dropped after the importer panics")
 	res, _ = get(t, ts.URL+"/api/v1/last/10?site=remark42")
 	assert.NotContains(t, res, "existing comment", "the cached last comments are dropped after the importer panics")
+}
+
+// fileImporter hands the file it imports from to files, so a test can check the file is closed afterwards
+type fileImporter struct {
+	migrator.Importer
+	files chan *os.File
+}
+
+func (f fileImporter) Import(r io.Reader, siteID string) (int, error) {
+	if fh, ok := r.(*os.File); ok {
+		f.files <- fh
+	}
+	return f.Importer.Import(r, siteID)
+}
+
+func TestMigrator_ImportClosesFile(t *testing.T) {
+	files := make(chan *os.File, 1)
+	ts, _ := startupT(t, func(srv *Rest) {
+		srv.Migrator.NativeImporter = fileImporter{Importer: srv.Migrator.NativeImporter, files: files}
+	})
+
+	r := `{"version":1} {"id":"1","pid":"","text":"<p>test</p>","user":{"name":"dev","id":"dev"},` +
+		`"locator":{"site":"remark42","url":"https://radio-t.com/blah1"},"time":"2018-04-30T01:37:00.849053725-05:00"}`
+	_, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42&provider=native", r, adminPasswd)
+	require.Equal(t, http.StatusAccepted, code)
+	waitForMigrationCompletion(t, ts)
+
+	var fh *os.File
+	select {
+	case fh = <-files:
+	default:
+		require.FailNow(t, "the importer got no file")
+	}
+	_, err := fh.Stat()
+	assert.ErrorIs(t, err, os.ErrClosed, "the import closes the file it read")
 }
 
 func TestMigrator_ImportRejected(t *testing.T) {
@@ -719,6 +758,65 @@ func TestMigrator_RemapFailureFlushesCache(t *testing.T) {
 	assert.NotContains(t, res, "existing comment", "the cached listing is dropped after a failed remap import")
 	res, _ = get(t, ts.URL+"/api/v1/last/10?site=remark42")
 	assert.NotContains(t, res, "existing comment", "the cached last comments are dropped after a failed remap import")
+}
+
+// fileExporter hands the file it exports to over to files, so a test can check the file is closed afterwards
+type fileExporter struct {
+	migrator.Exporter
+	files chan *os.File
+}
+
+func (f fileExporter) Export(w io.Writer, siteID string) (int, error) {
+	if fh, ok := w.(*os.File); ok {
+		f.files <- fh
+	}
+	return f.Exporter.Export(w, siteID)
+}
+
+func TestMigrator_RemapClosesFile(t *testing.T) {
+	files := make(chan *os.File, 1)
+	ts, _ := startupT(t, func(srv *Rest) {
+		srv.Migrator.NativeExporter = fileExporter{Exporter: srv.Migrator.NativeExporter, files: files}
+	})
+	addComment(t, store.Comment{Text: "existing comment", Locator: store.Locator{SiteID: "remark42", URL: "https://remark42.com/demo/"}}, ts)
+
+	_, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/remap?site=remark42",
+		"https://remark42.com/* https://www.remark42.com/*", adminPasswd)
+	require.Equal(t, http.StatusAccepted, code)
+	waitForMigrationCompletion(t, ts)
+
+	var fh *os.File
+	select {
+	case fh = <-files:
+	default:
+		require.FailNow(t, "the exporter got no file")
+	}
+	_, err := fh.Stat()
+	assert.ErrorIs(t, err, os.ErrClosed, "the remap closes the file it exported to")
+}
+
+func TestMigrator_RemapPanicKeepsServer(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
+		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+		require.NoError(t, err)
+		srv.Cache = cache.NewScache(lru)
+		srv.Migrator.Cache = srv.Cache
+		srv.Migrator.NativeImporter = panickingImporter{ds: srv.DataService}
+	})
+
+	const postURL = "https://remark42.com/demo/"
+	addComment(t, store.Comment{Text: "existing comment", Locator: store.Locator{SiteID: "remark42", URL: postURL}}, ts)
+	res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url="+postURL)
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, res, "existing comment", "the comment is listed, and the listing is cached")
+
+	_, code = call(t, http.MethodPost, ts.URL+"/api/v1/admin/remap?site=remark42",
+		"https://remark42.com/* https://www.remark42.com/*", adminPasswd)
+	require.Equal(t, http.StatusAccepted, code)
+	waitForMigrationCompletion(t, ts) // the site is released after the panic and the server still answers
+
+	res, _ = get(t, ts.URL+"/api/v1/find?site=remark42&url="+postURL)
+	assert.NotContains(t, res, "existing comment", "the cached listing is dropped after the remap importer panics")
 }
 
 func TestMigrator_RemapReject(t *testing.T) {

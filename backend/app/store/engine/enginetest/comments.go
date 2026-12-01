@@ -415,6 +415,12 @@ func (s suite) findForUserPagination(t *testing.T) {
 	assert.Equal(t, "id-4", res[0].ID)
 	assert.Equal(t, "id-0", res[4].ID)
 
+	// seek 200, exactly the number of comments, ask 10 comments
+	req.Skip, req.Limit = 200, 10
+	res, err = e.Find(req)
+	require.NoError(t, err)
+	assert.Empty(t, res)
+
 	// seek 255, ask 10 comments
 	req.Skip, req.Limit = 255, 10
 	res, err = e.Find(req)

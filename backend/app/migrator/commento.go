@@ -173,7 +173,7 @@ func (d *Commento) setPictures(export commentoExport, users map[string]store.Use
 	for _, commenter := range export.Commenters {
 		photoURLs[commenter.CommenterHex] = commenter.Photo
 	}
-	var photos []commentoPhoto
+	var photos []avatarJob
 	queued := map[string]bool{} // hex ids of commenters whose photo is fetched
 	for _, commenter := range export.Commenters {
 		hex := commenter.CommenterHex
@@ -187,7 +187,7 @@ func (d *Commento) setPictures(export commentoExport, users map[string]store.Use
 			continue
 		}
 		queued[hex] = true
-		photos = append(photos, commentoPhoto{userID: u.ID, url: photoURLs[hex]})
+		photos = append(photos, avatarJob{userID: u.ID, url: photoURLs[hex], name: u.ID + " from " + photoHost(photoURLs[hex])})
 	}
 	stored := newCommentoAvatars(d.Avatars).fetch(photos)
 	for hex := range queued {

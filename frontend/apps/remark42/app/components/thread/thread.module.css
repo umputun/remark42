@@ -80,7 +80,7 @@
   }
 }
 
-.themeDark {
+:global(.dark) {
   & .collapse {
     &::after {
       border-color: rgb(var(--line-color));

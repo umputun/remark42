@@ -622,60 +622,33 @@ func (h *handoffs) recordHandoff(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(&handoffRecorder{ResponseWriter: w, r: r, h: h}, r)
+		next.ServeHTTP(&headerHook{ResponseWriter: w, before: func(code int) { h.record(w, r, code) }}, r)
 	})
 }
 
-type handoffRecorder struct {
-	http.ResponseWriter
-	r    *http.Request
-	h    *handoffs
-	done bool
-}
-
-func (c *handoffRecorder) WriteHeader(code int) {
-	c.record(code)
-	c.ResponseWriter.WriteHeader(code)
-}
-
-func (c *handoffRecorder) Write(b []byte) (int, error) {
-	c.record(http.StatusOK)
-	return c.ResponseWriter.Write(b)
-}
-
-func (c *handoffRecorder) Flush() {
-	c.record(http.StatusOK)
-	_ = http.NewResponseController(c.ResponseWriter).Flush()
-}
-
-func (c *handoffRecorder) Unwrap() http.ResponseWriter { return c.ResponseWriter }
-
-func (c *handoffRecorder) record(code int) {
-	if c.done {
-		return
-	}
-	c.done = true
+// record completes the transaction a redirect to the done page carries, with the session the response sets
+func (h *handoffs) record(w http.ResponseWriter, r *http.Request, code int) {
 	if code < 300 || code >= 400 {
 		return
 	}
-	id := c.h.doneTxn(c.Header().Get("Location"))
+	id := h.doneTxn(w.Header().Get("Location"))
 	if id == "" {
 		return
 	}
-	bc, err := c.r.Cookie(c.h.bindingName(id))
+	bc, err := r.Cookie(h.bindingName(id))
 	if err != nil {
 		return
 	}
-	site, ok := c.h.store.site(id)
+	site, ok := h.store.site(id)
 	if !ok {
 		return
 	}
-	claims, ok := c.h.issuedSession(c.Header(), site)
+	claims, ok := h.issuedSession(w.Header(), site)
 	if !ok {
 		return
 	}
-	if c.h.store.complete(id, bc.Value, claims) {
-		http.SetCookie(c.ResponseWriter, c.h.bindingCookie(id, "", -1))
+	if h.store.complete(id, bc.Value, claims) {
+		http.SetCookie(w, h.bindingCookie(id, "", -1))
 	}
 }
 
@@ -844,7 +817,7 @@ func (h *handoffs) sessions(next http.Handler) http.Handler {
 			r = asEmbedded(r)
 		}
 		r = r.WithContext(context.WithValue(r.Context(), embeddedKey{}, st))
-		next.ServeHTTP(&embeddingWriter{ResponseWriter: w, st: st}, r)
+		next.ServeHTTP(&headerHook{ResponseWriter: w, before: func(int) { embedCookies(st, w.Header()) }}, r)
 	})
 }
 
@@ -907,36 +880,8 @@ func asEmbedded(r *http.Request) *http.Request {
 	return r
 }
 
-// embeddingWriter writes the embedded pair a response needs just before the headers are sent
-type embeddingWriter struct {
-	http.ResponseWriter
-	st   *frameState
-	done bool
-}
-
-func (e *embeddingWriter) WriteHeader(code int) {
-	e.rewrite()
-	e.ResponseWriter.WriteHeader(code)
-}
-
-func (e *embeddingWriter) Write(b []byte) (int, error) {
-	e.rewrite()
-	return e.ResponseWriter.Write(b)
-}
-
-func (e *embeddingWriter) Flush() {
-	e.rewrite()
-	_ = http.NewResponseController(e.ResponseWriter).Flush()
-}
-
-func (e *embeddingWriter) Unwrap() http.ResponseWriter { return e.ResponseWriter }
-
-func (e *embeddingWriter) rewrite() {
-	if e.done {
-		return
-	}
-	e.done = true
-	st, hdr := e.st, e.Header()
+// embedCookies writes the embedded pair a response needs
+func embedCookies(st *frameState, hdr http.Header) {
 	if st.on {
 		hdr.Del(authJWTHeader)
 	}

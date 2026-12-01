@@ -89,12 +89,3 @@
     }
   }
 }
-
-.invalid {
-  &,
-  &:hover,
-  &:focus {
-    border-color: rgb(var(--error-color));
-    box-shadow: 0 0 0 2px rgb(var(--error-background));
-  }
-}

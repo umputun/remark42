@@ -5,12 +5,12 @@
 // form waits for the token, or has just unsubscribed, it asks whether that has happened: each time
 // the page becomes visible again, and every few seconds until the token expires.
 
-import { classes, placeChildren } from '../../../common/dom.js';
+import { placeChildren } from '../../../common/dom.js';
 import { defineMessages } from '../../../common/intl-message.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { isJwtExpired } from '../../../utils/jwt.ts';
 import { getPersistedEmail, isCompleteToken } from '../../auth/auth.utils.ts';
-import { buttonClassName, buttonElement } from '../../button/button-element.js';
+import { buttonElement } from '../../button/button-element.js';
 import { dropdownElement } from '../../dropdown/dropdown-element.js';
 import { inputElement } from '../../input/input-element.js';
 import { preloaderElement } from '../../preloader-element.js';
@@ -36,7 +36,6 @@ function sameAddress(a, b) {
  * @property {boolean} subscribed  the reader is subscribed already
  * @property {string | undefined} userId
  * @property {boolean} anonymous  only registered users can subscribe
- * @property {'light' | 'dark'} theme
  */
 
 /**
@@ -75,7 +74,6 @@ export function mountSubscribeByEmail(root, initial, initialDeps) {
     const { intl } = deps;
     return {
       title: intl.formatMessage(messages.email),
-      theme: props.theme,
       disabled: props.anonymous,
       buttonTitle: intl.formatMessage(props.anonymous ? messages.onlyRegisteredUsers : messages.subscribeByEmail),
     };
@@ -122,6 +120,7 @@ function emailForm(slot, initial, initialDeps, control) {
   let stopWatching = null;
 
   const form = document.createElement('form');
+  form.className = styles.root;
   form.addEventListener('submit', (evt) => {
     evt.preventDefault();
     void send();
@@ -158,7 +157,7 @@ function emailForm(slot, initial, initialDeps, control) {
   errorBox.className = styles.error;
   errorBox.setAttribute('role', 'alert');
   const submit = buttonElement({ kind: 'primary', size: 'large', className: styles.button, type: 'submit' });
-  const preloader = preloaderElement(styles.preloader);
+  const preloader = preloaderElement(deps.intl, styles.preloader);
   const submitLabel = document.createTextNode('');
 
   const subscribedBox = document.createElement('div');
@@ -187,7 +186,6 @@ function emailForm(slot, initial, initialDeps, control) {
     }
     const { intl } = deps;
     const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
-    const theme = props.theme;
 
     // a click elsewhere on the page while the reader is in the mailbox would otherwise drop the token step
     control.keepOpen(step === 'token');
@@ -198,7 +196,6 @@ function emailForm(slot, initial, initialDeps, control) {
 
     if (step === 'subscribed') {
       subscribedText.data = say(justSubscribed ? 'haveSubscribed' : 'subscribed');
-      unsubscribe.className = buttonClassName({ kind: 'primary', size: 'middle', theme, className: styles.button });
       unsubscribe.textContent = say('unsubscribe');
       placeChildren(slot, [subscribedBox]);
       drawnToken = null;
@@ -206,14 +203,12 @@ function emailForm(slot, initial, initialDeps, control) {
     }
     if (step === 'unsubscribed') {
       unsubscribedText.data = say('haveUnsubscribed');
-      close.className = buttonClassName({ kind: 'primary', size: 'middle', theme, className: styles.button });
       close.textContent = say('close');
       placeChildren(slot, [unsubscribedBox]);
       drawnToken = null;
       return;
     }
 
-    form.className = classes(styles.root, theme === 'dark' ? styles.themeDark : styles.themeLight);
     /** @type {Node[]} */
     const children = [];
     if (step === 'email') {

@@ -32,7 +32,7 @@ import { buttonElement } from '../auth/components/button-element.js';
 import { signInDeps } from '../auth/sign-in-deps.ts';
 import { mountAuthPanel } from '../auth-panel/panel.js';
 import { mountCommentForm } from '../comment-form/comment-form-element.js';
-import { nextTextareaId, subscribeByEmailArgs, subscribeByTelegramArgs } from '../comment-form/form-deps.ts';
+import { subscribeByEmailArgs, subscribeByTelegramArgs } from '../comment-form/form-deps.ts';
 import { loadEmoji } from '../comment-form/emoji-data.ts';
 import { mountConnectedComment } from '../comment/connect.ts';
 import { preloaderElement } from '../preloader-element.js';
@@ -111,17 +111,13 @@ function getCommentsAround(comment) {
  * @template {{ destroy(): void }} P
  * @param {() => HTMLElement} make
  * @param {(root: HTMLElement) => P} mount
- * @param {() => void} [onGone]  called when a part that was drawn is destroyed
  */
-function slot(make, mount, onGone) {
+function slot(make, mount) {
   /** @type {{ root: HTMLElement, part: P | null } | null} */
   let current = null;
 
   function destroy() {
-    if (current?.part) {
-      current.part.destroy();
-      onGone?.();
-    }
+    current?.part?.destroy();
     current = null;
   }
 
@@ -200,7 +196,7 @@ export function mountRoot(node, deps) {
   node.append(widget);
 
   const preloader = slot(
-    () => preloaderElement(styles.preloader),
+    () => preloaderElement(intl, styles.preloader),
     () => ({ destroy() {} })
   );
 
@@ -219,7 +215,6 @@ export function mountRoot(node, deps) {
   const main = document.createElement('div');
 
   const settingsProps = () => ({
-    theme: state.theme,
     intl,
     user: state.user,
     hiddenUsers: state.hiddenUsers,
@@ -234,19 +229,14 @@ export function mountRoot(node, deps) {
   });
   const settings = slot(blank('div'), (root) => mountSettings(root, settingsProps()));
 
-  /** @type {string | null} */
-  let textareaId = null;
   const formArgs = () => {
-    const { user, theme } = state;
-    textareaId ??= nextTextareaId();
+    const { user } = state;
     /** @type {Parameters<typeof mountCommentForm>[1]} */
     const props = {
       id: encodeURI(url || ''),
-      textareaId,
       user,
       mix: styles.input,
       mode: 'main',
-      theme,
     };
     /** @type {Parameters<typeof mountCommentForm>[2]} */
     const formDeps = {
@@ -255,22 +245,14 @@ export function mountRoot(node, deps) {
       getPreview,
       uploadImage: isUserAnonymous(user) ? undefined : uploadImage,
       loadEmoji,
-      theme,
       signIn: signInFor(),
-      rss: { props: { userId: user?.id ?? null, theme }, intl },
-      email: subscribeByEmailArgs(user, theme, intl),
-      telegram: subscribeByTelegramArgs(user, theme, intl),
+      rss: { props: { userId: user?.id ?? null }, intl },
+      email: subscribeByEmailArgs(user, intl),
+      telegram: subscribeByTelegramArgs(user, intl),
     };
     return /** @type {const} */ ([props, formDeps]);
   };
-  const form = slot(
-    blank('div'),
-    (root) => mountCommentForm(root, ...formArgs()),
-    () => {
-      // a form that comes back is a new form, and takes a new id
-      textareaId = null;
-    }
-  );
+  const form = slot(blank('div'), (root) => mountCommentForm(root, ...formArgs()));
 
   const pinnedRegion = document.createElement('div');
   pinnedRegion.className = styles.pinnedComments;
@@ -296,7 +278,7 @@ export function mountRoot(node, deps) {
   /** @type {Map<string, { item: HTMLElement, part: ReturnType<typeof mountThread> }>} */
   const threads = new Map();
   const commentsPreloader = slot(
-    () => preloaderElement(styles.preloader),
+    () => preloaderElement(intl, styles.preloader),
     () => ({ destroy() {} })
   );
   const showMoreButton = buttonElement({ className: styles.moreComments });
@@ -436,7 +418,7 @@ export function mountRoot(node, deps) {
     }
 
     widget.setAttribute('dir', getDirection(intl.locale));
-    widget.className = classes(styles.root, state.theme === 'dark' ? styles.themeDark : styles.themeLight, state.theme);
+    widget.className = classes(styles.root, state.theme);
 
     // the elements go on the page first, and the parts are drawn into them after
     /** @type {Node[]} */

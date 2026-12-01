@@ -7,7 +7,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/go-pkgz/jrpc"
 
@@ -45,7 +47,7 @@ func (s *RPC) addHandlers() {
 		"list_flags":  handle(s.eng, engine.Interface.ListFlags),
 		"user_detail": handle(s.eng, engine.Interface.UserDetail),
 		"delete":      handleErr(s.eng, engine.Interface.Delete),
-		"close":       s.closeHndl,
+		"close":       handle0(s.eng, func(e engine.Interface) (any, error) { return nil, e.Close() }),
 	})
 
 	// admin store handlers
@@ -54,18 +56,19 @@ func (s *RPC) addHandlers() {
 		"admins":  handle(s.adm, admin.Store.Admins),
 		"email":   handle(s.adm, admin.Store.Email),
 		"enabled": handle(s.adm, admin.Store.Enabled),
-		"event":   s.admEventHndl,
+		"event":   handle2(s.adm, admin.Store.OnEvent),
 	})
 
-	// image store handlers
+	// image store handlers; an rpc call carries no context, so cleanup runs under context.TODO
+	cleanup := func(st image.Store, ttl time.Duration) error { return st.Cleanup(context.TODO(), ttl) }
 	s.Group("image", jrpc.HandlersGroup{
-		"save_with_id":        s.imgSaveWithIDHndl,
+		"save_with_id":        handle2(s.img, image.Store.Save),
 		"reset_cleanup_timer": handleErr(s.img, image.Store.ResetCleanupTimer),
 		"load":                handle(s.img, image.Store.Load),
 		"delete":              handleErr(s.img, image.Store.Delete),
 		"commit":              handleErr(s.img, image.Store.Commit),
-		"cleanup":             handleErr(s.img, imgCleanup),
-		"info":                s.imgInfoHndl,
+		"cleanup":             handleErr(s.img, cleanup),
+		"info":                handle0(s.img, image.Store.Info),
 	})
 }
 
@@ -86,4 +89,28 @@ func handle[Store, Req, Resp any](store Store, method func(Store, Req) (Resp, er
 // handleErr is handle for a method returning only an error, answered with a null result
 func handleErr[Store, Req any](store Store, method func(Store, Req) error) jrpc.ServerFn {
 	return handle(store, func(st Store, req Req) (any, error) { return nil, method(st, req) })
+}
+
+// handle2 is handleErr for a method taking two values, such as admin.Store.OnEvent,
+// which the call sends as a list of two params
+func handle2[Store, A, B any](store Store, method func(Store, A, B) error) jrpc.ServerFn {
+	return handleErr(store, func(st Store, req [2]json.RawMessage) error {
+		var a A
+		var b B
+		if err := json.Unmarshal(req[0], &a); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(req[1], &b); err != nil {
+			return err
+		}
+		return method(st, a, b)
+	})
+}
+
+// handle0 is handle for a method taking nothing, such as image.Store.Info; the call's params are ignored
+func handle0[Store, Resp any](store Store, method func(Store) (Resp, error)) jrpc.ServerFn {
+	return func(id uint64, _ json.RawMessage) jrpc.Response {
+		resp, err := method(store)
+		return jrpc.EncodeResponse(id, resp, err)
+	}
 }

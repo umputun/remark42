@@ -21,6 +21,7 @@ import (
 	"github.com/umputun/remark42/backend/app/store/admin"
 	"github.com/umputun/remark42/backend/app/store/engine"
 	"github.com/umputun/remark42/backend/app/store/image"
+	"github.com/umputun/remark42/backend/app/store/internal/markdown"
 )
 
 // DataStore wraps store.Interface with additional methods
@@ -903,11 +904,8 @@ func (s *DataStore) ValidateComment(c *store.Comment) error {
 		return fmt.Errorf("empty user info")
 	}
 
-	// for validation purposes it's not important if SmartyPants formatting is disabled or enabled,
-	// while for storing the comment that flag is set based on user preference
-	mdExt, rend := store.GetMdExtensionsAndRenderer(false)
-	parser := bf.New(bf.WithRenderer(rend), bf.WithExtensions(bf.CommonExtensions), bf.WithExtensions(mdExt))
-	doc, err := parseMarkdown(parser, c.Orig)
+	// the links are read from the parsed text, so no renderer is needed
+	doc, err := parseMarkdown(bf.New(bf.WithExtensions(markdown.Extensions)), c.Orig)
 	if err != nil {
 		return err
 	}

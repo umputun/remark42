@@ -9,6 +9,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -673,4 +674,41 @@ func TestConfig_MaxShownCommentsLimitsTheThread(t *testing.T) {
 		return err == nil && n == 4
 	})
 	waitHidden(t, more, "Show more stayed with every comment already shown")
+}
+
+// TestConfig_LoadingDotsAreLabeledInTheReadersLanguage covers the label of the loading dots, the
+// one thing a screen reader announces while the thread is on its way, and the role it is announced
+// under: a label on a div with no role may go unannounced. The request for the thread is held so
+// the dots can be read; the static dots iframe.html starts with carry no label and no test id, so
+// the locator finds only the widget's own
+func TestConfig_LoadingDotsAreLabeledInTheReadersLanguage(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	require.NoError(t, page.Route("**/api/v1/find**", func(route playwright.Route) {
+		<-release
+		_ = route.Fallback()
+	}))
+	frame := russianWidget(t, page)
+
+	dots := frame.Locator(`[data-testid="preloader"]`).First()
+	waitVisible(t, dots)
+	want := russianText(t, "auth.loading")
+	eventually(t, waitTimeout, "the loading dots are not labeled in the reader's language", func() bool {
+		label, err := pollAttr(dots, "aria-label")
+		return err == nil && label == want
+	})
+	// found the way assistive technology finds them, by role and accessible name
+	named := frame.GetByRole(*playwright.AriaRoleProgressbar, playwright.FrameLocatorGetByRoleOptions{
+		Name: want, Exact: new(true),
+	}).First()
+	waitVisible(t, named)
+	testid, err := pollAttr(named, "data-testid")
+	require.NoError(t, err)
+	assert.Equal(t, "preloader", testid, "the element named as loading is not the loading dots")
+	unblock()
 }

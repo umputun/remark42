@@ -4,10 +4,12 @@ package e2e
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 	"github.com/stretchr/testify/assert"
@@ -115,6 +117,74 @@ func TestEmbed_ThemeChangesReachTheWidgetAfterLoad(t *testing.T) {
 	onElement, err := page.Evaluate(`() => document.querySelector('#remark42 iframe').style.colorScheme`)
 	require.NoError(t, err)
 	assert.Equal(t, "dark", onElement, "the parent left the old scheme on the iframe element")
+}
+
+// TestEmbed_ThemeChangeRecolorsTheThreadAndTheForm covers the colors a theme switch at runtime
+// changes through a rule of each theme and not through a variable alone: the time of a comment,
+// the line beside its thread and the text under the comment form. Those rules key on the theme
+// class of the widget's document, which the switch moves, and a rule keyed on a class the widget
+// no longer writes would leave the part in the light theme's color after a switch to dark. The
+// page goes to dark and back, since each direction is a separate redraw
+func TestEmbed_ThemeChangeRecolorsTheThreadAndTheForm(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("themeswitch"))
+	text := "recolored by a theme switch " + runID
+	postComment(t, frame, text)
+
+	// after the colors finish the transition a theme switch starts, as in TestConfig_ThemeDecidesTheTextColors
+	color := func(loc playwright.Locator, pseudo, property string) string {
+		t.Helper()
+		v, err := loc.Evaluate(`async (el, [pseudo, property]) => {
+			await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+			return getComputedStyle(el, pseudo || null)[property];
+		}`, []string{pseudo, property},
+			playwright.LocatorEvaluateOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+		require.NoError(t, err)
+		res, ok := v.(string)
+		require.True(t, ok, "the browser returned %v for %s", v, property)
+		return res
+	}
+
+	commentTime := comment(frame, text).Locator("a:has(time)").First()
+	threadLine := frame.Locator(`[aria-label="Collapse or expand thread"]`).First()
+	// the Markdown tip under the form, which takes the text color of the form's actions
+	formText := frame.Locator(commentFormSel).First().Locator(`div:has(> a[href="markdown-help.html"])`)
+	for _, tc := range []struct{ theme, time, line, form string }{
+		// --lighter-text-color, --line-brighter-color and --primary-text-color of the light theme
+		{"light", "rgb(106, 106, 106)", "rgb(203, 213, 225)", "rgb(38, 38, 38)"},
+		// the dark theme's own rules: --secondary-text-color for the time and the form's text, and
+		// --line-color for the line, where the variables alone would give 150, 136 and 241
+		{"dark", "rgb(209, 213, 219)", "rgb(87, 87, 87)", "rgb(209, 213, 219)"},
+		{"light", "rgb(106, 106, 106)", "rgb(203, 213, 225)", "rgb(38, 38, 38)"},
+	} {
+		_, err := page.Evaluate(`(theme) => window.REMARK42.changeTheme(theme)`, tc.theme)
+		require.NoError(t, err)
+		// the class remark.ts sets on the body once the widget has taken the theme
+		taken := "body:not(.dark)"
+		if tc.theme == "dark" {
+			taken = "body.dark"
+		}
+		waitVisible(t, frame.Locator(taken))
+
+		// the parts redraw once the widget has taken the theme, which may come after the body's class
+		want := []string{tc.time, tc.line, tc.form}
+		var got []string
+		for deadline := time.Now().Add(waitTimeout); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			got = []string{
+				color(commentTime, "", "color"),
+				color(threadLine, "::after", "borderInlineStartColor"),
+				color(formText, "", "color"),
+			}
+			if slices.Equal(got, want) {
+				break
+			}
+		}
+		assert.Equal(t, want, got,
+			"the time of the comment, the line beside its thread and the text under the form in the %s theme", tc.theme)
+	}
 }
 
 // TestEmbed_AutoThemeFollowsTheSystemPreference covers theme 'auto', which takes the visitor's

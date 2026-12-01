@@ -28,7 +28,6 @@ import (
 	log "github.com/go-pkgz/lgr"
 	ntf "github.com/go-pkgz/notify"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/kyokomi/emoji/v2"
 	bolt "go.etcd.io/bbolt"
 	"golang.org/x/oauth2"
 
@@ -906,10 +905,16 @@ func (a *serverApp) run(ctx context.Context) error {
 		log.Printf("[WARN] admin basic auth enabled")
 	}
 
+	// shutdown on context cancellation, or when the server stops on its own, as the https server does when its
+	// port is taken while the http one keeps serving; shutdownDone tells run that the shutdown has finished
+	serverStopped, shutdownDone := make(chan struct{}), make(chan struct{})
 	go func() {
-		// shutdown on context cancellation
-		<-ctx.Done()
-		log.Print("[INFO] shutdown initiated")
+		defer close(shutdownDone)
+		select {
+		case <-ctx.Done():
+			log.Print("[INFO] shutdown initiated")
+		case <-serverStopped:
+		}
 		a.restSrv.Shutdown()
 	}()
 
@@ -926,6 +931,8 @@ func (a *serverApp) run(ctx context.Context) error {
 	go a.imageService.Cleanup(ctx) // pictures cleanup for staging images
 
 	a.restSrv.Run(a.Address, a.Port)
+	close(serverStopped)
+	<-shutdownDone // the http server returns from Run as soon as its shutdown starts, not when it ends
 
 	// shutdown procedures after HTTP server is stopped
 	stopBackups() // before the data store closes under an export in progress
@@ -1066,7 +1073,7 @@ func (s *ServerCommand) makeCommentFormatter(imageService *image.Service) (*prox
 	}
 	emojiFmt := store.CommentConverterFunc(func(text string) string { return text })
 	if s.EnableEmoji {
-		emojiFmt = func(text string) string { return emoji.Sprint(text) }
+		emojiFmt = newEmojiConverter(s.emojiTable())
 	}
 	// sizes go on after the proxy, which turns an external image into one the image store may hold
 	return imgProxy, store.NewCommentFormatter(imgProxy, store.CommentConverterFunc(imageService.SetSizes), emojiFmt)

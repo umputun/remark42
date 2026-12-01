@@ -34,7 +34,6 @@ function provided(data: Comment) {
     user: state.user,
     isUserBanned: data.user.block || state.bannedUsers.find((u) => u.id === data.user.id) !== undefined,
     post_info: state.info,
-    theme: state.theme,
     collapsed: isThreadCollapsed(state, data),
   };
 }
@@ -70,6 +69,8 @@ export function votesDeps(intl: IntlShape): CommentDeps['votes'] {
 export function mountConnectedComment(article: HTMLElement, initial: OwnProps, intl: IntlShape) {
   let own = initial;
   let taken = provided(own.data);
+  // the sign-in in a guest's reply form draws the OAuth icons of the theme, so a switch draws again
+  let theme = state.theme;
   const votes = votesDeps(intl);
 
   // the form's part is read from the state as the comment draws: the reader and the theme change
@@ -89,11 +90,12 @@ export function mountConnectedComment(article: HTMLElement, initial: OwnProps, i
     /** @param next  what the owner says of the comment now; the state is read again */
     update(next: OwnProps = own) {
       const nextTaken = provided(next.data);
-      if (shallowEqual(next, own) && shallowEqual(nextTaken, taken)) {
+      if (shallowEqual(next, own) && shallowEqual(nextTaken, taken) && theme === state.theme) {
         return;
       }
       own = next;
       taken = nextTaken;
+      theme = state.theme;
       comment.update({ ...own, ...taken }, commentDeps());
     },
     destroy() {

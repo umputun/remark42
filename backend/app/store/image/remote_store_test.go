@@ -14,6 +14,7 @@ import (
 	"github.com/go-pkgz/jrpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/umputun/remark42/backend/app/store/internal/rpccall"
 )
 
 func TestRemote_SaveWithID(t *testing.T) {
@@ -57,6 +58,40 @@ func TestRemote_Load(t *testing.T) {
 	res, err := c.Load("54321")
 	assert.NoError(t, err)
 	assert.Equal(t, gopherPNGBytes(), res)
+}
+
+// a remote that answers null or nothing to a call that has to return a value gives an error, not a panic
+func TestRemote_NoResult(t *testing.T) {
+	for _, resp := range []string{`{"result":null,"id":1}`, `{"id":1}`} {
+		t.Run(resp, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, resp)
+			}))
+			defer ts.Close()
+			c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+
+			img, err := c.Load("54321")
+			require.ErrorIs(t, err, rpccall.ErrNoResult)
+			assert.EqualError(t, err, "remote store returned no result for image.load", "the error names the call")
+			assert.Nil(t, img)
+			info, err := c.Info()
+			require.ErrorIs(t, err, rpccall.ErrNoResult)
+			assert.EqualError(t, err, "remote store returned no result for image.info")
+			assert.Equal(t, StoreInfo{}, info)
+		})
+	}
+}
+
+// a result that fails to decode gives no part of it: the first member is decoded before the second fails
+func TestRemote_InfoBadResult(t *testing.T) {
+	ts := testServer(t, `{"method":"image.info","id":1}`,
+		`{"result":{"FirstStagingImageTS":"2026-01-01T00:00:00Z","FirstStagingImageTS":42},"id":1}`)
+	defer ts.Close()
+	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+
+	info, err := c.Info()
+	require.Error(t, err)
+	assert.Equal(t, StoreInfo{}, info)
 }
 
 func TestRemote_Delete(t *testing.T) {

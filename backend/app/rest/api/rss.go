@@ -1,13 +1,14 @@
 package api
 
 import (
+	"encoding/xml"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	cache "github.com/go-pkgz/lcw/v2"
 	log "github.com/go-pkgz/lgr"
-	"github.com/gorilla/feeds"
 
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
@@ -102,9 +103,42 @@ func (s *rss) cachedFeed(w http.ResponseWriter, r *http.Request, key cache.Key, 
 
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	if _, err = w.Write(data); err != nil { //nolint:gosec // xml feed bytes from gorilla/feeds, not HTML
+	if _, err = w.Write(data); err != nil { //nolint:gosec // xml feed bytes from encoding/xml, not HTML
 		log.Printf("[WARN] failed to send response to %s, %s", r.RemoteAddr, err)
 	}
+}
+
+// rssDocument is an RSS 2.0 feed with the content namespace declared
+type rssDocument struct {
+	XMLName   xml.Name   `xml:"rss"`
+	Version   string     `xml:"version,attr"`
+	Namespace string     `xml:"xmlns:content,attr"`
+	Channel   rssChannel `xml:"channel"`
+}
+
+type rssChannel struct {
+	Title       string    `xml:"title"`
+	Link        string    `xml:"link"`
+	Description string    `xml:"description"`
+	PubDate     string    `xml:"pubDate,omitempty"`
+	Items       []rssItem `xml:"item"`
+}
+
+type rssItem struct {
+	Title       string `xml:"title"`
+	Link        string `xml:"link"`
+	Description string `xml:"description"`
+	Author      string `xml:"author,omitempty"`
+	GUID        string `xml:"guid,omitempty"`
+	PubDate     string `xml:"pubDate,omitempty"`
+}
+
+// rssDate formats t for a pubDate, empty for the zero time
+func rssDate(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format(time.RFC1123Z)
 }
 
 // toRssFeed renders the feed for the reader, who sees the comments FilterVisibleTo left and whose view
@@ -118,25 +152,15 @@ func (s *rss) toRssFeed(url string, comments []store.Comment, description string
 		lastCommentTS = comments[0].Timestamp
 	}
 
-	feed := &feeds.Feed{
-		Title:       "Remark42 comments",
-		Link:        &feeds.Link{Href: url},
-		Description: description,
-		Created:     lastCommentTS,
-	}
-
-	feed.Items = []*feeds.Item{}
-	for i, c := range comments {
-		if i >= maxRssItems {
-			break
-		}
-		f := feeds.Item{
+	channel := rssChannel{Title: "Remark42 comments", Link: url, Description: description, PubDate: rssDate(lastCommentTS)}
+	for _, c := range comments[:min(len(comments), maxRssItems)] {
+		f := rssItem{
 			Title:       c.User.Name,
-			Link:        &feeds.Link{Href: c.Locator.URL + uiNav + c.ID},
+			Link:        c.Locator.URL + uiNav + c.ID,
 			Description: c.Text,
-			Created:     c.Timestamp,
-			Author:      &feeds.Author{Name: c.User.Name},
-			Id:          c.ID,
+			Author:      c.User.Name,
+			GUID:        c.ID,
+			PubDate:     rssDate(c.Timestamp),
 		}
 		if c.ParentID != "" {
 			// add indication to parent comment
@@ -154,8 +178,13 @@ func (s *rss) toRssFeed(url string, comments []store.Comment, description string
 		if c.PostTitle != "" {
 			f.Title = f.Title + ", " + c.PostTitle
 		}
-
-		feed.Items = append(feed.Items, &f)
+		channel.Items = append(channel.Items, f)
 	}
-	return feed.ToRss()
+
+	data, err := xml.MarshalIndent(rssDocument{Version: "2.0", Namespace: "http://purl.org/rss/1.0/modules/content/", Channel: channel}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	// the xml declaration without its newline, so the root element follows it on the same line
+	return strings.TrimSuffix(xml.Header, "\n") + string(data), nil
 }

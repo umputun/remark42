@@ -45,6 +45,7 @@ func TestFormatter_FormatText(t *testing.T) {
 			"lazy image",
 		},
 		{"&mdash; not translated #354", "<p>— not translated #354</p>\n!converted", "mdash"},
+		{"`&mdash;` in code", "<p><code>—</code> in code</p>\n!converted", "mdash in code"},
 		{`no_smartpants "quoted" text`, "<p>no_smartpants &#34;quoted&#34; text</p>\n!converted", "normal quotes without smartpants"},
 		{`"quoted" text`, "<p>«quoted» text</p>\n!converted", "normal quotes with smartpants"},
 		{`no_smartpants “quoted” text`, "<p>no_smartpants “quoted” text</p>\n!converted", "curly quotes without smartpants"},

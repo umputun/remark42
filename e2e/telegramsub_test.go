@@ -137,7 +137,7 @@ func TestTelegramSub_CheckLeavesTheDraftUnsent(t *testing.T) {
 }
 
 // commentFieldSel is the text field of the top comment form
-const commentFieldSel = `[data-testid="textarea_1"]`
+const commentFieldSel = commentFormSel + ` >> nth=0 >> textarea`
 
 // countCommentPosts counts the requests that post a comment from the page from now on
 func countCommentPosts(page playwright.Page) *atomic.Int32 {

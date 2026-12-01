@@ -111,7 +111,7 @@ func (m *MemData) Find(req engine.FindRequest) (comments []store.Comment, err er
 	}
 
 	comments = engine.SortComments(comments, req.Sort)
-	if req.Skip > 0 && req.Skip > len(comments) {
+	if req.Skip > 0 && req.Skip >= len(comments) {
 		return []store.Comment{}, nil
 	}
 	if req.Skip > 0 && req.Skip < len(comments) {
