@@ -653,6 +653,20 @@ func (s suite) infoPostCreatedOutOfOrder(t *testing.T) {
 		{URL: "https://radio-t.com/1", Count: 3, FirstTS: tm(5), LastTS: tm(50)}}, r, "the site list counts the same way")
 }
 
+func (s suite) infoListWithoutLimitHasEveryPost(t *testing.T) {
+	e := s.newEngine(t)
+	const posts = 1001
+	for i := range posts {
+		_, err := e.Create(store.Comment{ID: fmt.Sprintf("id-%d", i), Text: "text", Timestamp: ts(1),
+			Locator: loc(fmt.Sprintf("https://radio-t.com/p%d", i)), User: store.User{ID: "user1", Name: "user name"}})
+		require.NoError(t, err)
+	}
+
+	res, err := e.Info(engine.InfoRequest{Locator: site})
+	require.NoError(t, err)
+	assert.Len(t, res, posts)
+}
+
 func (s suite) infoList(t *testing.T) {
 	e := s.prep(t) // two comments for postURL
 

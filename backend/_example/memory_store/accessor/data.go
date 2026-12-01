@@ -181,10 +181,7 @@ func (m *MemData) Info(req engine.InfoRequest) (res []store.PostInfo, err error)
 		return []store.PostInfo{info}, nil
 	}
 
-	if req.Locator.URL == "" && req.Locator.SiteID != "" { // site info (list)
-		if req.Limit <= 0 {
-			req.Limit = 1000
-		}
+	if req.Locator.URL == "" && req.Locator.SiteID != "" { // site info (list), every post without a limit
 		if req.Skip < 0 {
 			req.Skip = 0
 		}
