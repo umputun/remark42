@@ -78,6 +78,28 @@ func TestCleanup_postsInRange(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestCleanup_postsInRangeKeepsPostsWithoutTimes(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/list", func(w http.ResponseWriter, _ *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode([]store.PostInfo{{URL: "http://test.com/held-only"},
+			{URL: "http://test.com/post", FirstTS: time.Date(2018, 12, 18, 10, 0, 0, 0, time.Local),
+				LastTS: time.Date(2018, 12, 18, 10, 30, 0, 0, time.Local)}}))
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	cmd := CleanupCommand{}
+	parseCmd(t, &cmd, ts.URL, "--site=remark", "--admin-passwd=secret")
+	posts, err := cmd.postsInRange(t.Context(), "", "")
+	require.NoError(t, err)
+	assert.Len(t, posts, 2)
+
+	posts, err = cmd.postsInRange(t.Context(), "20181218", "")
+	require.NoError(t, err)
+	require.Len(t, posts, 1)
+	assert.Equal(t, "http://test.com/post", posts[0].URL)
+}
+
 // TestCleanup_listPostsReadsAllPages checks the posts of a site with more posts than one request returns,
 // and more than the 10,000 the command once asked for, are all listed
 func TestCleanup_listPostsReadsAllPages(t *testing.T) {
@@ -128,6 +150,30 @@ func TestCleanup_listComments(t *testing.T) {
 	comments, err = cmd.listComments(t.Context(), "http://test.com/post-bad")
 	assert.NoError(t, err)
 	assert.Equal(t, 0, len(comments))
+}
+
+func TestCleanup_listCommentsAsAdmin(t *testing.T) {
+	for _, tt := range []struct{ passwd, wantUser, wantPasswd string }{{"secret", "admin", "secret"}, {"", "", ""}} {
+		t.Run("passwd "+tt.passwd, func(t *testing.T) {
+			var gotUser, gotPasswd string
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotUser, gotPasswd, _ = r.BasicAuth()
+				_, _ = w.Write([]byte(`{"comments": [], "info": {}}`))
+			}))
+			defer ts.Close()
+
+			cmd := CleanupCommand{}
+			args := []string{"--site=remark"}
+			if tt.passwd != "" {
+				args = append(args, "--admin-passwd="+tt.passwd)
+			}
+			parseCmd(t, &cmd, ts.URL, args...)
+			_, err := cmd.listComments(t.Context(), "http://test.com/post1")
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantUser, gotUser)
+			assert.Equal(t, tt.wantPasswd, gotPasswd)
+		})
+	}
 }
 
 func TestCleanup_ExecuteSpam(t *testing.T) {
@@ -394,7 +440,7 @@ func TestCleanup_RequestsKeepPostURLQuery(t *testing.T) {
 	require.NoError(t, cmd.setTitle(t.Context(), c))
 
 	assert.Equal(t, []received{
-		{method: "GET", path: "/api/v1/find", site: site, url: postURL, format: "plain"},
+		{method: "GET", path: "/api/v1/find", site: site, url: postURL, format: "plain", user: "admin"},
 		{method: "DELETE", path: "/api/v1/admin/comment/1", site: site, url: postURL, format: "plain", user: "admin"},
 		{method: "PUT", path: "/api/v1/admin/title/1", site: site, url: postURL, format: "plain", user: "admin"},
 	}, got, "site and post URL arrive intact, including the post URL's own query")

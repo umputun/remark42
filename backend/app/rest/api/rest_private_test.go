@@ -1115,8 +1115,7 @@ func (e deleteRepliesOnCreate) Create(c store.Comment) (string, error) {
 	return id, e.Delete(engine.DeleteRequest{Locator: c.Locator, CommentID: id, DeleteMode: store.SoftDelete})
 }
 
-// a comment deleted before the create handler reads it back is not announced to anyone: a delete ends its hold,
-// so under premoderation it would otherwise go to the readers without having been approved
+// a comment deleted before the create handler reads it back is not announced to anyone, as it has no text left
 func TestRest_CreateDeletedMeanwhileNotAnnounced(t *testing.T) {
 	for _, strategy := range []string{"all", "none"} {
 		t.Run(strategy, func(t *testing.T) {
@@ -1138,7 +1137,7 @@ func TestRest_CreateDeletedMeanwhileNotAnnounced(t *testing.T) {
 			reply, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: replyID})
 			require.NoError(t, err)
 			require.True(t, reply.Deleted, "the reply is deleted before the handler reads it")
-			require.False(t, reply.PendingApproval, "and no longer held")
+			require.Equal(t, strategy == "all", reply.PendingApproval, "and held as it was created")
 
 			// a comment on another post, created after the reply, is announced after the reply would be, as the
 			// notifications go out in order
@@ -3872,4 +3871,82 @@ func TestRest_EmailWithAdminPasswordAndNoSessionToken(t *testing.T) {
 	email, err = srv.DataService.GetUserEmail("remark42", "admin")
 	require.NoError(t, err)
 	assert.Empty(t, email)
+}
+
+func TestRest_HeldParentRefusesReplyAndVote(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	parentID := addComment(t, store.Comment{Text: "held parent", Locator: locator}, ts)
+	reply := fmt.Sprintf(`{"text": "reply", "pid": %q, "locator":{"url": %q, "site": "remark42"}}`, parentID, locator.URL)
+
+	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", reply, dev2Token)
+	assert.Equal(t, http.StatusBadRequest, code, body)
+	assert.Contains(t, body, "parent comment not found")
+
+	body, code = call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/vote/%s?site=remark42&url=%s&vote=1", ts.URL, parentID, locator.URL), "", dev2Token)
+	assert.Equal(t, http.StatusBadRequest, code, body)
+	assert.Contains(t, body, `"error":"comment not found"`)
+
+	body, code = call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/vote/%s?site=remark42&url=%s&vote=1", ts.URL, "no-such-id", locator.URL), "", dev2Token)
+	assert.Equal(t, http.StatusBadRequest, code, body)
+	assert.Contains(t, body, `"error":"comment not found"`, "a missing comment gets the same answer")
+
+	body, code = call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", reply, devToken)
+	assert.Equal(t, http.StatusCreated, code, "the author sees the held parent and can reply: %s", body)
+}
+
+func TestRest_CreateReleasedWhenPublished(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("links", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	publishedID := addComment(t, store.Comment{Text: "no links", Locator: locator}, ts)
+	heldID := addComment(t, store.Comment{Text: "a [link](https://example.com)", Locator: locator}, ts)
+
+	published, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: publishedID})
+	require.NoError(t, err)
+	assert.True(t, published.Released)
+	held, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: heldID})
+	require.NoError(t, err)
+	assert.True(t, held.PendingApproval)
+	assert.False(t, held.Released)
+}
+
+type dropHoldOnCreate struct {
+	engine.Interface
+}
+
+func (e dropHoldOnCreate) Create(c store.Comment) (string, error) {
+	c.PendingApproval = false
+	return e.Interface.Create(c)
+}
+
+func TestRest_CreateLostHoldAnnouncedToAdmins(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.DataService.Engine = dropHoldOnCreate{Interface: srv.DataService.Engine}
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+	})
+	defer srv.NotifyService.Close()
+
+	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42",
+		`{"text": "held", "locator":{"url": "https://radio-t.com/blah1", "site": "remark42"}}`, devToken)
+	require.Equal(t, http.StatusCreated, code, body)
+	var created store.Comment
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	assert.False(t, created.PendingApproval, "the response is the comment as stored")
+	waitForCount(t, 1, func() int { return len(mockDestination.Get()) })
+	assert.Equal(t, notify.AudienceAdmins, mockDestination.Get()[0].Audience)
+	assert.True(t, mockDestination.Get()[0].Comment.PendingApproval, "announced as held")
 }

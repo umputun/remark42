@@ -185,6 +185,21 @@ func (s *Service) nextFromBacklog() (Request, bool) {
 	return req, true
 }
 
+// heldSince reports whether a release announcement waiting in the backlog is for a comment held again,
+// deleted or gone since it was queued; it carries the comment as approved, and would send its text to readers.
+// A comment that can't be read is taken as gone
+func (s *Service) heldSince(req Request) bool {
+	if req.Audience != AudienceUsers || s.dataService == nil {
+		return false
+	}
+	c, err := s.dataService.Get(req.Comment.Locator, req.Comment.ID, store.User{})
+	if err != nil {
+		log.Printf("[WARN] can't read comment %s before announcing its release, not announced, %v", req.Comment.ID, err)
+		return true
+	}
+	return c.PendingApproval || c.Deleted
+}
+
 // submit prepares the request and puts it into the queue, or drops it when the queue is full
 func (s *Service) submit(req Request) {
 	if len(s.destinations) == 0 || s.closed.Load() != 0 {
@@ -332,7 +347,7 @@ func (s *Service) do() {
 			if s.closed.Load() != 0 {
 				continue // the backlog is dropped once the service closes, the queues are still drained
 			}
-			if req, ok := s.nextFromBacklog(); ok {
+			if req, ok := s.nextFromBacklog(); ok && !s.heldSince(req) {
 				s.deliver(func(d Destination) error { return d.Send(s.ctx, req) })
 			}
 		case <-s.ctx.Done():

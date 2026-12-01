@@ -249,6 +249,11 @@ func (b *BoltDB) Update(comment store.Comment) error {
 				if err != nil {
 					return err
 				}
+				if !comment.PendingApproval {
+					if err := b.showTimes(tx, curComment); err != nil {
+						return err
+					}
+				}
 			}
 			// preserve immutable fields
 			comment.ParentID = curComment.ParentID
@@ -986,18 +991,28 @@ func (b *BoltDB) setInfo(tx *bolt.Tx, comment store.Comment) (store.PostInfo, er
 		info = store.PostInfo{URL: comment.Locator.URL}
 	}
 	// imports and backup restores create comments out of time order, and may create deleted ones;
-	// a deleted comment is not counted, the same as after a delete, and still sets the first and last time
+	// a deleted comment is not counted, the same as after a delete, and still sets the first and last time.
+	// A held comment never published sets neither, as it would tell readers when it was posted; its approval
+	// does, see showTimes. One published before, Released, as a restore brings back, sets them
 	if !comment.Deleted && !comment.PendingApproval {
 		info.Count++
 	}
-	if info.FirstTS.IsZero() || comment.Timestamp.Before(info.FirstTS) {
-		info.FirstTS = comment.Timestamp
-	}
-	if comment.Timestamp.After(info.LastTS) {
-		info.LastTS = comment.Timestamp
+	if !comment.PendingApproval || comment.Released {
+		info.MoveTimes(comment.Timestamp)
 	}
 	err := b.save(infoBkt, comment.Locator.URL, &info)
 	return info, err
+}
+
+// showTimes moves the first and last times of the comment's post to take in the comment, made visible
+func (b *BoltDB) showTimes(tx *bolt.Tx, comment store.Comment) error {
+	infoBkt := tx.Bucket([]byte(infoBucketName))
+	info := store.PostInfo{URL: comment.Locator.URL}
+	if err := b.load(infoBkt, comment.Locator.URL, &info); err != nil {
+		info = store.PostInfo{URL: comment.Locator.URL}
+	}
+	info.MoveTimes(comment.Timestamp)
+	return b.save(infoBkt, comment.Locator.URL, &info)
 }
 
 func (b *BoltDB) db(siteID string) (*bolt.DB, error) {

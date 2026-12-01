@@ -529,16 +529,14 @@ func (m *MemData) postInfos(siteID string) map[store.Locator]store.PostInfo {
 		ts := c.Timestamp.UTC()
 		info, ok := res[c.Locator]
 		if !ok {
-			info = store.PostInfo{URL: c.Locator.URL, FirstTS: ts, LastTS: ts}
+			info = store.PostInfo{URL: c.Locator.URL}
 		}
 		if !c.Deleted && !c.PendingApproval {
 			info.Count++
 		}
-		if ts.Before(info.FirstTS) {
-			info.FirstTS = ts
-		}
-		if ts.After(info.LastTS) {
-			info.LastTS = ts
+		// a held comment never published would tell readers when it was posted
+		if !c.PendingApproval || c.Released {
+			info.MoveTimes(ts)
 		}
 		res[c.Locator] = info
 	}

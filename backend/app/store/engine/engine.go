@@ -27,7 +27,7 @@ type Interface interface {
 	Get(req GetRequest) (store.Comment, error)                  // get comment by id
 	Find(req FindRequest) ([]store.Comment, error)              // find comments for locator or site
 	Info(req InfoRequest) ([]store.PostInfo, error)             // get post(s) meta info
-	Count(req FindRequest) (int, error)                         // get count for post or user
+	Count(req FindRequest) (int, error)                         // get count for post or user, see FindRequest.AdminRequest
 	Delete(req DeleteRequest) error                             // Delete post(s), user, comment, user details, or everything
 	Flag(req FlagRequest) (bool, error)                         // set and get flags
 	ListFlags(req FlagRequest) ([]any, error)                   // get list of flagged keys, like blocked & verified user
@@ -48,13 +48,16 @@ type GetRequest struct {
 
 // FindRequest is the input for all find operations
 type FindRequest struct {
-	Locator      store.Locator `json:"locator"`           // lack of URL means site operation
-	UserID       string        `json:"user_id,omitempty"` // presence of UserID treated as user-related find
-	Sort         string        `json:"sort,omitempty"`    // sort order with +/-field syntax
-	Since        time.Time     `json:"since"`             // time limit for found results
-	Limit        int           `json:"limit,omitempty"`
-	Skip         int           `json:"skip,omitempty"`
-	AdminRequest bool          `json:"admin_request,omitempty"`
+	Locator store.Locator `json:"locator"`           // lack of URL means site operation
+	UserID  string        `json:"user_id,omitempty"` // presence of UserID treated as user-related find
+	Sort    string        `json:"sort,omitempty"`    // sort order with +/-field syntax
+	Since   time.Time     `json:"since"`             // time limit for found results
+	Limit   int           `json:"limit,omitempty"`
+	Skip    int           `json:"skip,omitempty"`
+	// AdminRequest includes the comments held for premoderation in the site's last comments, a user's comments
+	// and a user's count. A post's comments include them whatever it says, as the tree needs them, and a post's
+	// count never does. A remote store built before premoderation ignores it and drops the hold
+	AdminRequest bool `json:"admin_request,omitempty"`
 }
 
 // InfoRequest is the input of Info operation used to get meta data about posts

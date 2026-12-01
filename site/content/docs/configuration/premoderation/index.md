@@ -19,7 +19,7 @@ Admins and verified users are never held, whatever the value. A comment that is 
 
 ## Approving and rejecting
 
-An admin approves or rejects a held comment from the actions under it. Approving makes the comment visible to everyone and notifies the authors of the comments above it, as they were not told about it while it was held. They are notified once: a comment rejected after its approval and approved again is not announced again. Rejecting leaves the comment held, so it stays visible to its author and the admins only.
+An admin approves or rejects a held comment from the actions under it. Approving makes the comment visible to everyone and notifies the authors of the comments above it, as they were not told about it while it was held. They are notified once: a comment rejected after its approval and approved again is not announced again, and neither is a comment published on arrival that a rejection or an edit holds later. Rejecting leaves the comment held, so it stays visible to its author and the admins only.
 
 Under `first`, approving a held comment also approves the other held comments of the same author, and each of them is announced to its readers. Approving a comment that is already approved changes nothing, so a comment of the same author rejected afterwards stays held.
 
@@ -39,6 +39,10 @@ A comment held while `PREMODERATION` had another value stays held after it is ch
 ## Admin status is per site
 
 An instance can serve several sites, each with its own list of admins. A user who is an admin of one site is not an admin of another, so they do not see that site's held comments and their own comments there are held like anyone else's. The basic-auth admin, the one signing in with `ADMIN_PASSWD`, is an admin of every site.
+
+## Remote stores
+
+With `STORE_TYPE=rpc`, the remote store keeps the hold: it stores `pendingApproval` and `released` with the comment, leaves held comments out of the post counts, and returns them in the site's last comments and a user's comments only to requests marked as admin ones. A remote store built before premoderation drops the hold, so a held comment is shown to everyone at once. Remark42 logs an error when a comment it created held is stored without the hold, and announces it to admin destinations only, but it can't hide the comment again. As `PREMODERATION` defaults to `links`, update the remote store before upgrading Remark42.
 
 ## Notifications
 

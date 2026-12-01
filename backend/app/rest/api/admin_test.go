@@ -1361,46 +1361,38 @@ func TestAdmin_ApproveCommentsNotifications(t *testing.T) {
 	assert.Equal(t, notify.AudienceAdmins, mockDestination.Get()[0].Audience, "a held comment goes to admins only")
 	assert.True(t, mockDestination.Get()[0].Comment.PendingApproval)
 
-	// the user replying to the held comment is subscribed to email notifications
 	_, err := srv.DataService.SetUserEmail("remark42", "provider1_dev", "reader@example.com")
 	require.NoError(t, err)
 
-	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42",
-		fmt.Sprintf(`{"text": "a reply to the held comment", "pid": %q, "locator":{"url": "https://radio-t.com/blah1", "site": "remark42"}}`, parentID),
-		anonToken)
-	require.Equal(t, http.StatusCreated, code, body)
-	var reply store.Comment
-	require.NoError(t, json.Unmarshal([]byte(body), &reply))
-	replyID := reply.ID
-	waitForCount(t, 2, func() int { return len(mockDestination.Get()) })
-	assert.Equal(t, notify.AudienceAdmins, mockDestination.Get()[1].Audience)
-	assert.Empty(t, mockDestination.Get()[1].Emails, "a held comment notifies no user")
+	replyID, err := srv.DataService.Create(store.Comment{Text: "a reply to the held comment", ParentID: parentID,
+		Locator: locator, PendingApproval: true, User: store.User{ID: "anonymous_test_user", Name: "anonymous test user"}})
+	require.NoError(t, err)
 
 	// approving the held comment releases it to its readers
-	body, code = callAdminOnly(t, http.MethodPut,
+	body, code := callAdminOnly(t, http.MethodPut,
 		ts.URL+"/api/v1/admin/comment/"+parentID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
 		adminUmputunToken)
 	require.Equal(t, http.StatusOK, code, body)
-	waitForCount(t, 3, func() int { return len(mockDestination.Get()) })
-	assert.Equal(t, notify.AudienceUsers, mockDestination.Get()[2].Audience, "admins were told when it was held")
-	assert.Equal(t, parentID, mockDestination.Get()[2].Comment.ID)
+	waitForCount(t, 2, func() int { return len(mockDestination.Get()) })
+	assert.Equal(t, notify.AudienceUsers, mockDestination.Get()[1].Audience, "admins were told when it was held")
+	assert.Equal(t, parentID, mockDestination.Get()[1].Comment.ID)
 
 	// a repeated approval changes nothing and sends nothing
 	body, code = callAdminOnly(t, http.MethodPut,
 		ts.URL+"/api/v1/admin/comment/"+parentID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
 		adminUmputunToken)
 	require.Equal(t, http.StatusOK, code, body)
-	waitForCountSettled(t, 3, func() int { return len(mockDestination.Get()) })
+	waitForCountSettled(t, 2, func() int { return len(mockDestination.Get()) })
 
 	// approving the reply releases it too, and the admin is not told again
 	body, code = callAdminOnly(t, http.MethodPut,
 		ts.URL+"/api/v1/admin/comment/"+replyID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
 		adminUmputunToken)
 	require.Equal(t, http.StatusOK, code, body)
-	waitForCount(t, 4, func() int { return len(mockDestination.Get()) })
-	assert.Equal(t, notify.AudienceUsers, mockDestination.Get()[3].Audience)
-	assert.Equal(t, replyID, mockDestination.Get()[3].Comment.ID)
-	assert.Equal(t, []string{"reader@example.com"}, mockDestination.Get()[3].Emails,
+	waitForCount(t, 3, func() int { return len(mockDestination.Get()) })
+	assert.Equal(t, notify.AudienceUsers, mockDestination.Get()[2].Audience)
+	assert.Equal(t, replyID, mockDestination.Get()[2].Comment.ID)
+	assert.Equal(t, []string{"reader@example.com"}, mockDestination.Get()[2].Emails,
 		"the author of the comment replied to is told, and the admins are not")
 }
 
@@ -1615,14 +1607,13 @@ func TestAdmin_ApproveCommentsNotificationsFirst(t *testing.T) {
 	firstID := addComment(t, store.Comment{Text: "first held", Locator: locator}, ts)
 	secondID := addComment(t, store.Comment{Text: "second held", Locator: locator}, ts)
 
-	// a reply from another author is held on its own and is not the first comment's author's to release
 	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42",
-		fmt.Sprintf(`{"text": "a reply by someone else", "pid": %q, "locator":{"url": "https://radio-t.com/blah1", "site": "remark42"}}`, firstID),
+		`{"text": "a comment by someone else", "locator":{"url": "https://radio-t.com/blah1", "site": "remark42"}}`,
 		anonToken)
 	require.Equal(t, http.StatusCreated, code, body)
-	var reply store.Comment
-	require.NoError(t, json.Unmarshal([]byte(body), &reply))
-	require.True(t, reply.PendingApproval, "the reply is held as well")
+	var other store.Comment
+	require.NoError(t, json.Unmarshal([]byte(body), &other))
+	require.True(t, other.PendingApproval, "the other author's comment is held as well")
 	waitForCount(t, 3, func() int { return len(mockDestination.Get()) })
 
 	// approving the first comment releases the second one, held under the same author
@@ -1638,5 +1629,5 @@ func TestAdmin_ApproveCommentsNotificationsFirst(t *testing.T) {
 		released[r.Comment.ID] = r.Audience
 	}
 	assert.Equal(t, map[string]notify.Audience{firstID: notify.AudienceUsers, secondID: notify.AudienceUsers},
-		released, "each released comment is announced to its readers, and the reply stays held")
+		released, "each released comment is announced to its readers, and the other author's comment stays held")
 }

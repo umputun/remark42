@@ -584,6 +584,38 @@ func (s suite) infoPost(t *testing.T) {
 		ReadOnly: true}}, r)
 }
 
+func (s suite) infoPostTimesSkipHeld(t *testing.T) {
+	e := s.prep(t)
+	info := func() store.PostInfo {
+		r, err := e.Info(engine.InfoRequest{Locator: loc(postURL)})
+		require.NoError(t, err)
+		require.Len(t, r, 1)
+		return r[0]
+	}
+
+	held := store.Comment{ID: "held-late", Text: "held", Timestamp: ts(40), Locator: loc(postURL), PendingApproval: true,
+		User: store.User{ID: "user2", Name: "user2"}}
+	_, err := e.Create(held)
+	require.NoError(t, err)
+	_, err = e.Create(store.Comment{ID: "held-early", Text: "held", Timestamp: ts(1), Locator: loc(postURL),
+		PendingApproval: true, User: store.User{ID: "user2", Name: "user2"}})
+	require.NoError(t, err)
+	assert.Equal(t, store.PostInfo{URL: postURL, Count: 2, FirstTS: ts(22), LastTS: ts(23)}, info())
+
+	held.PendingApproval = false
+	require.NoError(t, e.Update(held))
+	assert.Equal(t, store.PostInfo{URL: postURL, Count: 3, FirstTS: ts(22), LastTS: ts(40)}, info())
+
+	held.PendingApproval, held.Released = true, true
+	require.NoError(t, e.Update(held))
+	assert.Equal(t, store.PostInfo{URL: postURL, Count: 2, FirstTS: ts(22), LastTS: ts(40)}, info())
+
+	_, err = e.Create(store.Comment{ID: "restored", Text: "held", Timestamp: ts(50), Locator: loc(postURL),
+		PendingApproval: true, Released: true, User: store.User{ID: "user2", Name: "user2"}})
+	require.NoError(t, err)
+	assert.Equal(t, store.PostInfo{URL: postURL, Count: 2, FirstTS: ts(22), LastTS: ts(50)}, info())
+}
+
 func (s suite) infoPostCreatedOutOfOrder(t *testing.T) {
 	// imports and backup restores create comments in any time order, deleted ones included
 	e := s.newEngine(t)

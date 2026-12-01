@@ -56,7 +56,7 @@ type pubStore interface {
 // format="tree" limits comments by top-level comments and all their replies,
 // and never returns parent comment with only part of replies.
 //
-// `count` in the response refers to total number of non-deleted comments,
+// `count` in the response refers to total number of comments that are neither deleted nor held for premoderation,
 // `count_left` to amount of comments left to be returned _including deleted_.
 func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
