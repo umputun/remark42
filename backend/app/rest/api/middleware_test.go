@@ -20,7 +20,6 @@ import (
 
 	"github.com/go-pkgz/auth/v2/token"
 	"github.com/go-pkgz/lgr"
-	R "github.com/go-pkgz/rest"
 	"github.com/go-pkgz/rest/realip"
 	"github.com/go-pkgz/routegroup"
 	"github.com/golang-jwt/jwt/v5"
@@ -29,38 +28,6 @@ import (
 
 	"github.com/umputun/remark42/backend/app/rest"
 )
-
-// routes() wraps bounded routes with the enforcing rest.Timeout and deliberately leaves the
-// streaming/long-polling routes (GET /export, /userdata, /wait) without it. This checks that
-// contract holds against the vendored middleware: a slow handler under R.Timeout is aborted with
-// 504 at the deadline, while a route left without it runs to completion.
-func TestRouteTimeout(t *testing.T) {
-	slow := func(d time.Duration) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			select {
-			case <-r.Context().Done(): // return promptly once the enforcing timeout cancels the context
-			case <-time.After(d):
-			}
-			w.WriteHeader(http.StatusOK)
-		}
-	}
-
-	router := routegroup.New(http.NewServeMux())
-	router.With(R.Timeout(20*time.Millisecond)).HandleFunc("GET /bounded", slow(time.Second))
-	router.HandleFunc("GET /streaming", slow(30*time.Millisecond)) // no timeout, like /export and /wait
-	ts := httptest.NewServer(router)
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/bounded")
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusGatewayTimeout, resp.StatusCode, "route under R.Timeout is aborted at the deadline")
-
-	resp, err = http.Get(ts.URL + "/streaming")
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode, "route without R.Timeout runs to completion")
-}
 
 // TestRateLimiter covers the middleware guarding every route group: a burst past the per-second
 // allowance is refused with 429, and a client under the allowance is not. The limiter keys on

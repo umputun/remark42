@@ -3720,146 +3720,6 @@ func deletedImages(m *image.StoreMock) []string {
 	return res
 }
 
-func TestService_List(t *testing.T) {
-	// two comments for https://radio-t.com, no reply
-	eng := prepStoreEngine(t)
-	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
-		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
-
-	// add one more for user2
-	comment := store.Comment{
-		ID:        "id-3",
-		Timestamp: time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC),
-		Text:      `some text, <a href="http://radio-t.com">link</a>`,
-		Locator:   store.Locator{URL: "https://radio-t.com/2", SiteID: "radio-t"},
-		User:      store.User{ID: "user2", Name: "user name"},
-	}
-	_, err := b.Create(comment)
-	assert.NoError(t, err)
-
-	res, err := b.List("radio-t", 0, 0)
-	assert.NoError(t, err)
-	require.Equal(t, 2, len(res), "2 posts")
-	assert.Equal(t, "https://radio-t.com/2", res[0].URL)
-	assert.Equal(t, 1, res[0].Count)
-	assert.Equal(t, time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC), res[0].FirstTS)
-	assert.Equal(t, time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC), res[0].LastTS)
-
-	assert.Equal(t, "https://radio-t.com", res[1].URL)
-	assert.Equal(t, 2, res[1].Count)
-	assert.Equal(t, time.Date(2017, 12, 20, 15, 18, 22, 0, time.UTC), res[1].FirstTS)
-	assert.Equal(t, time.Date(2017, 12, 20, 15, 18, 23, 0, time.UTC), res[1].LastTS)
-}
-
-func TestService_Count(t *testing.T) {
-	// two comments for https://radio-t.com, no reply
-	eng := prepStoreEngine(t)
-	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
-		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
-
-	// add one more for user2
-	comment := store.Comment{
-		ID:        "id-3",
-		Timestamp: time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC),
-		Text:      `some text, <a href="http://radio-t.com">link</a>`,
-		Locator:   store.Locator{URL: "https://radio-t.com/2", SiteID: "radio-t"},
-		User:      store.User{ID: "user2", Name: "user name"},
-	}
-	_, err := b.Create(comment)
-	assert.NoError(t, err)
-
-	c, err := b.Count(store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"})
-	assert.NoError(t, err)
-	assert.Equal(t, 2, c)
-
-	c, err = b.Count(store.Locator{URL: "https://radio-t.com/2", SiteID: "radio-t"})
-	assert.NoError(t, err)
-	assert.Equal(t, 1, c)
-
-	c, err = b.Count(store.Locator{URL: "https://radio-t.com/3", SiteID: "radio-t"})
-	assert.NoError(t, err)
-	assert.Equal(t, 0, c)
-}
-
-func TestService_UserComments(t *testing.T) {
-	// two comments for https://radio-t.com, no reply
-	eng := prepStoreEngine(t)
-	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
-		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
-
-	// add one more for user2
-	comment := store.Comment{
-		ID:        "id-3",
-		Timestamp: time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC),
-		Text:      `some text, <a href="http://radio-t.com">link</a>`,
-		Locator:   store.Locator{URL: "https://radio-t.com/2", SiteID: "radio-t"},
-		User:      store.User{ID: "user2", Name: "user name"},
-	}
-	_, err := b.Create(comment)
-	assert.NoError(t, err)
-
-	cc, err := b.User("radio-t", "user1", 0, 0, store.User{})
-	assert.NoError(t, err)
-	require.Equal(t, 2, len(cc), "two recs for user1")
-	assert.Equal(t, "id-2", cc[0].ID, "reverse sort")
-	assert.Equal(t, "id-1", cc[1].ID, "reverse sort")
-}
-
-func TestService_UserCount(t *testing.T) {
-	// two comments for https://radio-t.com, no reply
-	eng := prepStoreEngine(t)
-	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
-		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
-
-	// add one more for user2
-	comment := store.Comment{
-		ID:        "id-3",
-		Timestamp: time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC),
-		Text:      `some text, <a href="http://radio-t.com">link</a>`,
-		Locator:   store.Locator{URL: "https://radio-t.com/2", SiteID: "radio-t"},
-		User:      store.User{ID: "user2", Name: "user name"},
-	}
-	_, err := b.Create(comment)
-	assert.NoError(t, err)
-
-	c, err := b.UserCount("radio-t", "user1", store.User{})
-	assert.NoError(t, err)
-	assert.Equal(t, 2, c)
-
-	c, err = b.UserCount("radio-t", "user2", store.User{})
-	assert.NoError(t, err)
-	assert.Equal(t, 1, c)
-
-	c, err = b.UserCount("radio-t", "userBad", store.User{})
-	assert.NoError(t, err)
-	assert.Zero(t, c, "a user with no comments")
-}
-
-func TestService_DeleteAll(t *testing.T) {
-	// two comments for https://radio-t.com, no reply
-	eng := prepStoreEngine(t)
-	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond,
-		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
-
-	// add one more for user2
-	comment := store.Comment{
-		ID:        "id-3",
-		Timestamp: time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC),
-		Text:      `some text, <a href="http://radio-t.com">link</a>`,
-		Locator:   store.Locator{URL: "https://radio-t.com/2", SiteID: "radio-t"},
-		User:      store.User{ID: "user2", Name: "user name"},
-	}
-	_, err := b.Create(comment)
-	assert.NoError(t, err)
-
-	err = b.DeleteAll("radio-t")
-	assert.NoError(t, err)
-
-	res, err := b.Last("radio-t", 0, time.Time{}, store.User{})
-	assert.NoError(t, err)
-	assert.Equal(t, 0, len(res))
-}
-
 func TestService_submitImages(t *testing.T) {
 	lgr.Setup(lgr.Debug, lgr.CallerFile, lgr.CallerFunc)
 
@@ -4826,8 +4686,7 @@ func TestService_ApproveCommentsReleasedOnce(t *testing.T) {
 // a release in "first" mode lists the held comments of the author on every post, which a plain listing
 // leaves out, and leaves the held comments of other authors as they are
 func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	svc := DataStore{Engine: eng}
 
 	first := store.Locator{URL: "https://radio-t.com/blah", SiteID: "radio-t"}
@@ -4895,4 +4754,47 @@ func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
 	stored, err := eng.Get(engine.GetRequest{Locator: second, CommentID: "same-id"})
 	require.NoError(t, err)
 	assert.False(t, stored.PendingApproval, "the comment with the same id on the other post is approved")
+}
+
+// the reads that hand a request to the engine and return what it gives: post list, counts, a user's comments, and
+// deleting a site; the fixture is prepStoreEngine's two comments for user1 and one more for user2 on another post
+func TestService_EngineReads(t *testing.T) {
+	b := DataStore{Engine: prepStoreEngine(t), EditDuration: 100 * time.Millisecond,
+		AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
+	_, err := b.Create(store.Comment{ID: "id-3", Timestamp: time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC),
+		Text:    `some text, <a href="http://radio-t.com">link</a>`,
+		Locator: store.Locator{URL: "https://radio-t.com/2", SiteID: "radio-t"}, User: store.User{ID: "user2", Name: "user name"}})
+	require.NoError(t, err)
+
+	res, err := b.List("radio-t", 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []store.PostInfo{
+		{URL: "https://radio-t.com/2", Count: 1, FirstTS: time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC),
+			LastTS: time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC)},
+		{URL: "https://radio-t.com", Count: 2, FirstTS: time.Date(2017, 12, 20, 15, 18, 22, 0, time.UTC),
+			LastTS: time.Date(2017, 12, 20, 15, 18, 23, 0, time.UTC)},
+	}, res)
+
+	for url, want := range map[string]int{"https://radio-t.com": 2, "https://radio-t.com/2": 1, "https://radio-t.com/3": 0} {
+		c, cErr := b.Count(store.Locator{URL: url, SiteID: "radio-t"})
+		require.NoError(t, cErr)
+		assert.Equal(t, want, c, url)
+	}
+
+	cc, err := b.User("radio-t", "user1", 0, 0, store.User{})
+	require.NoError(t, err)
+	require.Len(t, cc, 2, "two comments of user1")
+	assert.Equal(t, "id-2", cc[0].ID, "newest first")
+	assert.Equal(t, "id-1", cc[1].ID)
+
+	for user, want := range map[string]int{"user1": 2, "user2": 1, "userBad": 0} {
+		c, cErr := b.UserCount("radio-t", user, store.User{})
+		require.NoError(t, cErr)
+		assert.Equal(t, want, c, user)
+	}
+
+	require.NoError(t, b.DeleteAll("radio-t"))
+	last, err := b.Last("radio-t", 0, time.Time{}, store.User{})
+	require.NoError(t, err)
+	assert.Empty(t, last)
 }
