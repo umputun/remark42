@@ -22,7 +22,6 @@ import (
 	"github.com/go-pkgz/auth/v2"
 	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
-	"github.com/go-pkgz/lgr"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -250,9 +249,7 @@ func (e *handoffEnv) user(jar browserJar, xsrfCookie string, hdr ...map[string]s
 // TestHandoff_CrossSite is the sign-in of a frame that sees none of remark42's own cookies: the
 // popup signs in as usual, and the frame ends up with a session of its own for the same account
 func TestHandoff_CrossSite(t *testing.T) {
-	logs := &lockedBuffer{}
-	lgr.Setup(lgr.Out(logs), lgr.Err(logs))
-	t.Cleanup(func() { lgr.Setup() })
+	logs := captureLog(t)
 	e := newHandoffEnv(t)
 	verifier, challenge := newVerifier(t)
 

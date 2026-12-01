@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -238,8 +239,9 @@ func TestBoltDB_LastSkipsUnreadableRef(t *testing.T) {
 }
 
 func TestBoltDB_NewFailed(t *testing.T) {
-	_, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: "/tmp/no-such-place/tmp.db", SiteID: "radio-t"})
-	assert.EqualError(t, err, "failed to make boltdb for /tmp/no-such-place/tmp.db: open /tmp/no-such-place/tmp.db: no such file or directory")
+	file := filepath.Join(t.TempDir(), "no-such-place", "tmp.db")
+	_, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: file, SiteID: "radio-t"})
+	assert.EqualError(t, err, fmt.Sprintf("failed to make boltdb for %s: open %s: no such file or directory", file, file))
 }
 
 // makes new boltdb, put two records

@@ -127,8 +127,11 @@ func TestImport_ExecuteFailed(t *testing.T) {
 	assert.Error(t, err, "fail on no such file")
 	assert.Contains(t, err.Error(), "no such file or directory")
 
+	// the kernel chose the closed server's port and nothing listens on it now, so a connection to it is refused
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
 	cmd = ImportCommand{}
-	parseCmd(t, &cmd, "http://127.0.0.1:12345", "--site=remark", "--file=testdata/import.txt", "--admin-passwd=secret")
+	parseCmd(t, &cmd, closed.URL, "--site=remark", "--file=testdata/import.txt", "--admin-passwd=secret")
 	err = cmd.Execute(nil)
 	t.Log(err)
 	assert.Error(t, err, "fail on connection refused")

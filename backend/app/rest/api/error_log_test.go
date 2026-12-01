@@ -5,15 +5,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-pkgz/lgr"
 	"github.com/stretchr/testify/assert"
 )
 
 // a picture request rejected through sendPictureError logs the handler's line, not the helper's
 func TestRest_ErrorLogNamesHandler(t *testing.T) {
-	logs := &lockedBuffer{}
-	lgr.Setup(lgr.Out(logs), lgr.Err(logs))
-	t.Cleanup(func() { lgr.Setup() })
+	logs := captureLog(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/picture/user/..", http.NoBody)
 	req.SetPathValue("user", "user")

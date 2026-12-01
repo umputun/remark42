@@ -557,9 +557,7 @@ func Test_singleAuthPath(t *testing.T) {
 
 // regression: a rejected login printed the user, address or site as typed, which can be an email address
 func Test_validEmailAuthLogHidesEmail(t *testing.T) {
-	logs := &lockedBuffer{}
-	lgr.Setup(lgr.Out(logs), lgr.Err(io.Discard))
-	t.Cleanup(func() { lgr.Setup() })
+	logs := captureLog(t)
 
 	tbl := []struct{ name, query, want string }{
 		{"user", "site=remark42&address=a%40example.com&user=secret.person%40example.com", "suspicious user rejected: ********"},

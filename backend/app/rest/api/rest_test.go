@@ -29,7 +29,6 @@ import (
 	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
 	cache "github.com/go-pkgz/lcw/v2"
-	"github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 	"github.com/go-pkgz/routegroup"
 	"github.com/stretchr/testify/assert"
@@ -443,18 +442,32 @@ func TestRest_AuthStatusTakesAWidgetPerRequest(t *testing.T) {
 	}
 	assert.Equal(t, "20.00", limits["/auth/status"], "the status probe is not limited to 20 a second")
 
-	// the sign-in bucket refills twice a second, so the first two pass and one of the next five
-	// is refused unless the five take two and a half seconds or more
+	// the sign-in bucket holds two and refills twice a second, so the first two pass. The next five
+	// are sent together, so they reach the limiter at once however long each sign-in takes; all of
+	// them would pass only if their arrivals spread over a second and a half
 	const login = "/auth/email/login?user=someone&passwd=password&aud=remark42"
 	assert.Equal(t, http.StatusOK, get(login), "the first sign-in, after the status requests")
 	assert.Equal(t, http.StatusOK, get(login), "the second sign-in")
+	codes := make([]int, 5)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Go(func() {
+			resp, err := client.Get(ts.URL + login)
+			if !assert.NoError(t, err) {
+				return
+			}
+			assert.NoError(t, resp.Body.Close())
+			codes[i] = resp.StatusCode
+		})
+	}
+	wg.Wait()
 	refused := 0
-	for range 5 {
-		if get(login) == http.StatusTooManyRequests {
+	for _, code := range codes {
+		if code == http.StatusTooManyRequests {
 			refused++
 		}
 	}
-	assert.Positive(t, refused, "sign-in past its allowance of 2 a second was not refused")
+	assert.Positive(t, refused, "sign-in past its allowance of 2 a second was not refused: %v", codes)
 	assert.Equal(t, "2.00", limits["/auth/email/login"], "sign-in is not limited to 2 a second")
 }
 
@@ -542,9 +555,7 @@ func TestRest_CrossSiteBasicAuthRejected(t *testing.T) {
 
 // regression: the request log wrote the email address of every email login and subscription in plain text
 func TestRest_RequestLogHidesEmail(t *testing.T) {
-	logs := &lockedBuffer{}
-	lgr.Setup(lgr.Out(logs), lgr.Err(io.Discard))
-	t.Cleanup(func() { lgr.Setup() })
+	logs := captureLog(t)
 	ts, _ := startupT(t) // routes() picks up the logger set above
 
 	client := http.Client{Timeout: 5 * time.Second}

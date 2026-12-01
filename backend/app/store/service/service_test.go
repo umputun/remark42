@@ -19,7 +19,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/go-pkgz/lgr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
@@ -3041,8 +3040,6 @@ func TestService_Delete(t *testing.T) {
 }
 
 func TestService_deleteImagesOnCommentDelete(t *testing.T) {
-	lgr.Setup(lgr.Debug, lgr.CallerFile, lgr.CallerFunc)
-
 	synctest.Test(t, func(t *testing.T) {
 		mockStore := image.StoreMock{
 			DeleteFunc:            func(string) error { return nil },
@@ -3721,8 +3718,6 @@ func deletedImages(m *image.StoreMock) []string {
 }
 
 func TestService_submitImages(t *testing.T) {
-	lgr.Setup(lgr.Debug, lgr.CallerFile, lgr.CallerFunc)
-
 	synctest.Test(t, func(t *testing.T) {
 		mockStore := image.StoreMock{
 			CommitFunc:            func(string) error { return nil },
