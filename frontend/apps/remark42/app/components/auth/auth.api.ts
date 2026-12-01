@@ -385,8 +385,8 @@ export function oauthSignin(url: string): Promise<User | null> {
     // giving up has to tear the subscription down as well. the retry above reschedules itself
     // for as long as getUser keeps returning null, which is the permanent state whenever the
     // widget is embedded cross-domain and the cookie never becomes readable, so leaving the
-    // listeners attached leaves a poll of /auth/user running for the life of the page against
-    // a route limited to 2 req/s
+    // listeners attached leaves getUser polling /auth/status, and /api/v1/user once signed in, for
+    // the life of the page
     const giveUp = setTimeout(
       () => {
         unsubscribe();

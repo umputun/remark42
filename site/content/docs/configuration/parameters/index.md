@@ -264,6 +264,10 @@ Caveats:
 - **Trusted networks and `X-Forwarded-For`.** When the client IP comes from `X-Forwarded-For`, every entry inside `--trusted-proxy` is taken for a proxy that reported its own client. If a visitor's connection reaches your proxy from such an address, the entry before it is used, and that entry the visitor can write. The Docker gateway is such an address when Docker itself relays the connection, as it does for IPv6 visitors while the Docker network has no IPv6. A proxy that sets `X-Real-IP` is not affected; for one that does not, put the proxy's own address in `--trusted-proxy` instead of the whole Docker network.
 - **Private client addresses.** From a trusted proxy, a private, shared (`100.64.0.0/10`), link-local or loopback address is used like any other, so visitors on an intranet or behind a VPN are told apart. Without `--trusted-proxy` such an address is skipped and the next header is tried.
 
+## Outbound proxy
+
+Remark42 fetches pictures for the image proxy, page titles, the avatars of the custom OAuth2 provider and the photos of a Commento import from addresses that users supply, and refuses private and reserved addresses. For a request routed through `HTTP_PROXY` or `HTTPS_PROXY`, it checks the addresses its own resolver returns and then hands the host name to the proxy, which looks the name up again. A host name can answer with a public address to the first lookup and an internal one to the second, so the proxy has to refuse private and reserved destinations itself, after its own lookup, when it connects.
+
 ## Deprecated parameters
 
 The following list of command-line options is deprecated and might be removed in the next major release after the version they were deprecated. After the Remark42 version update, please check the startup log once for deprecation warning messages to avoid trouble with unrecognized command-line options in the future.

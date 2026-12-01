@@ -6,7 +6,7 @@ title: API
 
 A request is authenticated in one of three ways:
 
-- the `JWT` cookie set at login, with the `X-XSRF-TOKEN` header carrying the value of the `XSRF-TOKEN` cookie. An expired cookie token is renewed;
+- the `JWT` cookie set at login, with the `X-XSRF-TOKEN` header carrying the value of the `XSRF-TOKEN` cookie. An expired cookie token is renewed. A widget framed by another site over HTTPS sends `X-Remark42-Partitioned-Cookie: 1` with its requests, and when it uses a session of its own, the session's cookies are `__Host-JWT-EMBEDDED` and `__Host-XSRF-TOKEN-EMBEDDED`, used in the same way;
 - the token in the `X-JWT` header, with no XSRF header; a token in the `jwt` query parameter is ignored. A header token must not be expired, and it takes precedence over the cookie, so a request carrying one does not renew the cookie session. With `AUTH_SEND_JWT_HEADER` set, a response that issues or renews a token carries it in the `X-JWT` header, which the built-in CORS policy does not expose to cross-origin scripts. A response served from the session of a widget framed by another site, which lives in that widget's own cookies, carries none;
 - Basic auth as user `admin` with the `ADMIN_PASSWD` password, which makes the request an admin of every site.
 
@@ -71,7 +71,7 @@ const (
 - `GET /auth/list` - list of enabled providers
 - `GET /auth/logout` - logout
 
-Any other path under `/auth/` gets 404, apart from `/auth/{provider}/callback`, where a provider sends the user back.
+The authentication handler answers no other path under `/auth/` and returns 404 for it, apart from `/auth/{provider}/callback`, where a provider sends the user back, and `/auth/{provider}/logout` of a registered provider, which signs out as `/auth/logout` does. Paths under `/auth/handoff/` are internal to the widget framed by another site, which uses them to bring a sign-in made in a popup into its own cookies.
 
 ## Commenting
 
