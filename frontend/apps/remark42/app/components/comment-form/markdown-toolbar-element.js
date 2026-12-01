@@ -1,9 +1,8 @@
-// The markdown toolbar above the comment field, in plain JavaScript. It draws the markup the
-// preact toolbar drew with the toolbar package's elements, and does what that package did for the
-// buttons the form has: a button applies its markdown to the field's selection on a click, Space
-// or Enter, and the arrow keys, Home and End move between the buttons. The toolbar is a div; the
-// buttons are not registered as custom elements, and their tag names stay for the pages that
-// style them.
+// The markdown toolbar above the comment field, in plain JavaScript. It does what the toolbar
+// package it replaced did for the buttons the form has: a button applies its markdown to the
+// field's selection on a click, Space or Enter, and the arrow keys, Home and End move between the
+// buttons, which take turns in the tab order. The buttons are buttons, so the browser turns Space
+// and Enter into a click.
 
 import { element } from '../../common/dom.js';
 import { defineMessages, intl } from '../../common/intl.ts';
@@ -28,24 +27,24 @@ export const messages = defineMessages({
 });
 
 /**
- * The buttons in their groups, each with its element name, style, label and icon.
+ * The buttons in their groups, each with its style, label and icon.
  *
- * @type {Array<Array<{ tag: string, style: string, label: keyof typeof messages, icon: keyof typeof toolbarIcons }>>}
+ * @type {Array<Array<{ style: string, label: keyof typeof messages, icon: keyof typeof toolbarIcons }>>}
  */
 const GROUPS = [
   [
-    { tag: 'md-header', style: 'header', label: 'header', icon: 'header' },
-    { tag: 'md-bold', style: 'bold', label: 'bold', icon: 'bold' },
-    { tag: 'md-italic', style: 'italic', label: 'italic', icon: 'italic' },
+    { style: 'header', label: 'header', icon: 'header' },
+    { style: 'bold', label: 'bold', icon: 'bold' },
+    { style: 'italic', label: 'italic', icon: 'italic' },
   ],
   [
-    { tag: 'md-quote', style: 'quote', label: 'quote', icon: 'quote' },
-    { tag: 'md-code', style: 'code', label: 'code', icon: 'code' },
-    { tag: 'md-link', style: 'link', label: 'link', icon: 'link' },
+    { style: 'quote', label: 'quote', icon: 'quote' },
+    { style: 'code', label: 'code', icon: 'code' },
+    { style: 'link', label: 'link', icon: 'link' },
   ],
   [
-    { tag: 'md-unordered-list', style: 'unordered-list', label: 'unorderedList', icon: 'unorderedList' },
-    { tag: 'md-ordered-list', style: 'ordered-list', label: 'orderedList', icon: 'orderedList' },
+    { style: 'unordered-list', label: 'unorderedList', icon: 'unorderedList' },
+    { style: 'ordered-list', label: 'orderedList', icon: 'orderedList' },
   ],
 ];
 
@@ -59,17 +58,11 @@ const GROUPS = [
  * skipped, as the package skipped it.
  *
  * @param {HTMLElement} toolbar
- * @returns {HTMLElement[]}
+ * @returns {HTMLButtonElement[]}
  */
 function visibleButtons(toolbar) {
-  /** @type {HTMLElement[]} */
-  const buttons = Array.from(
-    toolbar.querySelectorAll(
-      GROUPS.flat()
-        .map((button) => button.tag)
-        .join(', ')
-    )
-  );
+  /** @type {HTMLButtonElement[]} */
+  const buttons = Array.from(toolbar.querySelectorAll('button'));
   return buttons.filter((button) => !button.hidden && (button.offsetWidth > 0 || button.offsetHeight > 0));
 }
 
@@ -103,14 +96,12 @@ export function markdownToolbar(field, uploadImages, initial) {
 
   const groups = GROUPS.map((buttons) => {
     const group = element('div', { class: styles.group });
-    for (const { tag, style, label, icon } of buttons) {
-      const button = element(tag, itemAttributes(label), [toolbarIcons[icon]()]);
+    for (const { style, label, icon } of buttons) {
+      // out of the tab order until the toolbar first takes the focus and gives one button the turn
+      const button = element('button', { ...itemAttributes(label), type: 'button', tabindex: '-1' }, [
+        toolbarIcons[icon](),
+      ]);
       button.addEventListener('click', (evt) => apply(style, evt));
-      button.addEventListener('keydown', (evt) => {
-        if (evt.key === ' ' || evt.key === 'Enter') {
-          apply(style, evt);
-        }
-      });
       group.append(button);
     }
     root.append(group);
@@ -135,7 +126,7 @@ export function markdownToolbar(field, uploadImages, initial) {
       return;
     }
     const buttons = visibleButtons(root);
-    const index = buttons.indexOf(/** @type {HTMLElement} */ (evt.target));
+    const index = buttons.indexOf(/** @type {HTMLButtonElement} */ (evt.target));
     const { length } = buttons;
     if (index === -1) {
       return;
@@ -151,22 +142,23 @@ export function markdownToolbar(field, uploadImages, initial) {
     buttons[next].focus();
   }
 
-  // the first time the toolbar itself takes the focus, it hands it to its first button and the
-  // buttons take turns in the tab order from then on
-  function onFirstFocus() {
-    root.removeAttribute('tabindex');
-    let tabindex = '0';
-    for (const button of visibleButtons(root)) {
-      button.setAttribute('tabindex', tabindex);
-      if (tabindex === '0') {
-        button.focus();
-        tabindex = '-1';
-      }
+  // the first time the focus comes to the toolbar or to one of its buttons, as it does when most
+  // browsers focus a pressed button, the toolbar leaves the tab order and hands the focus to its
+  // first button, and the buttons take turns in the tab order from then on
+  /** @param {FocusEvent} evt */
+  function onFirstFocus(evt) {
+    const buttons = visibleButtons(root);
+    if (evt.target !== root && !buttons.some((button) => button === evt.target)) {
+      return;
     }
+    root.removeEventListener('focusin', onFirstFocus);
+    root.removeAttribute('tabindex');
+    buttons.forEach((button, i) => button.setAttribute('tabindex', i === 0 ? '0' : '-1'));
+    buttons[0]?.focus();
   }
 
   root.addEventListener('keydown', onKeydown);
-  root.addEventListener('focus', onFirstFocus, { once: true });
+  root.addEventListener('focusin', onFirstFocus);
 
   function render() {
     if (props.allowUpload && upload.parentNode !== groups[1]) {
@@ -187,7 +179,7 @@ export function markdownToolbar(field, uploadImages, initial) {
     },
     destroy() {
       root.removeEventListener('keydown', onKeydown);
-      root.removeEventListener('focus', onFirstFocus);
+      root.removeEventListener('focusin', onFirstFocus);
       root.removeAttribute('tabindex');
     },
   };

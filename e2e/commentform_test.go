@@ -127,7 +127,9 @@ func TestCommentForm_CaretAndUndoSurviveTheToolbar(t *testing.T) {
 
 		_, err := field.Evaluate(`(el, at) => el.setSelectionRange(at + 6, at + 11)`, at)
 		require.NoError(t, err)
-		require.NoError(t, form.Locator("md-bold").Click())
+		bold := form.Locator(`[role="toolbar"]`).GetByRole(*playwright.AriaRoleButton,
+			playwright.LocatorGetByRoleOptions{Name: "Bold", Exact: new(true)})
+		require.NoError(t, bold.Click())
 		waitField(t, field, fieldState{Value: marker + "hello **world**", Start: at + 8, End: at + 13, Focused: true},
 			"the bold button did not wrap the selection")
 
@@ -157,6 +159,144 @@ func TestCommentForm_CaretAndUndoSurviveTheToolbar(t *testing.T) {
 		n, err := posted.Locator(".raw-content strong").Count()
 		require.NoError(t, err)
 		assert.Zero(t, n, "the comment carries the bold that undo took away")
+	})
+}
+
+// toolbarFocus reads and moves the keyboard focus around the Markdown toolbar of a comment form
+type toolbarFocus struct {
+	page    playwright.Page
+	toolbar playwright.Locator
+}
+
+// at names what has the focus: a toolbar button by its label, the toolbar itself as "toolbar",
+// its file input as "file", anything else as "outside"
+func (f toolbarFocus) at(t *testing.T) string {
+	t.Helper()
+	v, err := f.toolbar.Evaluate(`bar => {
+		const el = bar.ownerDocument.activeElement;
+		if (el === bar) return 'toolbar';
+		if (!el || !bar.contains(el)) return 'outside';
+		if (el.type === 'file') return 'file';
+		return el.getAttribute('aria-label') || el.tagName.toLowerCase();
+	}`, nil)
+	require.NoError(t, err)
+	return v.(string)
+}
+
+func (f toolbarFocus) wait(t *testing.T, want, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(waitTimeout)
+	for {
+		got := f.at(t)
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: the focus is on %s, want %s", msg, got, want)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// press sends a key and, when it lands on the file input of the image upload, the same key
+// again: that input is the toolbar's other stop when the instance takes images
+func (f toolbarFocus) press(t *testing.T, key string) {
+	t.Helper()
+	require.NoError(t, f.page.Keyboard().Press(key))
+	if f.at(t) == "file" {
+		require.NoError(t, f.page.Keyboard().Press(key))
+	}
+}
+
+// TestCommentForm_ToolbarKeyboard walks the Markdown toolbar with the keyboard, in every engine.
+// The toolbar is one stop in the tab order, entered from either side on the button whose turn it
+// is; the arrow keys, Home and End move between the buttons; Enter and Space each apply the focused
+// button's Markdown once and hand the focus back to the field with the result selected. The
+// buttons are real buttons, so the browser turns Enter and Space into a click: a button that
+// stops taking either key fails here. A first press on a button, let go elsewhere, applies
+// nothing and hands the focus to the first button, and the toolbar is still one stop from there.
+func TestCommentForm_ToolbarKeyboard(t *testing.T) {
+	t.Parallel()
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		engine := page.Context().Browser().BrowserType().Name()
+		frame := openURL(t, page, renderURL(t))
+		signInAnon(t, page, frame, anonName("tbkeys"+engine))
+		form := frame.Locator(commentFormSel).First()
+		field := form.Locator("textarea")
+		focus := toolbarFocus{page: page, toolbar: form.Locator(`[role="toolbar"]`)}
+		waitVisible(t, focus.toolbar.Locator(`[aria-label="Bold"]`))
+
+		// backwards from the field the toolbar is entered on its first button, and the next key
+		// leaves it: one stop, not one per button
+		require.NoError(t, field.Click())
+		focus.press(t, "Shift+Tab")
+		focus.wait(t, "Heading", "Shift+Tab from the field did not enter the toolbar on its first button")
+		require.NoError(t, page.Keyboard().Press("Shift+Tab"))
+		focus.wait(t, "outside", "Shift+Tab from the first button did not leave the toolbar")
+		require.NoError(t, page.Keyboard().Press("Tab"))
+		focus.wait(t, "Heading", "Tab did not enter the toolbar on the button whose turn it is")
+
+		for _, step := range []struct{ key, want string }{
+			{"ArrowRight", "Bold"},
+			{"End", "Numbered list"},
+			{"ArrowRight", "Heading"},
+			{"ArrowLeft", "Numbered list"},
+			{"Home", "Heading"},
+			{"ArrowRight", "Bold"},
+		} {
+			require.NoError(t, page.Keyboard().Press(step.key))
+			focus.wait(t, step.want, step.key+" moved the focus elsewhere")
+		}
+		focus.press(t, "Tab")
+		assert.Equal(t, "outside", focus.at(t), "Tab from a button stopped on another part of the toolbar")
+
+		// each key, on the button the arrows left the turn with, applies bold once to the selection
+		for _, key := range []string{"Enter", "Space"} {
+			t.Run(key, func(t *testing.T) {
+				require.NoError(t, field.Fill("hello world"))
+				_, err := field.Evaluate(`el => { el.focus(); el.setSelectionRange(6, 11); }`, nil)
+				require.NoError(t, err)
+				focus.press(t, "Shift+Tab")
+				focus.wait(t, "Bold", "Shift+Tab from the field did not return to the button whose turn it is")
+				require.NoError(t, page.Keyboard().Press(key))
+				waitField(t, field, fieldState{Value: "hello **world**", Start: 8, End: 13, Focused: true},
+					key+" on the bold button did not wrap the selection once")
+			})
+		}
+
+		// in a reply form nothing has focused yet, a press on a button let go over the field applies
+		// nothing. Whether the engine focuses the pressed button or the toolbar, the toolbar hands
+		// the focus to its first button, as the elements before these buttons did, and is one stop
+		// from there: Shift+Tab leaves it and Tab comes back to the first button. The first button
+		// is pressed as well as another, since there the focus does not move
+		for _, label := range []string{"Italic", "Heading"} {
+			t.Run("abandoned press on "+label, func(t *testing.T) {
+				text := "toolbar press " + label + " " + engine + " " + runID
+				require.NoError(t, field.Fill(text))
+				require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+				posted := comment(frame, text)
+				waitVisible(t, posted)
+				require.NoError(t, posted.Locator(`button:text-is("Reply")`).Click())
+				reply := posted.Locator(commentFormSel)
+				replyField := reply.Locator("textarea")
+				waitVisible(t, replyField)
+				inReply := toolbarFocus{page: page, toolbar: reply.Locator(`[role="toolbar"]`)}
+				require.NoError(t, inReply.toolbar.Locator(`[aria-label="`+label+`"]`).Hover())
+				require.NoError(t, page.Mouse().Down())
+				require.NoError(t, replyField.Hover())
+				require.NoError(t, page.Mouse().Up())
+				value, err := replyField.InputValue()
+				require.NoError(t, err)
+				assert.Empty(t, value, "a press let go outside the button applied it")
+
+				inReply.wait(t, "Heading", "the press did not hand the focus to the first button")
+				require.NoError(t, page.Keyboard().Press("Shift+Tab"))
+				inReply.wait(t, "outside", "Shift+Tab after an abandoned press stopped in the toolbar")
+				require.NoError(t, page.Keyboard().Press("Tab"))
+				inReply.wait(t, "Heading", "Tab after an abandoned press did not come back to the first button")
+			})
+		}
 	})
 }
 

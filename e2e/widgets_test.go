@@ -497,8 +497,9 @@ func TestWidgets_SimpleViewHidesTheEditingFurniture(t *testing.T) {
 			// signed in, since the preview button is only offered to somebody who could post
 			signInAnon(t, page, frame, anonName("simpleview"))
 
-			// by element name and not by class, which the production bundle hashes
-			toolbar := frame.Locator(`md-bold`).First()
+			// by role and name and not by class, which the production bundle renames
+			toolbar := frame.GetByRole(*playwright.AriaRoleButton,
+				playwright.FrameLocatorGetByRoleOptions{Name: "Bold", Exact: new(true)}).First()
 			preview := frame.Locator(`button:has-text("Preview")`).First()
 
 			if tc.simple {
