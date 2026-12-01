@@ -19,19 +19,17 @@ import (
 	"github.com/go-pkgz/auth/v2/token"
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
+	"github.com/go-pkgz/rest/realip"
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
 	"golang.org/x/net/idna"
 )
 
-// ipForwardingHeaders are the request headers R.RealIP and realip.Get derive the client IP from.
-var ipForwardingHeaders = []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"}
-
 // realIPMiddleware sets RemoteAddr to the client IP that per-IP controls (rate limiting, vote dedup,
 // comment IP, anonymous id) and the request log key on. With trusted proxies configured, the address
-// comes from the forwarding headers only when the direct peer is one of them, see forwardedClientIP;
-// any other peer is known by its socket IP. Either way the forwarding headers are dropped from the
-// request, so nothing downstream can resolve another address from a header the client sent.
+// comes from the forwarding headers only when the direct peer is one of them, X-Real-IP ahead of
+// X-Forwarded-For, and the headers are dropped from the request, see R.RealIPWithTrustedProxies; any
+// other peer is known by its socket IP.
 //
 // With no trusted proxies configured it falls back to trusting the headers from any client (the
 // historical behavior). That is spoofable by design, so operators running behind a reverse proxy
@@ -40,111 +38,22 @@ func realIPMiddleware(trustedProxies []*net.IPNet) func(http.Handler) http.Handl
 	if len(trustedProxies) == 0 {
 		return R.RealIP
 	}
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			peer := directPeerIP(r.RemoteAddr)
-			if peer != nil {
-				r.RemoteAddr = peer.String() // bare IP, with the port stripped
-				if cidrsContain(trustedProxies, peer) {
-					r.RemoteAddr = forwardedClientIP(r, trustedProxies, peer)
-				}
-			}
-			for _, h := range ipForwardingHeaders {
-				r.Header.Del(h)
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
+	// X-Real-IP first: behind nginx in Docker the proxy's own peer, the network gateway, is inside the trusted
+	// range, and X-Forwarded-For alone would walk past it to whatever the client put in front
+	return R.RealIPWithTrustedProxies(trustedProxies, realip.PreferXRealIP())
 }
 
-// forwardedClientIP returns the client IP a trusted proxy reports, reading only what a trusted proxy
-// wrote. X-Real-IP is taken as sent, private and trusted addresses included: the proxy sets it to the
-// address it accepted the connection from. Without it, X-Forwarded-For is read right to left while
-// each entry is a trusted proxy and the first other entry is the client; if every entry is trusted,
-// the leftmost one is. A malformed entry ends the walk at the peer, so a client can't lead it past
-// such an entry to a forged one. CF-Connecting-IP is not read, a proxy relays it from any client.
-func forwardedClientIP(r *http.Request, trustedProxies []*net.IPNet, peer net.IP) string {
-	if xRealIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(xRealIP) != nil {
-		return xRealIP
-	}
-	// a client can send the header on a line of its own, the lines are one list in the order received
-	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-	client := ""
-	for _, hop := range slices.Backward(hops) {
-		hop = strings.TrimSpace(hop)
-		ip := net.ParseIP(hop)
-		if ip == nil { // malformed or empty entry, or no header at all
-			return peer.String()
-		}
-		if !cidrsContain(trustedProxies, ip) {
-			return hop
-		}
-		client = hop
-	}
-	return client
-}
-
-// directPeerIP extracts the IP from a "host:port" (or bare host) RemoteAddr, or nil if unparseable.
-func directPeerIP(remoteAddr string) net.IP {
-	host, _, err := net.SplitHostPort(remoteAddr)
-	if err != nil {
-		host = remoteAddr // may already be a bare IP with no port
-	}
-	return net.ParseIP(host)
-}
-
-// TrustsAnyPeer reports whether the trusted-proxy list contains a catch-all (0.0.0.0/0 or ::/0),
-// which trusts forwarding headers from every client and re-opens the IP-spoofing bypass.
+// TrustsAnyPeer reports whether the trusted-proxy list contains a catch-all (0.0.0.0/0, ::/0 or a
+// v4-mapped one), which trusts forwarding headers from every client and re-opens the IP-spoofing bypass.
 func TrustsAnyPeer(cidrs []*net.IPNet) bool {
-	for _, c := range cidrs {
-		if ones, _ := c.Mask.Size(); ones == 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// cidrsContain reports whether ip falls within any of the CIDRs.
-func cidrsContain(cidrs []*net.IPNet, ip net.IP) bool {
-	for _, c := range cidrs {
-		if c.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return realip.TrustsAnyPeer(cidrs)
 }
 
 // ParseTrustedProxies parses a list of trusted-proxy entries into CIDRs. Each entry may be a CIDR
 // (e.g. 172.16.0.0/12) or a bare IP (treated as a single host). Blank entries are skipped; a
 // malformed entry is a hard error so a typo can't silently disable proxy trust.
 func ParseTrustedProxies(entries []string) ([]*net.IPNet, error) {
-	var out []*net.IPNet
-	for _, e := range entries {
-		e = strings.TrimSpace(e)
-		if e == "" {
-			continue
-		}
-		if !strings.Contains(e, "/") { // bare IP -> single-host CIDR
-			ip := net.ParseIP(e)
-			if ip == nil {
-				return nil, fmt.Errorf("invalid trusted proxy %q", e)
-			}
-			// build the network from the normalized IP so a v4-mapped IPv6 (e.g. ::ffff:10.0.0.1)
-			// yields the intended /32 host, not a huge ::/32 range
-			bits := 128
-			if v4 := ip.To4(); v4 != nil {
-				ip, bits = v4, 32
-			}
-			out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
-			continue
-		}
-		_, network, err := net.ParseCIDR(e)
-		if err != nil {
-			return nil, fmt.Errorf("invalid trusted proxy CIDR %q: %w", e, err)
-		}
-		out = append(out, network)
-	}
-	return out, nil
+	return realip.ParseTrustedProxies(entries)
 }
 
 // corsMiddleware builds the CORS middleware for the public API. With AllowedOrigins
@@ -377,69 +286,9 @@ func subscribersOnly(enable bool) func(http.Handler) http.Handler {
 
 // QueryTokenParam is the query parameter the auth library is told to read a token from. It has to
 // be given a name, because left empty it falls back to "token", which carries the delete-me token.
-// The parameter is taken out of every request before the library sees it, see ignoreQueryToken.
+// The library is also told not to read a token from the query at all (auth.Opts.DisableJWTQuery), so a
+// token in a URL, where somebody else can put one, authenticates nothing.
 const QueryTokenParam = "jwt"
-
-// ignoreQueryToken removes the token parameter from the query, so a token is taken from the X-JWT
-// header or from the cookie and never from the URL. The auth library reads one in the query ahead
-// of both, without the XSRF check, and when the token is then rejected it expires the cookies of
-// whoever sent the request. A URL is where somebody else can put a token: as the source of an
-// image in a comment it is requested by every reader's browser, with that reader's cookies.
-// The rest of the query is passed on as it was sent.
-func ignoreQueryToken(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawQuery != "" {
-			r.URL.RawQuery = withoutQueryParam(r.URL.RawQuery, QueryTokenParam)
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// withoutQueryParam returns the raw query with every pair of the given key removed and everything
-// else left byte for byte. A query without the key is returned as it is: a new one is built only
-// when there is a pair to leave out.
-func withoutQueryParam(rawQuery, key string) string {
-	isKey := func(pair string) bool {
-		name, _, _ := strings.Cut(pair, "=")
-		if name == key {
-			return true
-		}
-		if !strings.ContainsAny(name, "%+") {
-			return false // nothing to unescape, so it is some other name
-		}
-		unescaped, err := url.QueryUnescape(name)
-		return err == nil && unescaped == key
-	}
-
-	var kept strings.Builder
-	found, separate := false, false
-	for left, start := rawQuery, 0; ; {
-		pair, tail, more := strings.Cut(left, "&")
-		switch {
-		case isKey(pair):
-			if !found { // the first one: everything before it is kept
-				found, separate = true, start > 0
-				kept.Grow(len(rawQuery))
-				kept.WriteString(strings.TrimSuffix(rawQuery[:start], "&"))
-			}
-		case found:
-			if separate {
-				kept.WriteByte('&')
-			}
-			kept.WriteString(pair)
-			separate = true
-		}
-		if !more {
-			break
-		}
-		start += len(pair) + 1
-		left = tail
-	}
-	if !found {
-		return rawQuery
-	}
-	return kept.String()
-}
 
 // rejectEmbedded refuses a request the browser makes for an embedded resource: an image, a script,
 // a stylesheet, a frame. Browsers name what a request is for in Sec-Fetch-Dest, "empty" for a call
@@ -460,43 +309,6 @@ func rejectEmbedded(next http.Handler) http.Handler {
 
 // authRoutePrefix is where the auth handler is mounted
 const authRoutePrefix = "/auth/"
-
-// the calls the auth handler answers: authActions without a provider in the path and
-// providerAuthActions for a provider
-var (
-	authActions         = []string{"list", "logout", "status", "user"}
-	providerAuthActions = []string{"login", "callback"}
-)
-
-// singleAuthPath is a middleware for the auth routes that leaves every endpoint of the auth handler
-// one path. The handler takes the action from the last element of the path and the provider from
-// the one before it, whatever stands in front of them, so it answers /auth/x/email/login as the
-// email sign-in and /auth/email/status as /auth/status. The rate limiter counts requests by path
-// and validEmailAuth compares the path, so each such path had a limit of its own and skipped the
-// check. Only /auth/<action> for the four calls without a provider and /auth/<provider>/<action>
-// for a registered provider's sign-in and callback pass, anything else gets 404. The path checked
-// is the decoded one, which the handler, the limiter and validEmailAuth read, so an encoded slash
-// makes no difference.
-func singleAuthPath(registered func(provider string) bool) func(http.Handler) http.Handler {
-	return func(h http.Handler) http.Handler {
-		fn := func(w http.ResponseWriter, r *http.Request) {
-			elems := strings.Split(strings.TrimPrefix(r.URL.Path, authRoutePrefix), "/")
-			known := false
-			switch len(elems) {
-			case 1:
-				known = slices.Contains(authActions, elems[0])
-			case 2:
-				known = registered(elems[0]) && slices.Contains(providerAuthActions, elems[1])
-			}
-			if !known {
-				http.NotFound(w, r)
-				return
-			}
-			h.ServeHTTP(w, r)
-		}
-		return http.HandlerFunc(fn)
-	}
-}
 
 // isPlainEmail reports whether s is an email address and nothing else. net/mail parses a mailbox
 // the way a mail header writes it, so it also takes a display name, a comment, a group and a

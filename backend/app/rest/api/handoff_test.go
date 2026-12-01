@@ -362,19 +362,23 @@ func TestHandoff_SessionsStayApart(t *testing.T) {
 		assert.Equal(t, "fake_alice", id)
 	})
 
-	t.Run("signing the frame out ends both sessions it was sent", func(t *testing.T) {
-		resp, set, body := e.do(both, "GET", "/auth/logout", nil,
-			map[string]string{"X-XSRF-TOKEN": both[embeddedXSRFCookie], partitionedCookieHeader: "1"})
-		require.Equal(t, http.StatusOK, resp.StatusCode, body)
-		for _, name := range []string{embeddedJWTCookie, embeddedXSRFCookie, "JWT", "XSRF-TOKEN"} {
-			require.Contains(t, set, name)
-			assert.Negative(t, set[name].MaxAge, name)
-		}
-		assert.True(t, set[embeddedJWTCookie].Partitioned, "the expiry addresses the partitioned cookie")
+	// the auth handler serves the sign-out at its own path and at the path of each provider
+	for _, path := range []string{"/auth/logout", "/auth/fake/logout"} {
+		t.Run("signing the frame out ends both sessions it was sent, "+path, func(t *testing.T) {
+			jar := maps.Clone(both)
+			resp, set, body := e.do(jar, "GET", path, nil,
+				map[string]string{"X-XSRF-TOKEN": jar[embeddedXSRFCookie], partitionedCookieHeader: "1"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, body)
+			for _, name := range []string{embeddedJWTCookie, embeddedXSRFCookie, "JWT", "XSRF-TOKEN"} {
+				require.Contains(t, set, name)
+				assert.Negative(t, set[name].MaxAge, name)
+			}
+			assert.True(t, set[embeddedJWTCookie].Partitioned, "the expiry addresses the partitioned cookie")
 
-		code, _ := e.user(both, embeddedXSRFCookie)
-		assert.Equal(t, http.StatusUnauthorized, code, "nothing is left to sign the frame back in")
-	})
+			code, _ := e.user(jar, embeddedXSRFCookie)
+			assert.Equal(t, http.StatusUnauthorized, code, "nothing is left to sign the frame back in")
+		})
+	}
 }
 
 // TestHandoff_EmbeddedRenewal renews an expired embedded token: the fresh one goes to the embedded

@@ -56,10 +56,12 @@ func startupWithEmailLogin(t *testing.T, opts ...func(*auth.Opts)) (ts string, s
 	server, srv := startupT(t, func(srv *Rest) {
 		// the shared setup registers "email" as a direct provider, and the first one by a name wins
 		o := auth.Opts{
-			URL:          srv.RemarkURL,
-			Issuer:       "remark42",
-			SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-			JWTQuery:     QueryTokenParam, // as in the server, "token" carries the delete-me token
+			URL:             srv.RemarkURL,
+			Issuer:          "remark42",
+			SecretReader:    token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+			JWTQuery:        QueryTokenParam, // as in the server, "token" carries the delete-me token
+			DisableJWTQuery: true,            // as in the server
+			AuthRoutePath:   "/auth",         // as in the server
 			// as in the server, which marks a blocked user's session so that it is refused everywhere
 			ClaimsUpd: token.ClaimsUpdFunc(func(c token.Claims) token.Claims {
 				if c.User != nil && len(c.Audience) == 1 {

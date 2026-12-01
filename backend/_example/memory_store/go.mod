@@ -17,7 +17,7 @@ require (
 	github.com/andybalholm/cascadia v1.3.5 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.13.3 // indirect
-	github.com/go-pkgz/rest v1.25.0 // indirect
+	github.com/go-pkgz/rest v1.25.1-0.20261201072720-a7bfda4c23f1 // indirect
 	github.com/go-pkgz/routegroup v1.6.3 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/microcosm-cc/bluemonday v1.0.27 // indirect

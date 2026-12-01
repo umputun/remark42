@@ -201,7 +201,7 @@ func TestRealIPMiddleware_TrustedPeerHeaders(t *testing.T) {
 
 			assert.Equal(t, tt.expected, addr, "RemoteAddr the handlers see")
 			assert.Equal(t, tt.expected, downstream, "address resolved again below the middleware")
-			for _, h := range ipForwardingHeaders {
+			for _, h := range []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"} {
 				assert.Empty(t, left.Values(h), "%s is not passed on", h)
 			}
 		})
@@ -504,57 +504,6 @@ func Test_isPlainEmail(t *testing.T) {
 	}
 }
 
-func Test_singleAuthPath(t *testing.T) {
-	registered := func(name string) bool { return name == "email" || name == "github" }
-
-	tbl := []struct {
-		path   string
-		status int
-	}{
-		{"/auth/status", http.StatusOK},
-		{"/auth/user", http.StatusOK},
-		{"/auth/list", http.StatusOK},
-		{"/auth/logout", http.StatusOK},
-		{"/auth/email/login", http.StatusOK},
-		{"/auth/github/login", http.StatusOK},
-		{"/auth/github/callback", http.StatusOK},
-		// in front of an endpoint
-		{"/auth/x/email/login", http.StatusNotFound},
-		{"/auth/1/2/email/login", http.StatusNotFound},
-		{"/auth/x%2Femail/login", http.StatusNotFound},
-		{"/auth/email%2Flogin/login", http.StatusNotFound},
-		{"/auth/x/status", http.StatusNotFound},
-		{"/auth/x/list", http.StatusNotFound},
-		{"/auth/x/logout", http.StatusNotFound},
-		// a provider in front of a call that has none
-		{"/auth/email/status", http.StatusNotFound},
-		{"/auth/email/user", http.StatusNotFound},
-		{"/auth/github/list", http.StatusNotFound},
-		{"/auth/github/logout", http.StatusNotFound},
-		// a provider's call without the provider, which the handler would read from the mount point
-		{"/auth/login", http.StatusNotFound},
-		{"/auth/callback", http.StatusNotFound},
-		// after an endpoint
-		{"/auth/email/login/", http.StatusNotFound},
-		{"/auth/status/", http.StatusNotFound},
-		// no endpoint
-		{"/auth/", http.StatusNotFound},
-		{"/auth/nothing-of-the-kind", http.StatusNotFound},
-		{"/auth/email/nothing-of-the-kind", http.StatusNotFound},
-		{"/auth/twitter/login", http.StatusNotFound}, // not registered
-		{"/auth/EMAIL/login", http.StatusNotFound},   // the handler matches the name exactly too
-	}
-
-	for _, tt := range tbl {
-		t.Run(tt.path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "http://example.com"+tt.path+"?site=remark42", http.NoBody)
-			w := httptest.NewRecorder()
-			singleAuthPath(registered)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(w, req)
-			assert.Equal(t, tt.status, w.Code)
-		})
-	}
-}
-
 // regression: a rejected login printed the user, address or site as typed, which can be an email address
 func Test_validEmailAuthLogHidesEmail(t *testing.T) {
 	logs := captureLog(t)
@@ -696,31 +645,6 @@ func TestRest_rejectEmbedded(t *testing.T) {
 			h.ServeHTTP(rec, req)
 			assert.Equal(t, c.want, rec.Code)
 			assert.Equal(t, c.want == http.StatusOK, reached, "the handler runs only for a request let through")
-		})
-	}
-}
-
-func Test_withoutQueryParam(t *testing.T) {
-	cases := []struct{ name, query, want string }{
-		{name: "nothing to remove", query: "site=remark&url=https://example.com/post?a=1", want: "site=remark&url=https://example.com/post?a=1"},
-		{name: "removed from the end", query: "site=remark&jwt=abc.def.ghi", want: "site=remark"},
-		{name: "removed from the middle, the rest untouched", query: "b=2&jwt=abc&a=%D1%8F+1", want: "b=2&a=%D1%8F+1"},
-		{name: "the only parameter", query: "jwt=abc", want: ""},
-		{name: "every occurrence", query: "jwt=abc&site=remark&jwt=def", want: "site=remark"},
-		{name: "without a value", query: "jwt&site=remark", want: "site=remark"},
-		{name: "the name written escaped", query: "%6Awt=abc&site=remark", want: "site=remark"},
-		{name: "another name that contains it", query: "jwt2=abc&xjwt=def", want: "jwt2=abc&xjwt=def"},
-		{name: "the name as a value", query: "sort=jwt", want: "sort=jwt"},
-		{name: "a name that can't be unescaped stays", query: "%zz=1&jwt=abc", want: "%zz=1"},
-		{name: "empty pairs around it stay", query: "&&jwt=abc&&a=1&", want: "&&&a=1&"},
-		{name: "two in a row at the start", query: "jwt=a&jwt=b&site=remark", want: "site=remark"},
-		{name: "nothing else left but an empty pair", query: "jwt=abc&", want: ""},
-		{name: "an empty pair ahead of it stays", query: "&jwt=a&b=1", want: "&b=1"},
-		{name: "an empty query", query: "", want: ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			assert.Equal(t, c.want, withoutQueryParam(c.query, QueryTokenParam))
 		})
 	}
 }

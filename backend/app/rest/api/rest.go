@@ -367,7 +367,6 @@ func (s *Rest) routes() http.Handler {
 	}
 	router := routegroup.New(http.NewServeMux())
 	router.Use(s.stallLimit(), R.Throttle(1000), realIPMiddleware(s.TrustedProxies), recoverer(log.Default()))
-	router.Use(ignoreQueryToken) // ahead of everything that authenticates a request
 	router.Use(securityHeadersMiddleware(s.ExternalImageProxy, s.AllowedAncestors))
 	if !s.DisableSignature {
 		router.Use(R.AppInfo("remark42", "umputun", s.Version))
@@ -407,8 +406,8 @@ func (s *Rest) routes() http.Handler {
 	}
 
 	// the OAuth popup of a framed widget, see handoff.go. A group of its own: these paths are not the
-	// auth handler's, so singleAuthPath would refuse them, and the status request waits longer than
-	// the auth group's timeout
+	// auth handler's, which answers its endpoints at their own paths only (auth.Opts.AuthRoutePath),
+	// and the status request waits longer than the auth group's timeout
 	router.Mount(strings.TrimSuffix(handoffRoutePrefix, "/")).Route(func(r *routegroup.Bundle) {
 		r.Use(noCORS, authCookies)
 		r.Use(s.timeout(handoffStatusWait + 10*time.Second))
@@ -428,9 +427,11 @@ func (s *Rest) routes() http.Handler {
 		r.Use(ho.recordHandoff)
 		r.Use(s.timeout(cmp.Or(s.authTimeout, 5*time.Second)))
 		// sign-in and sign-out are not for an image or another embedded resource. Refused ahead of
-		// the limiter, so such requests do not use up what it allows the reader's own. singleAuthPath
-		// also goes ahead of the limiter and of validEmailAuth, which both go by the path
-		r.Use(logInfoWithBody, rejectEmbedded, singleAuthPath(s.authProviderRegistered), authRateLimiter(), R.NoCache)
+		// the limiter, so such requests do not use up what it allows the reader's own. The limiter and
+		// validEmailAuth go by the path, and the auth handler answers each endpoint at one path only,
+		// sign-out also at each provider's path (auth.Opts.AuthRoutePath), so a path made up in front of
+		// an endpoint gets 404
+		r.Use(logInfoWithBody, rejectEmbedded, authRateLimiter(), R.NoCache)
 		r.Use(validEmailAuth()) // reject suspicious email logins
 		r.Handle(authRoutePrefix, authHandler)
 	})

@@ -387,7 +387,7 @@ func TestRest_RejectHeadOnDestructiveGET(t *testing.T) {
 }
 
 // TestRest_AuthEndpointsHaveOnePath checks that the auth handler answers each of its endpoints
-// under one path only. The limiter of the auth routes and validEmailAuth both go by the path
+// under one path only, sign-out also under each registered provider's. The limiter of the auth routes and validEmailAuth both go by the path
 func TestRest_AuthEndpointsHaveOnePath(t *testing.T) {
 	ts, _ := startupT(t)
 
@@ -410,7 +410,7 @@ func TestRest_AuthEndpointsHaveOnePath(t *testing.T) {
 		"/auth/x" + login, "/auth/1/2" + login, "/auth/x%2Femail/login?user=someone&passwd=password&aud=remark42",
 		"/auth/email/login/?user=someone&passwd=password&aud=remark42", "/auth/nobody" + strings.TrimPrefix(login, "/email"),
 		"/auth/x/status", "/auth/x/user", "/auth/x/list", "/auth/x/logout",
-		"/auth/email/status", "/auth/email/user", "/auth/email/list", "/auth/email/logout",
+		"/auth/email/status", "/auth/email/user", "/auth/email/list",
 	} {
 		assert.Equal(t, http.StatusNotFound, get(path), path)
 	}
@@ -581,9 +581,9 @@ func TestRest_RequestLogHidesEmail(t *testing.T) {
 			body: `{"site":"remark42","token":"` + devToken + `"}`, status: http.StatusBadRequest, want: `"token":"********"`},
 		{name: "email confirm, token in query", method: "POST", path: "/api/v1/email/confirm?site=remark42&tkn=" + devToken,
 			status: http.StatusBadRequest, want: "tkn=********"},
-		// the parameter is dropped before the request is logged, and the rest of the query is not
+		// the auth library does not read a token from the query, and the log masks it there
 		{name: "session token in query", method: "GET", path: "/api/v1/config?site=remark42&jwt=" + devToken,
-			status: http.StatusOK, want: "/api/v1/config?site=remark42 - "},
+			status: http.StatusOK, want: "/api/v1/config?site=remark42&jwt=******** - "},
 		{name: "comment keeps mentions and urls", method: "POST", path: "/api/v1/comment?site=remark42",
 			body:   `{"text":"thanks @umputun","locator":{"url":"https://radio-t.com/@handle/blah1","site":"remark42"}}`,
 			status: http.StatusCreated,
@@ -1204,10 +1204,12 @@ func startupT(t *testing.T, srvHook ...func(srv *Rest)) (ts *httptest.Server, sr
 	srv = &Rest{
 		DataService: dataStore,
 		Authenticator: auth.NewService(auth.Opts{
-			AdminPasswd:  "password",
-			SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-			AvatarStore:  avatar.NewLocalFS(avatarDir(tmp)),
-			JWTQuery:     "jwt", // as in the server, "token" carries the delete-me token
+			AdminPasswd:     "password",
+			SecretReader:    token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+			AvatarStore:     avatar.NewLocalFS(avatarDir(tmp)),
+			JWTQuery:        "jwt",   // as in the server, "token" carries the delete-me token
+			DisableJWTQuery: true,    // as in the server
+			AuthRoutePath:   "/auth", // as in the server
 		}),
 		Cache:     memCache,
 		WebRoot:   webRoot,

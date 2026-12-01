@@ -763,6 +763,12 @@ func signingIn(r *http.Request) bool {
 	return strings.HasPrefix(r.URL.Path, authRoutePrefix) && strings.HasSuffix(r.URL.Path, "/login")
 }
 
+// signingOut reports whether r is a sign-out, which the auth handler serves at its own path and at
+// the path of each provider
+func signingOut(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, authRoutePrefix) && strings.HasSuffix(r.URL.Path, "/logout")
+}
+
 // sessions gives a widget framed by another host one set of cookies for its session, whichever
 // sign-in made it: the embedded pair, Partitioned, so a browser that blocks third-party cookies
 // keeps it, and under names of its own, so a browser that sends the frame remark42's own session as
@@ -794,7 +800,7 @@ func signingIn(r *http.Request) bool {
 // Over http it is not mounted at all: a Partitioned cookie has to be Secure.
 func (h *handoffs) sessions(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		st := &frameState{logout: r.URL.Path == authRoutePrefix+"logout", ordinary: cookieValues(r, authJWTCookie)}
+		st := &frameState{logout: signingOut(r), ordinary: cookieValues(r, authJWTCookie)}
 		if framed(r) {
 			// remark42's own pages never read the embedded pair, and leave it alone but at sign-out
 			st.held = hasCookie(r, embeddedJWTCookie)

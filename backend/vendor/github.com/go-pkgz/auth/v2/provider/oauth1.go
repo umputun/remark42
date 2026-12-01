@@ -205,7 +205,8 @@ func (h Oauth1Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 // LogoutHandler - GET /logout
 func (h Oauth1Handler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	if _, _, err := h.JwtService.Get(r); err != nil {
-		rest.SendErrorJSON(w, r, h.L, http.StatusForbidden, err, "logout not allowed")
+		// the query can carry a token, which Get leaves unread with DisableJWTQuery
+		rest.SendErrorJSON(w, withoutQuery(r), h.L, http.StatusForbidden, err, "logout not allowed")
 		return
 	}
 	h.JwtService.Reset(w)

@@ -60,6 +60,13 @@ type Opts struct {
 	JWTQuery          string        // default "token"
 	SendJWTHeader     bool          // if enabled, also send JWT as a response header (in addition to the cookie)
 	SameSiteCookie    http.SameSite // limit cross-origin requests with SameSite cookie attribute
+
+	// DisableJWTQuery stops the middleware and the logout handlers from reading a token from the query parameter
+	// named by JWTQuery, so a token is taken from the JWTHeaderKey header or the cookie only. A URL is where
+	// somebody else can put a token, for example as the source of an image a page shows its readers.
+	// The verified and Telegram logins read their own confirmation token from a "token" parameter either way.
+	DisableJWTQuery bool
+
 	// PartitionedCookies marks auth cookies Partitioned (CHIPS) so they survive third-party cookie
 	// blocking when the application is framed by another site.
 	//
@@ -79,14 +86,15 @@ type Opts struct {
 
 	// AuthRoutePath is the path the handler from Handlers is mounted at, as the handler sees it, i.e.
 	// "/auth" or "/api/v1/auth". When set, the handler answers only <path>/list, <path>/logout, <path>/user,
-	// <path>/status and <path>/<provider>/<action>, so a middleware in front of it that goes by the path
-	// sees no made-up paths. Any other path gets 404, a route element with an escape in it included, and a
-	// provider name that is not registered 400. The path is compared as written, so keep its segments to ASCII
-	// letters, digits and "-._~": a segment with other characters can get 404, as clients escape them
-	// differently, and one that has to be escaped in a URL, such as "café", always does. A middleware in front
-	// that removes a prefix has to trim RawPath along with Path, as http.StripPrefix does; otherwise a request
-	// whose removed part carries a character such as "(" or "!" unescaped gets 404. Empty (the default) takes
-	// the route from the last two elements of any path.
+	// <path>/status, and <path>/<provider>/login, <path>/<provider>/callback and <path>/<provider>/logout of a
+	// registered provider, so a middleware in front of it that goes by the path sees no made-up paths. Any other
+	// path gets 404, a route element with an escape in it and a provider name that is not registered included.
+	// The path is compared as written, so keep its segments to ASCII letters, digits and "-._~": a
+	// segment with other characters can get 404, as clients escape them differently, and one that has to be
+	// escaped in a URL, such as "café", always does. A middleware in front that removes a prefix has to trim
+	// RawPath along with Path, as http.StripPrefix does; otherwise a request whose removed part carries a
+	// character such as "(" or "!" unescaped gets 404. Empty (the default) takes the route from the last two
+	// elements of any path.
 	AuthRoutePath string
 
 	// AllowedRedirectHosts lists hostnames accepted in the "from" query
@@ -165,6 +173,7 @@ func NewService(opts Opts) (res *Service) {
 		XSRFIgnoreMethods:  opts.XSRFIgnoreMethods,
 		SendJWTHeader:      opts.SendJWTHeader,
 		JWTQuery:           opts.JWTQuery,
+		DisableJWTQuery:    opts.DisableJWTQuery,
 		Issuer:             res.issuer,
 		AudienceReader:     opts.AudienceReader,
 		AudSecrets:         opts.AudSecrets,
@@ -239,7 +248,7 @@ func (s *Service) Handlers() (authHandler, avatarHandler http.Handler) {
 	})
 
 	ah := func(w http.ResponseWriter, r *http.Request) {
-		// with AuthRoutePath only the paths right under it answer, one path for each endpoint
+		// with AuthRoutePath only the documented paths right under it answer
 		strict := s.opts.AuthRoutePath != ""
 		var provName, action string
 		if strict {
@@ -269,7 +278,7 @@ func (s *Service) Handlers() (authHandler, avatarHandler http.Handler) {
 			return
 		}
 
-		// allow logout without specifying provider
+		// allow logout without specifying provider, or with a registered one
 		if action == "logout" && (ownPath || s.isRegistered(provName)) {
 			if len(s.providers) == 0 {
 				_ = rest.EncodeJSON(w, http.StatusBadRequest, rest.JSON{"error": "providers not defined"})
@@ -291,7 +300,7 @@ func (s *Service) Handlers() (authHandler, avatarHandler http.Handler) {
 			return
 		}
 
-		if strict && provName == "" {
+		if strict && (provName == "" || action != "login" && action != "callback" || !s.isRegistered(provName)) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
