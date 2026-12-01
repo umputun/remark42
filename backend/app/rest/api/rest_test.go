@@ -1172,7 +1172,7 @@ func startupT(t *testing.T, srvHook ...func(srv *Rest)) (ts *httptest.Server, sr
 	webRoot := filepath.Join(tmp, "web")
 	require.NoError(t, os.Mkdir(webRoot, 0o700))
 
-	b, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: testDB, SiteID: "remark42"})
+	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: testDB, SiteID: "remark42"})
 	require.NoError(t, err)
 
 	memCache := cache.NewScache[[]byte](cache.NewNopCache[[]byte]())

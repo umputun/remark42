@@ -3200,7 +3200,7 @@ func TestRest_EmailSubscribeUsesVerifiedSite(t *testing.T) {
 	ts, srv := startupT(t, func(srv *Rest) {
 		require.NoError(t, srv.DataService.Engine.Close())
 		dir := t.TempDir()
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(dir, "remark42.db"), SiteID: "remark42"},
 			engine.BoltSite{FileName: filepath.Join(dir, "other.db"), SiteID: "other"})
 		require.NoError(t, err)
@@ -3742,7 +3742,7 @@ func TestRest_EmailTokenOfAnotherSite(t *testing.T) {
 	ts, srv := startupT(t, func(srv *Rest) {
 		require.NoError(t, srv.DataService.Engine.Close())
 		dir := t.TempDir()
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(dir, "remark42.db"), SiteID: "remark42"},
 			engine.BoltSite{FileName: filepath.Join(dir, "other.db"), SiteID: "other"})
 		require.NoError(t, err)

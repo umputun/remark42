@@ -19,7 +19,7 @@ import (
 
 func TestWordPress_Import(t *testing.T) {
 	siteID := "testWP"
-	b, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "remark-test.db"), SiteID: siteID})
+	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "remark-test.db"), SiteID: siteID})
 	assert.NoError(t, err, "create store")
 
 	dataStore := service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
@@ -537,7 +537,7 @@ var wpSameSecondExport = func() string {
 }()
 
 func sameSecondStore(t *testing.T, dbFile string) *service.DataStore {
-	b, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: dbFile, SiteID: "testWP"})
+	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: dbFile, SiteID: "testWP"})
 	require.NoError(t, err)
 	return &service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
 }

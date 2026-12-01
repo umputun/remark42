@@ -109,7 +109,7 @@ func TestNative_Import(t *testing.T) {
 func TestNative_ImportSkipsCommentsOfAnotherSite(t *testing.T) {
 	// a backup restored under the wrong site ID: the site given is cleared, and a comment recorded
 	// for another site must not be written there, into a site the import did not clear
-	boltStore, err := engine.NewBoltDB(bolt.Options{},
+	boltStore, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 		engine.BoltSite{SiteID: "radio-t", FileName: filepath.Join(t.TempDir(), "radio-t.db")},
 		engine.BoltSite{SiteID: "other", FileName: filepath.Join(t.TempDir(), "other.db")})
 	require.NoError(t, err)
@@ -362,7 +362,7 @@ func TestNative_ImportManyWithError(t *testing.T) {
 func prep(t *testing.T) (ds *service.DataStore, teardown func()) {
 	testDB := filepath.Join(t.TempDir(), "migrator.db")
 
-	boltStore, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{SiteID: "radio-t", FileName: testDB})
+	boltStore, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{SiteID: "radio-t", FileName: testDB})
 	assert.NoError(t, err)
 
 	b := &service.DataStore{Engine: boltStore, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}

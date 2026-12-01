@@ -244,13 +244,13 @@ func TestBoltDB_LastSkipsUnreadableRef(t *testing.T) {
 }
 
 func TestBoltDB_NewFailed(t *testing.T) {
-	_, err := NewBoltDB(bolt.Options{}, BoltSite{FileName: "/tmp/no-such-place/tmp.db", SiteID: "radio-t"})
+	_, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: "/tmp/no-such-place/tmp.db", SiteID: "radio-t"})
 	assert.EqualError(t, err, "failed to make boltdb for /tmp/no-such-place/tmp.db: open /tmp/no-such-place/tmp.db: no such file or directory")
 }
 
 // makes new boltdb, put two records
 func prep(t *testing.T) (b *BoltDB, teardown func()) {
-	boltStore, err := NewBoltDB(bolt.Options{}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
+	boltStore, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
 	assert.NoError(t, err)
 	b = boltStore
 
@@ -290,7 +290,7 @@ func getReq(locator store.Locator, commentID string) GetRequest {
 // comments sharing a timestamp, as an import of data with one-second resolution makes them, each keep
 // their place in the site's last comments and in their author's list and count
 func TestBoltDB_SameTimestamp(t *testing.T) {
-	b, err := NewBoltDB(bolt.Options{}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
+	b, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, b.Close()) }()
 
@@ -352,7 +352,7 @@ func TestBoltDB_SameTimestamp(t *testing.T) {
 // an index written by an earlier version, where a comment sharing another's timestamp overwrote its entry,
 // reads as before, and a comment created on top of it gets an entry of its own
 func TestBoltDB_SameTimestampOldIndex(t *testing.T) {
-	b, err := NewBoltDB(bolt.Options{}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
+	b, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, b.Close()) }()
 

@@ -4474,7 +4474,7 @@ func TestService_alterCommentAdminPerSite(t *testing.T) {
 func Benchmark_ServiceCreate(b *testing.B) {
 	dbFile := path.Join(b.TempDir(), "test-remark42.db")
 
-	boltStore, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: dbFile, SiteID: "radio-t"})
+	boltStore, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: dbFile, SiteID: "radio-t"})
 	svc := DataStore{Engine: boltStore, EditDuration: 50 * time.Millisecond, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	require.NoError(b, err)
 	defer func() { assert.NoError(b, svc.Close()) }()
@@ -4495,7 +4495,7 @@ func Benchmark_ServiceCreate(b *testing.B) {
 func TestService_DoubleClose_Bolt(t *testing.T) {
 	dbFile := path.Join(t.TempDir(), "test-remark42.db")
 
-	boltStore, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: dbFile, SiteID: "radio-t"})
+	boltStore, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: dbFile, SiteID: "radio-t"})
 	svc := DataStore{Engine: boltStore, EditDuration: 50 * time.Millisecond, AdminStore: admin.NewStaticKeyStore("secret 123")}
 	require.NoError(t, err)
 	assert.NoError(t, boltStore.Close())
@@ -4572,7 +4572,7 @@ func prepStoreEngine(t *testing.T) (e engine.Interface, teardown func()) {
 	testDB := path.Join(t.TempDir(), "test.db")
 
 	st := time.Now()
-	boltStore, err := engine.NewBoltDB(bolt.Options{}, engine.BoltSite{FileName: testDB, SiteID: "radio-t"})
+	boltStore, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: testDB, SiteID: "radio-t"})
 	assert.NoError(t, err)
 
 	comment := store.Comment{
