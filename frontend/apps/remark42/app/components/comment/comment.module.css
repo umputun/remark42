@@ -109,6 +109,12 @@
   margin-top: 8px;
 }
 
+.warning {
+  margin-inline-start: 8px;
+  vertical-align: middle;
+  color: rgb(var(--downvote-color));
+}
+
 .status {
   margin-inline-start: 8px;
   vertical-align: middle;

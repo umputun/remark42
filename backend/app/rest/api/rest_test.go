@@ -952,7 +952,6 @@ func startupT(t *testing.T, srvHook ...func(srv *Rest)) (ts *httptest.Server, sr
 	}
 
 	remarkURL := "https://demo.remark42.com"
-
 	srv = &Rest{
 		DataService: dataStore,
 		Authenticator: auth.NewService(auth.Opts{
@@ -990,6 +989,9 @@ func startupT(t *testing.T, srvHook ...func(srv *Rest)) (ts *httptest.Server, sr
 		EmojiEnabled:     true,
 		openRouteLimiter: 100,
 	}
+	premod, err := NewPremoderator("none", dataStore)
+	require.NoError(t, err)
+	srv.Premoderator = premod
 	srv.ScoreThresholds.Low, srv.ScoreThresholds.Critical = -5, -10
 
 	// add some providers. Needed because we don't allow users with unlisted providers to authenticate

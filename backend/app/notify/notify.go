@@ -53,9 +53,28 @@ type Store interface {
 // used for email and telegram retrieval from user details
 type getUserDetail func(string, string) (string, error)
 
+// Audience selects who a Request is delivered to. Its zero value is AudienceAll.
+type Audience int
+
+const (
+	// AudienceAll delivers to admins and users, the default
+	AudienceAll Audience = iota
+	// AudienceAdmins delivers to admins only, as for a comment held for premoderation
+	AudienceAdmins
+	// AudienceUsers delivers to users only, as for a comment released from premoderation
+	AudienceUsers
+)
+
+// includesAdmins reports whether the audience takes admin destinations
+func (a Audience) includesAdmins() bool { return a == AudienceAll || a == AudienceAdmins }
+
+// includesUsers reports whether the audience takes user destinations
+func (a Audience) includesUsers() bool { return a == AudienceAll || a == AudienceUsers }
+
 // Request notification for a Comment
 type Request struct {
 	Comment   store.Comment
+	Audience  Audience // who receives it, AudienceAll unless set
 	parent    store.Comment
 	Emails    []string
 	Telegrams []string
@@ -79,6 +98,10 @@ const defaultCloseTimeout = 10 * time.Second
 // closeGrace bounds how long Close waits for destinations to stop after aborting them
 const closeGrace = time.Second
 const uiNav = "#remark42__comment-"
+
+// pendingApprovalText stands in for the text of a comment held for premoderation. A notification about such
+// a comment announces it without showing it, as the text is not visible on the site yet.
+const pendingApprovalText = "comment is pending approval"
 
 // NewService makes notification service routing comments to all destinations.
 func NewService(dataService Store, size int, destinations ...Destination) *Service {
@@ -113,8 +136,11 @@ func (s *Service) Submit(req Request) {
 	if s.dataService != nil && req.Comment.ParentID != "" {
 		if p, err := s.dataService.Get(req.Comment.Locator, req.Comment.ParentID, store.User{}); err == nil {
 			req.parent = p
-			req.Emails, req.emailUsers = s.getNotificationTargets(req, p, s.dataService.GetUserEmail)
-			req.Telegrams, _ = s.getNotificationTargets(req, p, s.dataService.GetUserTelegram)
+			// an admin-only request, such as a comment held for premoderation, reaches no user
+			if req.Audience.includesUsers() {
+				req.Emails, req.emailUsers = s.getNotificationTargets(req, p, s.dataService.GetUserEmail)
+				req.Telegrams, _ = s.getNotificationTargets(req, p, s.dataService.GetUserTelegram)
+			}
 		}
 	}
 	s.queueMu.RLock()

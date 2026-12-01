@@ -794,18 +794,18 @@ func TestPublic_FindCommentsCtrl_ConsistentCount(t *testing.T) {
 		{"format=tree&url=test-url&sort=+time", `"info":{"url":"test-url","count":6`},
 		{"format=tree&sort=-score", `"info":{"count":7`},
 		{"format=tree&url=test-url&sort=-score", `"info":{"url":"test-url","count":6`},
-		{"sort=+time", fmt.Sprintf(`"score":-25,"vote":0,"time":%q}],"info":{"count":7`, formattedTS[8])},
-		{"sort=-time", fmt.Sprintf(`"score":1,"vote":0,"time":%q}],"info":{"count":7`, formattedTS[0])},
-		{"sort=+score", fmt.Sprintf(`"score":10,"vote":0,"time":%q}],"info":{"count":7`, formattedTS[2])},
-		{"sort=+score&url=test-url", fmt.Sprintf(`"score":10,"vote":0,"time":%q}],"info":{"url":"test-url","count":6`, formattedTS[2])},
-		{"sort=-score", fmt.Sprintf(`"score":-25,"vote":0,"time":%q}],"info":{"count":7`, formattedTS[8])},
-		{"sort=-score&url=test-url", fmt.Sprintf(`"score":-2,"vote":0,"controversy":1.5874010519681994,"time":%q}],"info":{"url":"test-url","count":6`, formattedTS[6])},
-		{"sort=-time&since=" + sinceTS[4], fmt.Sprintf(`"score":-1,"vote":0,"controversy":2.924017738212866,"time":%q}],"info":{"count":3`, formattedTS[4])},
-		{"sort=-score&since=" + sinceTS[3], fmt.Sprintf(`"score":-25,"vote":0,"time":%q}],"info":{"count":4`, formattedTS[8])},
-		{"sort=-score&url=test-url&since=" + sinceTS[3], fmt.Sprintf(`"score":-2,"vote":0,"controversy":1.5874010519681994,"time":%q}],"info":{"url":"test-url","count":3`, formattedTS[6])},
-		{"sort=+controversy&url=test-url&since=" + sinceTS[5], fmt.Sprintf(`"score":-2,"vote":0,"controversy":1.5874010519681994,"time":%q}],"info":{"url":"test-url","count":1`, formattedTS[6])},
+		{"sort=+time", fmt.Sprintf(`"score":-25,"vote":0,"time":%q,"pendingApproval":false}],"info":{"count":7`, formattedTS[8])},
+		{"sort=-time", fmt.Sprintf(`"score":1,"vote":0,"time":%q,"pendingApproval":false}],"info":{"count":7`, formattedTS[0])},
+		{"sort=+score", fmt.Sprintf(`"score":10,"vote":0,"time":%q,"pendingApproval":false}],"info":{"count":7`, formattedTS[2])},
+		{"sort=+score&url=test-url", fmt.Sprintf(`"score":10,"vote":0,"time":%q,"pendingApproval":false}],"info":{"url":"test-url","count":6`, formattedTS[2])},
+		{"sort=-score", fmt.Sprintf(`"score":-25,"vote":0,"time":%q,"pendingApproval":false}],"info":{"count":7`, formattedTS[8])},
+		{"sort=-score&url=test-url", fmt.Sprintf(`"score":-2,"vote":0,"controversy":1.5874010519681994,"time":%q,"pendingApproval":false}],"info":{"url":"test-url","count":6`, formattedTS[6])},
+		{"sort=-time&since=" + sinceTS[4], fmt.Sprintf(`"score":-1,"vote":0,"controversy":2.924017738212866,"time":%q,"pendingApproval":false}],"info":{"count":3`, formattedTS[4])},
+		{"sort=-score&since=" + sinceTS[3], fmt.Sprintf(`"score":-25,"vote":0,"time":%q,"pendingApproval":false}],"info":{"count":4`, formattedTS[8])},
+		{"sort=-score&url=test-url&since=" + sinceTS[3], fmt.Sprintf(`"score":-2,"vote":0,"controversy":1.5874010519681994,"time":%q,"pendingApproval":false}],"info":{"url":"test-url","count":3`, formattedTS[6])},
+		{"sort=+controversy&url=test-url&since=" + sinceTS[5], fmt.Sprintf(`"score":-2,"vote":0,"controversy":1.5874010519681994,"time":%q,"pendingApproval":false}],"info":{"url":"test-url","count":1`, formattedTS[6])},
 		// three comments of which last one deleted and doesn't have controversy so returned last
-		{"sort=-controversy&url=test-url&since=" + sinceTS[5], fmt.Sprintf(`"score":0,"vote":0,"time":%q,"delete":true}],"info":{"url":"test-url","count":1`, formattedTS[7])},
+		{"sort=-controversy&url=test-url&since=" + sinceTS[5], fmt.Sprintf(`"score":0,"vote":0,"time":%q,"delete":true,"pendingApproval":false}],"info":{"url":"test-url","count":1`, formattedTS[7])},
 		// test readonly status for the post without comments
 		{"url=readonly-test", `"info":{"count":0,"count_left":0,"read_only":true`},
 		{"format=tree&url=readonly-test", `"info":{"count":0,"count_left":0,"read_only":true`},
@@ -907,6 +907,8 @@ func TestPublic_FindCommentsCtrl_ConsistentCount(t *testing.T) {
 			assert.Equal(t, expectedStatus, code)
 			assert.Contains(t, body, tc.expectedBody)
 			t.Log(body)
+			// prevent hit limiter from engaging
+			time.Sleep(80 * time.Millisecond)
 		})
 	}
 }
@@ -1045,6 +1047,7 @@ func TestRest_Config(t *testing.T) {
 	ts, _ := startupT(t)
 
 	j := callJSON[R.JSON](t, http.MethodGet, ts.URL+"/api/v1/config?site=remark42", "", "")
+	assert.False(t, j["premoderation"].(bool))
 	assert.Equal(t, 300.0, j["edit_duration"])
 	assert.EqualValues(t, []any{"a1", "a2"}, j["admins"])
 	assert.Equal(t, "admin@remark-42.com", j["admin_email"])
@@ -1393,9 +1396,9 @@ func TestRest_CacheKeys(t *testing.T) {
 			"remark42@@provider1_dev!!/api/v1/comments?site=remark42&user=provider1_dev&limit=10@@provider1_dev$$remark42",
 			"remark42@@tHnWa62CsDs9OhoI4Xg28wCdmNM=@@remark42",
 			"remark42@@/api/v1/list?site=remark42&limit=10@@remark42",
-			"remark42@@/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
-			"remark42@@/api/v1/rss/site?site=remark42@@remark42$$last",
-			"remark42@@/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
+			"remark42@@provider1_dev!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
+			"remark42@@provider1_dev!!/api/v1/rss/site?site=remark42@@remark42$$last",
+			"remark42@@provider1_dev!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
 		},
 		"admin token": {
 			"remark42@@admin!!github_ef0f706a7!!/api/v1/find?site=remark42&url=https://radio-t.com/blah1&sort=-time&format=tree@@remark42$$https://radio-t.com/blah1",
@@ -1404,9 +1407,9 @@ func TestRest_CacheKeys(t *testing.T) {
 			"remark42@@admin!!github_ef0f706a7!!/api/v1/comments?site=remark42&user=provider1_dev&limit=10@@provider1_dev$$remark42",
 			"remark42@@-vqJZDV8LFwNY_Y6d_1Ba0Px7sU=@@remark42",
 			"remark42@@admin!!/api/v1/list?site=remark42&limit=10@@remark42",
-			"remark42@@admin!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
-			"remark42@@admin!!/api/v1/rss/site?site=remark42@@remark42$$last",
-			"remark42@@admin!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
+			"remark42@@admin!!github_ef0f706a7!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
+			"remark42@@admin!!github_ef0f706a7!!/api/v1/rss/site?site=remark42@@remark42$$last",
+			"remark42@@admin!!github_ef0f706a7!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
 		},
 		"admin password": {
 			"remark42@@admin!!admin!!/api/v1/find?site=remark42&url=https://radio-t.com/blah1&sort=-time&format=tree@@remark42$$https://radio-t.com/blah1",
@@ -1415,9 +1418,9 @@ func TestRest_CacheKeys(t *testing.T) {
 			"remark42@@admin!!admin!!/api/v1/comments?site=remark42&user=provider1_dev&limit=10@@provider1_dev$$remark42",
 			"remark42@@-vqJZDV8LFwNY_Y6d_1Ba0Px7sU=@@remark42",
 			"remark42@@admin!!/api/v1/list?site=remark42&limit=10@@remark42",
-			"remark42@@admin!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
-			"remark42@@admin!!/api/v1/rss/site?site=remark42@@remark42$$last",
-			"remark42@@admin!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
+			"remark42@@admin!!admin!!/api/v1/rss/post?site=remark42&url=https://radio-t.com/blah1@@remark42$$https://radio-t.com/blah1",
+			"remark42@@admin!!admin!!/api/v1/rss/site?site=remark42@@remark42$$last",
+			"remark42@@admin!!admin!!/api/v1/rss/reply?site=remark42&user=provider1_dev@@remark42$$last",
 		},
 	}
 
@@ -1538,4 +1541,313 @@ func TestRest_AdminFlagAppliesToOwnSite(t *testing.T) {
 	t.Run("anonymous reader", func(t *testing.T) {
 		assert.Equal(t, allRoutes(""), fetch(t, ""))
 	})
+}
+
+// admin status is per site: an admin of one site of the instance must not see the held comments of another,
+// on any open route, and must not have their own comments approved there
+func TestRest_PremoderationAdminAppliesToOwnSite(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		tmp := t.TempDir()
+		require.NoError(t, srv.DataService.Engine.Close())
+		b, err := engine.NewBoltDB(bolt.Options{},
+			engine.BoltSite{FileName: filepath.Join(tmp, "remark42.db"), SiteID: "remark42"},
+			engine.BoltSite{FileName: filepath.Join(tmp, "site2.db"), SiteID: "site2"})
+		require.NoError(t, err)
+		srv.DataService.Engine = b
+		srv.DataService.AdminStore = &adminstore.StoreMock{
+			KeyFunc:     func(string) (string, error) { return "123456", nil },
+			EnabledFunc: func(string) (bool, error) { return true, nil },
+			OnEventFunc: func(string, adminstore.EventType) error { return nil },
+			EmailFunc:   func(string) (string, error) { return "", nil },
+			AdminsFunc: func(siteID string) ([]string, error) {
+				return map[string][]string{"remark42": {"github_one", "github_both"}, "site2": {"github_two", "github_both"}}[siteID], nil
+			},
+		}
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	siteToken := func(site, userID string) string {
+		u := token.User{ID: userID, Name: userID}
+		u.SetAdmin(true) // as the server's ClaimsUpd sets it for the token's site
+		tkn, err := srv.Authenticator.TokenService().Token(token.Claims{Audience: jwt.ClaimStrings{site},
+			Issuer: "remark42", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)), User: &u})
+		require.NoError(t, err)
+		return tkn
+	}
+
+	postURL := "https://site2.example.com/post"
+	locator := store.Locator{SiteID: "site2", URL: postURL}
+	id, err := srv.DataService.Create(store.Comment{Text: "held on site2", User: store.User{ID: "u1", Name: "u1"},
+		Locator: locator, PendingApproval: true})
+	require.NoError(t, err)
+
+	// every open route that returns comments of site2 must hide the held one from an admin of remark42
+	routes := map[string]string{
+		"find":     "/api/v1/find?site=site2&format=plain&url=" + postURL,
+		"tree":     "/api/v1/find?site=site2&format=tree&url=" + postURL,
+		"id":       "/api/v1/id/" + id + "?site=site2&url=" + postURL,
+		"last":     "/api/v1/last/10?site=site2",
+		"comments": "/api/v1/comments?site=site2&user=u1",
+		"rss":      "/api/v1/rss/post?site=site2&url=" + postURL,
+	}
+
+	// a held comment is answered as a missing one: the same status, details and code, and the error naming
+	// the id that was asked for, so the answer does not tell the two apart
+	missingBody, missingCode := call(t, http.MethodGet,
+		ts.URL+"/api/v1/id/00000000-0000-0000-0000-000000000000?site=site2&url="+postURL, "", "")
+	require.Equal(t, http.StatusBadRequest, missingCode)
+
+	t.Run("admin of the other site", func(t *testing.T) {
+		tkn := siteToken("remark42", "github_one")
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", tkn)
+			assert.NotContains(t, body, "held on site2", name)
+			if name == "id" {
+				assert.Equal(t, http.StatusBadRequest, code, name)
+				assert.Equal(t, strings.Replace(missingBody, "00000000-0000-0000-0000-000000000000", id, 1), body,
+					"a held comment is answered as a missing one")
+				continue
+			}
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+
+	t.Run("admin of the site", func(t *testing.T) {
+		tkn := siteToken("site2", "github_two")
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", tkn)
+			assert.Contains(t, body, "held on site2", name)
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+
+	t.Run("admin of both sites, signed in to the other", func(t *testing.T) {
+		tkn := siteToken("remark42", "github_both")
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", tkn)
+			assert.Contains(t, body, "held on site2", name)
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+
+	t.Run("basic-auth admin", func(t *testing.T) {
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", adminPasswd)
+			assert.Contains(t, body, "held on site2", name)
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+
+	t.Run("anonymous reader", func(t *testing.T) {
+		for name, path := range routes {
+			body, code := call(t, http.MethodGet, ts.URL+path, "", "")
+			assert.NotContains(t, body, "held on site2", name)
+			if name == "id" {
+				assert.Equal(t, http.StatusBadRequest, code, name)
+				assert.Equal(t, strings.Replace(missingBody, "00000000-0000-0000-0000-000000000000", id, 1), body,
+					"a held comment is answered as a missing one")
+				continue
+			}
+			assert.Equal(t, http.StatusOK, code, name)
+		}
+	})
+}
+
+func TestPremoderation(t *testing.T) {
+	tests := []struct {
+		name                   string
+		premoderation          Premoderation
+		expectedBeforeApproval int
+		expectedAfterApproval  int
+	}{
+		{
+			name:                   "premoderationNone",
+			premoderation:          PremoderationNone,
+			expectedBeforeApproval: 2,
+			expectedAfterApproval:  2,
+		},
+		{
+			name:                   "premoderationAll",
+			premoderation:          PremoderationAll,
+			expectedBeforeApproval: 0,
+			expectedAfterApproval:  1,
+		},
+		{
+			name:                   "premoderationFirst",
+			premoderation:          PremoderationFirst,
+			expectedBeforeApproval: 0,
+			expectedAfterApproval:  2,
+		},
+		{
+			name:                   "premoderationLinks",
+			premoderation:          PremoderationLinks,
+			expectedBeforeApproval: 1,
+			expectedAfterApproval:  2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+
+			// should hide all comments that are not approved
+			ts, _ := startupT(t, func(srv *Rest) {
+				p, err := NewPremoderator(string(tt.premoderation), srv.DataService)
+				require.NoError(t, err)
+				srv.Premoderator = p
+			})
+
+			user := store.User{ID: "user1", Name: "user name 1"}
+			c1 := store.Comment{Text: "[test](https://www.tst.com)", User: user,
+				Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
+			id1 := addComment(t, c1, ts)
+
+			c2 := store.Comment{Text: "c2", User: user,
+				Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
+			id2 := addComment(t, c2, ts)
+
+			assert.NotEqual(t, id1, id2)
+
+			// get all comments
+			res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah")
+			assert.Equal(t, http.StatusOK, code)
+			comments := commentsWithInfo{}
+			err := json.Unmarshal([]byte(res), &comments)
+			assert.NoError(t, err)
+			require.Equal(t, tt.expectedBeforeApproval, len(comments.Comments), fmt.Sprintf("should have %d comments", tt.expectedBeforeApproval))
+			assert.Equal(t, tt.expectedBeforeApproval, comments.Info.Count)
+			assert.Equal(t, false, comments.Info.ReadOnly)
+
+			// approve first  comment
+			client := http.Client{}
+			defer client.CloseIdleConnections()
+			req, err := http.NewRequest(http.MethodPut,
+				fmt.Sprintf("%s/api/v1/admin/comment/"+id1+"/approve?site=remark42&url=https://radio-t.com/blah&approved=1", ts.URL), http.NoBody)
+			assert.NoError(t, err)
+			req.SetBasicAuth("admin", "password")
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			// check returned comments after approval
+			res, code = get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah")
+			assert.Equal(t, http.StatusOK, code)
+			comments = commentsWithInfo{}
+			err = json.Unmarshal([]byte(res), &comments)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expectedAfterApproval, comments.Info.Count)
+			require.Equal(t, tt.expectedAfterApproval, len(comments.Comments), fmt.Sprintf("should have %d comments", tt.expectedAfterApproval))
+		})
+	}
+}
+
+// held comments are left out of /count, /counts and /list, and approving or un-approving one changes the
+// count everywhere
+func TestRest_PremoderationCountsAndList(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
+	// PREMODERATION=all holds both comments as they are posted
+	firstID := addComment(t, store.Comment{Text: "first", Locator: locator}, ts)
+	secondID := addComment(t, store.Comment{Text: "second", Locator: locator}, ts)
+	require.NotEqual(t, firstID, secondID)
+
+	count := func(t *testing.T) int {
+		t.Helper()
+		return int(callJSON[R.JSON](t, http.MethodGet,
+			ts.URL+"/api/v1/count?site=remark42&url="+locator.URL, "", "")["count"].(float64))
+	}
+	counts := func(t *testing.T) int {
+		t.Helper()
+		res := callJSON[[]store.PostInfo](t, http.MethodPost, ts.URL+"/api/v1/counts?site=remark42",
+			fmt.Sprintf(`[%q]`, locator.URL), "")
+		require.Len(t, res, 1)
+		require.Equal(t, locator.URL, res[0].URL)
+		return res[0].Count
+	}
+	list := func(t *testing.T) int {
+		t.Helper()
+		posts := callJSON[[]store.PostInfo](t, http.MethodGet, ts.URL+"/api/v1/list?site=remark42", "", "")
+		require.Len(t, posts, 1)
+		require.Equal(t, locator.URL, posts[0].URL)
+		return posts[0].Count
+	}
+
+	assert.Equal(t, 0, count(t), "a held comment is not counted by /count")
+	assert.Equal(t, 0, counts(t), "a held comment is not counted by /counts")
+	assert.Equal(t, 0, list(t), "a held comment is not counted by /list")
+
+	approve := func(t *testing.T, id string, approved bool) {
+		t.Helper()
+		approvedFlag := 0
+		if approved {
+			approvedFlag = 1
+		}
+		body, code := callAdminOnly(t, http.MethodPut,
+			fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=%s&approved=%d",
+				ts.URL, id, locator.URL, approvedFlag), adminUmputunToken)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+
+	approve(t, firstID, true)
+	assert.Equal(t, 1, count(t), "an approved comment is counted by /count")
+	assert.Equal(t, 1, counts(t), "an approved comment is counted by /counts")
+	assert.Equal(t, 1, list(t), "an approved comment is counted by /list")
+
+	approve(t, firstID, false)
+	assert.Equal(t, 0, count(t), "an un-approved comment is not counted by /count")
+	assert.Equal(t, 0, counts(t), "an un-approved comment is not counted by /counts")
+	assert.Equal(t, 0, list(t), "an un-approved comment is not counted by /list")
+}
+
+// the user view keeps only the id and the user of each comment, so in the tree format every visible comment is a
+// top-level node, and info.count with since counts the comments the reader may count, as without the view
+func TestRest_FindUserViewWithHeldComments(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("links", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+	post := "https://radio-t.com/user-view"
+	q := "site=remark42&url=" + post
+	now := time.Now().Add(-time.Hour)
+	for _, c := range []store.Comment{
+		{ID: "parent", Text: "parent text", User: store.User{ID: "provider1_dev2", Name: "other"}, Timestamp: now},
+		{ID: "reply", ParentID: "parent", Text: "reply text", User: store.User{ID: "provider1_dev2", Name: "other"},
+			Timestamp: now.Add(time.Second)},
+		{ID: "held", ParentID: "parent", Text: "held text", PendingApproval: true,
+			User: store.User{ID: "provider1_dev", Name: "developer one"}, Timestamp: now.Add(2 * time.Second)},
+	} {
+		c.Locator = store.Locator{SiteID: "remark42", URL: post}
+		_, err := srv.DataService.Engine.Create(c)
+		require.NoError(t, err)
+	}
+
+	tree := callJSON[struct {
+		Comments []struct {
+			Comment store.Comment `json:"comment"`
+			Replies []any         `json:"replies"`
+		} `json:"comments"`
+	}](t, http.MethodGet, ts.URL+"/api/v1/find?format=tree&view=user&"+q, "", "")
+	ids := make([]string, 0, len(tree.Comments))
+	for _, n := range tree.Comments {
+		ids = append(ids, n.Comment.ID)
+		assert.Empty(t, n.Comment.Text, "the user view has no text")
+		assert.Empty(t, n.Replies, "every comment of the user view is a top-level node")
+	}
+	assert.ElementsMatch(t, []string{"parent", "reply"}, ids, "a guest's user view has the visible comments only")
+
+	since := fmt.Sprintf("%d", now.Add(-time.Minute).UnixMilli())
+	for _, viewer := range []struct{ name, token string }{{"guest", ""}, {"author", devToken}} {
+		plain := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?since="+since+"&"+q, "", viewer.token)
+		userView := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?view=user&since="+since+"&"+q, "",
+			viewer.token)
+		assert.Equal(t, 2, plain.Info.Count, viewer.name)
+		assert.Equal(t, plain.Info.Count, userView.Info.Count, "%s: the user view counts the comments the same way", viewer.name)
+	}
 }

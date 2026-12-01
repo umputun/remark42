@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	cache "github.com/go-pkgz/lcw/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -234,6 +235,45 @@ func TestServer_RssReplyQuotesParentAsText(t *testing.T) {
 	}
 }
 
+// a reply quotes its parent, but a parent held for premoderation is quoted only for those who can see it,
+// and the feed of a reader who sees held comments is not served to the others
+func TestServer_RssReplyDoesNotQuoteHeldParent(t *testing.T) {
+	ts, rst := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}
+	parent := store.Comment{ID: "parent", Text: "<p>held parent text</p>", Locator: locator, Timestamp: time.Now(),
+		User: store.User{ID: "u1", Name: "developer one"}, PendingApproval: true}
+	reply := store.Comment{ID: "reply", ParentID: "parent", Text: "<p>reply</p>", Locator: locator,
+		Timestamp: time.Now().Add(time.Millisecond), User: store.User{ID: "u2", Name: "developer two"}, PendingApproval: true}
+	_, err := rst.DataService.Create(parent)
+	require.NoError(t, err)
+	_, err = rst.DataService.Create(reply)
+	require.NoError(t, err)
+
+	feedURL := ts.URL + "/api/v1/rss/post?site=remark42&url=" + locator.URL
+
+	// the anonymous feed is built first, so an admin feed cached under the same key would be served to it
+	res, code := get(t, feedURL)
+	assert.Equal(t, http.StatusOK, code)
+	assert.NotContains(t, res, "held parent text", "anonymous reader sees neither the held parent nor its quote")
+	assert.NotContains(t, res, "reply", "anonymous reader sees neither the held parent nor the reply")
+
+	// an admin sees both comments and the quote of the held parent
+	res, code = call(t, http.MethodGet, feedURL, "", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, res, "held parent text")
+	assert.Contains(t, res, html.EscapeString("<blockquote><p>held parent text</p></blockquote>"))
+
+	// and the anonymous feed is still its own, not the admin one
+	res, code = get(t, feedURL)
+	assert.Equal(t, http.StatusOK, code)
+	assert.NotContains(t, res, "held parent text")
+}
+
 func TestServer_RssReplies(t *testing.T) {
 	ts, srv := startupT(t)
 
@@ -345,6 +385,93 @@ func TestServer_RssRepliesWithOrphanReply(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, "a reply to a missing comment does not fail the feed of another user")
 	assert.Contains(t, res, "<guid>comment-2</guid>")
 	assert.NotContains(t, res, "comment-3")
+}
+
+// the feed of a reader who sees held comments is cached under a key of their own, so it is not served to
+// another reader. The author of a held comment sees it in their feed, and the feed of a regular user is
+// cached apart from the anonymous one
+func TestServer_RssFeedIsNotSharedBetweenReaders(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		backend, err := cache.NewLruCache[[]byte]()
+		require.NoError(t, err)
+		lc := cache.NewScache[[]byte](backend)
+		t.Cleanup(func() { assert.NoError(t, lc.Close()) })
+		srv.Cache = lc
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}
+	// the author of the held comment is the user of devToken, so their own feed carries it
+	_, err := srv.DataService.Create(store.Comment{ID: "held", Text: "<p>held text</p>", Locator: locator,
+		Timestamp: time.Now(), User: store.User{ID: "provider1_dev", Name: "developer one"}, PendingApproval: true})
+	require.NoError(t, err)
+
+	feedURL := ts.URL + "/api/v1/rss/post?site=remark42&url=" + locator.URL
+
+	// the author's feed is built first, so a feed cached under a key shared with the anonymous reader
+	// would be served to it
+	res, code := call(t, http.MethodGet, feedURL, "", devToken)
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, res, "held text", "the author sees their own held comment")
+
+	res, code = get(t, feedURL)
+	assert.Equal(t, http.StatusOK, code)
+	assert.NotContains(t, res, "held text", "the anonymous reader is not served the author's feed")
+
+	// and the author's feed is still their own, not the anonymous one
+	res, code = call(t, http.MethodGet, feedURL, "", devToken)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, res, "held text")
+}
+
+// the site and reply feeds are cached per reader too: a reply quotes its held parent only for a reader who
+// may see it, so the feed of the parent's author must not be served to another reader
+func TestServer_RssSiteAndReplyFeedsAreNotSharedBetweenReaders(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		backend, err := cache.NewLruCache[[]byte]()
+		require.NoError(t, err)
+		lc := cache.NewScache[[]byte](backend)
+		t.Cleanup(func() { assert.NoError(t, lc.Close()) })
+		srv.Cache = lc
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}
+	// the held parent belongs to the user of devToken, and the approved reply to it is what both feeds list
+	_, err := srv.DataService.Create(store.Comment{ID: "held-parent", Text: "<p>held parent text</p>", Locator: locator,
+		Timestamp: time.Now(), User: store.User{ID: "provider1_dev", Name: "developer one"}, PendingApproval: true})
+	require.NoError(t, err)
+	_, err = srv.DataService.Create(store.Comment{ID: "reply", ParentID: "held-parent", Text: "<p>reply text</p>",
+		Locator: locator, Timestamp: time.Now().Add(time.Millisecond), User: store.User{ID: "user2", Name: "user2"}})
+	require.NoError(t, err)
+
+	t.Run("site feed", func(t *testing.T) {
+		feedURL := ts.URL + "/api/v1/rss/site?site=remark42"
+
+		res, code := call(t, http.MethodGet, feedURL, "", devToken)
+		require.Equal(t, http.StatusOK, code)
+		require.Contains(t, res, "held parent text", "the author sees the quote of their own held comment")
+
+		res, code = get(t, feedURL)
+		assert.Equal(t, http.StatusOK, code)
+		assert.NotContains(t, res, "held parent text", "the anonymous reader is not served the author's feed")
+	})
+
+	t.Run("reply feed", func(t *testing.T) {
+		feedURL := ts.URL + "/api/v1/rss/reply?user=provider1_dev&site=remark42"
+
+		res, code := call(t, http.MethodGet, feedURL, "", devToken)
+		require.Equal(t, http.StatusOK, code)
+		require.Contains(t, res, "held parent text", "the author sees the quote of their own held comment")
+
+		res, code = get(t, feedURL)
+		assert.Equal(t, http.StatusOK, code)
+		assert.NotContains(t, res, "held parent text", "the anonymous reader is not served the author's feed")
+	})
 }
 
 // clean formatting, i.e. multiple spaces, \t, \n

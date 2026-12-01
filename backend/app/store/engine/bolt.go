@@ -177,9 +177,9 @@ func (b *BoltDB) Find(req FindRequest) (comments []store.Comment, err error) {
 			})
 		})
 	case req.Locator.SiteID != "" && req.Locator.URL == "" && req.UserID == "": // find last comments for site
-		comments, err = b.lastComments(req.Locator.SiteID, req.Limit, req.Since)
+		comments, err = b.lastComments(req.Locator.SiteID, req.Limit, req.Since, req.AdminRequest)
 	case req.Locator.SiteID != "" && req.UserID != "": // find comments for user
-		comments, err = b.userComments(req.Locator.SiteID, req.UserID, req.Limit, req.Skip, false)
+		comments, err = b.userComments(req.Locator.SiteID, req.UserID, req.Limit, req.Skip, false, req.AdminRequest)
 	}
 
 	if err != nil {
@@ -237,6 +237,18 @@ func (b *BoltDB) Update(comment store.Comment) error {
 		if e = b.load(bucket, comment.ID, &curComment); e == nil {
 			if curComment.Deleted {
 				return fmt.Errorf("comment %s is deleted", comment.ID)
+			}
+			// if we are toggling approval need to update the post count
+			if curComment.PendingApproval != comment.PendingApproval {
+				val := 1
+				if comment.PendingApproval {
+					// we are sending it back to unapproved
+					val = -1
+				}
+				_, err := b.count(tx, comment.Locator.URL, val)
+				if err != nil {
+					return err
+				}
 			}
 			// preserve immutable fields
 			comment.ParentID = curComment.ParentID
@@ -368,7 +380,7 @@ func (b *BoltDB) ListFlags(req FlagRequest) (res []any, err error) {
 	// names come from the user's latest comment, read after the transaction above is closed.
 	// Deleted comments keep the user's name and are often all a blocked user has left.
 	for _, u := range blocked {
-		if comments, e := b.userComments(req.Locator.SiteID, u.ID, 1, 0, true); e == nil && len(comments) > 0 {
+		if comments, e := b.userComments(req.Locator.SiteID, u.ID, 1, 0, true, true); e == nil && len(comments) > 0 {
 			u.Name = comments[0].User.Name
 		}
 		res = append(res, u)
@@ -410,7 +422,7 @@ func (b *BoltDB) Close() error {
 }
 
 // Last returns up to max last comments for given siteID
-func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comments []store.Comment, err error) {
+func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time, adminRequest bool) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
 
 	if maximum > lastLimit || maximum == 0 {
@@ -451,6 +463,10 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comm
 			if comment.Deleted || (!since.IsZero() && !comment.Timestamp.After(since)) {
 				continue
 			}
+			// pending messages are only returned to admins
+			if !adminRequest && comment.PendingApproval {
+				continue
+			}
 			comments = append(comments, comment)
 			if len(comments) >= maximum {
 				break
@@ -466,7 +482,7 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comm
 // "users" bucket has sub-bucket for each userID, and keeps it as ts:ref.
 // Deleted comments keep their reference there; unless withDeleted is set they are passed over
 // and do not count towards limit or skip. A user with no comments on the site gets an empty list.
-func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDeleted bool) (comments []store.Comment, err error) {
+func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDeleted, adminReq bool) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
 
 	if limit == 0 || limit > userLimit {
@@ -500,14 +516,20 @@ func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDelete
 				skipComments++
 				continue
 			}
-			// a reference counts towards limit even if its comment can't be loaded
-			refs++
+			// a reference counts towards the limit even if its comment can't be loaded, while a held
+			// comment its reader cannot see is passed over without using the limit up
 			url, commentID, e := b.parseRef(v)
 			if e != nil {
 				return fmt.Errorf("can't parse reference %s: %w", v, e)
 			}
 			comment := store.Comment{}
-			if postBkt, e := b.getPostBucket(tx, url); e == nil && b.load(postBkt, commentID, &comment) == nil {
+			postBkt, loadErr := b.getPostBucket(tx, url)
+			loaded := loadErr == nil && b.load(postBkt, commentID, &comment) == nil
+			if loaded && comment.PendingApproval && !adminReq {
+				continue
+			}
+			refs++
+			if loaded {
 				comments = append(comments, comment)
 			}
 		}
@@ -523,7 +545,25 @@ func (b *BoltDB) countUserComments(tx *bolt.Tx, userIDBkt *bolt.Bucket) (count i
 	postsBkt := tx.Bucket([]byte(postsBucketName))
 	err = userIDBkt.ForEach(func(_, ref []byte) error {
 		live, e := b.isLiveRef(postsBkt, ref)
-		if live {
+		if e != nil {
+			return e
+		}
+
+		url, commentID, e := b.parseRef(ref)
+		if e != nil {
+			log.Printf("[WARN] skip user comment reference %s: %v", ref, e)
+			return nil
+		}
+		comment := store.Comment{}
+		postBkt := postsBkt.Bucket([]byte(url))
+		if postBkt == nil {
+			return nil
+		}
+		if loadErr := b.load(postBkt, commentID, &comment); loadErr != nil {
+			return loadErr
+		}
+
+		if live && !comment.PendingApproval {
 			count++
 		}
 		return e
@@ -750,7 +790,7 @@ func (b *BoltDB) deleteComment(bdb *bolt.DB, locator store.Locator, commentID st
 			return fmt.Errorf("can't load key %s from bucket %s: %w", commentID, locator.URL, e)
 		}
 
-		if !comment.Deleted {
+		if !comment.Deleted && !comment.PendingApproval {
 			// decrement comments count for post url
 			if _, e = b.count(tx, comment.Locator.URL, -1); e != nil {
 				return fmt.Errorf("failed to decrement count for %s: %w", comment.Locator, e)
@@ -941,7 +981,7 @@ func (b *BoltDB) setInfo(tx *bolt.Tx, comment store.Comment) (store.PostInfo, er
 	}
 	// imports and backup restores create comments out of time order, and may create deleted ones;
 	// a deleted comment is not counted, the same as after a delete, and still sets the first and last time
-	if !comment.Deleted {
+	if !comment.Deleted && !comment.PendingApproval {
 		info.Count++
 	}
 	if info.FirstTS.IsZero() || comment.Timestamp.Before(info.FirstTS) {

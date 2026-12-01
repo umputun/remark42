@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"fmt"
-	"html"
 	"html/template"
 	"io"
 	"regexp"
@@ -18,23 +17,24 @@ import (
 
 // Comment represents a single comment with optional reference to its parent
 type Comment struct {
-	ID          string                 `json:"id" bson:"_id"`
-	ParentID    string                 `json:"pid"`
-	Text        string                 `json:"text"`
-	Orig        string                 `json:"orig,omitempty"` // important: never render this as HTML! It's not sanitized.
-	User        User                   `json:"user"`
-	Locator     Locator                `json:"locator"`
-	Score       int                    `json:"score"`
-	Votes       map[string]bool        `json:"votes,omitempty"`
-	VotedIPs    map[string]VotedIPInfo `json:"voted_ips,omitempty"` // voted ips (hashes) with TS
-	Vote        int                    `json:"vote"`                // vote for the current user, -1/1/0.
-	Controversy float64                `json:"controversy,omitempty"`
-	Timestamp   time.Time              `json:"time" bson:"time"`
-	Edit        *Edit                  `json:"edit,omitempty" bson:"edit,omitempty"` // pointer to have empty default in json response
-	Pin         bool                   `json:"pin,omitempty" bson:"pin,omitempty"`
-	Deleted     bool                   `json:"delete,omitempty" bson:"delete"`
-	Imported    bool                   `json:"imported,omitempty" bson:"imported"`
-	PostTitle   string                 `json:"title,omitempty" bson:"title"`
+	ID              string                 `json:"id" bson:"_id"`
+	ParentID        string                 `json:"pid"`
+	Text            string                 `json:"text"`
+	Orig            string                 `json:"orig,omitempty"` // important: never render this as HTML! It's not sanitized.
+	User            User                   `json:"user"`
+	Locator         Locator                `json:"locator"`
+	Score           int                    `json:"score"`
+	Votes           map[string]bool        `json:"votes,omitempty"`
+	VotedIPs        map[string]VotedIPInfo `json:"voted_ips,omitempty"` // voted ips (hashes) with TS
+	Vote            int                    `json:"vote"`                // vote for the current user, -1/1/0.
+	Controversy     float64                `json:"controversy,omitempty"`
+	Timestamp       time.Time              `json:"time" bson:"time"`
+	Edit            *Edit                  `json:"edit,omitempty" bson:"edit,omitempty"` // pointer to have empty default in json response
+	Pin             bool                   `json:"pin,omitempty" bson:"pin,omitempty"`
+	Deleted         bool                   `json:"delete,omitempty" bson:"delete"`
+	Imported        bool                   `json:"imported,omitempty" bson:"imported"`
+	PostTitle       string                 `json:"title,omitempty" bson:"title"`
+	PendingApproval bool                   `json:"pendingApproval" bson:"pendingApproval"`
 }
 
 // Locator keeps site and url of the post
@@ -100,6 +100,7 @@ func (c *Comment) PrepareUntrusted() {
 	c.Pin = false
 	c.Deleted = false
 	c.Imported = false
+	c.PendingApproval = true
 }
 
 // SetDeleted clears comment info, reset to deleted state. hard flag will clear all user info as well
@@ -114,6 +115,9 @@ func (c *Comment) SetDeleted(mode DeleteMode) {
 	c.Edit = nil
 	c.Deleted = true
 	c.Pin = false
+	// a deleted comment has nothing left to approve, and stays in its thread as the parent of its replies, so it
+	// is not held whatever it was before
+	c.PendingApproval = false
 
 	if mode == HardDelete {
 		c.User.Name = "deleted"
@@ -314,11 +318,11 @@ func (c *Comment) Snippet(limit int) string {
 	if limit <= 0 {
 		limit = snippetLen
 	}
-	cleanText := html.UnescapeString(bluemonday.StrictPolicy().Sanitize(spaceBlocks(c.Text)))
+	cleanText := nethtml.UnescapeString(bluemonday.StrictPolicy().Sanitize(spaceBlocks(c.Text)))
 	cleanText = strings.Join(strings.Fields(cleanText), " ") // dropped tags leave runs of spaces and newlines
 	size := len([]rune(cleanText))
 	if size < limit {
-		return html.EscapeString(cleanText)
+		return nethtml.EscapeString(cleanText)
 	}
 	snippet := []rune(cleanText)[:limit]
 	// go back in snippet and found the first space
@@ -330,9 +334,9 @@ func (c *Comment) Snippet(limit int) string {
 	}
 	// don't add a space if comment is just a one single word which has been truncated.
 	if len(snippet) == limit {
-		return html.EscapeString(string(snippet)) + "..."
+		return nethtml.EscapeString(string(snippet)) + "..."
 	}
-	return html.EscapeString(string(snippet)) + " ..."
+	return nethtml.EscapeString(string(snippet)) + " ..."
 }
 
 // snippetBreaks are the elements whose start and end separate words: with their tags dropped,
@@ -389,11 +393,11 @@ func (c *Comment) SanitizeAsURL(inp string) string {
 // sanitizeURL makes one pass of the href filter over the url
 func sanitizeURL(inp string) string {
 	// quoted as html, not with %q: go escapes (\\, \u200b) don't exist in html and would end up in the url
-	h := `<a href="` + html.EscapeString(inp) + `">`
+	h := `<a href="` + nethtml.EscapeString(inp) + `">`
 	clean := urlPolicy.Sanitize(h)
 	if match := reHref.FindStringSubmatch(clean); len(match) > 1 {
 		// bluemonday trims spaces before parsing only, trim the ones left at the end after an empty fragment is dropped
-		return strings.TrimSpace(html.UnescapeString(match[1]))
+		return strings.TrimSpace(nethtml.UnescapeString(match[1]))
 	}
 	return "" // this shouldn't happen as we build the href
 }
@@ -410,4 +414,42 @@ func (c *Comment) escapeHTMLWithSome(inp string) string {
 func (c *Comment) SanitizeText(inp string) string {
 	clean := textPolicy.Sanitize(inp)
 	return strings.TrimSpace(c.escapeHTMLWithSome(clean))
+}
+
+// Hrefs collects the set of href attribute values from <a> elements in the comment text.
+// If first is true, it stops at the first href found and returns a map with at most one entry.
+func (c *Comment) Hrefs(first bool) (map[string]bool, error) {
+	doc, err := nethtml.Parse(strings.NewReader(c.Text))
+	if err != nil {
+		return nil, fmt.Errorf("can't parse comment: %w", err)
+	}
+	hrefs := make(map[string]bool)
+	var collect func(n *nethtml.Node)
+	collect = func(n *nethtml.Node) {
+		if first && len(hrefs) > 0 {
+			return
+		}
+		if n.Type == nethtml.ElementNode && n.Data == "a" {
+			for _, attr := range n.Attr {
+				if attr.Key == "href" {
+					hrefs[strings.ToLower(attr.Val)] = true
+					break
+				}
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			collect(child)
+		}
+	}
+	collect(doc)
+	return hrefs, nil
+}
+
+// ContainsLinks checks if in the original version of the comments are present HTML <a> tags
+func (c *Comment) ContainsLinks() (bool, error) {
+	hrefs, err := c.Hrefs(true)
+	if err != nil {
+		return true, err // assume it contains links rather than lose the check
+	}
+	return len(hrefs) > 0, nil
 }

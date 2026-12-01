@@ -2483,6 +2483,51 @@ func TestService_IsAdmin(t *testing.T) {
 	assert.False(t, b.IsAdmin("radio-t-bad", "user1"))
 }
 
+func TestService_AdminForSite(t *testing.T) {
+	// admins differ per site, so the token's site alone does not decide
+	as := &admin.StoreMock{AdminsFunc: func(siteID string) ([]string, error) {
+		if siteID == "site-a" {
+			return []string{"adm-a"}, nil
+		}
+		return []string{"adm-b"}, nil
+	}}
+	b := DataStore{AdminStore: as}
+
+	t.Run("non-admin is never an admin", func(t *testing.T) {
+		assert.False(t, b.AdminForSite("site-a", store.User{ID: "adm-a"}))
+		assert.False(t, b.AdminForSite("site-a", store.User{ID: "adm-a", SiteID: "site-a"}))
+		assert.Empty(t, as.AdminsCalls(), "the token's flag is not widened by the store")
+	})
+
+	t.Run("basic-auth admin is admin of every site", func(t *testing.T) {
+		user := store.User{ID: "admin", Admin: true}
+		assert.True(t, b.AdminForSite("site-a", user))
+		assert.True(t, b.AdminForSite("site-b", user))
+		assert.Empty(t, as.AdminsCalls(), "no lookup for a user without a site")
+	})
+
+	t.Run("admin of the token's site", func(t *testing.T) {
+		user := store.User{ID: "adm-a", Admin: true, SiteID: "site-a"}
+		assert.True(t, b.AdminForSite("site-a", user))
+		assert.Empty(t, as.AdminsCalls(), "the token's own site needs no lookup")
+	})
+
+	t.Run("cross-site admin is decided by the admin store", func(t *testing.T) {
+		user := store.User{ID: "adm-a", Admin: true, SiteID: "site-a"}
+		assert.False(t, b.AdminForSite("site-b", user), "listed for site-a only")
+		assert.True(t, b.AdminForSite("site-a", user))
+		require.Len(t, as.AdminsCalls(), 1)
+		assert.Equal(t, "site-b", as.AdminsCalls()[0].SiteID)
+	})
+
+	t.Run("admin store error is not an admin", func(t *testing.T) {
+		failing := DataStore{AdminStore: &admin.StoreMock{
+			AdminsFunc: func(string) ([]string, error) { return nil, errors.New("rpc failed") },
+		}}
+		assert.False(t, failing.AdminForSite("site-b", store.User{ID: "adm-a", Admin: true, SiteID: "site-a"}))
+	})
+}
+
 func TestService_HasReplies(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
 	eng, teardown := prepStoreEngine(t)
@@ -4374,6 +4419,55 @@ func TestService_DoubleClose_Static(t *testing.T) {
 	assert.NoError(t, b.Close())
 }
 
+func TestService_ApproveComments(t *testing.T) {
+	c1 := store.Comment{
+		ID:              "id-1",
+		Text:            `some text, <a href="http://radio-t.com">link</a>`,
+		Timestamp:       time.Date(2017, 12, 20, 15, 18, 22, 0, time.Local),
+		Locator:         store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"},
+		User:            store.User{ID: "user1", Name: "user name"},
+		PendingApproval: false,
+	}
+	c2 := store.Comment{
+		ID:              "id-2",
+		Text:            `some text, <a href="http://radio-t.com">link</a>`,
+		Timestamp:       time.Date(2017, 12, 20, 15, 25, 22, 0, time.Local),
+		Locator:         store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"},
+		User:            store.User{ID: "user1", Name: "user name"},
+		PendingApproval: false,
+	}
+	c3 := store.Comment{
+		ID:              "id-3",
+		Text:            `some text, <a href="http://radio-t.com">link</a>`,
+		Timestamp:       time.Date(2017, 12, 20, 15, 28, 22, 0, time.Local),
+		Locator:         store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"},
+		User:            store.User{ID: "user1", Name: "user name"},
+		PendingApproval: false,
+	}
+	engineMock := engine.InterfaceMock{
+		// Get single comment by id so that I can grab the user
+		GetFunc: func(engine.GetRequest) (store.Comment, error) {
+			return c1, nil
+		},
+		// Grab all user messages
+		FindFunc: func(engine.FindRequest) ([]store.Comment, error) {
+			return []store.Comment{c1, c2, c3}, nil
+		},
+		// update those comments
+		UpdateFunc: func(_ store.Comment) error {
+			return nil
+		},
+		FlagFunc: func(engine.FlagRequest) (bool, error) {
+			return false, nil
+		},
+	}
+	svc := DataStore{Engine: &engineMock}
+	c, released, err := svc.ApproveComments(store.Locator{URL: "myURl", SiteID: "myId"}, "id-1", true, true)
+	assert.NoError(t, err)
+	assert.Equal(t, true, !c.PendingApproval)
+	assert.Empty(t, released, "the comment was approved already, so nobody is released")
+}
+
 // fixtureEditWindow is an edit window long enough for the comments prepStoreEngine stores, posted in 2017
 const fixtureEditWindow = 100 * 365 * 24 * time.Hour
 
@@ -4415,4 +4509,111 @@ func getReq(locator store.Locator, commentID string) engine.GetRequest {
 		Locator:   locator,
 		CommentID: commentID,
 	}
+}
+
+func TestService_ApproveCommentsReleased(t *testing.T) {
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	user := store.User{ID: "user1", Name: "user name"}
+	stored := map[string]store.Comment{
+		"id-1": {ID: "id-1", Locator: locator, User: user, PendingApproval: true},
+		"id-2": {ID: "id-2", Locator: locator, User: user, PendingApproval: true},
+		"id-3": {ID: "id-3", Locator: locator, User: user},
+	}
+	order := []string{"id-1", "id-2", "id-3"}
+
+	eng := &engine.InterfaceMock{
+		GetFunc: func(req engine.GetRequest) (store.Comment, error) { return stored[req.CommentID], nil },
+		FindFunc: func(engine.FindRequest) ([]store.Comment, error) {
+			res := make([]store.Comment, 0, len(order))
+			for _, id := range order {
+				res = append(res, stored[id])
+			}
+			return res, nil
+		},
+		UpdateFunc: func(c store.Comment) error {
+			stored[c.ID] = c
+			return nil
+		},
+		FlagFunc: func(engine.FlagRequest) (bool, error) { return false, nil },
+	}
+	svc := DataStore{Engine: eng}
+
+	// a repeated approval of an already approved comment releases nothing and so sends nothing
+	_, released, err := svc.ApproveComments(locator, "id-3", true, false)
+	require.NoError(t, err)
+	assert.Empty(t, released)
+
+	comment, released, err := svc.ApproveComments(locator, "id-1", true, false)
+	require.NoError(t, err)
+	assert.False(t, comment.PendingApproval)
+	require.Len(t, released, 1, "the comment that changed is released")
+	assert.Equal(t, "id-1", released[0].ID)
+
+	// "first" mode releases every other held comment of the user, so each one is announced
+	stored["id-1"] = store.Comment{ID: "id-1", Locator: locator, User: user}
+	_, released, err = svc.ApproveComments(locator, "id-1", true, true)
+	require.NoError(t, err)
+	require.Len(t, released, 1)
+	assert.Equal(t, "id-2", released[0].ID, "an approved comment is not released again")
+
+	// a rejection releases nothing
+	stored["id-2"] = store.Comment{ID: "id-2", Locator: locator, User: user, PendingApproval: true}
+	_, released, err = svc.ApproveComments(locator, "id-2", false, false)
+	require.NoError(t, err)
+	assert.Empty(t, released)
+}
+
+// a release in "first" mode lists the held comments of the author on every post, which a plain listing
+// leaves out, and leaves the held comments of other authors as they are
+func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	svc := DataStore{Engine: eng}
+
+	first := store.Locator{URL: "https://radio-t.com/blah", SiteID: "radio-t"}
+	second := store.Locator{URL: "https://radio-t.com/blah2", SiteID: "radio-t"}
+	user := store.User{ID: "user2", Name: "other user"}
+	now := time.Now()
+	held := store.Comment{ID: "held", Text: "held comment", Timestamp: now, Locator: first,
+		User: user, PendingApproval: true}
+	heldElsewhere := store.Comment{ID: "held-elsewhere", Text: "held on another post", Timestamp: now.Add(time.Second),
+		Locator: second, User: user, PendingApproval: true}
+	heldOtherUser := store.Comment{ID: "held-other-user", Text: "held comment of someone else", Timestamp: now.Add(2 * time.Second),
+		Locator: second, User: store.User{ID: "user3", Name: "another user"}, PendingApproval: true}
+	for _, c := range []store.Comment{held, heldElsewhere, heldOtherUser} {
+		_, err := eng.Create(c)
+		require.NoError(t, err)
+	}
+
+	// a plain listing of the author's comments leaves the held ones out, wherever they are
+	listed, err := svc.User(first.SiteID, user.ID, 10, 0, user)
+	require.NoError(t, err)
+	assert.Empty(t, listed, "a plain listing leaves the held comments out")
+
+	comment, released, err := svc.ApproveComments(first, held.ID, true, true)
+	require.NoError(t, err)
+	assert.False(t, comment.PendingApproval)
+
+	releasedIDs := make([]string, 0, len(released))
+	for _, c := range released {
+		releasedIDs = append(releasedIDs, c.ID)
+	}
+	assert.ElementsMatch(t, []string{held.ID, heldElsewhere.ID}, releasedIDs,
+		"the author's held comments are released across posts")
+	for _, c := range released {
+		assert.False(t, c.PendingApproval)
+		stored, e := eng.Get(engine.GetRequest{Locator: c.Locator, CommentID: c.ID})
+		require.NoError(t, e)
+		assert.False(t, stored.PendingApproval, "the released comment is approved in the store")
+	}
+
+	// another author's held comment is not this author's to release
+	other, err := eng.Get(engine.GetRequest{Locator: heldOtherUser.Locator, CommentID: heldOtherUser.ID})
+	require.NoError(t, err)
+	assert.True(t, other.PendingApproval, "another author's held comment stays held")
+
+	// the author's comments are visible on both posts now
+	listed, err = svc.User(first.SiteID, user.ID, 10, 0, user)
+	require.NoError(t, err)
+	assert.Len(t, listed, 2, "both released comments are listed")
 }

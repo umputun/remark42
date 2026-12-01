@@ -202,3 +202,14 @@ export const getBlocked = (): Promise<BlockedUser[] | null> => adminFetcher.get(
 export const disableComments = (): Promise<void> => adminFetcher.put('/readonly', { url, ro: 1 });
 
 export const enableComments = (): Promise<void> => adminFetcher.put('/readonly', { url, ro: 0 });
+
+export const approveComment = ({
+  approved,
+  id,
+  text,
+}: {
+  approved: number;
+  id: Comment['id'];
+  text: string;
+}): Promise<{ id: string; approved: boolean }> =>
+  adminFetcher.put(`/comment/${id}/approve`, { url, approved }, { text });

@@ -29,8 +29,10 @@ type recurData struct {
 	visible    bool
 }
 
-// MakeTree gets unsorted list of comments and produces Tree
-func MakeTree(comments []store.Comment, sortType string, limit int, offsetID string) *Tree {
+// MakeTree gets unsorted list of comments and produces Tree. isAdmin tells whether the viewer is an admin
+// of the site the comments belong to, which the caller resolves, as admin status is per site
+func MakeTree(comments []store.Comment, sortType string, limit int, offsetID string, user store.User,
+	isAdmin, premoderationActive bool) *Tree {
 	if len(comments) == 0 {
 		return &Tree{}
 	}
@@ -44,13 +46,30 @@ func MakeTree(comments []store.Comment, sortType string, limit int, offsetID str
 	}
 
 	res.Nodes = []*Node{}
-	for _, rootComment := range byParent[""] {
-		node := Node{Comment: *rootComment}
+	for _, rootPtr := range byParent[""] {
+		rootComment := *rootPtr // a copy, so masking below leaves the caller's slice intact
 
-		rd := recurData{}
-		commentsTree := res.proc(byParent, &node, &rd)
-		// skip deleted with no sub-comments and all sub-comments deleted
-		if rootComment.Deleted && (len(commentsTree.Replies) == 0 || !rd.visible) {
+		// mask text
+		authorOrAdmin := isAdmin || rootComment.User.ID == user.ID
+		if premoderationActive && rootComment.PendingApproval {
+			if !authorOrAdmin {
+				rootComment.Text = ""
+				rootComment.Orig = ""
+			}
+		}
+
+		node := Node{Comment: rootComment}
+
+		rd := recurData{visible: true}
+		commentsTree := res.proc(byParent, &node, &rd, user, isAdmin, premoderationActive)
+
+		// skip deleted with no sub-comments and all sub-comments deleted and unapproved comments, if premodaration is active
+		hide := rootComment.Deleted
+		if premoderationActive && !authorOrAdmin {
+			hide = hide || rootComment.PendingApproval
+		}
+
+		if (hide && len(commentsTree.Replies) == 0) || !rd.visible {
 			continue
 		}
 
@@ -73,23 +92,46 @@ func (t *Tree) LastComment() string {
 }
 
 // proc makes tree for one top-level comment recursively
-func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurData) (result *Node) {
+func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurData, user store.User,
+	isAdmin, premoderationActive bool) (result *Node) {
 	if rd.tsModified.IsZero() {
 		rd.tsModified = node.Comment.Timestamp
 	}
 
-	for _, rc := range byParent[node.Comment.ID] {
-		if !rc.Timestamp.IsZero() && rc.Timestamp.After(rd.tsModified) && !rc.Deleted {
-			rd.tsModified = rc.Timestamp
+	for _, rcPtr := range byParent[node.Comment.ID] {
+		rc := *rcPtr // a copy, so masking below leaves the caller's slice intact
+
+		// mask text
+		authorOrAdmin := isAdmin || rc.User.ID == user.ID
+		if premoderationActive && rc.PendingApproval {
+			if !authorOrAdmin {
+				rc.Text = ""
+				rc.Orig = ""
+			}
 		}
+
 		if !rc.Deleted {
 			rd.visible = true // indicates top-level should be visible
 		}
-		rnode := &Node{Comment: *rc, Replies: []*Node{}}
+		rnode := &Node{Comment: rc, Replies: []*Node{}}
+
 		node.Replies = append(node.Replies, rnode)
-		t.proc(byParent, rnode, rd)
-		if !rd.visible || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
+
+		t.proc(byParent, rnode, rd, user, isAdmin, premoderationActive)
+
+		shouldHide := false
+		// if the comment is not approved AND the user is not admin AND it's a leaf, hide it
+		if premoderationActive {
+			shouldHide = !authorOrAdmin && len(rnode.Replies) == 0 && rc.PendingApproval
+		}
+
+		if shouldHide || !rd.visible || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
 			node.Replies = node.Replies[:len(node.Replies)-1]
+			continue
+		}
+		// only a reply the reader is shown is activity of the thread
+		if !rc.Timestamp.IsZero() && rc.Timestamp.After(rd.tsModified) && !rc.Deleted {
+			rd.tsModified = rc.Timestamp
 		}
 	}
 	// replies always sorted by time

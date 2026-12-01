@@ -48,6 +48,12 @@ export async function setPinState(id: Comment['id'], value: boolean): Promise<vo
   change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], pin: value, edit: edited() }));
 }
 
+/** approves a held comment, or takes the approval back, as an admin does from the actions under it */
+export async function approveComment(id: Comment['id'], text: string, approved: boolean): Promise<void> {
+  const res = await api.approveComment({ id, text, approved: Number(approved) });
+  change((s) => patch(s.comments, { id: res.id, pendingApproval: !res.approved }));
+}
+
 export async function removeComment(id: Comment['id']): Promise<void> {
   if (!state.user) return;
   await (state.user.admin ? api.removeComment(id) : api.removeMyComment(id));

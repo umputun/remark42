@@ -679,7 +679,9 @@ func TestComment_ReadOnlyThreadTakesTheFormAway(t *testing.T) {
 //
 // The order is what a moderator's hand learns, and Delete sits at the end of it deliberately. A
 // reshuffle that moved Delete next to Hide would pass every other case in this file while making
-// the destructive action the neighbor of a routine one.
+// the destructive action the neighbor of a routine one. Approve follows Pin: both change the
+// comment rather than act on its author, and it reads Disapprove here because this post keeps no
+// premoderation, so the comment is approved from the start
 func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 	t.Parallel()
 
@@ -699,9 +701,9 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 
 	labels, err := additional.Locator("> *").AllTextContents()
 	require.NoError(t, err)
-	require.Len(t, labels, 5, "the moderation menu no longer holds five actions: %v", labels)
+	require.Len(t, labels, 6, "the moderation menu no longer holds six actions: %v", labels)
 
-	want := []string{"Hide user", "Copy", "Pin", "Block", "Delete"}
+	want := []string{"Hide user", "Copy", "Pin", "Disapprove", "Block", "Delete"}
 	for i, expected := range want {
 		assert.Contains(t, labels[i], expected,
 			"the moderation actions are out of order, wanted %v, got %v", want, labels)

@@ -46,6 +46,7 @@ type private struct {
 	telegramService            telegramService
 	remarkURL                  string
 	disableFancyTextFormatting bool // disables SmartyPants in the comment text rendering of the posted comments
+	premoderator               Premoderator
 }
 
 // telegramService is a subset of Telegram service used for setting up user telegram notifications
@@ -204,6 +205,13 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	comment, err := s.premoderator.premoderateComment(comment, user)
+
+	if err != nil {
+		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "error handling premoderation", rest.ErrPremoderationFailure)
+		return
+	}
+
 	id, err := s.dataService.Create(comment)
 	if errors.Is(err, service.ErrUserBlocked) { // the author got blocked during the title fetch in Create
 		rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("rejected"), "user blocked", rest.ErrUserBlocked)
@@ -228,7 +236,13 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		Scopes(comment.Locator.URL, lastCommentsScope, comment.User.ID, comment.Locator.SiteID))
 
 	if s.notifyService != nil {
-		s.notifyService.Submit(notify.Request{Comment: finalComment})
+		// a comment held for premoderation is announced to admins only, without its text; the readers learn
+		// about it when it is approved
+		audience := notify.AudienceAll
+		if finalComment.PendingApproval {
+			audience = notify.AudienceAdmins
+		}
+		s.notifyService.Submit(notify.Request{Comment: finalComment, Audience: audience})
 	}
 
 	log.Printf("[DEBUG] created comment %+v", finalComment)
@@ -282,20 +296,27 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	editReq := service.EditRequest{Orig: edit.Text, Summary: edit.Summary, Delete: edit.Delete, Admin: user.Admin}
+
 	// the new text is held to the rules of a new comment; a delete carries no text and is not checked
 	if !edit.Delete {
+		// a delete stores no text, so whatever text it carries is not rendered
+		editReq.Text = s.commentFormatter.FormatText(edit.Text, s.disableFancyTextFormatting)
+
 		edited := currComment
 		edited.Orig = edit.Text
+		edited.Text = editReq.Text
 		edited.User = user // the stored name was sanitized and can be empty where the signed-in one is not
 		if err = s.dataService.ValidateComment(&edited); err != nil {
 			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
 			return
 		}
-	}
 
-	editReq := service.EditRequest{Orig: edit.Text, Summary: edit.Summary, Delete: edit.Delete, Admin: user.Admin}
-	if !edit.Delete { // a delete stores no text, so whatever text it carries is not rendered
-		editReq.Text = s.commentFormatter.FormatText(edit.Text, s.disableFancyTextFormatting)
+		editReq.ApprovalStatus, err = s.premoderator.UpdateNeedApproval(currComment, edited)
+		if err != nil {
+			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, err.Error(), rest.ErrCommentValidation)
+			return
+		}
 	}
 
 	_, err = s.dataService.EditComment(locator, id, editReq)

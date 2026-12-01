@@ -11,6 +11,7 @@
   --secondary-background-color: 238, 238, 238;
   --highlight-color: 241, 245, 249;
   --verified-color: 14, 126, 157;
+  --downvote-color: 204, 6, 6;
 }
 
 .dark .remark42__last-comments,

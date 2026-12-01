@@ -32,6 +32,10 @@
 				"href": "/configuration/notifications/"
 			},
 			{
+				"title": "Premoderation",
+				"href": "/configuration/premoderation/"
+			},
+			{
 				"title": "Email",
 				"href": "/configuration/email/"
 			},

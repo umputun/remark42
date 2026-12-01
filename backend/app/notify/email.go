@@ -196,17 +196,25 @@ func (e *Email) Send(ctx context.Context, req Request) error {
 
 	var errs []error
 
-	for _, email := range req.Emails {
-		err := e.buildAndSendMessage(ctx, req, email, false)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("problem sending user email notification to %q: %w", email, err))
+	if req.Audience.includesUsers() {
+		for _, email := range req.Emails {
+			if req.Comment.PendingApproval {
+				continue
+			}
+			err := e.buildAndSendMessage(ctx, req, email, false)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("problem sending user email notification to %q: %w", email, err))
+			}
 		}
 	}
 
-	for _, email := range e.AdminEmails {
-		err := e.buildAndSendMessage(ctx, req, email, true)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("problem sending admin email notification to %q: %w", email, err))
+	// a comment released from premoderation goes to users only: its admins were told when it was created
+	if req.Audience.includesAdmins() {
+		for _, email := range e.AdminEmails {
+			err := e.buildAndSendMessage(ctx, req, email, true)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("problem sending admin email notification to %q: %w", email, err))
+			}
 		}
 	}
 
@@ -391,7 +399,11 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 	subject := "New reply to your comment"
 	if forAdmin {
 		subject = "New comment to your site"
+		if req.Comment.PendingApproval {
+			subject = fmt.Sprintf("%s is pending approval", subject)
+		}
 	}
+
 	if req.Comment.PostTitle != "" {
 		subject += fmt.Sprintf(" for %q", req.Comment.PostTitle)
 	}
@@ -445,6 +457,10 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 		tmplData.ParentUserName = req.parent.User.Name
 		tmplData.ParentUserPicture = e.storedAvatar(req.parent.User.Picture)
 		tmplData.ParentCommentText = emailSafeHTML(req.parent.Text)
+		if req.parent.PendingApproval && !forAdmin {
+			// a reader is not shown a comment held for premoderation, so a reply to it does not quote it
+			tmplData.ParentCommentText = pendingApprovalText
+		}
 		tmplData.ParentCommentLink = commentLink(req.parent.ID)
 		tmplData.ParentCommentDate = req.parent.Timestamp
 	}

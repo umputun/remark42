@@ -96,7 +96,7 @@ func (m *MemData) Find(req engine.FindRequest) (comments []store.Comment, err er
 		}
 
 		comments = m.match(m.posts[req.Locator.SiteID], func(c store.Comment) bool {
-			return !c.Deleted && c.Timestamp.After(req.Since)
+			return !c.Deleted && c.Timestamp.After(req.Since) && (req.AdminRequest || !c.PendingApproval)
 		})
 		comments = engine.SortComments(comments, "-time")
 		if len(comments) > req.Limit {
@@ -104,9 +104,9 @@ func (m *MemData) Find(req engine.FindRequest) (comments []store.Comment, err er
 		}
 		return comments, nil
 
-	case req.Locator.SiteID != "" && req.UserID != "": // find comments for user, deleted ones excluded as in Count
+	case req.Locator.SiteID != "" && req.UserID != "": // find comments for user, deleted and pending (for non-admins) excluded
 		comments = m.match(m.posts[req.Locator.SiteID], func(c store.Comment) bool {
-			return c.User.ID == req.UserID && !c.Deleted
+			return c.User.ID == req.UserID && !c.Deleted && (req.AdminRequest || !c.PendingApproval)
 		})
 	}
 
@@ -147,12 +147,12 @@ func (m *MemData) Count(req engine.FindRequest) (count int, err error) {
 	switch {
 	case req.Locator.URL != "": // comment's count for post
 		comments := m.match(m.posts[req.Locator.SiteID], func(c store.Comment) bool {
-			return c.Locator == req.Locator && !c.Deleted
+			return c.Locator == req.Locator && !c.Deleted && !c.PendingApproval
 		})
 		return len(comments), nil
 	case req.UserID != "":
 		comments := m.match(m.posts[req.Locator.SiteID], func(c store.Comment) bool {
-			return c.User.ID == req.UserID && !c.Deleted
+			return c.User.ID == req.UserID && !c.Deleted && !c.PendingApproval
 		})
 		return len(comments), nil
 	default:
@@ -520,8 +520,9 @@ func (m *MemData) updateComment(comment store.Comment) error {
 	return fmt.Errorf("not found")
 }
 
-// postInfos returns the info of every post of the site, counted as the bolt engine counts it: deleted comments
-// are not counted, and first and last are the earliest and latest comments, whatever order they were created in
+// postInfos returns the info of every post of the site, counted as the bolt engine counts it: deleted and
+// held comments are not counted, and first and last are the earliest and latest comments, whatever order
+// they were created in
 func (m *MemData) postInfos(siteID string) map[store.Locator]store.PostInfo {
 	res := map[store.Locator]store.PostInfo{}
 	for _, c := range m.posts[siteID] {
@@ -530,7 +531,7 @@ func (m *MemData) postInfos(siteID string) map[store.Locator]store.PostInfo {
 		if !ok {
 			info = store.PostInfo{URL: c.Locator.URL, FirstTS: ts, LastTS: ts}
 		}
-		if !c.Deleted {
+		if !c.Deleted && !c.PendingApproval {
 			info.Count++
 		}
 		if ts.Before(info.FirstTS) {

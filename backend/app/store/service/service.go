@@ -579,11 +579,12 @@ func (s *DataStore) controversy(ups, downs int) float64 {
 
 // EditRequest contains fields needed for comment update
 type EditRequest struct {
-	Text    string
-	Orig    string
-	Summary string
-	Delete  bool
-	Admin   bool
+	Text           string
+	Orig           string
+	Summary        string
+	Delete         bool
+	Admin          bool
+	ApprovalStatus bool
 }
 
 // EditComment to edit text and update Edit info
@@ -643,7 +644,6 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 		if req.Admin && s.AdminEdits {
 			return nil
 		}
-
 		// edit allowed in editDuration window only, and a zero window allows none
 		if s.EditDuration <= 0 {
 			return fmt.Errorf("too late to edit %s, editing is disabled", commentID)
@@ -684,6 +684,7 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 	comment.Text = req.Text
 	comment.Orig = req.Orig
 	comment.Edit = &store.Edit{Timestamp: time.Now(), Summary: req.Summary}
+	comment.PendingApproval = req.ApprovalStatus
 	comment.Sanitize()
 	comment.Locator = locator // the post the comment is stored under, whether sanitizing its url changes it or not
 
@@ -806,6 +807,67 @@ func (s *DataStore) SetTitle(locator store.Locator, commentID string) (comment s
 		}
 	}
 	return comment, err
+}
+
+// ApproveComments sets the approved status on comments. The boolean approvePrevious defines
+// whether or not previous message should be approved as well.
+// Returns the approved message and the comments it released from premoderation, the approved one included
+// when it changed; nothing is returned when no comment changed, as for a repeated approval.
+func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus, approvePrevious bool) (
+	comment store.Comment, released []store.Comment, err error) {
+	comment, err = s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
+	if err != nil {
+		return comment, nil, err
+	}
+
+	if comment.Deleted {
+		return comment, nil, nil
+	}
+
+	wasPending := comment.PendingApproval
+	comment.PendingApproval = !approveStatus
+	err = s.Engine.Update(comment)
+	if err != nil {
+		return comment, nil, err
+	}
+	if approveStatus && wasPending {
+		released = append(released, comment)
+	}
+
+	if !approvePrevious || !approveStatus {
+		return comment, released, nil
+	}
+
+	// grab the user and all his messages, pending ones included, as they are the ones to release.
+	user := comment.User
+	comments, err := s.Engine.Find(engine.FindRequest{
+		Locator: store.Locator{SiteID: locator.SiteID}, UserID: user.ID, Sort: "-time", AdminRequest: true,
+	})
+	if err != nil {
+		return comment, nil, err
+	}
+
+	// approve the unapproved ones including the one this method was called against
+	for _, c := range comments {
+		// ignore messages from other users
+		if c.User.ID != user.ID {
+			continue
+		}
+		if c.PendingApproval {
+			c.PendingApproval = false
+			err = s.Engine.Update(c)
+			if err != nil {
+				return store.Comment{}, nil, err // perf: we might want to ignore/collect errors?
+			}
+			// send back the new modified comment
+			if c.ID == commentID {
+				comment = c
+			} else {
+				released = append(released, c)
+			}
+		}
+	}
+	return comment, released, nil
 }
 
 // Counts returns postID+count list for given comments
@@ -931,6 +993,20 @@ func (s *DataStore) IsBlocked(siteID, userID string) bool {
 	req := engine.FlagRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID, Flag: engine.Blocked}
 	ro, err := s.Engine.Flag(req)
 	return err == nil && ro
+}
+
+// AdminForSite reports whether the user administers the site. Admin status is kept per site, so a user who
+// is an admin of one site is not an admin of another, while the basic-auth admin, who has no site of their
+// own, is an admin of every site.
+func (s *DataStore) AdminForSite(siteID string, user store.User) bool {
+	if !user.Admin {
+		return false
+	}
+	if user.SiteID == "" || user.SiteID == siteID {
+		return true
+	}
+	return s.IsAdmin(siteID, user.ID)
+
 }
 
 // SetBlock set/reset verified status for user
@@ -1295,7 +1371,7 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 // User gets comment for given userID on siteID
 func (s *DataStore) User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error) {
 	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID,
-		Limit: limit, Skip: skip, Sort: "-time"}
+		Limit: limit, Skip: skip, Sort: "-time", AdminRequest: s.AdminForSite(siteID, user)}
 	comments, err := s.Engine.Find(req)
 	if err != nil {
 		return comments, err
@@ -1311,7 +1387,7 @@ func (s *DataStore) UserCount(siteID, userID string) (int, error) {
 
 // Last gets last comments for site, cross-post. Limited by count and optional since ts
 func (s *DataStore) Last(siteID string, limit int, since time.Time, user store.User) ([]store.Comment, error) {
-	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, Limit: limit, Since: since, Sort: "-time"}
+	req := engine.FindRequest{Locator: store.Locator{SiteID: siteID}, Limit: limit, Since: since, Sort: "-time", AdminRequest: s.AdminForSite(siteID, user)}
 	comments, err := s.Engine.Find(req)
 	if err != nil {
 		return comments, err
@@ -1432,16 +1508,10 @@ func (s *DataStore) newUserFlagCache() *userFlagCache {
 // admin store lists the user for that site as well, which with the shared store is always the case.
 // A user with no site is the basic-auth admin, who is admin of every site
 func (f *userFlagCache) admin(siteID string, user store.User) bool {
-	if !user.Admin {
-		return false
-	}
-	if user.SiteID == "" || user.SiteID == siteID {
-		return true
-	}
 	if v, ok := f.adminM[siteID]; ok {
 		return v
 	}
-	v := f.s.IsAdmin(siteID, user.ID)
+	v := f.s.AdminForSite(siteID, user)
 	f.adminM[siteID] = v
 	return v
 }

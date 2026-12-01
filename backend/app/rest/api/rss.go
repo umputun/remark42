@@ -15,8 +15,9 @@ import (
 )
 
 type rss struct {
-	dataService rssStore
-	cache       LoadingCache
+	dataService  rssStore
+	premoderator Premoderator
+	cache        LoadingCache
 }
 
 type rssStore interface {
@@ -37,13 +38,15 @@ func (s *rss) postCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
 	log.Printf("[DEBUG] get rss for post %+v", locator)
 
-	key := cache.NewKey(locator.SiteID).ID(urlKey(r, false)).Scopes(locator.SiteID, locator.URL)
+	key := cache.NewKey(locator.SiteID).ID(urlKey(r, true)).Scopes(locator.SiteID, locator.URL)
 	s.cachedFeed(w, r, key, func() (string, error) {
-		comments, e := s.dataService.Find(locator, "-time", rest.GetUserOrEmpty(r))
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.Find(locator, "-time", user)
 		if e != nil {
 			return "", e
 		}
-		return s.toRssFeed(locator.URL, comments, "post comments for "+locator.URL)
+		comments = s.premoderator.FilterVisibleTo(comments, user)
+		return s.toRssFeed(locator.URL, comments, "post comments for "+locator.URL, user)
 	}, "can't find comments", rest.ErrPostNotFound)
 }
 
@@ -52,13 +55,15 @@ func (s *rss) siteCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
 	log.Printf("[DEBUG] get rss for site %s", siteID)
 
-	key := cache.NewKey(siteID).ID(urlKey(r, false)).Scopes(siteID, lastCommentsScope)
+	key := cache.NewKey(siteID).ID(urlKey(r, true)).Scopes(siteID, lastCommentsScope)
 	s.cachedFeed(w, r, key, func() (string, error) {
-		comments, e := s.dataService.Last(siteID, maxRssItems, time.Time{}, rest.GetUserOrEmpty(r))
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.Last(siteID, maxRssItems, time.Time{}, user)
 		if e != nil {
 			return "", e
 		}
-		return s.toRssFeed(siteID, comments, "site comment for "+siteID)
+		comments = s.premoderator.FilterVisibleTo(comments, user)
+		return s.toRssFeed(siteID, comments, "site comment for "+siteID, user)
 	}, "can't get last comments", rest.ErrSiteNotFound)
 }
 
@@ -68,13 +73,15 @@ func (s *rss) repliesCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
 	log.Printf("[DEBUG] get rss replies to user %s for site %s", userID, siteID)
 
-	key := cache.NewKey(siteID).ID(urlKey(r, false)).Scopes(siteID, lastCommentsScope)
+	key := cache.NewKey(siteID).ID(urlKey(r, true)).Scopes(siteID, lastCommentsScope)
 	s.cachedFeed(w, r, key, func() (string, error) {
 		replies, userName, e := s.dataService.UserReplies(siteID, userID, maxRssItems, maxReplyDuration)
 		if e != nil {
 			return "", fmt.Errorf("can't get last comments: %w", e)
 		}
-		return s.toRssFeed(siteID, replies, "replies to "+userName)
+		user := rest.GetUserOrEmpty(r)
+		replies = s.premoderator.FilterVisibleTo(replies, user)
+		return s.toRssFeed(siteID, replies, "replies to "+userName, user)
 	}, "can't get replies", rest.ErrSiteNotFound)
 }
 
@@ -134,7 +141,9 @@ func rssDate(t time.Time) string {
 	return t.Format(time.RFC1123Z)
 }
 
-func (s *rss) toRssFeed(url string, comments []store.Comment, description string) (string, error) {
+// toRssFeed renders the feed for the reader, who sees the comments FilterVisibleTo left and whose view
+// of a quoted parent is the same as everywhere else
+func (s *rss) toRssFeed(url string, comments []store.Comment, description string, user store.User) (string, error) {
 	if description == "" {
 		description = "comment updates"
 	}
@@ -155,10 +164,13 @@ func (s *rss) toRssFeed(url string, comments []store.Comment, description string
 		}
 		if c.ParentID != "" {
 			// add indication to parent comment
-			parentComment, err := s.dataService.Get(c.Locator, c.ParentID, store.User{})
+			parentComment, err := s.dataService.Get(c.Locator, c.ParentID, user)
 			if err == nil {
 				f.Title = fmt.Sprintf("%s > %s", c.User.Name, parentComment.User.Name)
-				f.Description = f.Description + "<blockquote><p>" + parentComment.Snippet(300) + "</p></blockquote>"
+				// a held parent is quoted only for those who can see it, as its text is not public yet
+				if s.premoderator.VisibleTo(parentComment, user) {
+					f.Description = f.Description + "<blockquote><p>" + parentComment.Snippet(300) + "</p></blockquote>"
+				}
 			} else {
 				log.Printf("[WARN] failed to get info about parent comment, %s", err)
 			}

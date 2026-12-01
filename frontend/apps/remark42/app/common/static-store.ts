@@ -15,6 +15,7 @@ interface StaticStoreType {
 export const StaticStore: StaticStoreType = {
   config: {
     version: '',
+    premoderation: true,
     edit_duration: 5000,
     admin_edit: false,
     max_comment_size: 5000,

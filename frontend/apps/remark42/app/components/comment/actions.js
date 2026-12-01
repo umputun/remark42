@@ -17,6 +17,9 @@ import styles from './comment-actions.module.css';
  * @property {boolean | undefined} currentUser  the comment is the reader's own
  * @property {boolean | undefined} pinned
  * @property {boolean | undefined} copied
+ * @property {boolean | undefined} pendingApproval  the comment waits for an admin to approve it
+ * @property {boolean} [premoderation]  comments may be held for approval, so the approval action is offered
+ * @property {boolean | undefined} deleted  the comment is deleted, so it can't be approved
  * @property {boolean | undefined} bannedUser  its author is blocked
  * @property {boolean | undefined} readOnly
  * @property {boolean | undefined} editing
@@ -31,6 +34,7 @@ import styles from './comment-actions.module.css';
  * @property {() => void} onHideUser
  * @property {(ttl: import('../../common/types.ts').BlockTTL) => void} onBlockUser
  * @property {() => void} onUnblockUser
+ * @property {() => void} onToggleApprove  approves or rejects the comment
  * @property {() => void} onDisableEditing  the edit deadline has passed
  */
 
@@ -62,6 +66,7 @@ export function mountActions(root, initial, initialIntl) {
   const hide = link();
   const copy = link();
   const pin = link();
+  const approve = link();
   const unblock = link();
   const remove = link();
   const blockProps = () => ({
@@ -79,14 +84,28 @@ export function mountActions(root, initial, initialIntl) {
   hide.addEventListener('click', () => props.onHideUser());
   copy.addEventListener('click', () => props.onCopy());
   pin.addEventListener('click', () => props.onTogglePin());
+  approve.addEventListener('click', () => props.onToggleApprove());
   unblock.addEventListener('click', () => props.onUnblockUser());
   remove.addEventListener('click', () => props.onDelete());
 
   render();
 
   function render() {
-    const { admin, currentUser, pinned, copied, bannedUser, readOnly, editing, replying, editable, editDeadline } =
-      props;
+    const {
+      admin,
+      currentUser,
+      pinned,
+      copied,
+      pendingApproval,
+      premoderation,
+      deleted,
+      bannedUser,
+      readOnly,
+      editing,
+      replying,
+      editable,
+      editDeadline,
+    } = props;
     const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
 
     reply.textContent = say(replying ? 'cancel' : 'reply');
@@ -96,6 +115,7 @@ export function mountActions(root, initial, initialIntl) {
     copy.textContent = say(copied ? 'copied' : 'copy');
     copy.disabled = Boolean(copied);
     pin.textContent = say(pinned ? 'unpin' : 'pin');
+    approve.textContent = say(pendingApproval ? 'approve' : 'disapprove');
     unblock.textContent = say('unblock');
     remove.textContent = say('delete');
     // a new select each time it comes back, so after a block and an unblock it offers the periods
@@ -128,7 +148,11 @@ export function mountActions(root, initial, initialIntl) {
       more.push(hide);
     }
     if (admin) {
-      more.push(copy, pin, bannedUser || !block ? unblock : block.root);
+      more.push(copy, pin);
+      if (!deleted && premoderation) {
+        more.push(approve);
+      }
+      more.push(bannedUser || !block ? unblock : block.root);
     }
     if ((currentUser && editDeadline !== undefined) || admin) {
       more.push(remove);
@@ -173,5 +197,7 @@ const messages = defineMessages({
   editCountdown: { id: 'comment.edit-countdown', defaultMessage: 'Time left to edit' },
   copied: { id: 'comment.copied', defaultMessage: 'Copied!' },
   copy: { id: 'comment.copy', defaultMessage: 'Copy' },
+  approve: { id: 'comment.approve', defaultMessage: 'Approve' },
+  disapprove: { id: 'comment.disapprove', defaultMessage: 'Disapprove' },
   blockingPeriod: { id: 'comment.blocking-period', defaultMessage: 'Blocked for' },
 });

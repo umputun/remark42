@@ -78,6 +78,7 @@ export interface Comment {
    * replies to it are drawn under that line
    */
   hidden?: boolean;
+  pendingApproval?: boolean;
 }
 export interface Node {
   comment: Comment;
@@ -121,6 +122,7 @@ export type Provider = OAuthProvider | FormProvider;
 
 export interface Config {
   version: string;
+  premoderation: boolean;
   auth_providers: Provider[];
   edit_duration: number;
   admin_edit: boolean;

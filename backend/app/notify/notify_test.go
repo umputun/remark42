@@ -374,3 +374,24 @@ func (b *lockedBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+// a comment held for premoderation is announced to admins only: the targets of the users are not even read
+func TestService_AudienceAdminsSkipsUserTargets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dest := &MockDest{id: 1}
+		dataStore := &mockStore{data: map[string]store.Comment{}, userDetails: map[string]string{}}
+		dataStore.data["p1"] = store.Comment{ID: "p1", User: store.User{ID: "u1"}}
+		dataStore.userDetails["u1"] = "u1@example.com"
+
+		s := NewService(dataStore, 1, dest)
+		s.Submit(Request{Comment: store.Comment{ID: "c1", ParentID: "p1", User: store.User{ID: "u2"}},
+			Audience: AudienceAdmins})
+		synctest.Wait()
+		s.Close()
+
+		require.Len(t, dest.Get(), 1)
+		assert.Equal(t, "p1", dest.Get()[0].parent.ID, "the parent is read for the message")
+		assert.Empty(t, dest.Get()[0].Emails, "no user target is collected for an admin-only request")
+		assert.Empty(t, dest.Get()[0].Telegrams)
+	})
+}

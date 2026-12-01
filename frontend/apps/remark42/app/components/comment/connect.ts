@@ -5,6 +5,7 @@ import type { Comment } from '../../common/types.ts';
 import { CommentMode } from '../../common/types.ts';
 import {
   addComment,
+  approveComment,
   patchComment,
   removeComment,
   setCommentMode,
@@ -40,6 +41,7 @@ function provided(data: Comment) {
 const actions: CommentDeps['actions'] = {
   addComment,
   updateComment,
+  approveComment,
   removeComment,
   setReplyEditState: setCommentMode,
   setPinState,

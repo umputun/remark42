@@ -16,6 +16,7 @@ import (
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 
+	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/engine"
@@ -28,6 +29,8 @@ type admin struct {
 	authenticator *auth.Service
 	readOnlyAge   int
 	migrator      *Migrator
+	premoderator  Premoderator
+	notifyService *notify.Service
 }
 
 type adminStore interface {
@@ -43,6 +46,7 @@ type adminStore interface {
 	SetVerified(siteID, userID string, status bool) error
 	SetReadOnly(locator store.Locator, status bool) error
 	SetPin(locator store.Locator, commentID string, status bool) error
+	ApproveComments(locator store.Locator, commentID string, approveStatus bool, approvePreviousComments bool) (comment store.Comment, released []store.Comment, err error)
 }
 
 // DELETE /comment/{id}?site=siteID&url=post-url - removes comment
@@ -364,4 +368,33 @@ func (a *admin) setPinCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.URL, lastCommentsScope))
 	R.RenderJSON(w, R.JSON{"id": commentID, "locator": locator, "pin": pinStatus})
+}
+
+// PUT /comment/{id}/approve?site=siteID&url=post-url - approves comment
+func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
+	approveStatus := r.URL.Query().Get("approved") == "1"
+
+	comment, released, err := a.premoderator.ApproveComment(locator, id, approveStatus)
+
+	if err != nil {
+		if errors.Is(err, errPremoderationDisabled) {
+			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "premoderation is disabled", rest.ErrActionRejected)
+			return
+		}
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
+		return
+	}
+
+	// admins were told when the comments were created, so a release from premoderation goes to the users
+	// the comments belong to, and only for the comments that actually changed
+	if a.notifyService != nil {
+		for _, c := range released {
+			a.notifyService.Submit(notify.Request{Comment: c, Audience: notify.AudienceUsers})
+		}
+	}
+
+	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
+	R.RenderJSON(w, R.JSON{"id": id, "locator": locator, "approved": !comment.PendingApproval})
 }

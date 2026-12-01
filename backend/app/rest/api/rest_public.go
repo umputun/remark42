@@ -30,6 +30,7 @@ type public struct {
 	readOnlyAge      int
 	commentFormatter *store.CommentFormatter
 	imageService     *image.Service
+	premoderator     Premoderator
 }
 
 type pubStore interface {
@@ -91,24 +92,35 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 
 	key := cache.NewKey(locator.SiteID).ID(urlKey(r, true)).Scopes(locator.SiteID, locator.URL)
 	s.cachedJSON(w, r, key, func() (any, error) {
-		comments, e := s.dataService.FindSince(locator, sort, rest.GetUserOrEmpty(r), since)
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.FindSince(locator, sort, user, since)
 		if e != nil {
 			comments = []store.Comment{} // error should clear comments and continue for post info
 		}
-		comments = s.applyView(comments, view)
+
+		unfilteredComments := slices.Clone(comments)
+		comments = s.premoderator.FilterVisibleTo(unfilteredComments, user)
 
 		var commentsInfo store.PostInfo
 		if info, ee := s.dataService.Info(locator, s.readOnlyAge); ee == nil {
 			commentsInfo = info
 		}
 
+		// counted before the view, which keeps only the id and the user and so loses which comments are held
 		if !since.IsZero() { // if since is set, number of comments can be different from total in the DB
 			commentsInfo.Count = 0
 			for _, c := range comments {
-				if !c.Deleted {
+				if !c.Deleted && !c.PendingApproval {
 					commentsInfo.Count++
 				}
 			}
+		}
+		comments = s.applyView(comments, view)
+		// the tree of the full comments keeps a held parent of a visible reply, masked, while the tree of the user
+		// view has every comment as a top-level node, as the view clears the parents
+		treeComments := unfilteredComments
+		if strings.EqualFold(view, "user") {
+			treeComments = comments
 		}
 
 		// post might be readonly without any comments, Info call will fail then and ReadOnly flag should be checked separately
@@ -117,7 +129,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if format == "tree" {
-			withInfo := treeWithInfo{Tree: service.MakeTree(comments, sort, limit, offsetID), Info: commentsInfo}
+			withInfo := treeWithInfo{Tree: service.MakeTree(treeComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user), s.premoderator.Active()), Info: commentsInfo}
 			withInfo.Info.CountLeft = withInfo.CountLeft()
 			withInfo.Info.LastComment = withInfo.LastComment()
 			// a first page with more to come lists the pins of the later pages too; a whole thread holds its pins
@@ -168,12 +180,17 @@ func (s *public) lastCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 
 	key := cache.NewKey(siteID).ID(urlKey(r, true)).Scopes(siteID, lastCommentsScope, lastVotesScope)
 	s.cachedJSON(w, r, key, func() (any, error) {
-		comments, e := s.dataService.Last(siteID, limit, sinceTime, rest.GetUserOrEmpty(r))
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.Last(siteID, limit, sinceTime, user)
 		if e != nil {
 			return nil, e
 		}
+
 		// filter deleted from last comments view. Blocked marked as deleted and will sneak in without
-		return filterComments(comments, func(c store.Comment) bool { return !c.Deleted }), nil
+		deleteFilter := func(c store.Comment) bool { return !c.Deleted }
+		comments = filterComments(comments, deleteFilter)
+		// we don't want to leak unapproved comments
+		return s.premoderator.FilterVisibleTo(comments, user), nil
 	}, http.StatusInternalServerError, "can't get last comments", rest.ErrInternal)
 }
 
@@ -184,10 +201,18 @@ func (s *public) commentByIDCtrl(w http.ResponseWriter, r *http.Request) {
 	url := r.URL.Query().Get("url")
 
 	log.Printf("[DEBUG] get comments by id %s, %s %s", id, siteID, url)
+	user := rest.GetUserOrEmpty(r)
 
-	comment, err := s.dataService.Get(store.Locator{SiteID: siteID, URL: url}, id, rest.GetUserOrEmpty(r))
+	comment, err := s.dataService.Get(store.Locator{SiteID: siteID, URL: url}, id, user)
 	if err != nil {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get comment by id", rest.ErrCommentNotFound)
+		return
+	}
+
+	if !s.premoderator.VisibleTo(comment, user) {
+		// the answer of a comment that does not exist, so a held one is not revealed by a different error
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no value for %s", id),
+			"can't get comment by id", rest.ErrCommentNotFound)
 		return
 	}
 
@@ -220,16 +245,25 @@ func (s *public) findUserCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 
 	key := cache.NewKey(siteID).ID(urlKey(r, true)).Scopes(userID, siteID)
 	s.cachedJSON(w, r, key, func() (any, error) {
-		comments, e := s.dataService.User(siteID, userID, limit, skip, rest.GetUserOrEmpty(r))
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.User(siteID, userID, limit, skip, user)
 		if e != nil {
 			return nil, e
 		}
-		comments = filterComments(comments, func(c store.Comment) bool { return !c.Deleted })
+
+		// filter deleted from the user's comments view. Blocked users' comments are marked as deleted
+		// and would sneak in without
+		deleteFilter := func(c store.Comment) bool { return !c.Deleted }
+		comments = filterComments(comments, deleteFilter)
+		// we don't want to leak unapproved comments
+		comments = s.premoderator.FilterVisibleTo(comments, user)
+
 		count, e := s.dataService.UserCount(siteID, userID)
 		if e != nil {
 			return nil, e
 		}
 		return userComments{Comments: comments, Count: count}, nil
+
 	}, http.StatusBadRequest, "can't get comment by user id", rest.ErrCommentNotFound)
 }
 

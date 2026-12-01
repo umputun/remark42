@@ -62,6 +62,7 @@ const LONGEST_TIMEOUT = 2 ** 31 - 1;
  * @property {(id: string) => unknown} [unblockUser]
  * @property {(user: User) => unknown} [hideUser]
  * @property {(id: string, value: boolean) => unknown} [setVerifiedStatus]
+ * @property {(id: string, text: string, approved: boolean) => unknown} [approveComment]
  */
 
 /**
@@ -176,6 +177,8 @@ export function mountComment(root, initial, initialDeps) {
   blocked.className = styles.status;
   const deleted = document.createElement('span');
   deleted.className = styles.status;
+  const pending = document.createElement('span');
+  pending.className = styles.warning;
 
   const hiddenNote = document.createElement('div');
   hiddenNote.className = styles.hiddenNote;
@@ -318,6 +321,11 @@ export function mountComment(root, initial, initialDeps) {
       setReplyEditState(CommentMode.None);
       deps.actions.removeComment?.(props.data.id);
     }
+  }
+
+  function toggleApprove() {
+    const { data } = props;
+    deps.actions.approveComment?.(data.id, data.text, Boolean(data.pendingApproval));
   }
 
   function hideUser() {
@@ -503,6 +511,9 @@ export function mountComment(root, initial, initialDeps) {
       admin,
       pinned: props.data.pin,
       copied: isCopied,
+      pendingApproval: props.data.pendingApproval,
+      premoderation: StaticStore.config.premoderation,
+      deleted: props.data.delete,
       editing,
       replying: props.editMode === CommentMode.Reply,
       editable:
@@ -527,6 +538,7 @@ export function mountComment(root, initial, initialDeps) {
       onHideUser: hideUser,
       onBlockUser: blockUser,
       onUnblockUser: unblockUser,
+      onToggleApprove: toggleApprove,
     };
     if (actions) {
       actions.actions.update(actionsProps, deps.partsIntl);
@@ -602,6 +614,7 @@ export function mountComment(root, initial, initialDeps) {
     }
 
     const admin = isAdmin();
+    const premoderationActive = StaticStore.config.premoderation;
     const isReplying = props.editMode === CommentMode.Reply;
     const isEditing = props.editMode === CommentMode.Edit;
     // TODO: we also have critical_score, so we need to collapse comments with it in future
@@ -714,6 +727,10 @@ export function mountComment(root, initial, initialDeps) {
       deleted.textContent = say('deletedBadge');
       infoParts.push(deleted);
     }
+    if ((admin || isCurrentUser()) && o.pendingApproval && !o.delete && premoderationActive) {
+      pending.textContent = say('pendingApproval');
+      infoParts.push(pending);
+    }
     placeVotes();
     if (votes) {
       infoParts.push(votes.root);
@@ -724,15 +741,16 @@ export function mountComment(root, initial, initialDeps) {
     /** @type {Node[]} */
     const bodyParts = [];
     if (!props.collapsed || props.view === 'pinned') {
-      const html = o.delete ? say('deletedComment') : o.text;
+      const masked = Boolean(o.pendingApproval) && !o.delete && !admin && !isCurrentUser() && premoderationActive;
+      const html = o.delete ? say('deletedComment') : masked ? say('pendingApprovalText') : o.text;
       // only when it differs: setting it again would replace the nodes, and reload the images
       if (html !== textHtml) {
         text.innerHTML = html;
         sizeImages(text);
         textHtml = html;
       }
-      // a deleted comment shows the widget's own sentence in place of its text
-      if (o.delete) {
+      // a deleted comment, and one a reader may not see yet, shows the widget's own sentence in place of its text
+      if (o.delete || masked) {
         text.setAttribute('data-nosnippet', 'true');
       } else {
         text.removeAttribute('data-nosnippet');
@@ -836,4 +854,6 @@ const messages = defineMessages({
   paidPatreon: { id: 'comment.paid-patreon', defaultMessage: 'Patreon Paid Subscriber' },
   blockedUser: { id: 'comment.blocked-user', defaultMessage: 'Blocked' },
   deletedBadge: { id: 'comment.deleted-badge', defaultMessage: 'Deleted' },
+  pendingApproval: { id: 'comment.pending-approval', defaultMessage: 'Comment pending approval' },
+  pendingApprovalText: { id: 'comment.pending-approval-text', defaultMessage: 'This comment is pending approval' },
 });

@@ -139,6 +139,8 @@ type ServerCommand struct {
 		} `group:"email" namespace:"email" env-namespace:"EMAIL"`
 	} `group:"auth" namespace:"auth" env-namespace:"AUTH"`
 
+	Premoderation string `long:"premoderation" env:"PREMODERATION" description:"use comments premoderation. Possible values: 'none', 'first', 'all', 'links'"`
+
 	CommonOpts
 }
 
@@ -633,13 +635,9 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	}
 
 	// read the restricted words file up front so a wrong path fails before any resource is allocated
-	var restrictedWords service.RestrictedWordsLister = service.StaticRestrictedWordsLister{Words: s.RestrictedWords}
-	if s.RestrictedWordsFile != "" {
-		fileWords := &service.FileRestrictedWordsLister{Path: s.RestrictedWordsFile, Words: s.RestrictedWords}
-		if err = fileWords.Load(); err != nil {
-			return nil, fmt.Errorf("invalid --restricted-words-file: %w", err)
-		}
-		restrictedWords = fileWords
+	restrictedWords, err := s.makeRestrictedWordsLister()
+	if err != nil {
+		return nil, err
 	}
 
 	storeEngine, err := s.makeDataStore()
@@ -751,6 +749,11 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		return nil, fmt.Errorf("failed to make config of ssl server params: %w", err)
 	}
 
+	premoderator, err := api.NewPremoderator(s.Premoderation, dataService)
+	if err != nil {
+		return nil, err
+	}
+
 	srv := &api.Rest{
 		Version:                    s.Revision,
 		DataService:                dataService,
@@ -782,6 +785,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		DisableSignature:           s.DisableSignature,
 		DisableFancyTextFormatting: s.DisableFancyTextFormatting,
 		ExternalImageProxy:         s.ImageProxy.CacheExternal,
+		Premoderator:               premoderator,
 	}
 
 	// assigned only when there is one: telegramService is an interface field, so a nil
@@ -1003,6 +1007,19 @@ func waitGroupTimeout(wg *sync.WaitGroup, d time.Duration) bool {
 	case <-time.After(d):
 		return false
 	}
+}
+
+// makeRestrictedWordsLister makes the lister of the words prohibited in comments. A configured file is
+// loaded up front, so a wrong path fails before any resource is allocated
+func (s *ServerCommand) makeRestrictedWordsLister() (service.RestrictedWordsLister, error) {
+	if s.RestrictedWordsFile == "" {
+		return service.StaticRestrictedWordsLister{Words: s.RestrictedWords}, nil
+	}
+	fileWords := &service.FileRestrictedWordsLister{Path: s.RestrictedWordsFile, Words: s.RestrictedWords}
+	if err := fileWords.Load(); err != nil {
+		return nil, fmt.Errorf("invalid --restricted-words-file: %w", err)
+	}
+	return fileWords, nil
 }
 
 // makeDataStore creates store for all sites

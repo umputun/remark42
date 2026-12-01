@@ -63,3 +63,20 @@ func TestSlack_SendVerification(t *testing.T) {
 	ts := NewSlack("", "")
 	assert.NoError(t, ts.SendVerification(context.Background(), VerificationRequest{}))
 }
+
+// a comment held for premoderation is announced to the channel without its text, and never to users
+func TestSlack_HeldComment(t *testing.T) {
+	ts := NewSlack("", "C024BE91L")
+	c := store.Comment{ID: "999", PostTitle: "title", Text: "rendered", Orig: "the text as typed",
+		PendingApproval: true, Locator: store.Locator{URL: "https://example.com/post"}}
+
+	channel, query, found := strings.Cut(ts.destination(Request{Comment: c, Audience: AudienceAdmins}), "?")
+	require.True(t, found)
+	assert.Equal(t, "slack:C024BE91L", channel)
+	params, err := url.ParseQuery(query)
+	require.NoError(t, err)
+	assert.Equal(t, pendingApprovalText, params.Get("attachmentText"), "the text is replaced by the note")
+
+	// a user-only request, such as a comment released from premoderation, sends nothing to the admin channel
+	assert.NoError(t, ts.Send(context.Background(), Request{Comment: store.Comment{ID: "1"}, Audience: AudienceUsers}))
+}

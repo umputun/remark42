@@ -149,3 +149,46 @@ func TestTelegram_SendVerification(t *testing.T) {
 	// empty VerificationRequest should return no error and do nothing, as well as any other
 	assert.NoError(t, tb.SendVerification(context.Background(), VerificationRequest{}))
 }
+
+// a comment held for premoderation is announced without its text, and the text of a held parent is not quoted
+func TestTelegram_BuildMessageHeldComments(t *testing.T) {
+	tb := Telegram{}
+	c := store.Comment{ID: "999", ParentID: "1", Text: "<p>the reply text</p>", Locator: store.Locator{URL: "https://example.org/"}}
+	c.User.Name = "from"
+	cp := store.Comment{ID: "1", Text: "<p>the parent text</p>", PendingApproval: true}
+	cp.User.Name = "to"
+
+	held := c
+	held.PendingApproval = true
+	assert.Equal(t, `<a href="https://example.org/#remark42__comment-999">from</a> -> <a href="https://example.org/#remark42__comment-1">to</a>
+
+comment is pending approval
+
+"<i>comment is pending approval</i>"`, tb.buildMessage(Request{Comment: held, parent: cp}),
+		"neither the held comment nor its held parent is quoted")
+
+	assert.Equal(t, `<a href="https://example.org/#remark42__comment-999">from</a> -> <a href="https://example.org/#remark42__comment-1">to</a>
+
+the reply text
+
+"<i>comment is pending approval</i>"`, tb.buildMessage(Request{Comment: c, parent: cp}),
+		"an approved reply to a held parent does not quote it")
+}
+
+// an admin-only request, as for a comment held at creation, is not sent to the users even when one asked for it
+func TestTelegram_SendAudience(t *testing.T) {
+	tb := Telegram{AdminChannelID: "remark_test", UserNotifications: true, Telegram: &ntf.Telegram{}}
+	c := store.Comment{ID: "999", Text: "some text", Locator: store.Locator{URL: "http://example.org/"}}
+	c.User.Name = "from"
+
+	err := tb.Send(context.Background(), Request{Comment: c, Audience: AudienceAdmins, Telegrams: []string{"test_user_channel"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "problem sending admin telegram notification")
+	assert.NotContains(t, err.Error(), "user telegram notification")
+
+	// a user-only request sends nothing to the admin channel
+	err = tb.Send(context.Background(), Request{Comment: c, Audience: AudienceUsers, Telegrams: []string{"test_user_channel"}})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "admin telegram notification")
+	assert.Contains(t, err.Error(), "problem sending user telegram notification about comment ID 999 to \"test_user_channel\"")
+}

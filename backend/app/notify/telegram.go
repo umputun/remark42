@@ -59,7 +59,7 @@ func (t *Telegram) Send(ctx context.Context, req Request) error {
 
 	msg := t.buildMessage(req)
 
-	if t.AdminChannelID != "" {
+	if t.AdminChannelID != "" && req.Audience.includesAdmins() {
 		err := t.Telegram.Send(ctx, fmt.Sprintf("telegram:%s?parseMode=HTML", t.AdminChannelID), msg)
 		if err != nil {
 			errs = append(errs,
@@ -68,6 +68,11 @@ func (t *Telegram) Send(ctx context.Context, req Request) error {
 				),
 			)
 		}
+	}
+
+	// a comment held for premoderation, and a request made for admins only, reaches no user
+	if req.Comment.PendingApproval || !req.Audience.includesUsers() {
+		return errors.Join(errs...)
 	}
 
 	if t.UserNotifications {
@@ -95,10 +100,19 @@ func (t *Telegram) buildMessage(req Request) string {
 		msg += fmt.Sprintf(` -> <a href=%q>%s</a>`, html.EscapeString(commentURLPrefix+req.parent.ID), ntf.EscapeTelegramText(req.parent.User.Name))
 	}
 
-	msg += fmt.Sprintf("\n\n%s", pruneHTML(telegramCommentHTML(req.Comment.Text), commentTextLengthLimit, commentMarkupLengthLimit))
+	if req.Comment.PendingApproval {
+		msg += fmt.Sprintf("\n\n%s", pruneHTML(ntf.TelegramSupportedHTML(pendingApprovalText), commentTextLengthLimit, commentMarkupLengthLimit))
+	} else {
+		msg += fmt.Sprintf("\n\n%s", pruneHTML(telegramCommentHTML(req.Comment.Text), commentTextLengthLimit, commentMarkupLengthLimit))
+	}
 
 	if req.Comment.ParentID != "" {
-		msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(telegramCommentHTML(req.parent.Text), commentTextLengthLimit, commentMarkupLengthLimit))
+		// a parent held for premoderation is not shown, only the comment being notified about is
+		if req.parent.PendingApproval {
+			msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(ntf.TelegramSupportedHTML(pendingApprovalText), commentTextLengthLimit, commentMarkupLengthLimit))
+		} else {
+			msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(telegramCommentHTML(req.parent.Text), commentTextLengthLimit, commentMarkupLengthLimit))
+		}
 	}
 
 	if req.Comment.PostTitle != "" {
