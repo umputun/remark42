@@ -294,6 +294,22 @@ func TestServerApp_GithubAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, blockedLoginID, claims.User.ID, "the blocked login-based id")
 	assert.True(t, claims.User.BoolAttr("blocked"), "with its block")
+
+	// a login whose only comment is held for premoderation: the comment is the owner's, held or not
+	heldLoginID := githubLoginID("heldonly")
+	_, err = app.dataService.Create(store.Comment{Text: "held", User: store.User{ID: heldLoginID, Name: "heldonly"},
+		Locator: store.Locator{SiteID: "remark", URL: "https://radio-t.com/blah"}, PendingApproval: true})
+	require.NoError(t, err)
+	held := token.User{ID: otherAccountID, Name: "heldonly"}
+	held.SetStrAttr(githubLoginAttr, "heldonly")
+	tkn, err = app.restSrv.Authenticator.TokenService().Token(token.Claims{
+		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"remark"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
+		User:             &held,
+	})
+	require.NoError(t, err)
+	claims, err = app.restSrv.Authenticator.TokenService().Parse(tkn)
+	require.NoError(t, err)
+	assert.Equal(t, heldLoginID, claims.User.ID, "the login-based id whose only comment is held")
 }
 
 func TestServerCommand_checkGithubAccountSupport(t *testing.T) {

@@ -80,7 +80,8 @@ func bindGithubAccount(u *token.User, siteID string, st githubAccountStore) {
 	default:
 		return // the login belongs to another account now
 	}
-	count, err := st.UserCount(siteID, loginID, store.User{})
+	// counted as the owner of the login-based ID counts them, so a comment held for premoderation counts as well
+	count, err := st.UserCount(siteID, loginID, store.User{ID: loginID})
 	if err != nil {
 		log.Printf("[WARN] can't count the comments of %s on %s, signed in as %s: %v", loginID, siteID, accountID, err)
 		return
