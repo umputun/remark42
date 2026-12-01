@@ -132,7 +132,7 @@ describe('approving a comment', () => {
 
     assert.ok(
       urls.some((u) => u.includes('/find?')),
-      'the thread is read again'
+      'the thread is read again',
     );
     assert.equal(state.comments.allComments.c4.pendingApproval, false);
   });
@@ -158,7 +158,7 @@ describe('approving a comment', () => {
 
     assert.ok(
       urls.some((u) => u.includes('/find?')),
-      'the thread is read again'
+      'the thread is read again',
     );
     assert.equal(state.comments.allComments.c6.pendingApproval, false);
   });

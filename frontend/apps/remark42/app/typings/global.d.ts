@@ -74,9 +74,9 @@ declare global {
       destroy?: () => void;
       createInstance: (remark_config: RemarkConfig) =>
         | {
-            changeTheme(theme: ThemeSetting): void;
-            destroy(): void;
-          }
+          changeTheme(theme: ThemeSetting): void;
+          destroy(): void;
+        }
         | undefined;
     };
   }

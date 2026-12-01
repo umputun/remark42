@@ -1,4 +1,4 @@
-import { NODE_ID, COMMENT_NODE_CLASSNAME_PREFIX } from './common/constants.config.ts';
+import { COMMENT_NODE_CLASSNAME_PREFIX, NODE_ID } from './common/constants.config.ts';
 import { parseMessage, postMessageToIframe } from './utils/post-message.ts';
 import { createIframe } from './utils/create-iframe.ts';
 import type { Theme, ThemeSetting } from './common/types.ts';
@@ -66,7 +66,7 @@ function mountKey(config: typeof window.remark_config): string {
   return JSON.stringify(
     Object.keys(rest)
       .sort()
-      .map((name) => [name, rest[name as keyof typeof rest]])
+      .map((name) => [name, rest[name as keyof typeof rest]]),
   );
 }
 

@@ -34,15 +34,14 @@ async function init(): Promise<void> {
         // the backend's own text says what is wrong with the link, which is what an admin opening
         // it needs. a request error carries the message picked for a reader, and the body beside it
         const reason = (err instanceof Error && (err as RequestError).body) || err;
-        const message =
-          reason instanceof Error
-            ? reason.message
-            : typeof reason === 'object' && reason !== null && reason.error
-              ? reason.error
-              : reason;
+        const message = reason instanceof Error
+          ? reason.message
+          : typeof reason === 'object' && reason !== null && reason.error
+          ? reason.error
+          : reason;
         console.error(err);
         render(node, 'Something went wrong', String(message));
-      }
+      },
     );
   });
 }
@@ -63,6 +62,6 @@ function handleNotAuthorizedError(node: HTMLElement): void {
   render(
     node,
     'You are not logged in',
-    `Sign in as admin to the comments on site "${siteId}", then open this link again to delete user information.`
+    `Sign in as admin to the comments on site "${siteId}", then open this link again to delete user information.`,
   );
 }

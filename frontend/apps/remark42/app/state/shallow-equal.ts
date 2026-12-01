@@ -15,7 +15,7 @@ export function shallowEqual(a: unknown, b: unknown): boolean {
     aKeys.every(
       (key) =>
         Object.prototype.hasOwnProperty.call(b, key) &&
-        Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+        Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
     )
   );
 }

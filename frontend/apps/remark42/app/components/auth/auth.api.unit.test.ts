@@ -5,12 +5,12 @@ import { createHash } from 'node:crypto';
 // first, so the modules after it find a browser to read as they load
 import '../../tests/browser-globals.ts';
 import {
-  logout,
-  oauthSignin,
-  HANDOFF_RETRY_DELAY_MS,
   HANDOFF_RETRIES,
+  HANDOFF_RETRY_DELAY_MS,
   HANDOFF_SETTLE_MS,
   HANDOFF_SETTLE_POLL_MS,
+  logout,
+  oauthSignin,
   POPUP_BLOCKED,
 } from './auth.api.ts';
 import { HANDOFF_ACK, HANDOFF_MESSAGE, prepareHandoff } from './auth.handoff.ts';
@@ -155,7 +155,7 @@ function signin(url = '/auth/github/login') {
   const pending = oauthSignin(url);
   pending.then(
     (value) => Object.assign(outcome, { done: true, value }),
-    (error) => Object.assign(outcome, { done: true, error })
+    (error) => Object.assign(outcome, { done: true, error }),
   );
   return outcome;
 }
@@ -434,7 +434,7 @@ describe('oauthSignin with the handoff', () => {
             return failure();
           }
           return undefined;
-        }
+        },
       );
       const pending = signin();
       postFromPopup({ type: HANDOFF_MESSAGE, txn });
@@ -470,7 +470,7 @@ describe('oauthSignin with the handoff', () => {
         '/handoff/redeem': () => ({ status: 204 }),
         '/handoff/cancel': () => ({ status: 204 }),
       },
-      (path) => (path.includes('/api/v1/user') ? userAnswer.promise : undefined)
+      (path) => (path.includes('/api/v1/user') ? userAnswer.promise : undefined),
     );
     signin();
     postFromPopup({ type: HANDOFF_MESSAGE, txn });
@@ -544,7 +544,7 @@ describe('oauthSignin with the handoff', () => {
         '/handoff/status': () => ({ body: { status: 'done', user: user.id } }),
         '/api/v1/user': () => ({ status: 401 }),
       },
-      (path) => (path.endsWith('/handoff/redeem') ? Promise.reject(new TypeError('Load failed')) : undefined)
+      (path) => (path.endsWith('/handoff/redeem') ? Promise.reject(new TypeError('Load failed')) : undefined),
     );
     const pending = signin();
     postFromPopup({ type: HANDOFF_MESSAGE, txn });
@@ -559,7 +559,7 @@ describe('oauthSignin with the handoff', () => {
         '/auth/status': () => ({ body: { status: 'logged in' } }),
         '/api/v1/user': () => ({ body: user }),
       },
-      (path) => (path.endsWith('/handoff/status') ? statusAnswer.promise : undefined)
+      (path) => (path.endsWith('/handoff/status') ? statusAnswer.promise : undefined),
     );
     const pending = signin();
     postFromPopup({ type: HANDOFF_MESSAGE, txn });
@@ -570,15 +570,17 @@ describe('oauthSignin with the handoff', () => {
     window.dispatchEvent(new Event('focus'));
     await advance(0);
     statusAnswer.release(
-      new Response(JSON.stringify({ status: 'canceled' }), { headers: { 'Content-Type': 'application/json' } })
+      new Response(JSON.stringify({ status: 'canceled' }), { headers: { 'Content-Type': 'application/json' } }),
     );
 
     assert.deepEqual((await ended(pending)).value, user);
   });
 
   it("reports a proxy's page that is not JSON with a code the panel has a message for", async () => {
-    serve({}, (path) =>
-      path.endsWith('/handoff/status') ? Promise.resolve(new Response('<html>maintenance</html>')) : undefined
+    serve(
+      {},
+      (path) =>
+        path.endsWith('/handoff/status') ? Promise.resolve(new Response('<html>maintenance</html>')) : undefined,
     );
     const pending = signin();
     postFromPopup({ type: HANDOFF_MESSAGE, txn });
@@ -593,7 +595,7 @@ describe('oauthSignin with the handoff', () => {
 
     assert.equal(
       ((await ended(pending)).error as { error?: unknown }).error,
-      'Something went wrong. Please try again a bit later.'
+      'Something went wrong. Please try again a bit later.',
     );
   });
 
@@ -680,7 +682,7 @@ describe('logout in a framed widget', () => {
       const partitioned = (write: string) => /;\s*partitioned\b/i.test(write);
       assert.deepEqual(
         cookieWrites.map((c) => `${c.split('=')[0]}${partitioned(c) ? ' partitioned' : ''}`).sort(),
-        expected.flatMap((name) => [name, `${name} partitioned`]).sort()
+        expected.flatMap((name) => [name, `${name} partitioned`]).sort(),
       );
     });
   });

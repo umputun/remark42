@@ -342,9 +342,9 @@ func TestBuildRefusesAMisspelledCSSProperty(t *testing.T) {
 	}
 	before := read(t, filepath.Join(out, "remark.css"))
 
-	// a misspelled property in a module, and one in a plain stylesheet
+	// a misspelled property in a component's stylesheet, and one in the list of custom properties
 	for _, tc := range []struct{ file, css, property string }{
-		{file: "app/other/shared.module.css", css: ".fixtureTitle { colr: red; }", property: "colr"},
+		{file: "app/other/spinner.css", css: ".fixture-spinner { colr: red; }", property: "colr"},
 		{file: "app/styles/custom-properties.css", css: ":root { --fixture-color: #123456; widht: 1px; }", property: "widht"},
 	} {
 		t.Run(tc.property, func(t *testing.T) {

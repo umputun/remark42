@@ -49,7 +49,7 @@ export type IntlShape = {
  * so callers can constrain keys explicitly, as in `defineMessages<string>`.
  */
 export function defineMessages<K extends PropertyKey, T = MessageDescriptor, U extends Record<K, T> = Record<K, T>>(
-  messages: U
+  messages: U,
 ): U {
   return messages;
 }
@@ -110,14 +110,13 @@ function hasBrokenPlaceholders(message: string, values: MessageValues): boolean 
 function hasBrokenMarkup(message: string, tags: string[]): boolean {
   const chunks: string[] = [];
   // an empty tag list would build an empty alternation, which matches `<></>`
-  const withoutPairs =
-    tags.length === 0
-      ? message
-      : message.replace(pairMatcher(tags, 'g'), (_match, _name: string, chunk: string) => {
-          chunks.push(chunk);
+  const withoutPairs = tags.length === 0
+    ? message
+    : message.replace(pairMatcher(tags, 'g'), (_match, _name: string, chunk: string) => {
+      chunks.push(chunk);
 
-          return '';
-        });
+      return '';
+    });
   const residue = withoutPairs.replace(SELF_CLOSING, '');
 
   return TAG_START.test(residue) || chunks.some((chunk) => TAG_START.test(chunk.replace(SELF_CLOSING, '')));
@@ -211,8 +210,8 @@ export function createIntl(locale: string, messages: Record<string, string>): In
     formatTime(value, options) {
       // hour and minute are added unless the caller asked for a time component itself;
       // every call here passes no options at all
-      const needsDefaults =
-        !options?.hour && !options?.minute && !options?.second && !options?.dateStyle && !options?.timeStyle;
+      const needsDefaults = !options?.hour && !options?.minute && !options?.second && !options?.dateStyle &&
+        !options?.timeStyle;
       const resolved: Intl.DateTimeFormatOptions = needsDefaults
         ? { ...options, hour: 'numeric', minute: 'numeric' }
         : options;

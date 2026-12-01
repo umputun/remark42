@@ -22,7 +22,7 @@ export function buttonClassName({ kind, size, className, selected }: ButtonLook)
     'action-button',
     kind && KIND[kind],
     size && SIZE[size],
-    selected && 'action-button_selected'
+    selected && 'action-button_selected',
   );
 }
 

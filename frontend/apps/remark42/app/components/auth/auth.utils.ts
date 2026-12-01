@@ -3,7 +3,7 @@ import { StaticStore } from '../../common/static-store.ts';
 import type { FormProvider, OAuthProvider } from '../../common/types.ts';
 
 import type { messages } from './auth.messages.ts';
-import { setItem, getItem } from '../../common/local-storage.ts';
+import { getItem, setItem } from '../../common/local-storage.ts';
 import { LS_EMAIL_KEY } from '../../common/constants.ts';
 
 export function getProviders(): [OAuthProvider[], FormProvider[]] {

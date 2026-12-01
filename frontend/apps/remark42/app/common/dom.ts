@@ -26,17 +26,17 @@ export function setAttributes(node: Element, attributes: Record<string, Attribut
 export function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   attributes?: Record<string, AttributeValue>,
-  children?: Array<Node | string>
+  children?: Array<Node | string>,
 ): HTMLElementTagNameMap[K];
 export function element(
   tag: string,
   attributes?: Record<string, AttributeValue>,
-  children?: Array<Node | string>
+  children?: Array<Node | string>,
 ): HTMLElement;
 export function element(
   tag: string,
   attributes: Record<string, AttributeValue> = {},
-  children: Array<Node | string> = []
+  children: Array<Node | string> = [],
 ): HTMLElement {
   const node = document.createElement(tag);
   setAttributes(node, attributes);
@@ -56,7 +56,7 @@ export function classes(...names: Array<string | false | null | undefined>) {
 export function svgElement(
   name: string,
   attributes: Record<string, string | undefined>,
-  children: SVGElement[] = []
+  children: SVGElement[] = [],
 ): SVGElement {
   const element = document.createElementNS(SVG_NS, name) as SVGElement;
   for (const [attribute, value] of Object.entries(attributes)) {

@@ -158,7 +158,7 @@ describe('the token the fetcher holds', () => {
     // both cookies expired, in the one form this document addresses
     assert.deepEqual(
       cookieWrites.map((c) => c.split('=')[0]),
-      ['JWT', 'XSRF-TOKEN']
+      ['JWT', 'XSRF-TOKEN'],
     );
 
     answer();
@@ -254,7 +254,7 @@ describe('the embedded session of a framed widget', () => {
       const partitioned = (write: string) => /;\s*partitioned\b/i.test(write);
       assert.deepEqual(
         cookieWrites.map((c) => `${c.split('=')[0]}${partitioned(c) ? ' partitioned' : ''}`).sort(),
-        [EMBEDDED_XSRF_COOKIE, 'JWT', XSRF_COOKIE].flatMap((name) => [name, `${name} partitioned`]).sort()
+        [EMBEDDED_XSRF_COOKIE, 'JWT', XSRF_COOKIE].flatMap((name) => [name, `${name} partitioned`]).sort(),
       );
     });
   });

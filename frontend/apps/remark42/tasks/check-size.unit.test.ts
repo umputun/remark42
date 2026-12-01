@@ -18,7 +18,7 @@ describe('checkSizes', () => {
 
     assert.deepEqual(
       results.map(({ passed }) => passed),
-      [true, true]
+      [true, true],
     );
   });
 
@@ -27,7 +27,7 @@ describe('checkSizes', () => {
 
     assert.deepEqual(
       results.map(({ passed }) => passed),
-      [false, true]
+      [false, true],
     );
   });
 

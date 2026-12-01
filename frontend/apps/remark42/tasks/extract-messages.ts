@@ -29,7 +29,7 @@ const PAIR = new RegExp(
     // a text that goes on past its closing quote (`'a' + b`, `'a'.trim()`) is not a plain string, and reading
     // its first part as the whole would put a truncated message in the catalogue
     String.raw`(?!${GAP}[-+*.[(|&])`,
-  'g'
+  'g',
 );
 
 // every place a message text is given as a string: the key, then its value starting with a quote. A
@@ -39,7 +39,7 @@ const PAIR = new RegExp(
 // against en.json in main stops the run
 const DEFINITION = new RegExp(
   key('defaultMessage', 'def') + string('def') + String.raw`(?!${GAP}(?:\|(?!\|)|&(?!&)))`,
-  'g'
+  'g',
 );
 
 /**
@@ -65,7 +65,7 @@ export function unescapeString(body: string): string {
       if (unit) return String.fromCharCode(parseInt(unit, 16));
       if (lineBreak) return '';
       return SIMPLE_ESCAPES[char] ?? char;
-    }
+    },
   );
 }
 
@@ -95,7 +95,7 @@ export function extractMessages(sources: Source[]): Extraction {
       if (known && known.defaultMessage !== defaultMessage) {
         errors.push(
           `${path}: "${id}" is defined again with different text: ` +
-            `${JSON.stringify(defaultMessage)} against ${JSON.stringify(known.defaultMessage)}`
+            `${JSON.stringify(defaultMessage)} against ${JSON.stringify(known.defaultMessage)}`,
         );
         continue;
       }
@@ -107,7 +107,7 @@ export function extractMessages(sources: Source[]): Extraction {
     if (defined !== found) {
       errors.push(
         `${path}: ${defined} message definitions but ${found} could be read; each needs an \`id\` written ` +
-          `just before its \`defaultMessage\`, both as plain strings`
+          `just before its \`defaultMessage\`, both as plain strings`,
       );
     }
   }
@@ -143,7 +143,7 @@ function main(): void {
   // translation:generate deletes from every catalogue whatever is missing here, so a key that goes missing
   // is stopped until the removal is confirmed rather than taken as one
   const english = JSON.parse(
-    readFileSync(join(app, '..', '..', '..', 'backend', 'app', 'webassets', 'assets', 'en.json'), 'utf8')
+    readFileSync(join(app, '..', '..', '..', 'backend', 'app', 'webassets', 'assets', 'en.json'), 'utf8'),
   );
   const dropped = droppedKeys(messages, english);
 

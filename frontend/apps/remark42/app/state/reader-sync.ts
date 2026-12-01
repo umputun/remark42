@@ -52,7 +52,7 @@ export function createReaderSync({ channel, getUser, dropSession, shown, show }:
           }
           show(user, user?.id !== shown()?.id);
         },
-        () => undefined
+        () => undefined,
       );
     };
   };

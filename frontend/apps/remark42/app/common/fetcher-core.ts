@@ -156,7 +156,7 @@ export function requestURL(baseUrl: string, uri: string, query: QueryParams, sit
  */
 export function requestBody(
   body: Payload | undefined,
-  siteId: string
+  siteId: string,
 ): { body: BodyInit | null | undefined; headers: Record<string, string> } {
   if (body instanceof FormData) {
     return { body, headers: {} };

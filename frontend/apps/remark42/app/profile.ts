@@ -15,7 +15,7 @@ function removeIframe() {
 function createElement<K extends keyof HTMLElementTagNameMap>(
   tagName: K,
   styles: StylesDeclaration,
-  attrs?: Record<string, string>
+  attrs?: Record<string, string>,
 ) {
   const element = document.createElement(tagName);
   setStyles(element, styles);

@@ -1,6 +1,6 @@
 import { parseQuery } from '../utils/parse-query.ts';
 import { resolveLocale } from '../utils/getLocale.ts';
-import { THEMES, DEFAULT_SORT } from './constants.ts';
+import { DEFAULT_SORT, THEMES } from './constants.ts';
 import { parseMaxShownComments } from './max-shown-comments.ts';
 import { parseSorting } from './sorting.ts';
 
@@ -17,8 +17,8 @@ export const defaultSort = parseSorting(rawParams.default_sort) ?? DEFAULT_SORT;
 export const maxShownComments = parseMaxShownComments(rawParams.max_shown_comments);
 export const isEmailSubscription = rawParams.show_email_subscription !== 'false';
 export const isTelegramSubscription = rawParams.show_telegram_subscription !== 'false';
-export const isRssSubscription =
-  rawParams.show_rss_subscription === undefined || rawParams.show_rss_subscription !== 'false';
+export const isRssSubscription = rawParams.show_rss_subscription === undefined ||
+  rawParams.show_rss_subscription !== 'false';
 export const theme = (rawParams.theme = includes(THEMES, rawParams.theme) ? rawParams.theme : THEMES[0]);
 export const siteId = rawParams.site_id || 'remark';
 export const pageTitle = rawParams.page_title;

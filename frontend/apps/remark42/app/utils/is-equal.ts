@@ -27,7 +27,7 @@ export function isEqual(a: unknown, b: unknown): boolean {
     keys.every(
       (key) =>
         Object.prototype.hasOwnProperty.call(b, key) &&
-        isEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+        isEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
     )
   );
 }

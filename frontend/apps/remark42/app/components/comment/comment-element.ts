@@ -3,7 +3,7 @@
 // changes the nodes in place, so an open form keeps its text, focus and caret while the comment
 // redraws, and destroy() stops the comment's timers and its parts.
 
-import { classes, element, placeChildren, svgElement, SVG_NS } from '../../common/dom.ts';
+import { classes, element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { webAssetUrl } from '../../common/web-asset.ts';
@@ -11,9 +11,9 @@ import { StaticStore } from '../../common/static-store.ts';
 import { copy } from '../../common/copy.ts';
 import { sizeImages } from '../../common/sized-images.ts';
 import {
-  CommentMode,
   type BlockTTL,
   type Comment as CommentData,
+  CommentMode,
   type PostInfo,
   type User,
 } from '../../common/types.ts';
@@ -24,10 +24,10 @@ import { postMessageToParent } from '../../utils/post-message.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
 import { verificationIcon } from '../icons.ts';
-import { mountCommentForm, type CommentFormProps } from '../comment-form/comment-form-element.ts';
+import { type CommentFormProps, mountCommentForm } from '../comment-form/comment-form-element.ts';
 import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.ts';
-import { mountActions, type ActionsProps } from './actions.ts';
+import { type ActionsProps, mountActions } from './actions.ts';
 
 // how long Copy shows that the text was copied, and how long a pick of a blocking period waits
 // for the select to settle before it asks
@@ -93,7 +93,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const verificationButton = element(
     'button',
     { class: 'comment-verification-button', title: say('toggleVerification') },
-    [adminBadge]
+    [adminBadge],
   );
   verificationButton.addEventListener('click', () => toggleVerify());
   const readerBadge = verificationIcon(12, {
@@ -131,10 +131,10 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   let actions: { root: HTMLDivElement; actions: ReturnType<typeof mountActions> } | undefined;
   let form:
     | {
-        mode: CommentMode;
-        root: HTMLDivElement;
-        form?: ReturnType<typeof mountCommentForm>;
-      }
+      mode: CommentMode;
+      root: HTMLDivElement;
+      form?: ReturnType<typeof mountCommentForm>;
+    }
     | undefined;
 
   function deadlineFor(p: CommentProps) {
@@ -171,11 +171,11 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   function isVotesDisabled() {
     return Boolean(
       props.view !== 'main' ||
-      props.post_info?.read_only ||
-      props.data.delete ||
-      isCurrentUser() ||
-      isGuest() ||
-      (!StaticStore.config.anon_vote && isAnonymous())
+        props.post_info?.read_only ||
+        props.data.delete ||
+        isCurrentUser() ||
+        isGuest() ||
+        (!StaticStore.config.anon_vote && isAnonymous()),
     );
   }
 
@@ -316,31 +316,30 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         editDeadline = undefined;
         render();
       },
-      Math.min(deadline - Date.now(), LONGEST_TIMEOUT)
+      Math.min(deadline - Date.now(), LONGEST_TIMEOUT),
     );
   }
 
   function formProps(mode: CommentMode) {
     const o = props.data;
-    const p: CommentFormProps =
-      mode === CommentMode.Reply
-        ? {
-            id: o.id,
-            user: props.user,
-            mode: 'reply',
-            mix: 'comment-input',
-            autofocus: true,
-          }
-        : {
-            id: o.id,
-            user: props.user,
-            value: o.orig,
-            mode: 'edit',
-            isReply: Boolean(o.pid),
-            mix: 'comment-input',
-            errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
-            autofocus: true,
-          };
+    const p: CommentFormProps = mode === CommentMode.Reply
+      ? {
+        id: o.id,
+        user: props.user,
+        mode: 'reply',
+        mix: 'comment-input',
+        autofocus: true,
+      }
+      : {
+        id: o.id,
+        user: props.user,
+        value: o.orig,
+        mode: 'edit',
+        isReply: Boolean(o.pid),
+        mix: 'comment-input',
+        errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
+        autofocus: true,
+      };
     return p;
   }
 
@@ -348,19 +347,19 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   function formHandlers(mode: CommentMode) {
     return mode === CommentMode.Reply
       ? {
-          onSubmit: async (value: string, pageTitle: string) => {
-            await comments.addComment(value, pageTitle, props.data.id);
-            setReplyEditState(CommentMode.None);
-          },
-          onCancel: toggleReplying,
-        }
+        onSubmit: async (value: string, pageTitle: string) => {
+          await comments.addComment(value, pageTitle, props.data.id);
+          setReplyEditState(CommentMode.None);
+        },
+        onCancel: toggleReplying,
+      }
       : {
-          onSubmit: async (value: string) => {
-            await comments.updateComment(props.data.id, value);
-            setReplyEditState(CommentMode.None);
-          },
-          onCancel: toggleEditing,
-        };
+        onSubmit: async (value: string) => {
+          await comments.updateComment(props.data.id, value);
+          setReplyEditState(CommentMode.None);
+        },
+        onCancel: toggleEditing,
+      };
   }
 
   /** the form under the comment, or none, as the mode and view ask */
@@ -431,8 +430,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       deleted: props.data.delete,
       editing,
       replying: props.editMode === CommentMode.Reply,
-      editable:
-        editDeadline !== undefined &&
+      editable: editDeadline !== undefined &&
         (props.repliesCount === 0 || (admin && Boolean(StaticStore.config.admin_edit))) &&
         // the server refuses a commenter's edit on a read-only post; an admin's still goes through.
         // An editor already open keeps its Cancel
@@ -512,8 +510,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     const isReplying = props.editMode === CommentMode.Reply;
     const isEditing = props.editMode === CommentMode.Edit;
     // TODO: we also have critical_score, so we need to collapse comments with it in future
-    const isUseless =
-      Boolean(props.isUserBanned) ||
+    const isUseless = Boolean(props.isUserBanned) ||
       Boolean(o.delete) ||
       (o.score < StaticStore.config.low_score && !o.pin && !props.disabled);
 
@@ -531,7 +528,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       props.view === 'main' && isReplying && 'comment_replying',
       props.view === 'main' && isEditing && 'comment_editing',
       props.collapsed && 'comment_collapsed',
-      props.mix
+      props.mix,
     );
     // only when it differs: the thread adds a class of its own to highlight the
     // comment a link points at, and a redraw must leave it on
@@ -570,7 +567,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       adminBadge.setAttribute('title', say(o.user.verified ? 'verifiedUser' : 'unverifiedUser'));
       adminBadge.setAttribute(
         'class',
-        classes('comment-verification-icon', !o.user.verified && 'comment-verification-icon_inactive')
+        classes('comment-verification-icon', !o.user.verified && 'comment-verification-icon_inactive'),
       );
       userParts.push(verificationButton);
     }

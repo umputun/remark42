@@ -1,22 +1,22 @@
 import { asApiError, backendErrorCode, errorMessages, RequestError } from '../utils/errorUtils.ts';
 
 import { siteId } from './settings.ts';
-import { getCookie, clearAuthCookie } from './cookies.ts';
+import { clearAuthCookie, getCookie } from './cookies.ts';
 import { StaticStore } from './static-store.ts';
-import { BASE_URL, API_BASE, IS_THIRD_PARTY, MAX_CLOCK_SKEW_MS } from './constants.ts';
+import { API_BASE, BASE_URL, IS_THIRD_PARTY, MAX_CLOCK_SKEW_MS } from './constants.ts';
 import {
   authHeaders,
   clockSkewMs,
-  JWT_HEADER,
-  XSRF_HEADER,
   frameHeaders,
+  JWT_HEADER,
   jwtLifetimeMs,
   jwtPayload,
-  sameOrigin,
-  requestBody,
-  requestURL,
   type Payload,
   type QueryParams,
+  requestBody,
+  requestURL,
+  sameOrigin,
+  XSRF_HEADER,
 } from './fetcher-core.ts';
 
 export { JWT_HEADER, XSRF_HEADER };
@@ -67,7 +67,7 @@ export function framedHeaders(): Record<string, string> {
   return frameHeaders(
     IS_THIRD_PARTY,
     window.location.protocol === 'https:',
-    sameOrigin(BASE_URL, window.location.origin)
+    sameOrigin(BASE_URL, window.location.origin),
   );
 }
 

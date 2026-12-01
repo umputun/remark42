@@ -39,7 +39,7 @@ function addToTree(c: CommentsState, nodes: Node[], children: CommentsState['chi
 export function setThread(c: CommentsState, nodes: Node[], pinned?: Comment[]): void {
   c.topComments = cmpRef(
     c.topComments,
-    nodes.map((x) => x.comment.id)
+    nodes.map((x) => x.comment.id),
   );
   c.childComments = {};
   addToTree(c, nodes, c.childComments);
@@ -99,7 +99,7 @@ export function patchComment(c: CommentsState, patch: Pick<Comment, 'id'> & Part
 export function patchComments(
   c: CommentsState,
   ids: Comment['id'][],
-  patch: Partial<Pick<Comment, 'user' | 'hidden'>>
+  patch: Partial<Pick<Comment, 'user' | 'hidden'>>,
 ): void {
   let changed = false;
   for (const id of ids) {

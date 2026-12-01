@@ -26,14 +26,14 @@ describe('extractErrorMessageFromResponse', () => {
   it('renders a request error from its own code', () => {
     assert.equal(
       extractErrorMessageFromResponse(new RequestError('x', 403), intl),
-      "You don't have permission to do this."
+      "You don't have permission to do this.",
     );
   });
 
   it('renders the connection failure the fetcher raises when the request never left', () => {
     assert.equal(
       extractErrorMessageFromResponse(new RequestError('x', 'fetch-error'), intl),
-      'Failed to fetch. Please check your internet connection or try again a bit later'
+      'Failed to fetch. Please check your internet connection or try again a bit later',
     );
   });
 
@@ -48,7 +48,7 @@ describe('extractErrorMessageFromResponse', () => {
   it('renders an error the backend sent as json from its own code', () => {
     assert.equal(
       extractErrorMessageFromResponse({ code: 3, error: 'no permission' }, intl),
-      "You don't have permission for this operation."
+      "You don't have permission for this operation.",
     );
   });
 

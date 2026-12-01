@@ -1,6 +1,6 @@
 import type { Sorting, Theme } from './types.ts';
 
-export { BASE_URL, API_BASE, NODE_ID, COMMENT_NODE_CLASSNAME_PREFIX } from './constants.config.ts';
+export { API_BASE, BASE_URL, COMMENT_NODE_CLASSNAME_PREFIX, NODE_ID } from './constants.config.ts';
 export const MAX_SHOWN_ROOT_COMMENTS = 10;
 
 export const DEFAULT_SORT: Sorting = '-active';

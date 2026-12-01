@@ -11,7 +11,7 @@ const LEGACY_LOCALES: Readonly<Record<string, string>> = {
 
 /** The name of every catalogue, spelt as its file is named, keyed by that name in lower case. */
 const CATALOGUES: Readonly<Record<string, string>> = Object.fromEntries(
-  supportedLocales.map((name) => [name.toLowerCase(), name])
+  supportedLocales.map((name) => [name.toLowerCase(), name]),
 );
 
 function own(table: Readonly<Record<string, string>>, key: string): boolean {

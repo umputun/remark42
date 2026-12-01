@@ -1,4 +1,4 @@
-import { classes, element, type AttributeValue } from '../../common/dom.ts';
+import { type AttributeValue, classes, element } from '../../common/dom.ts';
 
 interface InputLook {
   className?: string;

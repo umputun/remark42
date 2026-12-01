@@ -7,7 +7,7 @@ import { searchEmoji } from './emoji-search.ts';
 // the table the widget fetches, read from where the server embeds it, so the cases below hold
 // for the file that ships and fail if it is replaced by something else
 const table: Record<string, string> = JSON.parse(
-  readFileSync(new URL('../../../../../../backend/app/webassets/assets/emoji.json', import.meta.url), 'utf8')
+  readFileSync(new URL('../../../../../../backend/app/webassets/assets/emoji.json', import.meta.url), 'utf8'),
 );
 
 const names = (text: string) => searchEmoji(table, text).map(({ key }) => key);

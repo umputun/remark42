@@ -76,7 +76,7 @@ function textSnippet(html: string): string {
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   classes: Array<string | false | undefined>,
-  text?: string
+  text?: string,
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
 

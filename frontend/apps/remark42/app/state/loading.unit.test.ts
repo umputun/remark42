@@ -269,14 +269,14 @@ describe('a thread loaded in pages', () => {
   const tree = (
     nodes: Node[],
     page: { count_left?: number; last_comment?: string; count?: number } = {},
-    pinned?: Comment[]
+    pinned?: Comment[],
   ) => ({ comments: nodes, info: { url: 'https://example.com/post', count: 0, ...page }, pinned }) as Tree;
   const offsets = (calls: Array<[Sorting, Params]>) => calls.filter(([, p]) => p?.offsetId);
 
   it('asks for a page and keeps where it ends', async () => {
     const { request, loading, comments } = setup();
     request.resolveOnce(
-      tree([{ ...node('c1'), replies: [node('r1')] }, node('c2')], { count_left: 5, last_comment: 'c2' })
+      tree([{ ...node('c1'), replies: [node('r1')] }, node('c2')], { count_left: 5, last_comment: 'c2' }),
     );
 
     await loading.fetchComments();
@@ -291,7 +291,7 @@ describe('a thread loaded in pages', () => {
     await loading.fetchComments();
     // the order moved between the requests, and c2 came again
     request.resolveOnce(
-      tree([node('c2'), { ...node('c3'), replies: [node('r3')] }], { count_left: 0, last_comment: 'c3' })
+      tree([node('c2'), { ...node('c3'), replies: [node('r3')] }], { count_left: 0, last_comment: 'c3' }),
     );
 
     await loading.loadMoreComments();
@@ -525,7 +525,7 @@ describe('a thread loaded in pages', () => {
     request.resolveOnce(tree([node('c')], { count_left: 2, last_comment: 'c' }));
     // the reload is sent again for the grown part, and a reply to a leaves c out of it
     request.resolveOnce(
-      tree([{ ...node('a'), replies: [node('ra')] }, node('b')], { count_left: 3, last_comment: 'b' })
+      tree([{ ...node('a'), replies: [node('ra')] }, node('b')], { count_left: 3, last_comment: 'b' }),
     );
     request.resolveOnce(tree([node('c')], { count_left: 2, last_comment: 'c' }));
 
@@ -657,7 +657,7 @@ describe('a thread loaded in pages', () => {
     // a reply moved c3 ahead of c2, so the last page holds c4 alone
     request.resolveOnce(tree([node('c4')], { count_left: 0, last_comment: 'c4', count: 5 }));
     request.resolveOnce(
-      tree([{ ...node('c3'), replies: [node('r3')] }, node('c1'), node('c2'), node('c4')], { count: 5 })
+      tree([{ ...node('c3'), replies: [node('r3')] }, node('c1'), node('c2'), node('c4')], { count: 5 }),
     );
 
     await loading.loadMoreComments();
@@ -680,7 +680,7 @@ describe('a thread loaded in pages', () => {
     assert.deepEqual(comments().topComments, ['c1', 'c2', 'c3']);
     assert.deepEqual(
       ['c1', 'c2', 'c3'].map((id) => comments().allComments[id].hidden === true),
-      [false, true, true]
+      [false, true, true],
     );
     assert.equal(comments().page.countLeft, 1);
   });
@@ -760,13 +760,13 @@ describe('a thread loaded in pages', () => {
     request.resolveOnce(
       tree([node('c1', { user: other }), node('c2')], { count_left: 2, last_comment: 'c2' }, [
         comment('c9', { pin: true }),
-      ])
+      ]),
     );
     await loading.fetchComments();
     request.resolveOnce(
       tree([{ ...node('c3', { pin: true }), replies: [node('c5', { user: other })] }, node('c4', { user: other })], {
         count_left: 0,
-      })
+      }),
     );
 
     await loading.loadMoreComments();
@@ -777,7 +777,7 @@ describe('a thread loaded in pages', () => {
       Object.values(comments().allComments)
         .filter((c) => c.hidden)
         .map((c) => c.id),
-      ['c2', 'c3']
+      ['c2', 'c3'],
     );
     // c9, their pin in the server's list, is dropped as the list is taken. Their pin that comes in
     // a page, c3, is kept and marked like any comment of theirs, and the pinned block is what

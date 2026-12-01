@@ -5,7 +5,7 @@ import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { dropSession } from '../common/fetcher.ts';
 import { setItem } from '../common/local-storage.ts';
-import type { BlockTTL, BlockedUser, Theme, User } from '../common/types.ts';
+import type { BlockedUser, BlockTTL, Theme, User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
@@ -93,7 +93,7 @@ function patchAuthor(s: State, id: User['id'], fields: Partial<User>) {
   patchComments(
     s.comments,
     theirs.map((comment) => comment.id),
-    { user: { ...theirs[0].user, ...fields } }
+    { user: { ...theirs[0].user, ...fields } },
   );
 }
 
@@ -139,7 +139,7 @@ export function hideUser(user: User): void {
     patchComments(
       s.comments,
       theirs.map((comment) => comment.id),
-      { hidden: true }
+      { hidden: true },
     );
   });
 }

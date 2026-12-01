@@ -46,7 +46,7 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   const profileButton = element(
     'button',
     { class: 'auth-panel-user-button', title: intl.formatMessage(authMessages.openProfile) },
-    [element('div', { class: 'auth-panel-user-avatar' }, [avatar.img]), userName]
+    [element('div', { class: 'auth-panel-user-avatar' }, [avatar.img]), userName],
   );
   profileButton.addEventListener('click', () => {
     // the page embedding the widget receives this message, so it names nobody: the profile frame
@@ -73,7 +73,7 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
       target: '_blank',
       rel: 'noreferrer',
     },
-    [say('newPage')]
+    [say('newPage')],
   );
   const thirdParty = element('div', { class: 'auth-panel-column' }, [say('thirdPartyCookies'), ' ', newPage]);
 

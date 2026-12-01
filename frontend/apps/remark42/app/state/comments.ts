@@ -63,7 +63,7 @@ export async function approveComment(id: Comment['id'], text: string, approved: 
   const author = state.comments.allComments[res.id]?.user?.id;
   change((s) => patch(s.comments, { id: res.id, pendingApproval: !res.approved }));
   const othersHeld = Object.values(state.comments.allComments).some(
-    (c) => c.id !== res.id && c.pendingApproval && !c.delete && author !== undefined && c.user?.id === author
+    (c) => c.id !== res.id && c.pendingApproval && !c.delete && author !== undefined && c.user?.id === author,
   );
   if (res.approved && othersHeld) {
     await reloadComments();

@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
-import { handoffStartURL, handoffTxn, HANDOFF_MESSAGE, prepareHandoff, takeHandoff } from './auth.handoff.ts';
+import { HANDOFF_MESSAGE, handoffStartURL, handoffTxn, prepareHandoff, takeHandoff } from './auth.handoff.ts';
 
 // what the module reads of the browser, and only when called: the page's address, and WebCrypto,
 // which a browser has over https
@@ -13,7 +13,10 @@ Object.assign(globalThis, {
 describe('handoffStartURL', () => {
   it('turns the login the widget links to into the start page, with its own from and site', () => {
     const start = new URL(
-      handoffStartURL('https://remark42.example.com/auth/github/login?from=https%3A%2F%2Fx%2F%3FselfClose&site=s', 'c')!
+      handoffStartURL(
+        'https://remark42.example.com/auth/github/login?from=https%3A%2F%2Fx%2F%3FselfClose&site=s',
+        'c',
+      )!,
     );
     assert.equal(start.origin, 'https://remark42.example.com');
     assert.equal(start.pathname, '/auth/handoff/start');

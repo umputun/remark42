@@ -72,13 +72,13 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     list,
     'div',
     (node, replyId) => mountThread(node, { id: replyId, level: level + 1 }),
-    (reply) => reply.update()
+    (reply) => reply.update(),
   );
 
   const toggle = element(
     'div',
     { class: 'thread-collapse', role: 'button', tabindex: 0, 'aria-label': intl.formatMessage(messages.toggleThread) },
-    [element('div')]
+    [element('div')],
   );
   const collapse = () => setCollapse(id, !isThreadCollapsed(state, state.comments.allComments[id]));
   toggle.addEventListener('click', collapse);

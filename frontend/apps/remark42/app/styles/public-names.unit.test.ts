@@ -23,12 +23,10 @@ type PublicNames = { classes: Record<string, string[]>; variables: string[] };
 const names: PublicNames = JSON.parse(readFileSync(join(app, 'styles', 'public-names.json'), 'utf8'));
 const listed = Object.values(names.classes).flat();
 
-const RENAME =
-  'Site owners target these names from their custom.css, so renaming or removing one is a breaking ' +
+const RENAME = 'Site owners target these names from their custom.css, so renaming or removing one is a breaking ' +
   `change for them: keep the name, or, when the change is deliberate, take it out of ${LIST} and ` +
   `${DOCS_PATH} and say so in the release notes.`;
-const ADD =
-  `Add it to ${LIST}, under the part of the widget it belongs to, and to ${DOCS_PATH}: ` +
+const ADD = `Add it to ${LIST}, under the part of the widget it belongs to, and to ${DOCS_PATH}: ` +
   'from then on site owners may rely on it.';
 
 const ROOT = [':root', ':root.light', ':root.dark'];
@@ -88,7 +86,7 @@ describe('reading the documentation', () => {
     assert.deepEqual(
       customProperties(
         ':root { --a: 1, 2,\n 3; } :root.light, :root.dark { --b: "x { y }" } .c { top: 0; & .d { --e: 5; } --f: 6; ' +
-          '@media print { --g: 7; } } @keyframes k { to { --h: 8; } }'
+          '@media print { --g: 7; } } @keyframes k { to { --h: 8; } }',
       ),
       [
         { selector: ':root', name: '--a', value: '1, 2, 3', conditions: [] },
@@ -98,7 +96,7 @@ describe('reading the documentation', () => {
         { selector: '.c', name: '--f', value: '6', conditions: [] },
         { selector: '.c', name: '--g', value: '7', conditions: ['@media print'] },
         { selector: 'to', name: '--h', value: '8', conditions: ['@keyframes k'] },
-      ]
+      ],
     );
   });
 });
@@ -128,12 +126,12 @@ describe('the public names', () => {
     const declared = new Set(
       widgetProperties()
         .filter(({ selector }) => ROOT.includes(selector))
-        .map(({ name }) => name)
+        .map(({ name }) => name),
     );
     assert.deepEqual(
       [...declared].filter((name) => !names.variables.includes(name)),
       [],
-      `a new variable on the root. ${ADD}`
+      `a new variable on the root. ${ADD}`,
     );
     for (const name of names.variables) {
       assert.ok(declared.has(name), `${name} is no longer declared on the root. ${RENAME}`);
@@ -148,12 +146,12 @@ describe('the variables of the comments widget', () => {
     for (const { path, selector, name, conditions } of widgetProperties()) {
       assert.ok(
         !names.variables.includes(name) || ROOT.includes(selector),
-        `${path} declares ${name} on ${selector}, where a value set on the root no longer reaches`
+        `${path} declares ${name} on ${selector}, where a value set on the root no longer reaches`,
       );
       // the documentation gives one value per theme, which a condition would make only sometimes true
       assert.ok(
         !names.variables.includes(name) || conditions.length === 0,
-        `${path} declares ${name} under ${conditions.join(' ')}, which the documented values cannot say`
+        `${path} declares ${name} under ${conditions.join(' ')}, which the documented values cannot say`,
       );
     }
   });
@@ -180,7 +178,7 @@ describe("the markup of the widget's document", { skip: !existsSync(frameFile) &
     for (const name of markup) {
       assert.ok(
         FRAME_CLASSES.includes(name) && listed.includes(name),
-        `.${name} is a new class of ${FRAME_PATH}. ${ADD} Add it to FRAME_CLASSES here as well.`
+        `.${name} is a new class of ${FRAME_PATH}. ${ADD} Add it to FRAME_CLASSES here as well.`,
       );
     }
   });
@@ -197,7 +195,7 @@ describe('the Custom styles page', { skip: !hasSite && 'the site is not here' },
     assert.deepEqual(
       documentedClasses(section(page, 'class names')),
       names.classes,
-      `${DOCS_PATH} and ${LIST} list different names`
+      `${DOCS_PATH} and ${LIST} list different names`,
     );
   });
 
@@ -211,7 +209,7 @@ describe('the Custom styles page', { skip: !hasSite && 'the site is not here' },
     const base = declared.get(':root') ?? new Map();
     const value = (theme: string, name: string) => declared.get(`:root.${theme}`)?.get(name) ?? base.get(name);
     const expected = names.variables.map(
-      (name) => `| \`${name}\` | \`${value('light', name)}\` | \`${value('dark', name)}\` |`
+      (name) => `| \`${name}\` | \`${value('light', name)}\` | \`${value('dark', name)}\` |`,
     );
     const documented = section(page, 'color variables')
       .split('\n')

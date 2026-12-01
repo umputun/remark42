@@ -44,7 +44,9 @@ export function report(results: Result[]): string {
       const measured = size === null ? 'missing' : `${(size / 1000).toFixed(2)} kB`;
       const share = size === null ? '' : ` (${Math.round((size / limit) * 100)}%)`;
 
-      return `${passed ? 'ok  ' : 'FAIL'} ${file.padEnd(width)}  ${measured} of ${(limit / 1000).toFixed(1)} kB${share}`;
+      return `${passed ? 'ok  ' : 'FAIL'} ${file.padEnd(width)}  ${measured} of ${
+        (limit / 1000).toFixed(1)
+      } kB${share}`;
     })
     .join('\n');
 }
@@ -56,7 +58,7 @@ function main(): void {
   console.log(report(results));
   if (results.some(({ passed }) => !passed)) {
     console.error(
-      'A file is over its budget or missing. Raise the budget in tasks/check-size.ts on purpose, or bring the file back under it.'
+      'A file is over its budget or missing. Raise the budget in tasks/check-size.ts on purpose, or bring the file back under it.',
     );
     process.exit(1);
   }

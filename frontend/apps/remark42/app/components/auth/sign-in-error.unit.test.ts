@@ -16,8 +16,8 @@ import { signInErrorText } from './sign-in-error.ts';
 const catalogue: Record<string, string> = JSON.parse(
   readFileSync(
     join(import.meta.dirname!, '..', '..', '..', '..', '..', '..', 'backend', 'app', 'webassets', 'assets', 'ru.json'),
-    'utf8'
-  )
+    'utf8',
+  ),
 );
 const intl = createIntl('ru', catalogue);
 
@@ -32,11 +32,11 @@ describe('signInErrorText', () => {
   it('renders the codes the OAuth sign-in rejects with', () => {
     assert.equal(
       signInErrorText(new RequestError('The sign-in window was blocked', 'popup-blocked'), intl),
-      catalogue['errors.popup-blocked']
+      catalogue['errors.popup-blocked'],
     );
     assert.equal(
       signInErrorText(new RequestError('Failed to fetch', 'fetch-error'), intl),
-      catalogue['errors.failed-fetch']
+      catalogue['errors.failed-fetch'],
     );
   });
 

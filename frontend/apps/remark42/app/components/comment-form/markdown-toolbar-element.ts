@@ -64,7 +64,7 @@ function visibleButtons(toolbar: HTMLElement): HTMLButtonElement[] {
 export function markdownToolbar(
   field: HTMLTextAreaElement,
   uploadImages: (files: File[]) => Promise<void>,
-  initial: ToolbarProps
+  initial: ToolbarProps,
 ) {
   let props = initial;
 

@@ -16,7 +16,7 @@ export function keyedParts<P extends { destroy(): void }>(
   parent: Element,
   tag: keyof HTMLElementTagNameMap,
   mount: (node: HTMLElement, key: string) => P,
-  refresh: (part: P, key: string) => void
+  refresh: (part: P, key: string) => void,
 ) {
   const parts: Map<string, { node: HTMLElement; part: P }> = new Map();
 
@@ -46,7 +46,7 @@ export function keyedParts<P extends { destroy(): void }>(
       arrange(
         parent,
         keys.map((key) => (parts.get(key) as { node: HTMLElement }).node),
-        before
+        before,
       );
     },
     /** destroys every part and takes its element away */

@@ -14,7 +14,7 @@ import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { askReader } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
-import { mountComment, type CommentProps } from '../comment/comment-element.ts';
+import { type CommentProps, mountComment } from '../comment/comment-element.ts';
 import { preloaderElement } from '../preloader-element.ts';
 import { spinnerElement } from '../spinner/spinner-element.ts';
 import { crossIcon, signOutIcon } from '../icons.ts';
@@ -264,7 +264,7 @@ export function mountProfile(anchor: Node) {
 
         if (commentsAmount > skip) {
           if (isCommentsLoading) {
-            placeChildren(loadMoreWrapper, [(loadMoreSpinner ??= spinnerElement('gray'))]);
+            placeChildren(loadMoreWrapper, [loadMoreSpinner ??= spinnerElement('gray')]);
           } else {
             placeChildren(loadMoreWrapper, [loadMore]);
           }

@@ -85,7 +85,7 @@ const MIRRORED = [
 export function findQuery(
   text: string,
   cursor: number,
-  lookBackIndex: number
+  lookBackIndex: number,
 ): { text: string; position: number } | undefined {
   const keyIndex = text.lastIndexOf(KEY, cursor - 1);
   if (keyIndex === -1 || keyIndex < lookBackIndex) {
@@ -186,7 +186,7 @@ export function emojiCompletion(textarea: HTMLTextAreaElement) {
             element('span', { class: 'text-expander-emoji' }, [emoji]),
             ` ${key}`,
           ])
-        )
+        ),
     );
   }
 

@@ -44,7 +44,7 @@ export function prepareHandoff(): void {
       (digest) => {
         ready = { verifier, challenge: base64url(new Uint8Array(digest)) };
       },
-      () => undefined
+      () => undefined,
     )
     .finally(() => {
       making = false;

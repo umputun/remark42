@@ -9,18 +9,14 @@ import { readJson, writeJson } from './json-store.ts';
 
 const failMessage = 'remark42: localStorage access denied, check browser preferences';
 
-export const setItem = IS_STORAGE_AVAILABLE
-  ? localStorage.setItem.bind(localStorage)
-  : () => {
-      console.error(failMessage);
-    };
+export const setItem = IS_STORAGE_AVAILABLE ? localStorage.setItem.bind(localStorage) : () => {
+  console.error(failMessage);
+};
 
-export const getItem = IS_STORAGE_AVAILABLE
-  ? localStorage.getItem.bind(localStorage)
-  : () => {
-      console.error(failMessage);
-      return null;
-    };
+export const getItem = IS_STORAGE_AVAILABLE ? localStorage.getItem.bind(localStorage) : () => {
+  console.error(failMessage);
+  return null;
+};
 
 /** The storage the helpers below read and write, honouring the guards above. */
 const store = { getItem: (key: string) => getItem(key), setItem: (key: string, value: string) => setItem(key, value) };

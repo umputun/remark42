@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { resolveLocale } from './getLocale.ts';
 
 const supportedLocales: string[] = JSON.parse(
-  readFileSync(new URL('../../tasks/supportedLocales.json', import.meta.url), 'utf8')
+  readFileSync(new URL('../../tasks/supportedLocales.json', import.meta.url), 'utf8'),
 );
 
 describe('resolveLocale', () => {

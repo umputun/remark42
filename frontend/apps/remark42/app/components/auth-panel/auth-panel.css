@@ -33,8 +33,7 @@
 }
 
 /* selector-only class for test targeting */
-.auth-panel-admin-action {
-}
+.auth-panel-admin-action {}
 
 .auth-panel-user {
   display: flex;

@@ -147,7 +147,7 @@ function newlinesToSurroundSelectedText(field: Field) {
 
 function blockStyle(
   field: Field,
-  style: Required<Style>
+  style: Required<Style>,
 ): { text: string; selectionStart: number; selectionEnd: number } {
   const { prefix, suffix, blockPrefix, blockSuffix, replaceNext, scanFor, surroundWithNewlines } = style;
   const originalStart = field.selectionStart;
@@ -261,11 +261,11 @@ function listStyle(field: Field, style: Required<Style>) {
     .map((value, index) => `${makePrefix(index, style.unorderedList)}${value}`);
   const totalPrefixLength = prefixedLines.reduce(
     (total, _line, index) => total + makePrefix(index, style.unorderedList).length,
-    0
+    0,
   );
   const totalPrefixLengthOppositeList = prefixedLines.reduce(
     (total, _line, index) => total + makePrefix(index, !style.unorderedList).length,
-    0
+    0,
   );
 
   if (undoResult.processed) {
