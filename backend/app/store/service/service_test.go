@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/go-pkgz/lgr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
@@ -4792,4 +4794,152 @@ func TestService_EngineReads(t *testing.T) {
 	last, err := b.Last("radio-t", 0, time.Time{}, store.User{})
 	require.NoError(t, err)
 	assert.Empty(t, last)
+}
+
+func TestService_VoteHiddenComment(t *testing.T) {
+	eng := prepStoreEngine(t)
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: -1}
+	defer b.Close()
+
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	id, err := b.Create(store.Comment{Text: "held", Locator: locator, PendingApproval: true,
+		User: store.User{ID: "author", Name: "author"}})
+	require.NoError(t, err)
+
+	hidden := func(c store.Comment) bool { return !c.PendingApproval }
+	_, err = b.Vote(VoteReq{Locator: locator, CommentID: id, UserID: "voter", UserIP: "1", Val: true, Visible: hidden})
+	require.ErrorIs(t, err, ErrCommentNotFound)
+	c, err := b.Engine.Get(getReq(locator, id))
+	require.NoError(t, err)
+	assert.Equal(t, 0, c.Score, "the refused vote is not stored")
+
+	visible := func(store.Comment) bool { return true }
+	c, err = b.Vote(VoteReq{Locator: locator, CommentID: id, UserID: "voter", UserIP: "1", Val: true, Visible: visible})
+	require.NoError(t, err)
+	assert.Equal(t, 1, c.Score)
+}
+
+func TestService_HasRepliesIgnoresHeld(t *testing.T) {
+	eng := prepStoreEngine(t)
+	b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	defer b.Close()
+
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	parent := store.Comment{ID: "p-1", Text: "parent", Locator: locator, User: store.User{ID: "user1", Name: "user1"}}
+	_, err := b.Create(parent)
+	require.NoError(t, err)
+	_, err = b.Create(store.Comment{ID: "r-1", ParentID: "p-1", Text: "held reply", Locator: locator, PendingApproval: true,
+		User: store.User{ID: "user2", Name: "user2"}})
+	require.NoError(t, err)
+	assert.False(t, b.HasReplies(parent))
+
+	_, _, err = b.ApproveComments(locator, "r-1", true, false)
+	require.NoError(t, err)
+	assert.True(t, b.HasReplies(parent))
+}
+
+func TestService_ReleasedOnHoldAgain(t *testing.T) {
+	tbl := []struct {
+		name     string
+		held     bool
+		edit     bool
+		reject   bool
+		released bool
+	}{
+		{name: "held at creation and rejected", held: true, reject: true, released: false},
+		{name: "published and rejected", reject: true, released: true},
+		{name: "published and held by an edit", edit: true, released: true},
+		{name: "published and kept published by an edit", released: false},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			eng := prepStoreEngine(t)
+			b := DataStore{Engine: eng, EditDuration: fixtureEditWindow, AdminStore: admin.NewStaticKeyStore("secret 123")}
+			defer b.Close()
+
+			locator := store.Locator{URL: "https://radio-t.com/p", SiteID: "radio-t"}
+			id, err := b.Create(store.Comment{Text: "text", Locator: locator, PendingApproval: tt.held,
+				User: store.User{ID: "user1", Name: "user1"}})
+			require.NoError(t, err)
+			if tt.reject {
+				_, _, err = b.ApproveComments(locator, id, false, false)
+				require.NoError(t, err)
+			}
+			if !tt.reject {
+				_, err = b.EditComment(locator, id, EditRequest{Orig: "new", Text: "new",
+					NeedApproval: func(store.Comment) (bool, error) { return tt.edit, nil }})
+				require.NoError(t, err)
+			}
+			c, err := b.Engine.Get(getReq(locator, id))
+			require.NoError(t, err)
+			assert.Equal(t, tt.released, c.Released)
+
+			if !c.PendingApproval {
+				return
+			}
+			_, released, err := b.ApproveComments(locator, id, true, false)
+			require.NoError(t, err)
+			assert.Equal(t, !tt.released, len(released) == 1, "an approval announces a comment never published before")
+		})
+	}
+}
+
+type dropHoldOnCreate struct {
+	engine.Interface
+	approve bool
+}
+
+func (e dropHoldOnCreate) Create(c store.Comment) (string, error) {
+	c.PendingApproval = false
+	c.Released = e.approve
+	return e.Interface.Create(c)
+}
+
+func TestService_CreateChecksHold(t *testing.T) {
+	tbl := []struct {
+		name     string
+		approve  bool
+		imported bool
+		logged   bool
+	}{
+		{name: "hold dropped", logged: true},
+		{name: "approved meanwhile", approve: true},
+		{name: "imported", imported: true},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := &bytes.Buffer{}
+			lgr.Setup(lgr.Out(logs), lgr.Err(logs))
+			t.Cleanup(func() { lgr.Setup() })
+			eng := dropHoldOnCreate{Interface: prepStoreEngine(t), approve: tt.approve}
+			b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+			defer b.Close()
+
+			_, err := b.Create(store.Comment{Text: "held", PendingApproval: true, Imported: tt.imported,
+				Locator: store.Locator{URL: "https://radio-t.com/p", SiteID: "radio-t"}, User: store.User{ID: "u1", Name: "u1"}})
+			require.NoError(t, err)
+			assert.Equal(t, tt.logged, strings.Contains(logs.String(), "dropped the premoderation hold"), logs.String())
+		})
+	}
+}
+
+func TestService_ReleasedHiddenFromReaders(t *testing.T) {
+	eng := prepStoreEngine(t)
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	defer b.Close()
+
+	locator := store.Locator{URL: "https://radio-t.com/p", SiteID: "radio-t"}
+	id, err := b.Create(store.Comment{Text: "text", Locator: locator, Released: true, User: store.User{ID: "user1", Name: "user1"}})
+	require.NoError(t, err)
+
+	c, err := b.Get(locator, id, store.User{ID: "user2"})
+	require.NoError(t, err)
+	assert.False(t, c.Released)
+	cc, err := b.Find(locator, "time", store.User{ID: "user2"})
+	require.NoError(t, err)
+	require.Len(t, cc, 1)
+	assert.False(t, cc[0].Released)
+	stored, err := b.Engine.Get(getReq(locator, id))
+	require.NoError(t, err)
+	assert.True(t, stored.Released, "the store keeps it")
 }

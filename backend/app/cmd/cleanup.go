@@ -171,7 +171,7 @@ func (cc *CleanupCommand) listPosts(ctx context.Context) ([]store.PostInfo, erro
 	for {
 		listURL := fmt.Sprintf("%s/api/v1/list?site=%s&limit=%d&skip=%d", cc.RemarkURL, url.QueryEscape(cc.Site), listPostsPage, len(list))
 		page := []store.PostInfo{}
-		if err := getJSON(ctx, listURL, &page); err != nil {
+		if err := cc.getJSON(ctx, listURL, &page); err != nil {
 			return nil, fmt.Errorf("can't get list of posts for site %s: %w", cc.Site, err)
 		}
 		list = append(list, page...)
@@ -188,15 +188,16 @@ func (cc *CleanupCommand) listComments(ctx context.Context, postURL string) ([]s
 		Comments []store.Comment `json:"comments"`
 		Info     store.PostInfo  `json:"info"`
 	}{}
-	if err := getJSON(ctx, commentsURL, &commentsWithInfo); err != nil {
+	if err := cc.getJSON(ctx, commentsURL, &commentsWithInfo); err != nil {
 		return nil, fmt.Errorf("can't get comments for %s: %w", postURL, err)
 	}
 	return commentsWithInfo.Comments, nil
 }
 
 // getJSON decodes the response to a GET of reqURL into v. A 429 from the rate limiter is retried
-// until ctx is done, any other status but 200 is an error
-func getJSON(ctx context.Context, reqURL string, v any) error {
+// until ctx is done, any other status but 200 is an error. With the admin password set the request
+// goes as the admin, so /find lists the comments held for premoderation, which are the spam's usual place
+func (cc *CleanupCommand) getJSON(ctx context.Context, reqURL string, v any) error {
 	client := http.Client{Timeout: 30 * time.Second}
 	defer client.CloseIdleConnections()
 	var resp *http.Response
@@ -204,6 +205,9 @@ func getJSON(ctx context.Context, reqURL string, v any) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, http.NoBody)
 		if err != nil {
 			return fmt.Errorf("can't make request for %s: %w", reqURL, err)
+		}
+		if cc.AdminPasswd != "" {
+			req.SetBasicAuth("admin", cc.AdminPasswd)
 		}
 		if resp, err = client.Do(req); err != nil { //nolint:gosec // reqURL is built from operator-supplied CLI flags, not user input
 			return fmt.Errorf("request failed for %s: %w", reqURL, err)

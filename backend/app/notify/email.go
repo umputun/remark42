@@ -457,7 +457,7 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 		tmplData.ParentUserName = req.parent.User.Name
 		tmplData.ParentUserPicture = e.storedAvatar(req.parent.User.Picture)
 		tmplData.ParentCommentText = emailSafeHTML(req.parent.Text)
-		if req.parent.PendingApproval && !forAdmin {
+		if req.parent.PendingApproval && !req.parent.Deleted && !forAdmin {
 			// a reader is not shown a comment held for premoderation, so a reply to it does not quote it
 			tmplData.ParentCommentText = pendingApprovalText
 		}

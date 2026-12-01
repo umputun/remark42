@@ -130,6 +130,30 @@ func TestCleanup_listComments(t *testing.T) {
 	assert.Equal(t, 0, len(comments))
 }
 
+func TestCleanup_listCommentsAsAdmin(t *testing.T) {
+	for _, tt := range []struct{ passwd, wantUser, wantPasswd string }{{"secret", "admin", "secret"}, {"", "", ""}} {
+		t.Run("passwd "+tt.passwd, func(t *testing.T) {
+			var gotUser, gotPasswd string
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotUser, gotPasswd, _ = r.BasicAuth()
+				_, _ = w.Write([]byte(`{"comments": [], "info": {}}`))
+			}))
+			defer ts.Close()
+
+			cmd := CleanupCommand{}
+			args := []string{"--site=remark"}
+			if tt.passwd != "" {
+				args = append(args, "--admin-passwd="+tt.passwd)
+			}
+			parseCmd(t, &cmd, ts.URL, args...)
+			_, err := cmd.listComments(t.Context(), "http://test.com/post1")
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantUser, gotUser)
+			assert.Equal(t, tt.wantPasswd, gotPasswd)
+		})
+	}
+}
+
 func TestCleanup_ExecuteSpam(t *testing.T) {
 	cleaned := cleanedComments{}
 	r := http.NewServeMux()
@@ -394,7 +418,7 @@ func TestCleanup_RequestsKeepPostURLQuery(t *testing.T) {
 	require.NoError(t, cmd.setTitle(t.Context(), c))
 
 	assert.Equal(t, []received{
-		{method: "GET", path: "/api/v1/find", site: site, url: postURL, format: "plain"},
+		{method: "GET", path: "/api/v1/find", site: site, url: postURL, format: "plain", user: "admin"},
 		{method: "DELETE", path: "/api/v1/admin/comment/1", site: site, url: postURL, format: "plain", user: "admin"},
 		{method: "PUT", path: "/api/v1/admin/title/1", site: site, url: postURL, format: "plain", user: "admin"},
 	}, got, "site and post URL arrive intact, including the post URL's own query")

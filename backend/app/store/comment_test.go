@@ -254,18 +254,17 @@ func TestComment_PrepareUntrusted(t *testing.T) {
 
 func TestComment_SetDeleted(t *testing.T) {
 	comment := Comment{
-		Text:      `blah`,
-		User:      User{ID: "userid", Name: "username", IP: "123", Picture: "pic"},
-		ParentID:  "p123",
-		ID:        "123",
-		Locator:   Locator{SiteID: "site", URL: "url"},
-		Score:     10,
-		Deleted:   false,
-		Timestamp: time.Date(2018, 1, 1, 9, 30, 0, 0, time.UTC),
-		Votes:     map[string]bool{"uu": true},
-		Pin:       true,
-		PostTitle: "post title",
-		// held for premoderation, which a delete ends
+		Text:            `blah`,
+		User:            User{ID: "userid", Name: "username", IP: "123", Picture: "pic"},
+		ParentID:        "p123",
+		ID:              "123",
+		Locator:         Locator{SiteID: "site", URL: "url"},
+		Score:           10,
+		Deleted:         false,
+		Timestamp:       time.Date(2018, 1, 1, 9, 30, 0, 0, time.UTC),
+		Votes:           map[string]bool{"uu": true},
+		Pin:             true,
+		PostTitle:       "post title",
 		PendingApproval: true,
 	}
 
@@ -280,24 +279,45 @@ func TestComment_SetDeleted(t *testing.T) {
 	assert.True(t, comment.Deleted)
 	assert.Nil(t, comment.Edit)
 	assert.False(t, comment.Pin)
-	assert.False(t, comment.PendingApproval, "a deleted comment is not held")
+	assert.True(t, comment.PendingApproval, "a deleted held comment stays held")
 	assert.Equal(t, User{Name: "username", ID: "userid", Picture: "pic", Admin: false, Blocked: false, IP: "123"}, comment.User)
+}
+
+func TestPostInfo_MoveTimes(t *testing.T) {
+	tm := func(sec int) time.Time { return time.Date(2018, 1, 1, 9, 30, sec, 0, time.UTC) }
+	tbl := []struct {
+		name        string
+		info        PostInfo
+		ts          time.Time
+		first, last time.Time
+	}{
+		{name: "empty", info: PostInfo{}, ts: tm(10), first: tm(10), last: tm(10)},
+		{name: "earlier", info: PostInfo{FirstTS: tm(10), LastTS: tm(20)}, ts: tm(5), first: tm(5), last: tm(20)},
+		{name: "later", info: PostInfo{FirstTS: tm(10), LastTS: tm(20)}, ts: tm(30), first: tm(10), last: tm(30)},
+		{name: "inside", info: PostInfo{FirstTS: tm(10), LastTS: tm(20)}, ts: tm(15), first: tm(10), last: tm(20)},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.info.MoveTimes(tt.ts)
+			assert.Equal(t, tt.first, tt.info.FirstTS)
+			assert.Equal(t, tt.last, tt.info.LastTS)
+		})
+	}
 }
 
 func TestComment_SetDeletedHard(t *testing.T) {
 	comment := Comment{
-		Text:      `blah`,
-		User:      User{ID: "userid", Name: "username", IP: "123", Picture: "pic"},
-		ParentID:  "p123",
-		ID:        "123",
-		Locator:   Locator{SiteID: "site", URL: "url"},
-		Score:     10,
-		Deleted:   false,
-		Timestamp: time.Date(2018, 1, 1, 9, 30, 0, 0, time.UTC),
-		Votes:     map[string]bool{"uu": true},
-		Pin:       true,
-		PostTitle: "post title",
-		// held for premoderation, which a delete ends
+		Text:            `blah`,
+		User:            User{ID: "userid", Name: "username", IP: "123", Picture: "pic"},
+		ParentID:        "p123",
+		ID:              "123",
+		Locator:         Locator{SiteID: "site", URL: "url"},
+		Score:           10,
+		Deleted:         false,
+		Timestamp:       time.Date(2018, 1, 1, 9, 30, 0, 0, time.UTC),
+		Votes:           map[string]bool{"uu": true},
+		Pin:             true,
+		PostTitle:       "post title",
 		PendingApproval: true,
 	}
 
@@ -312,7 +332,7 @@ func TestComment_SetDeletedHard(t *testing.T) {
 	assert.True(t, comment.Deleted)
 	assert.Nil(t, comment.Edit)
 	assert.False(t, comment.Pin)
-	assert.False(t, comment.PendingApproval, "a deleted comment is not held")
+	assert.True(t, comment.PendingApproval, "a deleted held comment stays held")
 	assert.Equal(t, User{Name: "deleted", ID: "deleted", Picture: "", Admin: false, Blocked: false, IP: ""}, comment.User)
 }
 

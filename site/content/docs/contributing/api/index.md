@@ -78,23 +78,24 @@ The authentication handler answers no other path under `/auth/` and returns 404 
 - `POST /api/v1/comment?site=site-id` - add a comment, _auth required_. A reply sets `pid` to the ID of the comment it answers, which must be a comment on the same post; otherwise the request is rejected with status 400. Replies are limited to 500 levels below a top-level comment, and a deeper reply is rejected with status 400. The body carries Markdown in `text`, the post's `locator`, and optionally `pid` and `title`; the server sets the other fields itself, `orig` included. Except for the Basic-auth admin, `locator.site` has to be the user's site. Returns status 201 with the stored `Comment`. A blocked user or a read-only post gets 403. The text gets 400 when it is empty, when its length in Unicode code points is outside `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE` (2048 when that is 0 or less), or when a non-empty Markdown link or image destination does not start with `http://`, `https://` or `mailto:`
 
 ```go
+
 type Comment struct {
-    ID          string    `json:"id"`                    // comment ID, read only
-    ParentID    string    `json:"pid"`                   // parent ID
-    Text        string    `json:"text"`                  // comment text, after md processing
-    Orig        string    `json:"orig,omitempty"`        // original comment text in Markdown, should never be rendered as HTML as-is!
-    User        User      `json:"user"`                  // user info, read only
-    Locator     Locator   `json:"locator"`               // post locator
-    Score       int       `json:"score"`                 // comment score, read only
-    Vote        int       `json:"vote"`                  // vote for the current user, -1/1/0
-    Controversy float64   `json:"controversy,omitempty"` // comment controversy, read only
-    Timestamp   time.Time `json:"time"`                  // time stamp, read only
-    Edit        *Edit     `json:"edit,omitempty"`        // pointer to have empty default in JSON response
-    Pin         bool      `json:"pin,omitempty"`         // pinned status, read only
-    Deleted     bool      `json:"delete,omitempty"`      // delete status, read only
-    Imported    bool      `json:"imported,omitempty"`    // imported from a backup, read only
-    PostTitle   string    `json:"title,omitempty"`       // post title
-    Released    bool      `json:"released,omitempty"`    // released from premoderation once, read only
+    ID              string    `json:"id"`                    // comment ID, read only
+    ParentID        string    `json:"pid"`                   // parent ID
+    Text            string    `json:"text"`                  // comment text, after md processing
+    Orig            string    `json:"orig,omitempty"`        // original comment text in Markdown, should never be rendered as HTML as-is!
+    User            User      `json:"user"`                  // user info, read only
+    Locator         Locator   `json:"locator"`               // post locator
+    Score           int       `json:"score"`                 // comment score, read only
+    Vote            int       `json:"vote"`                  // vote for the current user, -1/1/0
+    Controversy     float64   `json:"controversy,omitempty"` // comment controversy, read only
+    Timestamp       time.Time `json:"time"`                  // time stamp, read only
+    Edit            *Edit     `json:"edit,omitempty"`        // pointer to have empty default in JSON response
+    Pin             bool      `json:"pin,omitempty"`         // pinned status, read only
+    Deleted         bool      `json:"delete,omitempty"`      // delete status, read only
+    Imported        bool      `json:"imported,omitempty"`    // imported from a backup, read only
+    PostTitle       string    `json:"title,omitempty"`       // post title
+    PendingApproval bool      `json:"pendingApproval"`       // held for premoderation, read only
 }
 
 type Locator struct {
@@ -134,7 +135,7 @@ Sort can be `time`, `active`, `score` or `controversy`. Supported sort order wit
 The call takes more optional parameters:
 
 - `view=user` fills only `id` and `user` of each comment that is not deleted; the other fields keep zero values, so in the `tree` format every comment becomes a top-level node.
-- `since` (epoch time, milliseconds) returns only newer comments, and `info.count` then counts the matching comments that are not deleted, before paging. The `tree` format ignores it.
+- `since` (epoch time, milliseconds) returns only newer comments, and `info.count` then counts the matching comments that are neither deleted nor held for premoderation, before paging. The `tree` format ignores it.
 - `limit`, when positive, returns the first `limit` comments; the `tree` format returns whole top-level threads, and always at least one. `info.count_left` is the number of comments after the page, deleted placeholders the result keeps included, and `info.last_comment` is the ID of the last returned comment, top-level in the `tree` format.
 - `offset_id` returns the comments after the one with this ID, so `info.last_comment` passed as `offset_id` gives the next page. An ID not in the result starts from the beginning, and the `tree` format matches top-level comments only.
 

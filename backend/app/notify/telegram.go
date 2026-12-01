@@ -107,8 +107,9 @@ func (t *Telegram) buildMessage(req Request) string {
 	}
 
 	if req.Comment.ParentID != "" {
-		// a parent held for premoderation is not shown, only the comment being notified about is
-		if req.parent.PendingApproval {
+		// a parent held for premoderation is not shown, only the comment being notified about is; a deleted one
+		// stays held but has no text left to hide
+		if req.parent.PendingApproval && !req.parent.Deleted {
 			msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(ntf.TelegramSupportedHTML(pendingApprovalText), commentTextLengthLimit, commentMarkupLengthLimit))
 		} else {
 			msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(telegramCommentHTML(req.parent.Text), commentTextLengthLimit, commentMarkupLengthLimit))

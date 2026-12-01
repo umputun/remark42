@@ -93,6 +93,9 @@ var ErrRestrictedWordsFound = fmt.Errorf("comment contains restricted words")
 // ErrUserBlocked returned by Create when the author of a new comment is blocked
 var ErrUserBlocked = errors.New("user blocked")
 
+// ErrCommentNotFound returned by Vote for a comment it can't read and for one the voter can't see, alike
+var ErrCommentNotFound = errors.New("comment not found")
+
 // Create prepares comment and forward to Interface.Create
 func (s *DataStore) Create(comment store.Comment) (commentID string, err error) {
 	if comment, err = s.prepareNewComment(comment); err != nil {
@@ -129,6 +132,9 @@ func (s *DataStore) Create(comment store.Comment) (commentID string, err error) 
 	commentID, err = s.Engine.Create(comment)
 	if err == nil {
 		s.submitImages(comment)
+	}
+	if err == nil && comment.PendingApproval && !comment.Imported {
+		s.checkHold(comment.Locator, commentID)
 	}
 
 	if e := s.AdminStore.OnEvent(comment.Locator.SiteID, admin.EvCreate); e != nil {
@@ -398,6 +404,10 @@ type VoteReq struct {
 	UserID    string
 	UserIP    string
 	Val       bool
+	// Visible, when set, decides whether the voter can see the comment; one it rejects, such as a comment
+	// held for premoderation, is answered as a missing one, ErrCommentNotFound. It runs on the comment read
+	// under the post's lock
+	Visible func(store.Comment) bool
 }
 
 // Vote for comment by id and locator
@@ -407,7 +417,10 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 
 	comment, err = s.Engine.Get(engine.GetRequest{Locator: req.Locator, CommentID: req.CommentID})
 	if err != nil {
-		return comment, err
+		return store.Comment{}, fmt.Errorf("%w: %w", ErrCommentNotFound, err)
+	}
+	if req.Visible != nil && !req.Visible(comment) {
+		return store.Comment{}, fmt.Errorf("%w: %s is hidden from the voter", ErrCommentNotFound, req.CommentID)
 	}
 
 	if comment.User.ID == req.UserID && req.UserID != "dev" {
@@ -689,6 +702,10 @@ func (s *DataStore) editComment(locator store.Locator, commentID string, req Edi
 		if e != nil {
 			return comment, res, fmt.Errorf("can't decide the approval of %s: %w", commentID, e)
 		}
+		// a published comment an edit holds again was announced when it was published
+		if pending && !comment.PendingApproval {
+			comment.Released = true
+		}
 		comment.PendingApproval = pending
 	}
 
@@ -715,7 +732,10 @@ func (s *DataStore) HasReplies(comment store.Comment) bool {
 		log.Printf("[WARN] can't get comments for reply check, %v", err)
 		return false
 	}
-	return slices.ContainsFunc(comments, func(c store.Comment) bool { return c.ParentID == comment.ID && !c.Deleted })
+	// a held reply is not shown to the parent's author, so it neither locks the parent nor tells that it exists
+	return slices.ContainsFunc(comments, func(c store.Comment) bool {
+		return c.ParentID == comment.ID && !c.Deleted && !c.PendingApproval
+	})
 }
 
 // UserReplies returns list of all comments replied to given user. It looks for them among the site's
@@ -884,12 +904,29 @@ func (s *DataStore) setApproval(locator store.Locator, commentID string, approve
 	}
 	firstRelease = approve && !comment.Released
 	comment.PendingApproval = !approve
-	comment.Released = comment.Released || approve
+	// past the check above an approval releases the comment, and a rejection holds one that was published,
+	// which was announced then
+	comment.Released = true
 	comment.Locator = locator
 	if e := s.Engine.Update(comment); e != nil {
 		return comment, false, false, e
 	}
 	return comment, true, firstRelease, nil
+}
+
+// checkHold logs an error when a comment created held is stored without the hold, as by a remote store built
+// before premoderation, which shows it to everyone. Released tells an approval made meanwhile from a dropped hold.
+// The check is best-effort: the comment is stored either way
+func (s *DataStore) checkHold(locator store.Locator, commentID string) {
+	c, err := s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
+	if err != nil {
+		log.Printf("[WARN] can't read comment %s back to check its premoderation hold, %v", commentID, err)
+		return
+	}
+	if !c.PendingApproval && !c.Released && !c.Deleted {
+		log.Printf("[ERROR] the store dropped the premoderation hold of comment %s on %s, "+
+			"update the remote store to keep held comments", commentID, locator.URL)
+	}
 }
 
 // Counts returns postID+count list for given comments
@@ -1506,6 +1543,7 @@ func (s *DataStore) alterCommentCached(c store.Comment, user store.User, flags *
 	}
 
 	c = s.prepVotes(c, user)
+	c.Released = false                             // bookkeeping for the release notifications, of no use to readers
 	c.Locator.URL = c.SanitizeAsURL(c.Locator.URL) // urls prior to #927
 	c.PostTitle = c.SanitizeText(c.PostTitle)
 	if c.Deleted {

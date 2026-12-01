@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 
 	"github.com/go-pkgz/lgr"
+	ntf "github.com/go-pkgz/notify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -287,13 +288,12 @@ func TestService_Nop(t *testing.T) {
 	assert.Equal(t, uint32(1), s.closed.Load())
 }
 
-// a reply to a deleted comment, in any premoderation mode, does not quote its parent as a held comment: deleting a
-// comment ends its hold, and the deleted parent has no text left to quote
 func TestService_ReplyToDeletedParent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		locator := store.Locator{SiteID: "site", URL: "https://example.org/"}
-		parent := store.Comment{ID: "p1", Text: "<p>the parent text</p>", Locator: locator, User: store.User{ID: "u1", Name: "to"}}
-		parent.SetDeleted(store.SoftDelete) // as the engines delete a comment
+		parent := store.Comment{ID: "p1", Text: "<p>the parent text</p>", Locator: locator, User: store.User{ID: "u1", Name: "to"},
+			PendingApproval: true}
+		parent.SetDeleted(store.SoftDelete)
 		reply := store.Comment{ID: "r1", ParentID: "p1", Text: "<p>the reply text</p>", Locator: locator,
 			User: store.User{ID: "u2", Name: "from"}}
 		d := &MockDest{}
@@ -306,8 +306,15 @@ func TestService_ReplyToDeletedParent(t *testing.T) {
 		require.Len(t, d.Get(), 1)
 		r := d.Get()[0]
 		require.Equal(t, "p1", r.parent.ID, "the request carries the parent")
-		assert.False(t, r.parent.PendingApproval, "the deleted parent is not held")
+		assert.True(t, r.parent.PendingApproval, "the deleted parent keeps its hold")
 		assert.NotContains(t, (&Telegram{}).buildMessage(r), pendingApprovalText, "the parent is not quoted as held")
+		email, err := NewEmail(EmailParams{From: "from@example.org"}, ntf.SMTPParams{})
+		require.NoError(t, err)
+		email.TokenGenFn = TokenGenFn
+		r.Emails = []string{"to@example.org"}
+		msg, err := email.buildMessageFromRequest(r, r.Emails[0], false)
+		require.NoError(t, err)
+		assert.NotContains(t, msg.body, pendingApprovalText, "the email does not quote the parent as held")
 	})
 }
 
@@ -417,5 +424,35 @@ func TestService_AudienceAdminsSkipsUserTargets(t *testing.T) {
 		assert.Equal(t, "p1", dest.Get()[0].parent.ID, "the parent is read for the message")
 		assert.Empty(t, dest.Get()[0].Emails, "no user target is collected for an admin-only request")
 		assert.Empty(t, dest.Get()[0].Telegrams)
+	})
+}
+
+func TestService_SubmitAllSkipsHeldSince(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		locator := store.Locator{SiteID: "site", URL: "https://example.org/"}
+		released := store.Comment{ID: "c1", Text: "released", Locator: locator, User: store.User{ID: "u1"}}
+		heldAgain := store.Comment{ID: "c2", Text: "held again", Locator: locator, User: store.User{ID: "u1"}}
+		deleted := store.Comment{ID: "c3", Text: "deleted", Locator: locator, User: store.User{ID: "u1"}}
+		gone := store.Comment{ID: "c4", Text: "gone", Locator: locator, User: store.User{ID: "u1"}}
+		stored := map[string]store.Comment{"c1": released, "c2": heldAgain, "c3": deleted}
+		h := stored["c2"]
+		h.PendingApproval = true
+		stored["c2"] = h
+		dl := stored["c3"]
+		dl.Deleted = true
+		stored["c3"] = dl
+		d := &MockDest{}
+		s := NewService(&mockStore{data: stored, userDetails: map[string]string{}}, 1, d)
+
+		s.SubmitAll([]Request{{Comment: released, Audience: AudienceUsers}, {Comment: heldAgain, Audience: AudienceUsers},
+			{Comment: deleted, Audience: AudienceUsers}, {Comment: gone, Audience: AudienceUsers},
+			{Comment: heldAgain, Audience: AudienceAdmins}})
+		synctest.Wait()
+		s.Close()
+
+		got := d.Get()
+		require.Len(t, got, 2)
+		assert.Equal(t, "c1", got[0].Comment.ID)
+		assert.Equal(t, AudienceAdmins, got[1].Audience, "only the release announcements are checked again")
 	})
 }

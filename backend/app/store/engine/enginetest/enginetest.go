@@ -67,6 +67,7 @@ func Run(t *testing.T, newEngine func(t *testing.T) engine.Interface) {
 		{"ExclamationURL", s.exclamationURL},
 		{"InfoPost", s.infoPost},
 		{"InfoPostCreatedOutOfOrder", s.infoPostCreatedOutOfOrder},
+		{"InfoPostTimesSkipHeld", s.infoPostTimesSkipHeld},
 		{"InfoList", s.infoList},
 		{"FlagBlockedUser", s.flagBlockedUser},
 		{"FlagReadOnlyPost", s.flagReadOnlyPost},

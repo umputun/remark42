@@ -61,6 +61,16 @@ type PostInfo struct {
 	LastTS      time.Time `json:"last_time" bson:"last_time,omitempty"`
 }
 
+// MoveTimes widens the post's first and last comment times to take in ts
+func (p *PostInfo) MoveTimes(ts time.Time) {
+	if p.FirstTS.IsZero() || ts.Before(p.FirstTS) {
+		p.FirstTS = ts
+	}
+	if ts.After(p.LastTS) {
+		p.LastTS = ts
+	}
+}
+
 // BlockedUser holds id and ts for blocked user
 type BlockedUser struct {
 	ID    string    `json:"id"`
@@ -117,9 +127,8 @@ func (c *Comment) SetDeleted(mode DeleteMode) {
 	c.Edit = nil
 	c.Deleted = true
 	c.Pin = false
-	// a deleted comment has nothing left to approve, and stays in its thread as the parent of its replies, so it
-	// is not held whatever it was before
-	c.PendingApproval = false
+	// a held comment stays held: readers never saw it, so its placeholder and author stay out of the public
+	// responses, and a reply under it still shows it masked
 
 	if mode == HardDelete {
 		c.User.Name = "deleted"

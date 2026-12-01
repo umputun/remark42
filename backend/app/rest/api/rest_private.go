@@ -186,6 +186,10 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	// A deleted parent stays in the store and can still be answered.
 	if comment.ParentID != "" {
 		parent, err := s.dataService.Get(comment.Locator, comment.ParentID, store.User{})
+		if err == nil && !s.premoderator.VisibleTo(parent, user) {
+			// a reply would put a held comment the reader can't see back on the page as its parent
+			err = fmt.Errorf("parent comment %s is held for premoderation", comment.ParentID)
+		}
 		if err != nil {
 			rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, fmt.Errorf("parent comment not found"),
 				"can't find parent comment", rest.ErrCommentNotFound)
@@ -211,6 +215,7 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "error handling premoderation", rest.ErrPremoderationFailure)
 		return
 	}
+	comment.Released = !comment.PendingApproval // a comment published on arrival is announced now
 
 	id, err := s.dataService.Create(comment)
 	if errors.Is(err, service.ErrUserBlocked) { // the author got blocked during the title fetch in Create
@@ -236,15 +241,18 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		Scopes(comment.Locator.URL, lastCommentsScope, comment.User.ID, comment.Locator.SiteID))
 
 	// a comment deleted before the read above, as when a permanent block of its author lands in between, is not
-	// announced: it has no text left, and a delete also ends a hold, so it would go to readers unmoderated
+	// announced: it has no text left
 	if s.notifyService != nil && !finalComment.Deleted {
-		// a comment held for premoderation is announced to admins only, without its text; the readers learn
-		// about it when it is approved
-		audience := notify.AudienceAll
-		if finalComment.PendingApproval {
-			audience = notify.AudienceAdmins
+		// a comment held for premoderation is announced to admins only, without its text in Telegram, Slack
+		// and the webhook; the readers learn about it when it is approved
+		// a comment created held stays an admins' notice even when the read-back shows it published: an admin
+		// approval in between announced it to readers already, and a remote store that dropped the hold must not
+		// spread it further, see DataStore.Create
+		note, audience := finalComment, notify.AudienceAll
+		if finalComment.PendingApproval || comment.PendingApproval {
+			note.PendingApproval, audience = true, notify.AudienceAdmins
 		}
-		s.notifyService.Submit(notify.Request{Comment: finalComment, Audience: audience})
+		s.notifyService.Submit(notify.Request{Comment: note, Audience: audience})
 	}
 
 	log.Printf("[DEBUG] created comment %+v", finalComment)
@@ -398,8 +406,15 @@ func (s *private) voteCtrl(w http.ResponseWriter, r *http.Request) {
 		UserID:    user.ID,
 		UserIP:    extractIP(r.RemoteAddr),
 		Val:       vote,
+		Visible:   func(c store.Comment) bool { return s.premoderator.VisibleTo(c, user) },
 	}
 	comment, err := s.dataService.Vote(req)
+	if errors.Is(err, service.ErrCommentNotFound) {
+		// one answer for a missing and a hidden comment, whatever the store said
+		rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, service.ErrCommentNotFound, "can't vote for comment",
+			rest.ErrVoteRejected)
+		return
+	}
 	if err != nil {
 		code := parseError(err, rest.ErrVoteRejected)
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't vote for comment", code)
