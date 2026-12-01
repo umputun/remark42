@@ -7,7 +7,6 @@
   --chroma-02: #cb4b16;
   --chroma-03: #268bd2;
   --chroma-04: #2aa198;
-  --chroma-05: #859900;
   --chroma-06: #d33682;
   --chroma-07: #00aee2;
 
@@ -35,7 +34,6 @@
   --error-background: 255, 222, 230;
   --line-color: 226, 239, 239;
   --line-brighter-color: 203, 213, 225;
-  --transparent: transparent;
 
   /* overridable via remark_config.custom_properties, same as any variable above, so an
      embedding site can match its own font without forking/rebuilding this widget. Only

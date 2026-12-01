@@ -1,5 +1,6 @@
 .root {
   position: relative;
+  color: rgb(var(--primary-text-color));
 
   &::selection {
     background: rgb(var(--selection-color));
@@ -53,42 +54,18 @@
   margin: 20px auto;
 }
 
-.themeDark {
-  color: rgb(var(--primary-text-color));
-
-  & .copyright {
-    color: rgb(var(--lighter-text-color));
-  }
-
-  & .copyrightLink {
-    color: rgb(var(--primary-text-color));
-  }
-
-  & .pinnedComment {
-    border-bottom-color: rgb(var(--line-color));
-  }
-
-  & .pinnedComments {
-    background: rgb(var(--highlight-color));
-  }
+.root .copyright {
+  color: rgb(var(--lighter-text-color));
 }
 
-.themeLight {
+.root .copyrightLink {
   color: rgb(var(--primary-text-color));
+}
 
-  & .copyright {
-    color: rgb(var(--lighter-text-color));
-  }
+.root .pinnedComment {
+  border-bottom-color: rgb(var(--line-color));
+}
 
-  & .copyrightLink {
-    color: rgb(var(--primary-text-color));
-  }
-
-  & .pinnedComment {
-    border-bottom-color: rgb(var(--line-color));
-  }
-
-  & .pinnedComments {
-    background: rgb(var(--highlight-color));
-  }
+.root .pinnedComments {
+  background: rgb(var(--highlight-color));
 }

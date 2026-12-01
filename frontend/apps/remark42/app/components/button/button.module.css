@@ -68,16 +68,8 @@
   font-size: 16px;
 }
 
-.themeDark {
-  &.kindSecondary {
-    background: rgb(var(--primary-background-color));
-    color: rgb(var(--primary-text-color));
-  }
-
-  &.kindLink {
-    &:disabled,
-    &:hover:disabled {
-      color: rgb(var(--inverse-text-color));
-    }
-  }
+/* the comment form's preview is the one secondary button */
+:global(.dark) .kindSecondary {
+  background: rgb(var(--primary-background-color));
+  color: rgb(var(--primary-text-color));
 }

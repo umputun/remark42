@@ -51,7 +51,7 @@
   }
 }
 
-.themeDark .tokenInput {
+:global(.dark) .tokenInput {
   background-color: rgb(var(--secondary-background-color));
   color: rgb(var(--white-color), 0.8);
 }
@@ -62,12 +62,7 @@
   line-height: 1.2;
 }
 
-.themeDark .error {
-  background: rgb(var(--error-background));
-  color: rgb(var(--error-color));
-}
-
-.themeLight .error {
+.root .error {
   background: rgb(var(--error-background));
   color: rgb(var(--error-color));
 }

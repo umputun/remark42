@@ -24,9 +24,6 @@ function autoResize(textarea) {
 export function textareaElement(attributes, { onInput, controlled = false } = {}) {
   const textarea = document.createElement('textarea');
   setAttributes(textarea, attributes);
-  if (attributes.id !== undefined) {
-    textarea.dataset.testid = String(attributes.id);
-  }
   textarea.setAttribute('dir', 'auto');
   textarea.addEventListener('input', (evt) => {
     if (!onInput || !controlled) {

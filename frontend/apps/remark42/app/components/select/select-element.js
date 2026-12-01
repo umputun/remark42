@@ -68,7 +68,7 @@ export function selectElement(initial) {
       styles[size],
       focused && styles.rootFocused,
       focused && 'select_focused',
-      `select_${size}`
+      size === 'sm' && 'select_sm'
     );
     label.data = String(selected.label);
     if (attributes) {

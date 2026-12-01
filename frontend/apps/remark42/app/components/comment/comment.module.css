@@ -56,6 +56,33 @@
   font-size: 16px;
   line-height: 1.4;
   transition: background 0.3s ease-in-out;
+
+  & .status {
+    color: rgb(var(--lighter-text-color));
+  }
+
+  & .time {
+    color: rgb(var(--lighter-text-color));
+
+    &:hover {
+      color: rgb(var(--lighter-text-color));
+    }
+  }
+
+  &.editing,
+  &.replying {
+    & .input {
+      border-color: rgb(var(--secondary-background-color));
+    }
+
+    @media (pointer: coarse) and (width <= 768px) {
+      border-color: rgb(var(--secondary-background-color));
+    }
+  }
+
+  &:global(.comment_highlighting) {
+    background: rgb(var(--highlight-color));
+  }
 }
 
 .avatar {
@@ -116,10 +143,6 @@
   &:hover {
     opacity: 0.75;
   }
-}
-
-.level6 .text {
-  padding-inline-start: 0;
 }
 
 .collapsed {
@@ -213,58 +236,54 @@
   }
 }
 
-.viewAdmin {
-  &,
-  &.themeLight,
-  &.themeDark {
-    & .username {
-      color: rgb(var(--verified-color));
-    }
-  }
+/* the widget's comments only: last comments use this module too, with no box around the name */
+.user .username {
+  color: rgb(var(--lighter-text-color));
+}
+
+/* over the color every comment's name has above, and under the dark theme's hover color */
+.root.viewAdmin .username {
+  color: rgb(var(--verified-color));
 }
 
 .viewPreview {
-  &,
-  &.themeLight,
-  &.themeDark {
-    font-size: 14px;
-    padding-bottom: 0;
+  font-size: 14px;
+  padding-bottom: 0;
 
-    & .title {
-      overflow: hidden;
-      white-space: nowrap;
-      text-overflow: ellipsis;
-      color: rgb(var(--link-color));
+  & .title {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: rgb(var(--link-color));
+  }
+
+  & .titleLink {
+    color: rgb(var(--link-color));
+    text-decoration: none;
+
+    &:hover {
+      opacity: 0.75;
     }
+  }
 
-    & .titleLink {
-      color: rgb(var(--link-color));
-      text-decoration: none;
+  & .info {
+    display: inline;
+    padding-inline-end: 0;
+    font-weight: 700;
+    color: rgb(var(--secondary-text-color));
 
-      &:hover {
-        opacity: 0.75;
-      }
+    &::after {
+      content: ' ';
     }
+  }
 
-    & .info {
-      display: inline;
-      padding-inline-end: 0;
-      font-weight: 700;
-      color: rgb(var(--secondary-text-color));
+  & .username {
+    color: rgb(var(--link-color));
+  }
 
-      &::after {
-        content: ' ';
-      }
-    }
-
-    & .username {
-      color: rgb(var(--link-color));
-    }
-
-    & .text {
-      display: inline;
-      vertical-align: bottom;
-    }
+  & .text {
+    display: inline;
+    vertical-align: bottom;
   }
 }
 
@@ -298,11 +317,7 @@
   }
 }
 
-.themeDark {
-  & .status {
-    color: rgb(var(--lighter-text-color));
-  }
-
+:global(.dark) {
   /* bright enough to stay above 3:1 on a pinned comment that is collapsed */
   & .verificationIconInactive {
     color: rgb(var(--secondary-text-color));
@@ -316,93 +331,7 @@
     }
   }
 
-  & .username {
-    color: rgb(var(--lighter-text-color));
-
-    &:hover {
-      color: rgb(var(--link-hover-color));
-    }
-  }
-
-  &.editing {
-    & .input {
-      border-color: rgb(var(--secondary-background-color));
-    }
-
-    @media (pointer: coarse) and (width <= 768px) {
-      border-color: rgb(var(--secondary-background-color));
-    }
-  }
-
-  &.replying {
-    & .input {
-      border-color: rgb(var(--secondary-background-color));
-    }
-
-    @media (pointer: coarse) and (width <= 768px) {
-      border-color: rgb(var(--secondary-background-color));
-    }
-  }
-
-  &.viewPreview {
-    & .info {
-      &::after {
-        color: rgb(var(--lighter-text-color));
-      }
-    }
-  }
-
-  &:global(.comment_highlighting) {
-    background: rgb(var(--highlight-color));
-  }
-}
-
-.themeLight {
-  & .status {
-    color: rgb(var(--lighter-text-color));
-  }
-
-  & .time {
-    color: rgb(var(--lighter-text-color));
-
-    &:hover {
-      color: rgb(var(--lighter-text-color));
-    }
-  }
-
-  & .username {
-    color: rgb(var(--lighter-text-color));
-  }
-
-  &.editing {
-    & .input {
-      border-color: rgb(var(--secondary-background-color));
-    }
-
-    @media (pointer: coarse) and (width <= 768px) {
-      border-color: rgb(var(--secondary-background-color));
-    }
-  }
-
-  &.replying {
-    & .input {
-      border-color: rgb(var(--secondary-background-color));
-    }
-
-    @media (pointer: coarse) and (width <= 768px) {
-      border-color: rgb(var(--secondary-background-color));
-    }
-  }
-
-  &.viewPreview {
-    & .info {
-      &::after {
-        color: rgb(var(--lighter-text-color));
-      }
-    }
-  }
-
-  &:global(.comment_highlighting) {
-    background: rgb(var(--highlight-color));
+  & .user .username:hover {
+    color: rgb(var(--link-hover-color));
   }
 }

@@ -15,7 +15,6 @@ import styles from './settings.module.css';
 
 /**
  * @typedef {object} SettingsProps
- * @property {import('../../common/types.ts').Theme} theme
  * @property {import('../../common/intl-message.ts').IntlShape} intl
  * @property {User | null} user  the reader
  * @property {readonly BlockedUser[]} blockedUsers
@@ -164,8 +163,8 @@ export function mountSettings(root, initial) {
   }
 
   function render() {
-    const { theme, user } = props;
-    root.className = classes(styles.root, theme === 'dark' ? styles.themeDark : styles.themeLight);
+    const { user } = props;
+    root.className = styles.root;
 
     hiddenSection.node.setAttribute('aria-label', say('hiddenUsers'));
     setText(hiddenSection.title, say('hiddenUsersHeader'));

@@ -37,12 +37,16 @@
   display: block;
 }
 
-.themeDark > .content {
+.root > .content {
   background-color: rgb(var(--primary-background-color));
 }
 
-.themeLight > .content {
-  background-color: rgb(var(--primary-background-color));
+/* the title of a disabled dropdown in the dark theme; a disabled link button elsewhere keeps its color */
+:global(.dark) .title {
+  &:disabled,
+  &:hover:disabled {
+    color: rgb(var(--inverse-text-color));
+  }
 }
 
 /* the dropdown nudges itself half an em toward the inline-start edge it's anchored to; in rtl

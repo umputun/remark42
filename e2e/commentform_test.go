@@ -160,6 +160,66 @@ func TestCommentForm_CaretAndUndoSurviveTheToolbar(t *testing.T) {
 	})
 }
 
+// enableEmoji turns the emoji completion on for one page: the stack runs without the option, and
+// the server's answer is changed for this page alone
+func enableEmoji(t *testing.T, page playwright.Page) {
+	t.Helper()
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		resp, err := route.Fetch()
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		var config map[string]any
+		body, err := resp.Body()
+		if err != nil || json.Unmarshal(body, &config) != nil {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+			return
+		}
+		config["emoji_enabled"] = true
+		changed, _ := json.Marshal(config)
+		_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp, Body: string(changed)})
+	}))
+}
+
+// TestCommentForm_EmojiListSurvivesARedraw covers the emoji list while the form draws itself again
+// from outside, as it does on any change to the widget's state. The list sits beside the field in
+// a wrapper whose children the form sets on every draw, so the form has to keep the open list
+// there: dropped, it would vanish while the completion still takes Enter for it. A theme switch
+// on the host page is the change used, since it draws the whole widget again and changes no text
+func TestCommentForm_EmojiListSurvivesARedraw(t *testing.T) {
+	t.Parallel()
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		engine := page.Context().Browser().BrowserType().Name()
+		enableEmoji(t, page)
+		frame := openURL(t, page, renderURL(t))
+		signInAnon(t, page, frame, anonName("emojiredraw"+engine))
+		form := frame.Locator(commentFormSel).First()
+		field := form.Locator("textarea")
+
+		require.NoError(t, field.Click())
+		require.NoError(t, field.PressSequentially("hi :smi"))
+		options := form.Locator(`[role="option"]`)
+		waitVisible(t, options.First())
+		first, err := options.First().GetAttribute("data-value")
+		require.NoError(t, err)
+
+		_, err = page.Evaluate(`() => window.REMARK42.changeTheme('dark')`)
+		require.NoError(t, err)
+		// set in the same handler that draws the widget again
+		waitVisible(t, frame.Locator("body.dark"))
+
+		n, err := options.Count()
+		require.NoError(t, err)
+		require.NotZero(t, n, "the open list went when the form drew itself again")
+		require.NoError(t, field.Press("Enter"))
+		completed := "hi :" + first + ": "
+		waitField(t, field, fieldState{Value: completed, Start: len(completed), End: len(completed), Focused: true},
+			"Enter did not put the selected name in after the redraw")
+	})
+}
+
 // TestCommentForm_EmojiCompletionInsertsWhatIsSent turns the emoji completion on for one page and
 // completes a name from the list, in every engine. The list has to open under the field, move with
 // the arrows and put the chosen name in on Enter, and the comment sent right after a completion has
@@ -171,23 +231,7 @@ func TestCommentForm_EmojiCompletionInsertsWhatIsSent(t *testing.T) {
 
 	forEachEngine(t, func(t *testing.T, page playwright.Page) {
 		engine := page.Context().Browser().BrowserType().Name()
-		// the stack runs without the emoji option; the server's answer is changed for this page alone
-		require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
-			resp, err := route.Fetch()
-			if err != nil {
-				_ = route.Abort()
-				return
-			}
-			var config map[string]any
-			body, err := resp.Body()
-			if err != nil || json.Unmarshal(body, &config) != nil {
-				_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
-				return
-			}
-			config["emoji_enabled"] = true
-			changed, _ := json.Marshal(config)
-			_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp, Body: string(changed)})
-		}))
+		enableEmoji(t, page)
 		frame := openURL(t, page, renderURL(t))
 		signInAnon(t, page, frame, anonName("emoji"+engine))
 		form := frame.Locator(commentFormSel).First()

@@ -31,7 +31,6 @@ const EXPIRY_CHECK_INTERVAL = 10 * 1000;
  * @typedef {object} TelegramSubscriptionProps
  * @property {string} userId
  * @property {boolean} anonymous  only registered users can subscribe
- * @property {'light' | 'dark'} theme
  */
 
 /**
@@ -68,7 +67,6 @@ export function mountSubscribeByTelegram(root, initial, initialDeps) {
     const { intl } = deps;
     return {
       title: intl.formatMessage(messages.telegram),
-      theme: props.theme,
       disabled: props.anonymous,
       buttonTitle: intl.formatMessage(props.anonymous ? messages.onlyRegisteredUsers : messages.subscribeByTelegram),
     };
