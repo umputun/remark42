@@ -69,6 +69,7 @@ func Run(t *testing.T, newEngine func(t *testing.T) engine.Interface) {
 		{"InfoPostCreatedOutOfOrder", s.infoPostCreatedOutOfOrder},
 		{"InfoPostTimesSkipHeld", s.infoPostTimesSkipHeld},
 		{"InfoList", s.infoList},
+		{"InfoListWithoutLimitHasEveryPost", s.infoListWithoutLimitHasEveryPost},
 		{"FlagBlockedUser", s.flagBlockedUser},
 		{"FlagReadOnlyPost", s.flagReadOnlyPost},
 		{"FlagVerified", s.flagVerified},
