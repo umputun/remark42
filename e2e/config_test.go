@@ -190,10 +190,7 @@ func TestConfig_URLOverrideDecidesTheThread(t *testing.T) {
 	stubSignedOut(t, other)
 	embedConfigOn(t, other, "/web/markdown-help.html", map[string]any{"url": shared})
 	otherFrame := widget(t, other)
-	// markdown-help.html is long enough to leave the widget below the fold, and comments render
-	// through an IntersectionObserver, so one that has not been reached is an empty article no
-	// text filter matches
-	require.NoError(t, other.Locator("#remark42 iframe").ScrollIntoViewIfNeeded())
+	// markdown-help.html is long enough to leave the widget below the fold
 	waitVisible(t, comment(otherFrame, text))
 
 	// and the query string reached the widget, which is what makes this a test of the override
@@ -370,8 +367,7 @@ func TestConfig_LocaleCodesUseTheStandardTag(t *testing.T) {
 			day, fallback := days[0].(string), days[1].(string)
 			require.NotEqual(t, fallback, day, "the browser's own language dates the day the same way, so the case would prove nothing")
 
-			// a comment out of view is an empty placeholder, and the widget sits below the fold here
-			require.NoError(t, frame.Locator("article").First().ScrollIntoViewIfNeeded())
+			// the widget sits below the fold here
 			shown, err := comment(frame, "dated "+runID).Locator(`a[href*="#remark42__comment-"]`).First().InnerText()
 			require.NoError(t, err)
 			assert.Contains(t, shown, day, "locale=%s dated the comment %q, not in %s", tc.code, shown, tc.tag)

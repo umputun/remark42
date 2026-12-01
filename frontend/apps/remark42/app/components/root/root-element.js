@@ -72,25 +72,6 @@ function threadIds() {
 }
 
 /**
- * Comments around the given one, in the order they appear: as many each way as the screen could
- * hold, counting each as half the height of a placeholder so that short comments still fill it.
- *
- * @param {Element} comment
- * @returns {Set<string>}
- */
-function getCommentsAround(comment) {
-  const all = Array.from(document.querySelectorAll(`article[id^="${COMMENT_NODE_CLASSNAME_PREFIX}"]`));
-  const index = all.indexOf(comment);
-  const reach = Math.ceil(window.screen.height / 50);
-
-  return new Set(
-    all
-      .slice(Math.max(0, index - reach), index + reach + 1)
-      .map((node) => node.id.slice(COMMENT_NODE_CLASSNAME_PREFIX.length))
-  );
-}
-
-/**
  * A part drawn into an element of its own, made when it is first wanted and destroyed when it is
  * not wanted any more. `element` gives the element to put on the page, and `settle` draws the part
  * into it once it is there: a part measures what it draws, and nothing measures off the page.
@@ -147,8 +128,6 @@ export function mountRoot(node) {
   let isLoadingMore = false;
   let wasSomeoneUnblocked = false;
   let isSettingsVisible = false;
-  /** @type {ReadonlySet<string>} */
-  let revealedComments = new Set();
 
   const widget = element('div');
   node.append(widget);
@@ -208,7 +187,7 @@ export function mountRoot(node) {
   const threads = keyedParts(
     threadList,
     'div',
-    (item, id) => mountThread(item, { id, level: 0 }, revealed),
+    (item, id) => mountThread(item, { id, level: 0 }),
     (part) => part.update()
   );
   const commentsPreloader = preloaderElement(styles.preloader);
@@ -231,8 +210,6 @@ export function mountRoot(node) {
       element('a', { class: styles.copyrightLink, href: 'https://remark42.com/' }, [title]),
   });
   footerText.append(...(typeof powered === 'string' ? [powered] : powered));
-
-  const revealed = () => revealedComments;
 
   /** The pinned comments to show. */
   function pinnedShown() {
@@ -427,22 +404,13 @@ export function mountRoot(node) {
   function toMessage(hash) {
     // the hash comes from the embedding page and the answer goes back to it, so it is looked up
     // as the comment id it stands for and never as a selector, which could match anything in here
-    const target = document.getElementById(hash.slice(1));
-    if (!target) {
-      return;
-    }
-
-    // comments out of view are placeholders that grow once they come into view, and the frame
-    // reports its height only while it is on screen. Scrolled to placeholder positions on a page
-    // still sized for the preloader, the host page stops short with its footer in view and then
-    // grows under the reader. So the comments the reader will see are drawn first, and the height
-    // they take goes out before the position, both measured now.
-    revealedComments = getCommentsAround(target);
-    render();
     const comment = document.getElementById(hash.slice(1));
     if (!comment) {
       return;
     }
+    // the height goes out before the position, both measured now: the frame reports a change of
+    // its height when the browser next lays it out, and a page still sized for less would stop
+    // short of the comment
     updateIframeHeight();
     postMessageToParent({ scrollTo: comment.getBoundingClientRect().top });
     comment.classList.add('comment_highlighting');

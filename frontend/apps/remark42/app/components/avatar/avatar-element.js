@@ -16,6 +16,9 @@ import styles from './avatar.module.css';
  */
 export function avatarElement(initial) {
   const img = element('img', { alt: '', decoding: 'async', 'aria-hidden': 'true' });
+  // set before the source, which starts the load: a picture out of view waits until it nears the
+  // window. Its box does not wait for it, as the element around it is sized by the CSS
+  img.loading = 'lazy';
 
   /** @param {AvatarProps} props */
   function update({ url, identicon }) {

@@ -71,10 +71,8 @@ func TestProfile_ListsTheReadersOwnCommentsAndPaginates(t *testing.T) {
 	// on it. A second fetch repeating the first, or returning somebody else's comments, satisfies
 	// any assertion made on counts alone.
 	//
-	// A text filter is sound for an absence here only because profile.tsx renders every comment
-	// eagerly. The thread does not, which is why comment() says the same filter cannot be trusted
-	// there: an article below the fold renders empty under in-view and matches no text. Should the
-	// profile adopt that too, this assertion passes without checking anything
+	// A text filter is sound for an absence here because the page has been counted above: every
+	// comment the profile holds is drawn with its text
 	absent, err := overlay.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: oldest}).Count()
 	require.NoError(t, err)
 	require.Zero(t, absent, "the oldest comment is on the first page, so the page size is not being applied")

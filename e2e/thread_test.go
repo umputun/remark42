@@ -113,8 +113,7 @@ func TestThread_CollapsePersistsAcrossReload(t *testing.T) {
 		v, aerr := pollAttr(control, "aria-expanded")
 		return aerr == nil && v == "false"
 	})
-	// counting instead of filtering on the reply's text, which an off-screen comment would
-	// satisfy just as well as a collapsed one
+	// collapsing the parent takes the reply's article out of the list, so the articles are counted
 	eventually(t, waitTimeout, "the reply was still rendered after collapsing", func() bool {
 		n, err := frame.Locator("article").Count()
 		return err == nil && n == 1
@@ -157,19 +156,14 @@ func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 	// hidden author
 	const seeded = 11
 
-	// a comment the viewport has not reached is an empty article: it has no actions to click, and
-	// it would pass for a comment with nothing of its author in it. So every article is brought
-	// into view before it is used or looked at. The thread is drawn anew after a reload and after
-	// the settings close, so the articles are counted first: want is how many there have to be
-	reveal := func(frame playwright.FrameLocator, want int, when string) {
+	// the thread is drawn anew after a reload and after the settings close, so the articles are
+	// counted before one is used or looked at: want is how many there have to be
+	waitArticles := func(frame playwright.FrameLocator, want int, when string) {
 		t.Helper()
 		eventually(t, waitTimeout, fmt.Sprintf("%s: the thread does not hold %d articles", when, want), func() bool {
 			n, err := frame.Locator("article").Count()
 			return err == nil && n == want
 		})
-		for i := range want {
-			require.NoError(t, frame.Locator("article").Nth(i).ScrollIntoViewIfNeeded())
-		}
 	}
 
 	author := newPage(t)
@@ -185,7 +179,7 @@ func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 	// posts text as a reply to the comment carrying parent, in a thread of count articles
 	replyTo := func(frame playwright.FrameLocator, parent, text string, count int) {
 		t.Helper()
-		reveal(frame, count, "before the reply to "+parent)
+		waitArticles(frame, count, "before the reply to "+parent)
 		require.NoError(t, actions(frame, parent).Locator(`button:has-text("Reply")`).Click())
 		submitForm(t, replyForm(t, frame), text)
 		waitVisible(t, comment(frame, text))
@@ -206,7 +200,7 @@ func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 	reader := newPage(t)
 	frame := openURL(t, reader, threadURL(t))
 	signInDev(t, reader, frame)
-	reveal(frame, seeded, "before hiding")
+	waitArticles(frame, seeded, "before hiding")
 
 	// pinning and hiding both ask for confirmation
 	reader.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
@@ -235,7 +229,7 @@ func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 		}
 		waitHidden(t, pinned(frame), when+": the pinned comment of the hidden author is still in the pinned block")
 		// every comment keeps its place in the thread, and the pinned copy is gone
-		reveal(frame, seeded, when)
+		waitArticles(frame, seeded, when)
 		waitVisible(t, comment(frame, kept))
 		waitHidden(t, comment(frame, first), when+": the first comment of the hidden author is still shown")
 		waitHidden(t, comment(frame, second), when+": the second comment of the hidden author is still shown")
@@ -275,7 +269,7 @@ func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 	authorIsBack := func(frame playwright.FrameLocator, when string) {
 		t.Helper()
 		// every comment and the pinned copy of one
-		reveal(frame, seeded+1, when)
+		waitArticles(frame, seeded+1, when)
 		waitVisible(t, comment(frame, kept))
 		waitVisible(t, comment(frame, first))
 		waitVisible(t, comment(frame, deepHidden))
@@ -346,7 +340,7 @@ func seedComment(t *testing.T, url, text, pid string) string {
 // first the 99 newest threads hold 99 comments, the next one with its reply would make 101, and the
 // first page stops before it. Show more brings the last four. A page
 // that still passes the removed comments_page_size option gets the same pages. A link to the oldest
-// comment, which is on the second page, has to bring it on screen in one go
+// comment, which is on the second page, has to load it, scroll the page to it and highlight it
 func TestThread_LoadsInPages(t *testing.T) {
 	t.Parallel()
 
@@ -390,10 +384,24 @@ func TestThread_LoadsInPages(t *testing.T) {
 
 	linked := newPage(t)
 	stubSignedOut(t, linked)
+	// a short window, so the comment is out of sight unless the page scrolls to it
+	require.NoError(t, linked.SetViewportSize(800, 300))
 	embedConfigOn(t, linked, "/web/privacy.html#"+oldest, map[string]any{"url": url, "default_sort": sortNewestFirst})
 	linkedFrame := widget(t, linked)
 	waitVisible(t, comment(linkedFrame, text(0)))
 	waitHidden(t, showMore(linkedFrame), "the link loaded the rest of the thread and still offered more")
+	// every comment is drawn when it loads, so its text says nothing of the link being followed:
+	// the highlight and the scroll do
+	target := linkedFrame.Locator("#" + oldest)
+	eventually(t, waitTimeout, "the comment on the second page was not highlighted", func() bool {
+		class, cerr := pollAttr(target, "class")
+		return cerr == nil && strings.Contains(class, "comment_highlighting")
+	})
+	// the box is measured in the page's own window, so the comment has to be scrolled into it
+	eventually(t, waitTimeout, "the page did not scroll to the comment on the second page", func() bool {
+		box, berr := target.BoundingBox()
+		return berr == nil && box != nil && box.Y >= 0 && box.Y < 300
+	})
 }
 
 // TestThread_LinkToACommentScrollsToItAndHighlightsIt opens a page on a link to a comment of its
@@ -474,8 +482,7 @@ func TestThread_HashSetAfterLoadScrollsToTheCommentAndHighlightsIt(t *testing.T)
 			return err == nil && n == 4
 		})
 
-		// the lowest comment, whichever the sort made it; one out of view is still an article with
-		// its id on it
+		// the lowest comment, whichever the sort made it
 		target := frame.Locator("article").Last()
 		id, err := target.GetAttribute("id")
 		require.NoError(t, err)
