@@ -3023,6 +3023,23 @@ func TestService_Info(t *testing.T) {
 	assert.Equal(t, lastTS, info.LastTS, "site-level request should have LastTS from the last post")
 }
 
+func TestService_InfoSiteSkipsPostsWithoutTimes(t *testing.T) {
+	eng := prepStoreEngine(t)
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	defer b.Close()
+
+	siteInfo, err := b.Info(store.Locator{SiteID: "radio-t"}, 0)
+	require.NoError(t, err)
+	_, err = b.Create(store.Comment{Text: "held", PendingApproval: true, Timestamp: time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC),
+		Locator: store.Locator{URL: "https://radio-a.com/held-only", SiteID: "radio-t"}, User: store.User{ID: "u1", Name: "u1"}})
+	require.NoError(t, err)
+
+	info, err := b.Info(store.Locator{SiteID: "radio-t"}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, siteInfo.FirstTS, info.FirstTS)
+	assert.Equal(t, siteInfo.LastTS, info.LastTS)
+}
+
 func TestService_Delete(t *testing.T) {
 	// two comments for https://radio-t.com, no reply
 	eng := prepStoreEngine(t)

@@ -154,6 +154,11 @@ func (cc *CleanupCommand) postsInRange(ctx context.Context, fromS, toS string) (
 
 	var filteredList []store.PostInfo
 	for _, postInfo := range posts {
+		// a post with held comments only has no times, and is checked unless a range was asked for
+		if postInfo.FirstTS.IsZero() && fromS == "" && toS == "" {
+			filteredList = append(filteredList, postInfo)
+			continue
+		}
 		if postInfo.FirstTS.After(from) && postInfo.LastTS.Before(to.AddDate(0, 0, 1)) {
 			filteredList = append(filteredList, postInfo)
 		}

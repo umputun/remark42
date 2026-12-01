@@ -1110,12 +1110,11 @@ func (s *DataStore) Info(locator store.Locator, readonlyAge int) (store.PostInfo
 	var info store.PostInfo
 	for _, i := range res {
 		info.Count += i.Count
-		if info.FirstTS.IsZero() || i.FirstTS.Before(info.FirstTS) {
-			info.FirstTS = i.FirstTS
+		if i.FirstTS.IsZero() { // a post with held comments only has no times yet
+			continue
 		}
-		if info.LastTS.IsZero() || i.LastTS.After(info.LastTS) {
-			info.LastTS = i.LastTS
-		}
+		info.MoveTimes(i.FirstTS)
+		info.MoveTimes(i.LastTS)
 	}
 	return info, nil
 
