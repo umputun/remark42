@@ -1,17 +1,14 @@
 ---
 worth: yes
-where: frontend/apps/remark42/app/components/auth/auth.tsx
+where: frontend/apps/remark42/app/components/auth/sign-in.js
 added: 2026-10-17
 ---
-# some sign-in form text never reaches the translation catalogue
+# the sign-in form's provider tabs never reach the translation catalogue
 
-Two pieces of the sign-in dropdown are English whatever the locale, because they are written into
-the component instead of going through `defineMessages`, so `translation:extract` never sees them:
+When more than one form provider is enabled, the sign-in dropdown labels its provider tabs with
+the provider id cut to six letters (`provider.slice(0, 6)`), so a visitor sees "anonym" and
+"email" in every language. The text is written into the component instead of going through
+`defineMessages`, so `translation:extract` never sees it.
 
-- The close button carries `title="Close sign-in dropdown"`, in two places: the Telegram step and
-  the email token step.
-- When more than one form provider is enabled, the provider tabs show `{p.slice(0, 6)}`, the
-  provider id cut to six letters, so a visitor sees "anonym" and "email" in every language.
-
-Fix: give the close button's title a message id, and give each form provider a translated label
-in place of the truncated id. Both need new keys in all catalogues.
+Fix: give each form provider a translated label in place of the truncated id. That needs new keys
+in all catalogues.

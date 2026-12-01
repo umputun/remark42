@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -386,4 +387,132 @@ func TestProfile_SlidesInAndClosesOnEscape(t *testing.T) {
 	require.NoError(t, profile.Locator(".profile-id").Click())
 	require.NoError(t, page.Keyboard().Press("Escape"))
 	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+}
+
+// TestProfile_FailedDeletionRequestSaysSo covers a refused request to delete the reader's data,
+// which used to leave the button doing nothing at all. The profile has to say it failed and keep
+// the reader signed in: signing out is what follows a request that went through.
+//
+// Escape closes the profile through the same channel a sign-out would take, after it, so by the
+// time the profile is gone a sign-out sent with the failure would have reached the widget
+func TestProfile_FailedDeletionRequestSaysSo(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	var mu sync.Mutex
+	logouts := 0
+	page.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/auth/logout") {
+			mu.Lock()
+			logouts++
+			mu.Unlock()
+		}
+	})
+	require.NoError(t, page.Route("**/api/v1/deleteme**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
+	}))
+
+	overlay := profileFrame(t, page, frame)
+	removal := overlay.Locator(`button:has-text("Request deletion of my data")`)
+	waitVisible(t, removal)
+	require.NoError(t, removal.Click())
+
+	waitText(t, overlay.Locator(".profile-footer .profile-error"), "Something went wrong. Please try again a bit later.",
+		"the profile did not say the deletion request failed")
+
+	require.NoError(t, overlay.Locator(".profile-id").Click())
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+	waitVisible(t, frame.Locator(`[title="Sign out"]`))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Zero(t, logouts, "a failed deletion request signed the reader out")
+}
+
+// TestProfile_CloseButtonWaitsForTheSlide covers the close button, whose own transition used to
+// end inside the profile before the profile's slide did. The profile asks the page to close it
+// when the slide ends, and the page then fades the overlay out and removes the frame, so a message
+// sent early takes the frame away part way through the slide.
+//
+// The page reads where the sidebar is at the moment the message arrives, which is a state and not
+// a duration: it has to be out of the window. The times are logged for whoever reads a failure
+func TestProfile_CloseButtonWaitsForTheSlide(t *testing.T) {
+	t.Parallel()
+
+	page, frame, _ := quietReader(t, threadURL(t), "profileclose")
+	profile := profileFrame(t, page, frame)
+	sidebar := profile.Locator(".profile-sidebar")
+	waitVisible(t, profileSignout(page))
+
+	eventually(t, waitTimeout, "the sidebar did not slide into the window", func() bool {
+		box, err := sidebar.BoundingBox()
+		if err != nil || box == nil {
+			return false
+		}
+		size := page.ViewportSize()
+		return box.X >= 0 && box.X+box.Width <= float64(size.Width)+0.5
+	})
+
+	// the profile frame is on the page's own origin, so the page can read it and listen on it
+	_, err := page.Evaluate(`() => {
+		const frame = document.querySelector('iframe[src*="page=profile"]');
+		window.e2eClose = {};
+		frame.contentWindow.addEventListener('click', () => { window.e2eClose.clickedAt = performance.now(); }, true);
+		window.addEventListener('message', (e) => {
+			if (!e.data || typeof e.data !== 'object' || e.data.profile !== null || window.e2eClose.box) return;
+			const box = frame.contentDocument.querySelector('.profile-sidebar').getBoundingClientRect();
+			window.e2eClose.box = { left: box.left, width: frame.contentWindow.innerWidth };
+			window.e2eClose.messageAt = performance.now();
+		});
+		new MutationObserver((records, observer) => {
+			if (!frame.isConnected) {
+				window.e2eClose.removedAt = performance.now();
+				observer.disconnect();
+			}
+		}).observe(document.body, { childList: true, subtree: true });
+	}`)
+	require.NoError(t, err)
+
+	require.NoError(t, profile.Locator(`[title="Close profile"]`).Click())
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the close button did not close the profile")
+
+	got, err := page.Evaluate(`() => window.e2eClose`)
+	require.NoError(t, err)
+	closed, ok := got.(map[string]any)
+	require.True(t, ok, "the page recorded nothing of the close: %v", got)
+	t.Logf("from the click: message after %v ms, frame removed after %v ms",
+		elapsed(closed["clickedAt"], closed["messageAt"]), elapsed(closed["clickedAt"], closed["removedAt"]))
+	box, ok := closed["box"].(map[string]any)
+	require.True(t, ok, "the page never read the sidebar when the profile asked to close: %v", closed)
+	left, lok := number(box["left"])
+	width, wok := number(box["width"])
+	require.True(t, lok && wok, "the sidebar's position is not a number: %v", box)
+	assert.GreaterOrEqual(t, left, width-0.5,
+		"the profile asked to be closed while its sidebar was still sliding out")
+}
+
+// elapsed is the difference of two times read with performance.now() in the page, or NaN when
+// either is missing
+func elapsed(from, to any) float64 {
+	a, aok := number(from)
+	b, bok := number(to)
+	if !aok || !bok {
+		return math.NaN()
+	}
+	return b - a
+}
+
+// number reads a number handed back from the page, which arrives as an int when it is whole
+func number(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	default:
+		return 0, false
+	}
 }

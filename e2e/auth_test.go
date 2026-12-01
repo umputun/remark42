@@ -494,3 +494,62 @@ func TestAuth_TokenStepGoesBackAndCloses(t *testing.T) {
 
 	assert.Equal(t, 2, sent(), "one code mailed for each Confirm")
 }
+
+// TestAuth_SignInErrorIsInTheReadersLanguage covers the message a failed sign-in shows. The
+// server answers with a status the catalog has a message for, and the reader has to get that
+// message in the widget's language, as the subscription forms give it, and not the English text
+// the error was raised with.
+//
+// The answer is a 500 and not the rate limit a reader meets more often: the suite fails any case
+// that receives a 429, and the two take the same path to the message
+func TestAuth_SignInErrorIsInTheReadersLanguage(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.Route("**/auth/anonymous/login**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
+	}))
+	frame := russianWidget(t, page)
+
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-dropdown"))
+	tab := frame.Locator(`label[for="form-provider-anonymous"]`)
+	if n, err := tab.Count(); err == nil && n > 0 {
+		require.NoError(t, tab.Click())
+	}
+	require.NoError(t, frame.Locator(".auth-input-username").Fill(anonName("ruerror")))
+	require.NoError(t, frame.Locator(".auth-submit").Click())
+
+	waitText(t, frame.Locator(".auth-dropdown .auth-error"), russianText(t, "errors.unexpected-error"),
+		"the failed sign-in was not explained in the reader's language")
+}
+
+// TestAuth_CloseButtonIsTitledInTheReadersLanguage covers the cross of the token step, an icon
+// button whose title is all a screen reader has to say about it. The email request is answered
+// here, since the step only needs the form to have been accepted and no message has to be sent
+func TestAuth_CloseButtonIsTitledInTheReadersLanguage(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.Route("**/auth/email/login**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusOK, `{}`)
+	}))
+	frame := russianWidget(t, page)
+
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-dropdown"))
+	tab := frame.Locator(`label[for="form-provider-email"]`)
+	if n, err := tab.Count(); err == nil && n > 0 {
+		require.NoError(t, tab.Click())
+	}
+	require.NoError(t, frame.Locator(".auth-input-username").Fill("close-title"))
+	require.NoError(t, frame.Locator(".auth-input-email").Fill("close-title@example.com"))
+	require.NoError(t, frame.Locator(".auth-submit").Click())
+	waitVisible(t, frame.Locator(".auth-token-textarea"))
+
+	want := russianText(t, "subscribeByEmail.close")
+	eventually(t, waitTimeout, "the cross of the token step is not titled in the reader's language", func() bool {
+		title, err := pollAttr(frame.Locator(".auth-close-button"), "title")
+		return err == nil && title == want
+	})
+}

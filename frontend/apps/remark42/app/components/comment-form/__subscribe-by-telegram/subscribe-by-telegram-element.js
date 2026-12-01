@@ -120,7 +120,7 @@ function telegramForm(slot, props, initialDeps) {
 
   const root = document.createElement('div');
   root.className = styles.root;
-  const preloader = preloaderElement(styles.preloader);
+  const preloader = preloaderElement(deps.intl, styles.preloader);
   const errorBox = document.createElement('div');
   errorBox.className = 'auth-error';
   /** @type {ReturnType<typeof telegramLink> | null} */
