@@ -205,6 +205,7 @@ When `auth.send-jwt-header=true` is enabled:
   - Double Submit Cookie pattern with XSRF token matching the JWT ID
 
 This configuration should only be used when:
+
 1. A client of yours needs the token in a response header; a widget embedded on another site does not
 2. You understand and accept the increased XSS risk
 3. You have implemented strong XSS protections on your site

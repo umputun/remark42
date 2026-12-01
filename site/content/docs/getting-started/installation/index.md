@@ -93,10 +93,10 @@ Add config for Remark on a page of your site ([here](/docs/configuration/fronten
 
 ```html
 <script>
-	var remark_config = {
-		host: "REMARK_URL",
-		site_id: "YOUR_SITE_ID",
-	}
+var remark_config = {
+  host: "REMARK_URL",
+  site_id: "YOUR_SITE_ID",
+};
 </script>
 ```
 
@@ -104,10 +104,10 @@ For example:
 
 ```html
 <script>
-	var remark_config = {
-		host: "https://demo.remark42.com",
-		site_id: "remark",
-	}
+var remark_config = {
+  host: "https://demo.remark42.com",
+  site_id: "remark",
+};
 </script>
 ```
 

@@ -126,7 +126,7 @@ Before pushing, `cd e2e && go vet -tags=e2e ./...` and `golangci-lint run --buil
 - **remark42-https** on `:8443`, the widget over TLS with `AUTH_SAME_SITE=none` and `AUTH_SEND_JWT_HEADER=true`. On an https address the backend gives a widget framed by another host the embedded pair, partitioned cookies of its own, in either header mode, so those cookies are observable here. Anonymous and email sign-in are both enabled, since the third-party cases run each flow: the embedded pair is added to whichever sign-in sets the cookies, whatever the provider, and that is an assumption worth measuring instead of asserting
 - **remark42-https-cookie** on `:8447`, the same TLS instance with `AUTH_SEND_JWT_HEADER` and `AUTH_SAME_SITE` at their defaults, and `AUTH_TTL_JWT=15s`, so a framed session can be seen renewed in its embedded pair
 - **remark42-https-shared** on `:8446`, the TLS instance with `AUTH_SAME_SITE=none`, header delivery off and `AUTH_TTL_JWT=15s`, where a frame on another site sees the shared pair, so a sign-out elsewhere can be checked against a reload of that frame after the token expired
-- **host-site-https** on `:8444`, an nginx serving the same `e2e/hostsite/` over TLS, so the embed is cross-site *and* secure. `post-https.html` embeds remark42-https, `post-https-cookie.html` embeds remark42-https-cookie and `post-https-shared.html` embeds remark42-https-shared
+- **host-site-https** on `:8444`, an nginx serving the same `e2e/hostsite/` over TLS, so the embed is cross-site _and_ secure. `post-https.html` embeds remark42-https, `post-https-cookie.html` embeds remark42-https-cookie and `post-https-shared.html` embeds remark42-https-shared
 - **remark42-telegram** on `:8087`, telegram auth pointed at the stub below through `TELEGRAM_API_URL`. It has its own instance because telegram is an auth provider, and adding it to the main one would change the provider list every other case reads out of the auth panel
 - **telegram-stub** on `:8091`, which answers as the Telegram bot API for the four calls the auth flow makes, takes an injected update through `/control/send`, and exposes the bot's replies through `/control/sent`. Those endpoints represent the exchange inside Telegram that a browser cannot perform. Its source is `e2e/telegramstub/main.go`, which with `e2e/oauthstub/main.go` are the Go files in this module without the `e2e` build tag, and compose builds it as its own image from a throwaway module so the suite's browser tooling stays out of it
 - **remark42-oauth** on `:8445`, OAuth over TLS through the custom OAuth2 provider, pointed at the stub below, with the settings a new installation has: `AUTH_SAME_SITE` and `AUTH_SEND_JWT_HEADER` left alone. `post-oauth.html` on host-site-https embeds it, so the sign-in popup runs for a widget framed by another site, and nothing but the handoff from the popup to the frame gives that frame a session
@@ -158,10 +158,10 @@ The Telegram fixture reaches both authentication and subscription. The stub answ
 
 The trap that remains is which cookie policy a run is under. Playwright's own default `--disable-features` argument carries `ThirdPartyStoragePartitioning`, and it beats both `--test-third-party-cookie-phaseout` and `--block-third-party-cookies` passed through `Args`. A run configured that way keeps an ordinary third-party cookie exactly as it would with no flags at all, so it proves nothing while looking like it proved something. The lever is `IgnoreDefaultArgs` on the launch options: drop that default entry and re-supply `--disable-features` without that one feature, which is what `TestHTTPS_SessionSurvivesThirdPartyCookieBlocking` does. Measured on a cross-site https embed:
 
-| | ordinary third-party cookie | `Partitioned` cookie |
-|---|---|---|
-| Playwright defaults | kept | kept |
-| partitioning left enabled | dropped | stored, with its partition key |
+|                           | ordinary third-party cookie | `Partitioned` cookie           |
+| ------------------------- | --------------------------- | ------------------------------ |
+| Playwright defaults       | kept                        | kept                           |
+| partitioning left enabled | dropped                     | stored, with its partition key |
 
 So a blocking run has to assert a control before anything it reports can be believed: set an ordinary `SameSite=None` cookie from inside the widget frame and require the browser to drop it. If it survives, the run is not blocking anything. The argument list is Playwright's own and version-specific, so that control is what keeps it from rotting silently.
 

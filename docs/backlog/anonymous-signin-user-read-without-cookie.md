@@ -3,6 +3,7 @@ worth: maybe
 where: frontend/apps/remark42/app/components/auth/auth.api.ts:signin
 added: 2026-11-29
 ---
+
 # an anonymous sign-in can fail when the user read right after it goes out without the session cookie
 
 `signin` calls the login endpoint and then `getSignedInUser`, which reads `GET /api/v1/user` at once. In

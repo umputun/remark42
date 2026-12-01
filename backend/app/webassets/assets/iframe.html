@@ -18,62 +18,62 @@
     <title>Comments</title>
     <base target="_blank" />
     <script>
-      if (window.location.search === '?selfClose') {
-        window.close();
-      }
-      (function () {
-        // the parent sets color-scheme on the iframe element from the theme param. this document
-        // must match it before the first paint, otherwise the canvas is painted opaque in its own
-        // scheme instead of staying transparent, which flashes white on dark host pages.
-        try {
-          var pairs = window.location.search.substring(1).split('&');
-          var theme = '';
+    if (window.location.search === "?selfClose") {
+      window.close();
+    }
+    (function () {
+      // the parent sets color-scheme on the iframe element from the theme param. this document
+      // must match it before the first paint, otherwise the canvas is painted opaque in its own
+      // scheme instead of staying transparent, which flashes white on dark host pages.
+      try {
+        var pairs = window.location.search.substring(1).split("&");
+        var theme = "";
 
-          for (var i = 0; i < pairs.length; i++) {
-            var pair = pairs[i].split('=');
-            if (pair[0] === 'theme') {
-              theme = decodeURIComponent(pair[1] || '');
-              break;
-            }
+        for (var i = 0; i < pairs.length; i++) {
+          var pair = pairs[i].split("=");
+          if (pair[0] === "theme") {
+            theme = decodeURIComponent(pair[1] || "");
+            break;
           }
+        }
 
-          document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
-          // remark.css keys the colors of each theme on these classes, the preloader's included
-          document.documentElement.classList.toggle('light', theme !== 'dark');
-          document.documentElement.classList.toggle('dark', theme === 'dark');
-        } catch (e) {}
-      })();
-      (function () {
-        try {
-          var name = JSON.parse(window.name);
-          var colors = name.__colors__;
-          var root = document.documentElement;
-          if (colors) {
-            for (var color in colors) {
-              if (!color.startsWith('--')) {
-                console.info('Key ' + color + ' must start with `--`');
-                continue;
-              }
-              root.style.setProperty(color, colors[color]);
+        document.documentElement.style.colorScheme = theme === "dark" ? "dark" : "light";
+        // remark.css keys the colors of each theme on these classes, the preloader's included
+        document.documentElement.classList.toggle("light", theme !== "dark");
+        document.documentElement.classList.toggle("dark", theme === "dark");
+      } catch (e) {}
+    })();
+    (function () {
+      try {
+        var name = JSON.parse(window.name);
+        var colors = name.__colors__;
+        var root = document.documentElement;
+        if (colors) {
+          for (var color in colors) {
+            if (!color.startsWith("--")) {
+              console.info("Key " + color + " must start with `--`");
+              continue;
             }
+            root.style.setProperty(color, colors[color]);
           }
-          // the values a site gives the dark theme alone: a rule for the root in that theme,
-          // important so it wins over the inline values above, which apply in both themes.
-          // Built through the CSS object model, so a value cannot add rules of its own
-          var darkColors = name.__dark_colors__;
-          if (darkColors) {
-            var sheet = document.head.appendChild(document.createElement('style')).sheet;
-            var rule = sheet.cssRules[sheet.insertRule(':root.dark {}', 0)];
-            for (var darkColor in darkColors) {
-              if (!darkColor.startsWith('--')) {
-                console.info('Key ' + darkColor + ' must start with `--`');
-                continue;
-              }
-              rule.style.setProperty(darkColor, darkColors[darkColor], 'important');
+        }
+        // the values a site gives the dark theme alone: a rule for the root in that theme,
+        // important so it wins over the inline values above, which apply in both themes.
+        // Built through the CSS object model, so a value cannot add rules of its own
+        var darkColors = name.__dark_colors__;
+        if (darkColors) {
+          var sheet = document.head.appendChild(document.createElement("style")).sheet;
+          var rule = sheet.cssRules[sheet.insertRule(":root.dark {}", 0)];
+          for (var darkColor in darkColors) {
+            if (!darkColor.startsWith("--")) {
+              console.info("Key " + darkColor + " must start with `--`");
+              continue;
             }
+            rule.style.setProperty(darkColor, darkColors[darkColor], "important");
           }
-        } catch (e) {}
-      })();
+        }
+      } catch (e) {}
+    })();
     </script>
     <link rel="stylesheet" href="remark.css" />
     <!-- the instance owner's own styles, empty unless a file replaces it in the web root or a proxy
@@ -86,68 +86,65 @@
       <div class="preloader preloader_view_iframe"></div>
     </div>
     <script>
-      window.addEventListener('message', function receiveMessages(event) {
-        try {
-          // only the page embedding this document. any window holding a reference can post here,
-          // and this handler navigates through location.replace and sets the document title
-          if (event.source !== window.parent) return;
+    window.addEventListener("message", function receiveMessages(event) {
+      try {
+        // only the page embedding this document. any window holding a reference can post here,
+        // and this handler navigates through location.replace and sets the document title
+        if (event.source !== window.parent) return;
 
-          const data = event.data;
-          const isObj = typeof data === 'object' && data !== null && !Array.isArray(data);
-          if (!isObj) return;
-          const isItHash = data.hash && data.hash.indexOf('#') === 0;
+        const data = event.data;
+        const isObj = typeof data === "object" && data !== null && !Array.isArray(data);
+        if (!isObj) return;
+        const isItHash = data.hash && data.hash.indexOf("#") === 0;
 
-          if (isItHash) {
-            location.replace(data.hash);
+        if (isItHash) {
+          location.replace(data.hash);
+        }
+
+        // the title of the page the comments are on, which a new comment carries. kept apart
+        // from document.title, whose placeholder above names no page: a document opened on its
+        // own never receives a title, and then the backend reads it from the page instead. Kept
+        // out of remark_config: this document's query fills that, and whoever opens or frames
+        // this document writes the query. An empty one is kept too: a host page that clears its
+        // title leaves the backend to read the page again, instead of the title it had before
+        if (typeof data.title === "string") {
+          window.remark42HostPageTitle = data.title;
+          if (data.title) {
+            document.title = data.title;
           }
+        }
 
-          // the title of the page the comments are on, which a new comment carries. kept apart
-          // from document.title, whose placeholder above names no page: a document opened on its
-          // own never receives a title, and then the backend reads it from the page instead. Kept
-          // out of remark_config: this document's query fills that, and whoever opens or frames
-          // this document writes the query. An empty one is kept too: a host page that clears its
-          // title leaves the backend to read the page again, instead of the title it had before
-          if (typeof data.title === 'string') {
-            window.remark42HostPageTitle = data.title;
-            if (data.title) {
-              document.title = data.title;
-            }
-          }
+        // the bundle has not registered its own listener yet: it runs only once this document
+        // is parsed, after `inited` below, which is when the parent posts the current theme. Keep
+        // the latest one where remark.ts reads it on start, and match color-scheme to the iframe
+        // element meanwhile
+        if (data.theme === "light" || data.theme === "dark") {
+          remark_config.theme = data.theme;
+          document.documentElement.style.colorScheme = data.theme;
+          document.documentElement.classList.toggle("light", data.theme === "light");
+          document.documentElement.classList.toggle("dark", data.theme === "dark");
+        }
+      } catch (e) {}
+    });
 
-          // the bundle has not registered its own listener yet: it runs only once this document
-          // is parsed, after `inited` below, which is when the parent posts the current theme. Keep
-          // the latest one where remark.ts reads it on start, and match color-scheme to the iframe
-          // element meanwhile
-          if (data.theme === 'light' || data.theme === 'dark') {
-            remark_config.theme = data.theme;
-            document.documentElement.style.colorScheme = data.theme;
-            document.documentElement.classList.toggle('light', data.theme === 'light');
-            document.documentElement.classList.toggle('dark', data.theme === 'dark');
-          }
-        } catch (e) {}
-      });
+    var remark_config = window.location.search.length < 2 ? {} : window.location.search
+      .substring(1)
+      .split("&")
+      .reduce(function (c, x) {
+        var splitted = x.split("=");
+        if (!splitted[1]) {
+          splitted[1] = "";
+        }
+        c[splitted[0]] = decodeURIComponent(splitted[1]);
+        return c;
+      }, {});
 
-      var remark_config =
-        window.location.search.length < 2
-          ? {}
-          : window.location.search
-              .substring(1)
-              .split('&')
-              .reduce(function (c, x) {
-                var splitted = x.split('=');
-                if (!splitted[1]) {
-                  splitted[1] = '';
-                }
-                c[splitted[0]] = decodeURIComponent(splitted[1]);
-                return c;
-              }, {});
+    // the address every request of the widget goes to, with the reader's session. Read from where
+    // this document was served, never from its query, which whichever page frames it writes. The
+    // instance serves it as <host>/web/iframe.html, and its policy allows requests to this origin only
+    remark_config.host = location.origin + location.pathname.replace(/\/[^/]*$/, "").replace(/\/web$/, "");
 
-      // the address every request of the widget goes to, with the reader's session. Read from where
-      // this document was served, never from its query, which whichever page frames it writes. The
-      // instance serves it as <host>/web/iframe.html, and its policy allows requests to this origin only
-      remark_config.host = location.origin + location.pathname.replace(/\/[^/]*$/, '').replace(/\/web$/, '');
-
-      window.parent.postMessage({ inited: true }, '*');
+    window.parent.postMessage({ inited: true }, "*");
     </script>
   </body>
 </html>

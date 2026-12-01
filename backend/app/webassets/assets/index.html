@@ -6,62 +6,62 @@
     <meta name="robots" content="noindex" />
     <title>Demo | Remark42</title>
     <style>
-      body {
-        padding: 0;
-        margin: 0;
-        font-family: system-ui, sans-serif;
-        color: #333;
-        background: #fff;
-      }
+    body {
+      padding: 0;
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      color: #333;
+      background: #fff;
+    }
 
-      a {
-        color: #0aa;
-        text-decoration: none;
-      }
+    a {
+      color: #0aa;
+      text-decoration: none;
+    }
 
+    .container {
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 40px;
+    }
+
+    .document_theme_dark {
+      background: #22201c;
+      color: #ddd;
+    }
+
+    .widgets {
+      display: flex;
+      flex-wrap: nowrap;
+    }
+
+    .widget {
+      margin-top: 1rem;
+    }
+
+    .widget__comments-frame {
+      border: none;
+      width: 35rem;
+      max-width: 100%;
+    }
+
+    .widgets__counter-widget {
+      margin-left: 1em;
+    }
+
+    @media screen and (max-width: 800px) {
       .container {
-        max-width: 800px;
-        margin: 0 auto;
-        padding: 40px;
-      }
-
-      .document_theme_dark {
-        background: #22201c;
-        color: #ddd;
+        padding: 1em;
       }
 
       .widgets {
-        display: flex;
-        flex-wrap: nowrap;
-      }
-
-      .widget {
-        margin-top: 1rem;
-      }
-
-      .widget__comments-frame {
-        border: none;
-        width: 35rem;
-        max-width: 100%;
+        flex-direction: column;
       }
 
       .widgets__counter-widget {
-        margin-left: 1em;
+        margin-left: 0;
       }
-
-      @media screen and (max-width: 800px) {
-        .container {
-          padding: 1em;
-        }
-
-        .widgets {
-          flex-direction: column;
-        }
-
-        .widgets__counter-widget {
-          margin-left: 0;
-        }
-      }
+    }
     </style>
   </head>
   <body>
@@ -86,75 +86,75 @@
     </div>
 
     <script>
-      var body = document.querySelector('body');
-      var theme = 'light';
+    var body = document.querySelector("body");
+    var theme = "light";
 
-      if ('matchMedia' in window) {
-        var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if ("matchMedia" in window) {
+      var mq = window.matchMedia("(prefers-color-scheme: dark)");
 
-        if (mq.matches) {
-          body.classList.add('document_theme_dark');
-        }
-
-        function getTheme() {
-          return mq.matches ? 'dark' : 'light';
-        }
-
-        theme = getTheme();
-
-        mq.addEventListener('change', function () {
-          REMARK42.changeTheme(getTheme());
-        });
+      if (mq.matches) {
+        body.classList.add("document_theme_dark");
       }
 
-      document.getElementById('toggle-theme').addEventListener('click', function (e) {
-        e.preventDefault();
+      function getTheme() {
+        return mq.matches ? "dark" : "light";
+      }
 
-        if (body.classList.contains('document_theme_dark')) {
-          body.classList.add('document_theme_light');
-          body.classList.remove('document_theme_dark');
-          window.REMARK42.changeTheme('light');
-          return;
-        }
+      theme = getTheme();
 
-        body.classList.add('document_theme_dark');
-        body.classList.remove('document_theme_light');
-        window.REMARK42.changeTheme('dark');
+      mq.addEventListener("change", function () {
+        REMARK42.changeTheme(getTheme());
       });
+    }
 
-      var remarkBase = location.origin + location.pathname.replace(/\/[^/]*$/, '').replace(/\/web$/, '');
+    document.getElementById("toggle-theme").addEventListener("click", function (e) {
+      e.preventDefault();
 
-      document.querySelector('.widget__link_page_last-comments').href = remarkBase + '/web/last-comments.html';
-      document.querySelector('.widget__comments-frame').src = remarkBase + '/web/last-comments.html';
-      document.querySelector('.widget__link_page_counter').href = remarkBase + '/web/counter.html';
+      if (body.classList.contains("document_theme_dark")) {
+        body.classList.add("document_theme_light");
+        body.classList.remove("document_theme_dark");
+        window.REMARK42.changeTheme("light");
+        return;
+      }
 
-      var remark_config = {
-        // written exactly like this, with no space and in double quotes: the server replaces this
-        // text with the first site it is configured for
-        // deno-fmt-ignore
-        site_id:"remark",
-        host: remarkBase,
-        url: window.location.href,
-        components: ['embed', 'counter'],
-        // __colors__: {
-        //   '--primary-color': '255, 255, 200'
-        // },
-        theme: theme,
-        // locale: "ru",
-        // simple_view: true
-      };
+      body.classList.add("document_theme_dark");
+      body.classList.remove("document_theme_light");
+      window.REMARK42.changeTheme("dark");
+    });
 
-      (function (c, d) {
-        var r = d.head || d.body;
-        for (var i = 0; i < c.length; i++) {
-          var s = d.createElement('script');
-          s.type = 'module';
-          s.async = true;
-          s.defer = true;
-          s.src = remark_config.host + '/web/' + c[i] + '.mjs';
-          r.appendChild(s);
-        }
-      })(remark_config.components || ['embed'], document);
+    var remarkBase = location.origin + location.pathname.replace(/\/[^/]*$/, "").replace(/\/web$/, "");
+
+    document.querySelector(".widget__link_page_last-comments").href = remarkBase + "/web/last-comments.html";
+    document.querySelector(".widget__comments-frame").src = remarkBase + "/web/last-comments.html";
+    document.querySelector(".widget__link_page_counter").href = remarkBase + "/web/counter.html";
+
+    var remark_config = {
+      // written exactly like this, with no space and in double quotes: the server replaces this
+      // text with the first site it is configured for
+      // deno-fmt-ignore
+      site_id:"remark",
+      host: remarkBase,
+      url: window.location.href,
+      components: ["embed", "counter"],
+      // __colors__: {
+      //   '--primary-color': '255, 255, 200'
+      // },
+      theme: theme,
+      // locale: "ru",
+      // simple_view: true
+    };
+
+    (function (c, d) {
+      var r = d.head || d.body;
+      for (var i = 0; i < c.length; i++) {
+        var s = d.createElement("script");
+        s.type = "module";
+        s.async = true;
+        s.defer = true;
+        s.src = remark_config.host + "/web/" + c[i] + ".mjs";
+        r.appendChild(s);
+      }
+    })(remark_config.components || ["embed"], document);
     </script>
     <noscript> Please enable JavaScript to view the comments powered by Remark. </noscript>
   </body>

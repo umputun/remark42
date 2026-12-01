@@ -344,9 +344,9 @@ Shown at `/email/login.html` when the sign-in link from the login confirmation e
 
 Shown when the subscription confirmation page, the unsubscribe page or the sign-in link page fails.
 
-| Variable | Type | Description |
-|----------|------|-------------|
-| `{{.Error}}` | string | Error message |
+| Variable       | Type   | Description                |
+| -------------- | ------ | -------------------------- |
+| `{{.Error}}`   | string | Error message              |
 | `{{.Details}}` | string | Description of the failure |
 
 ### Plain-text emails

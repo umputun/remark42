@@ -3,6 +3,7 @@ worth: yes
 where: repository settings, not a file
 added: 2026-08-21
 ---
+
 # nothing on master is a required status check
 
 `master` is protected, but `required_status_checks` is `{"checks": [], "contexts": [], "enforcement_level": "off"}`,

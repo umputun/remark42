@@ -3,6 +3,7 @@ worth: maybe
 where: backend/app/store/service/service.go:deleteRemovedPictures
 added: 2026-10-29
 ---
+
 # comment delete removes images another user or another site still shows
 
 When a comment is deleted or a picture is edited out of it, `deleteRemovedPictures` keeps an upload

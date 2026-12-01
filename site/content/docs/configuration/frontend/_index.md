@@ -6,54 +6,54 @@ aliases:
 
 ## Configuration
 
-- **`host`**`: string` – URL of the Remark42 server including the scheme, same as `REMARK_URL` in backend config, e.g. "https://demo.remark42.com". The [initialization script](#basic-configuration) needs it to build the script addresses. A page that loads the widget with its own `<script type="module" src="https://remark42.example.com/web/embed.mjs"></script>` can leave it out: the widget then uses the server's `REMARK_URL`
-- **`site_id`**`: string` (required) – the `SITE` that you passed to Remark42 instance on start of backend.
-- **`url`**`: string` (optional, `window.location.origin + window.location.pathname` by default) – url to the page with comments, it is used as unique identifier for comments thread
+- **`host`** `: string` – URL of the Remark42 server including the scheme, same as `REMARK_URL` in backend config, e.g. "https://demo.remark42.com". The [initialization script](#basic-configuration) needs it to build the script addresses. A page that loads the widget with its own `<script type="module" src="https://remark42.example.com/web/embed.mjs"></script>` can leave it out: the widget then uses the server's `REMARK_URL`
+- **`site_id`** `: string` (required) – the `SITE` that you passed to Remark42 instance on start of backend.
+- **`url`** `: string` (optional, `window.location.origin + window.location.pathname` by default) – url to the page with comments, it is used as unique identifier for comments thread
   Note that if you use query parameters as significant part of URL (the one that actually changes content on page) you will have to configure URL manually to keep query params, as `window.location.origin + window.location.pathname` doesn't contain query params and hash. For example, default URL for `https://example.com/example-post?id=1#hash` would be `https://example.com/example-post`. Everything from `#` on is dropped, also from a `url` you set, so pages that differ only after `#` share one thread
-- **`components`**`: ['embed' | 'last-comments' | 'counter']` (optional, `['embed']` by default) – an array of widgets that should be rendered on a page. You may use more than one widget on a page.
+- **`components`** `: ['embed' | 'last-comments' | 'counter']` (optional, `['embed']` by default) – an array of widgets that should be rendered on a page. You may use more than one widget on a page.
   Available components are:
   - `'embed'` – basic comments widget
   - `'last-comments'` – last comments widget, see [Last Comments](#last-comments-widget) section below
   - `'counter'` – counter widget, see [Counter](#counter-widget) section below
-- **`node`**`: HTMLElement` (optional, the element with the id `remark42` by default) – the DOM element to mount the comments widget into. Mostly useful for [single-page applications](/docs/configuration/frontend/spa/), where the element is available as a component reference. Pass it in the configuration object given to `REMARK42.createInstance`
-- **`max_shown_comments`**`: number` (optional) – initial number of top-level comments shown, on desktop and mobile alike; a "Show more" button below them shows 10 more of the loaded ones at a time, and once every loaded one is shown it loads the next page. A value that is not a positive whole number, `0` included, counts as not set. When it is not set, mobile shows 10 at first and desktop shows every loaded comment. The widget loads a thread in pages of about 100 comments, each top-level comment with all its replies, and a link to a comment not loaded yet loads the rest of the thread
-- **`max_last_comments`**`: number` (optional, `15` by default) – maximum number of comments in the last comments widget
-- **`default_sort`**`: string` (optional, `'-active'` by default) – comment order for a reader who has not picked one in the sort picker: `'-score'` (best), `'+score'` (worst), `'-time'` (newest), `'+time'` (oldest), `'-active'` (recently updated), `'+active'` (least recently updated), `'-controversy'` (most controversial) or `'+controversy'` (least controversial). A reader's own choice in the sort picker is remembered and wins over this setting
-- **`theme`**`: 'light' | 'dark' | 'auto'` (optional, `'light'` by default) – changes UI theme, `'auto'` follows the visitor's system preference, see [Themes](#themes)
-- **`page_title`**`: string` (optional, `document.title` by default) – title for current comments page
-- **`locale`**`: enum` (optional, `'en'` by default) – interface localization, [check possible localizations](#locales)
-- **`show_email_subscription`**`: boolean` (optional, `true` by default) – shows the email subscription control when email notifications for users are enabled on the backend; `false` hides it from readers and does not affect admin notifications
-- **`show_telegram_subscription`**`: boolean` (optional, `true` by default) – shows Telegram subscription controls when Telegram user notifications are enabled on the backend
-- **`show_rss_subscription`**`: boolean` (optional, `true` by default) – enables RSS subscription feature in interface
-- **`simple_view`**`: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
-- **`no_footer`**`: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
-- **`custom_properties`**`: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font) and [Changing the widget's colors](#changing-the-widgets-colors)
-- **`custom_properties_dark`**`: object` (optional) – CSS custom properties for the dark theme only, see [Changing the widget's colors](#changing-the-widgets-colors)
+- **`node`** `: HTMLElement` (optional, the element with the id `remark42` by default) – the DOM element to mount the comments widget into. Mostly useful for [single-page applications](/docs/configuration/frontend/spa/), where the element is available as a component reference. Pass it in the configuration object given to `REMARK42.createInstance`
+- **`max_shown_comments`** `: number` (optional) – initial number of top-level comments shown, on desktop and mobile alike; a "Show more" button below them shows 10 more of the loaded ones at a time, and once every loaded one is shown it loads the next page. A value that is not a positive whole number, `0` included, counts as not set. When it is not set, mobile shows 10 at first and desktop shows every loaded comment. The widget loads a thread in pages of about 100 comments, each top-level comment with all its replies, and a link to a comment not loaded yet loads the rest of the thread
+- **`max_last_comments`** `: number` (optional, `15` by default) – maximum number of comments in the last comments widget
+- **`default_sort`** `: string` (optional, `'-active'` by default) – comment order for a reader who has not picked one in the sort picker: `'-score'` (best), `'+score'` (worst), `'-time'` (newest), `'+time'` (oldest), `'-active'` (recently updated), `'+active'` (least recently updated), `'-controversy'` (most controversial) or `'+controversy'` (least controversial). A reader's own choice in the sort picker is remembered and wins over this setting
+- **`theme`** `: 'light' | 'dark' | 'auto'` (optional, `'light'` by default) – changes UI theme, `'auto'` follows the visitor's system preference, see [Themes](#themes)
+- **`page_title`** `: string` (optional, `document.title` by default) – title for current comments page
+- **`locale`** `: enum` (optional, `'en'` by default) – interface localization, [check possible localizations](#locales)
+- **`show_email_subscription`** `: boolean` (optional, `true` by default) – shows the email subscription control when email notifications for users are enabled on the backend; `false` hides it from readers and does not affect admin notifications
+- **`show_telegram_subscription`** `: boolean` (optional, `true` by default) – shows Telegram subscription controls when Telegram user notifications are enabled on the backend
+- **`show_rss_subscription`** `: boolean` (optional, `true` by default) – enables RSS subscription feature in interface
+- **`simple_view`** `: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
+- **`no_footer`** `: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
+- **`custom_properties`** `: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font) and [Changing the widget's colors](#changing-the-widgets-colors)
+- **`custom_properties_dark`** `: object` (optional) – CSS custom properties for the dark theme only, see [Changing the widget's colors](#changing-the-widgets-colors)
 
 Configuration example:
 
 ```html
 <script>
-	var remark_config = {
-		host: 'https://remark42.example.com',
-		url: '/blog/my-first-blog-post/',
-		site_id: 'my_site',
-		components: ['embed', 'last-comments'],
-		max_shown_comments: 100,
-		max_last_comments: 100,
-		theme: 'light',
-		page_title: 'My custom title for a page',
-		locale: 'es',
-		show_email_subscription: false,
-		show_telegram_subscription: false,
-		show_rss_subscription: false,
-		simple_view: true,
-		no_footer: false,
-		custom_properties: {
-			'--font-family': 'Georgia, serif',
-			'--primary-color': '0, 100, 200'
-		}
-	}
+var remark_config = {
+  host: "https://remark42.example.com",
+  url: "/blog/my-first-blog-post/",
+  site_id: "my_site",
+  components: ["embed", "last-comments"],
+  max_shown_comments: 100,
+  max_last_comments: 100,
+  theme: "light",
+  page_title: "My custom title for a page",
+  locale: "es",
+  show_email_subscription: false,
+  show_telegram_subscription: false,
+  show_rss_subscription: false,
+  simple_view: true,
+  no_footer: false,
+  custom_properties: {
+    "--font-family": "Georgia, serif",
+    "--primary-color": "0, 100, 200",
+  },
+};
 </script>
 ```
 
@@ -96,7 +96,7 @@ If you want to set this up on a Single Page App, see the [appropriate doc page](
 Remark42 has two themes: light and dark. You can pick one using a configuration object, but there is also a possibility to switch between themes in runtime. For this purpose, Remark42 adds an object named `REMARK42` to `window`, which contains a function `changeTheme`. Just call this function and pass a name of the theme that you want to turn on:
 
 ```js
-window.REMARK42.changeTheme("light")
+window.REMARK42.changeTheme("light");
 ```
 
 Set `theme` to `'auto'` to follow the visitor's system preference instead: the widget opens in dark when their system asks for a dark color scheme (the `prefers-color-scheme` media query) and in light otherwise, and switches as soon as that preference changes, without a reload. This suits a site whose own styles follow the same media query. `changeTheme("auto")` turns this on at runtime, and `changeTheme("light")` or `changeTheme("dark")` turns it off again.
@@ -110,12 +110,12 @@ to the font your site uses. You don't need to modify or rebuild Remark42 itself 
 
 ```js
 var remark_config = {
-	host: "REMARK_URL",
-	site_id: "YOUR_SITE_ID",
-	custom_properties: {
-		"--font-family": "Georgia, serif",
-	},
-}
+  host: "REMARK_URL",
+  site_id: "YOUR_SITE_ID",
+  custom_properties: {
+    "--font-family": "Georgia, serif",
+  },
+};
 ```
 
 The widget reads this once, when it loads. Changing it after the widget is already showing has no
@@ -144,13 +144,13 @@ Each value is a comma-separated `r, g, b` triplet without `rgb()` around it:
 
 ```js
 var remark_config = {
-	host: "REMARK_URL",
-	site_id: "YOUR_SITE_ID",
-	custom_properties: {
-		"--primary-color": "0, 100, 200",
-		"--primary-brighter-color": "0, 120, 230",
-	},
-}
+  host: "REMARK_URL",
+  site_id: "YOUR_SITE_ID",
+  custom_properties: {
+    "--primary-color": "0, 100, 200",
+    "--primary-brighter-color": "0, 120, 230",
+  },
+};
 ```
 
 A variable left out keeps its default, which differs between the light and the dark theme. A value
@@ -160,15 +160,15 @@ them in `custom_properties_dark` as well; while the widget is dark they win over
 
 ```js
 var remark_config = {
-	host: "REMARK_URL",
-	site_id: "YOUR_SITE_ID",
-	custom_properties: {
-		"--primary-color": "0, 100, 200",
-	},
-	custom_properties_dark: {
-		"--primary-color": "90, 160, 255",
-	},
-}
+  host: "REMARK_URL",
+  site_id: "YOUR_SITE_ID",
+  custom_properties: {
+    "--primary-color": "0, 100, 200",
+  },
+  custom_properties_dark: {
+    "--primary-color": "90, 160, 255",
+  },
+};
 ```
 
 `custom_properties_dark` takes any variable `custom_properties` does, `--font-family` included, and
@@ -184,7 +184,6 @@ widget renders into your page and keeps the defaults, and the counter takes its 
 page.
 
 The numbered variables, `--color0` to `--color48`, were replaced by named ones and have no effect.
-
 
 ### Locales
 
@@ -208,11 +207,11 @@ Add this snippet to the bottom of web page, or adjust already present `remark_co
 
 ```html
 <script>
-	var remark_config = {
-		host: "REMARK_URL",
-		site_id: "YOUR_SITE_ID",
-		components: ["last-comments"],
-	}
+var remark_config = {
+  host: "REMARK_URL",
+  site_id: "YOUR_SITE_ID",
+  components: ["last-comments"],
+};
 </script>
 ```
 
@@ -235,11 +234,11 @@ Add this snippet to the bottom of web page, or adjust already present `remark_co
 
 ```html
 <script>
-	var remark_config = {
-		host: "REMARK_URL",
-		site_id: "YOUR_SITE_ID",
-		components: ["counter"],
-	}
+var remark_config = {
+  host: "REMARK_URL",
+  site_id: "YOUR_SITE_ID",
+  components: ["counter"],
+};
 </script>
 ```
 
@@ -251,8 +250,8 @@ And then add a node like this in the place where you want to see a number of com
 
 ```html
 <span
-	class="remark42__counter"
-	data-url="https://domain.com/path/to/article/"
+  class="remark42__counter"
+  data-url="https://domain.com/path/to/article/"
 ></span>
 ```
 

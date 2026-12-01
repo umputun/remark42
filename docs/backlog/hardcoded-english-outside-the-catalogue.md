@@ -3,6 +3,7 @@ worth: yes
 where: frontend/apps/remark42/app/components/auth/sign-in.ts
 added: 2026-10-17
 ---
+
 # the sign-in form's provider tabs never reach the translation catalogue
 
 When more than one form provider is enabled, the sign-in dropdown labels its provider tabs with

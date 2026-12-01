@@ -261,6 +261,7 @@ parse as a classic script, is narrowed to the listed entry points.
 ## Verifying a build didn't regress
 
 There's no automated build-output diff in CI. Before merging a change to the build tooling, such as a new esbuild in `frontend/build/go.mod`, manually diff the build output against a clean `master` checkout:
+
 - `apps/remark42`: expect minified identifiers to differ — that's normal churn from an esbuild bump. The stylesheets should be identical: class names, values and the order of the rules.
 - `site`: asset URLs carry a content hash, so a stylesheet or script change moves the filename on every page referencing it. Anything else differing is a real regression.
 

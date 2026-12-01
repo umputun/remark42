@@ -213,7 +213,9 @@ describe('the Custom styles page', { skip: !hasSite && 'the site is not here' },
     );
     const documented = section(page, 'color variables')
       .split('\n')
-      .filter((line) => line.startsWith('| `'));
+      .filter((line) => line.startsWith('| `'))
+      // the formatter pads the cells of a table to its widest one
+      .map((line) => line.replace(/ {2,}/g, ' '));
     assert.deepEqual(documented, expected, `${DOCS_PATH} gives the colour variables other values than the stylesheets`);
   });
 });
