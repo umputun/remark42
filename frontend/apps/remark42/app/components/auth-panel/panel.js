@@ -3,9 +3,12 @@
 // settings and read-only switches. mountAuthPanel fills an element the caller owns; update()
 // redraws it in place and destroy() takes the sign-in form down with it.
 
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
+import { setCommentsReadOnlyState } from '../../state/comments.ts';
+import { signout } from '../../state/user.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
@@ -27,8 +30,6 @@ import styles from './auth-panel.module.css';
  * @property {Record<string, unknown>} hiddenUsers  the users this reader hid, by id
  * @property {boolean} isCommentsDisabled
  * @property {import('../../common/types.ts').PostInfo} postInfo
- * @property {(evt?: Event) => unknown} signout
- * @property {(readOnly: boolean) => unknown} onCommentsChangeReadOnlyMode
  * @property {() => void} [onBlockedUsersShow]
  * @property {() => void} [onBlockedUsersHide]
  */
@@ -36,63 +37,58 @@ import styles from './auth-panel.module.css';
 /**
  * @param {HTMLElement} root  an empty element; its attributes and children are this component's
  * @param {AuthPanelProps} initial
- * @param {import('../auth/sign-in.js').SignInDeps} initialDeps  for the sign-in form, and the intl
- *   of the panel itself
  */
-export function mountAuthPanel(root, initial, initialDeps) {
+export function mountAuthPanel(root, initial) {
   let props = initial;
-  let deps = initialDeps;
   let settingsShown = false;
 
   root.className = styles.root;
   root.setAttribute('data-nosnippet', 'true');
 
-  const userColumn = document.createElement('div');
-  userColumn.className = styles.column;
+  const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
 
-  const userBox = document.createElement('div');
-  userBox.className = styles.user;
-  const profileButton = document.createElement('button');
-  profileButton.className = styles.userButton;
-  profileButton.title = '';
-  const avatarBox = document.createElement('div');
-  avatarBox.className = styles.userAvatar;
+  const userColumn = element('div', { class: styles.column });
+
   const avatar = avatarElement({ size: 20 });
-  avatarBox.append(avatar.img);
   const userName = document.createTextNode('');
-  profileButton.append(avatarBox, userName);
+  const profileButton = element(
+    'button',
+    { class: styles.userButton, title: intl.formatMessage(authMessages.openProfile) },
+    [element('div', { class: styles.userAvatar }, [avatar.img]), userName]
+  );
   profileButton.addEventListener('click', () => {
     // the page embedding the widget receives this message, so it names nobody: the profile frame
     // asks this frame who the reader is
     postMessageToParent({ profile: { token: issueReaderToken() } });
   });
-  const signOutBox = document.createElement('div');
-  signOutBox.className = styles.userLogoutButton;
   const signOut = iconButtonElement();
-  signOut.title = '';
+  signOut.title = intl.formatMessage(authMessages.signout);
   signOut.append(signOutIcon('14'));
-  signOut.addEventListener('click', (evt) => props.signout(evt));
-  signOutBox.append(signOut);
-  userBox.append(profileButton, document.createTextNode(' '), signOutBox);
+  signOut.addEventListener('click', () => signout());
+  const userBox = element('div', { class: styles.user }, [
+    profileButton,
+    ' ',
+    element('div', { class: styles.userLogoutButton }, [signOut]),
+  ]);
 
   /** @type {{ host: HTMLElement, form: ReturnType<typeof mountSignIn> } | null} */
   let signIn = null;
 
-  const thirdParty = document.createElement('div');
-  thirdParty.className = styles.column;
-  const thirdPartyText = document.createTextNode('');
-  const newPage = document.createElement('a');
-  newPage.className = styles.textLink;
-  newPage.href = '';
-  newPage.target = '_blank';
-  newPage.rel = 'noreferrer';
-  thirdParty.append(thirdPartyText, document.createTextNode(' '), newPage);
+  const newPage = element(
+    'a',
+    {
+      class: styles.textLink,
+      href: `${window.location.origin}/web/comments.html${window.location.search}`,
+      target: '_blank',
+      rel: 'noreferrer',
+    },
+    [say('newPage')]
+  );
+  const thirdParty = element('div', { class: styles.column }, [say('thirdPartyCookies'), ' ', newPage]);
 
-  const cookies = document.createElement('div');
-  cookies.className = styles.column;
+  const cookies = element('div', { class: styles.column }, [say('enableCookies')]);
 
-  const switches = document.createElement('div');
-  switches.className = classes(styles.column, styles.columnSeparated);
+  const switches = element('div', { class: classes(styles.column, styles.columnSeparated) });
   const settings = linkButton(() => {
     if (settingsShown) {
       props.onBlockedUsersHide?.();
@@ -102,49 +98,40 @@ export function mountAuthPanel(root, initial, initialDeps) {
     settingsShown = !settingsShown;
     render();
   });
-  const settingsBox = document.createElement('span');
-  settingsBox.append(settings);
-  const readOnly = linkButton(() => props.onCommentsChangeReadOnlyMode(!props.isCommentsDisabled));
-  const readOnlyBox = document.createElement('span');
-  readOnlyBox.append(readOnly);
-  const disabledNote = document.createElement('span');
+  const settingsBox = element('span', {}, [settings]);
+  const readOnly = linkButton(() => setCommentsReadOnlyState(!props.isCommentsDisabled));
+  const readOnlyBox = element('span', {}, [readOnly]);
+  const disabledNote = element('span', {}, [say('readOnly')]);
 
   render();
 
   function render() {
     const { user, postInfo, hiddenUsers, isCommentsDisabled } = props;
-    const say = (/** @type {keyof typeof messages} */ name) => deps.intl.formatMessage(messages[name]);
     const admin = Boolean(user?.admin);
 
     if (user) {
-      profileButton.title = deps.intl.formatMessage(authMessages.openProfile);
       avatar.update({ url: user.picture, size: 20, identicon: isUserAnonymous(user) });
       userName.data = user.name;
-      signOut.title = deps.intl.formatMessage(authMessages.signout);
     }
 
     const wantsSignIn = !user && Boolean(postInfo.read_only);
     if (wantsSignIn && !signIn) {
-      const host = document.createElement('div');
-      signIn = { host, form: mountSignIn(host, deps) };
+      const host = element('div');
+      signIn = { host, form: mountSignIn(host) };
     } else if (!wantsSignIn && signIn) {
       signIn.form.destroy();
       signIn = null;
     } else if (signIn) {
-      signIn.form.update(deps);
+      signIn.form.update();
     }
     placeChildren(userColumn, user ? [userBox] : signIn ? [signIn.host] : []);
 
     /** @type {Node[]} */
     const columns = [userColumn];
     if (!IS_STORAGE_AVAILABLE && IS_THIRD_PARTY) {
-      thirdPartyText.data = say('thirdPartyCookies');
-      newPage.href = `${window.location.origin}/web/comments.html${window.location.search}`;
-      newPage.textContent = say('newPage');
       columns.push(thirdParty);
     }
     if (!IS_STORAGE_AVAILABLE && !IS_THIRD_PARTY) {
-      cookies.textContent = say('enableCookies');
       columns.push(cookies);
     }
     columns.push(switches);
@@ -152,7 +139,6 @@ export function mountAuthPanel(root, initial, initialDeps) {
 
     settings.textContent = say(settingsShown ? 'hideSettings' : 'showSettings');
     readOnly.textContent = say(isCommentsDisabled ? 'enableComments' : 'disableComments');
-    disabledNote.textContent = say('readOnly');
 
     /** @type {Node[]} */
     const shown = [];
@@ -169,13 +155,9 @@ export function mountAuthPanel(root, initial, initialDeps) {
   }
 
   return {
-    /**
-     * @param {AuthPanelProps} next
-     * @param {import('../auth/sign-in.js').SignInDeps} [nextDeps]
-     */
-    update(next, nextDeps = deps) {
+    /** @param {AuthPanelProps} next */
+    update(next) {
       props = next;
-      deps = nextDeps;
       render();
     },
     destroy() {

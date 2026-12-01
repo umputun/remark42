@@ -1,17 +1,14 @@
-import { createIntl } from 'common/intl';
+import { setIntl } from 'common/intl';
 import { getDirection } from 'common/direction';
 import { getDocumentLang } from 'common/document-lang';
 import { loadLocale } from 'utils/loadLocale';
 import { parseMessage, isFromParent } from 'utils/post-message';
 import { mountRoot } from 'components/root/root-element.js';
 import { mountProfile } from 'components/profile/profile-element.js';
-import { votesDeps } from './components/comment/connect.ts';
-import { requestDeletion } from './utils/email.ts';
 import { NODE_ID, THEMES } from 'common/constants';
 import type { Theme } from 'common/types';
 import { StaticStore } from 'common/static-store';
-import { getConfig, getUserComments } from 'common/api';
-import type { IntlShape } from 'common/intl';
+import { getConfig } from 'common/api';
 import { fetchHiddenUsers, followReaderAcrossFrames, setTheme } from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
 import { locale, theme, rawParams } from 'common/settings';
@@ -86,17 +83,17 @@ async function init(): Promise<void> {
     simple_view: config.simple_view || rawParams.simple_view === 'true',
   };
 
-  const intl = createIntl(locale, messages);
+  setIntl(locale, messages);
   if (rawParams.page === 'profile') {
-    drawProfile(node, intl);
+    drawProfile(node);
   } else {
-    mountRoot(node, { intl });
+    mountRoot(node);
   }
 }
 
 /** The profile draws nothing until there is somebody to show, and then places itself here. */
-function drawProfile(node: HTMLElement, intl: IntlShape) {
+function drawProfile(node: HTMLElement) {
   const anchor = document.createTextNode('');
   node.append(anchor);
-  mountProfile(anchor, { intl, getUserComments, requestDeletion, votes: votesDeps(intl) });
+  mountProfile(anchor);
 }

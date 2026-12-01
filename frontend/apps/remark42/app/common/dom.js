@@ -3,6 +3,46 @@
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /**
+ * @typedef {string | number | boolean | null | undefined} AttributeValue
+ */
+
+/**
+ * Sets the attributes in the order given. `value` and `checked` set the properties, so a field
+ * shows the value without carrying it as an attribute. true writes an empty attribute, and false,
+ * null and undefined remove it.
+ *
+ * @param {Element} node
+ * @param {Record<string, AttributeValue>} attributes
+ */
+export function setAttributes(node, attributes) {
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name === 'value' || name === 'checked') {
+      /** @type {any} */ (node)[name] = value;
+    } else if (value === undefined || value === null || value === false) {
+      node.removeAttribute(name);
+    } else {
+      node.setAttribute(name, value === true ? '' : String(value));
+    }
+  }
+}
+
+/**
+ * An HTML element with these attributes, holding these children; a string child is a text node.
+ *
+ * @template {string} K
+ * @param {K} tag
+ * @param {Record<string, AttributeValue>} [attributes]
+ * @param {Array<Node | string>} [children]
+ * @returns {K extends keyof HTMLElementTagNameMap ? HTMLElementTagNameMap[K] : HTMLElement}
+ */
+export function element(tag, attributes = {}, children = []) {
+  const node = document.createElement(tag);
+  setAttributes(node, attributes);
+  node.append(...children);
+  return /** @type {any} */ (node);
+}
+
+/**
  * The class names that are set, joined with spaces, in the order given.
  *
  * @param {Array<string | false | null | undefined>} names
@@ -12,9 +52,8 @@ export function classes(...names) {
 }
 
 /**
- * An SVG element with the attributes set in the order given, holding the children. An attribute
- * whose value is undefined is left out, as preact leaves it out: a class a CSS module does not
- * define comes through as undefined in the real build.
+ * An SVG element with these attributes, holding these children. An attribute whose value is
+ * undefined is left out: a class a CSS module does not define comes through as undefined.
  *
  * @param {string} name
  * @param {Record<string, string | undefined>} attributes

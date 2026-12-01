@@ -5,10 +5,13 @@
 // panel, or reloading the page, does not ask for a new link while the server still keeps the old one.
 
 import { readStored, writeStored } from '../../../hooks/session-storage.ts';
-import { placeChildren } from '../../../common/dom.js';
+import { telegramCurrentSubscribtion, telegramSubscribe, telegramUnsubcribe } from '../../../common/api.ts';
+import { element, placeChildren } from '../../../common/dom.js';
+import { intl } from '../../../common/intl.ts';
 import { defineMessages } from '../../../common/intl-message.ts';
 import { siteId } from '../../../common/settings.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
+import { isUserAnonymous } from '../../../utils/isUserAnonymous.ts';
 import { buttonElement } from '../../button/button-element.js';
 import { dropdownElement } from '../../dropdown/dropdown-element.js';
 import { preloaderElement } from '../../preloader-element.js';
@@ -26,35 +29,20 @@ const EXPIRY_CHECK_INTERVAL = 10 * 1000;
 
 /** @typedef {'initial' | 'subscribed' | 'unsubscribed'} Step */
 /** @typedef {{ token: string, bot: string, expires: number }} TelegramLinkState a link and the time the server forgets it */
-
-/**
- * @typedef {object} TelegramSubscriptionProps
- * @property {string} userId
- * @property {boolean} anonymous  only registered users can subscribe
- */
-
-/**
- * @typedef {object} TelegramSubscriptionDeps
- * @property {import('../../../common/intl-message.ts').IntlShape} intl
- * @property {() => Promise<{ token: string, bot: string }>} subscribe  asks for a link to the bot
- * @property {(token: string) => Promise<{ updated: boolean }>} check  whether the reader started the bot
- * @property {() => Promise<unknown>} unsubscribe
- * @property {Pick<Storage, 'getItem' | 'setItem'>} storage
- */
+/** @typedef {import('../../../common/types.ts').User} User */
 
 /**
  * @param {HTMLElement} root  an empty div; its attributes and children are this component's
- * @param {TelegramSubscriptionProps} initial
- * @param {TelegramSubscriptionDeps} initialDeps
+ * @param {User | null} initial  the reader; only a registered one can subscribe
  */
-export function mountSubscribeByTelegram(root, initial, initialDeps) {
-  let props = initial;
-  let deps = initialDeps;
+export function mountSubscribeByTelegram(root, initial) {
+  let user = initial;
   /** @type {ReturnType<typeof telegramForm> | null} */
   let form = null;
+  const title = intl.formatMessage(messages.telegram);
 
   const dropdown = dropdownElement(root, dropdownProps(), (items) => {
-    form = telegramForm(items, props, deps);
+    form = telegramForm(items, user?.id ?? '');
     return {
       destroy() {
         form?.destroy();
@@ -64,24 +52,20 @@ export function mountSubscribeByTelegram(root, initial, initialDeps) {
   });
 
   function dropdownProps() {
-    const { intl } = deps;
+    const anonymous = isUserAnonymous(user);
     return {
-      title: intl.formatMessage(messages.telegram),
-      disabled: props.anonymous,
-      buttonTitle: intl.formatMessage(props.anonymous ? messages.onlyRegisteredUsers : messages.subscribeByTelegram),
+      title,
+      disabled: anonymous,
+      buttonTitle: intl.formatMessage(anonymous ? messages.onlyRegisteredUsers : messages.subscribeByTelegram),
     };
   }
 
   return {
-    /**
-     * @param {TelegramSubscriptionProps} next
-     * @param {TelegramSubscriptionDeps} [nextDeps]
-     */
-    update(next, nextDeps = deps) {
-      props = next;
-      deps = nextDeps;
+    /** @param {User | null} next */
+    update(next) {
+      user = next;
       dropdown.update(dropdownProps());
-      form?.update(deps);
+      form?.update();
     },
     destroy() {
       dropdown.destroy();
@@ -93,20 +77,21 @@ export function mountSubscribeByTelegram(root, initial, initialDeps) {
  * The content of the open dropdown.
  *
  * @param {HTMLElement} slot  the element whose children the form sets
- * @param {TelegramSubscriptionProps} props
- * @param {TelegramSubscriptionDeps} initialDeps
+ * @param {string} userId
  */
-function telegramForm(slot, props, initialDeps) {
-  let deps = initialDeps;
+function telegramForm(slot, userId) {
   // sessionStorage outlives a sign-out, and the server issues a link to one user of one site, so
   // the state is kept per site and user and the next user of the tab gets a link of their own
-  const owner = `${encodeURIComponent(siteId)}/${encodeURIComponent(props.userId)}`;
+  const owner = `${encodeURIComponent(siteId)}/${encodeURIComponent(userId)}`;
   const stepKey = `telegram-subscription-step/${owner}`;
   const linkKey = `telegram-subscription-telegram/${owner}`;
+  // read once the panel opens: where the browser blocks storage in a frame, reading it throws, and
+  // the closed button must still draw
+  const storage = sessionStorage;
   /** @type {Step} */
-  let step = /** @type {Step} */ (readStored(deps.storage, stepKey, 'initial'));
+  let step = /** @type {Step} */ (readStored(storage, stepKey, 'initial'));
   /** @type {TelegramLinkState | null} */
-  let telegram = /** @type {TelegramLinkState | null} */ (readStored(deps.storage, linkKey, null));
+  let telegram = /** @type {TelegramLinkState | null} */ (readStored(storage, linkKey, null));
   let loading = false;
   /** @type {string | null} */
   let error = null;
@@ -116,14 +101,12 @@ function telegramForm(slot, props, initialDeps) {
   /** @type {string | undefined} the link the expiry timer watches */
   let watchedToken;
 
-  const root = document.createElement('div');
-  root.className = styles.root;
-  const preloader = preloaderElement(deps.intl, styles.preloader);
-  const errorBox = document.createElement('div');
-  errorBox.className = 'auth-error';
+  const root = element('div', { class: styles.root });
+  const preloader = preloaderElement(styles.preloader);
+  const errorBox = element('div', { class: 'auth-error' });
   /** @type {ReturnType<typeof telegramLink> | null} */
   let link = null;
-  const note = document.createElement('p');
+  const note = element('p');
   const action = buttonElement({ kind: 'primary', size: 'large' });
   action.addEventListener('click', () => void (step === 'subscribed' ? leave() : rejoin()));
   placeChildren(slot, [root]);
@@ -137,20 +120,19 @@ function telegramForm(slot, props, initialDeps) {
   /** @param {Step} next */
   function setStep(next) {
     step = next;
-    writeStored(deps.storage, stepKey, step);
+    writeStored(storage, stepKey, step);
   }
 
   /** @param {TelegramLinkState | null} next */
   function setLink(next) {
     telegram = next;
-    writeStored(deps.storage, linkKey, telegram);
+    writeStored(storage, linkKey, telegram);
   }
 
   function render() {
     if (destroyed) {
       return;
     }
-    const { intl } = deps;
     /** @type {Node[]} */
     const children = [];
     if (loading) {
@@ -163,9 +145,9 @@ function telegramForm(slot, props, initialDeps) {
       if (telegram && step === 'initial') {
         const linkProps = { bot: telegram.bot, token: telegram.token, errorMessage: error, onSubmit: checkLink };
         if (link) {
-          link.update(linkProps, intl);
+          link.update(linkProps);
         } else {
-          link = telegramLink(linkProps, intl);
+          link = telegramLink(linkProps);
         }
         children.push(...link.nodes());
       } else {
@@ -237,7 +219,7 @@ function telegramForm(slot, props, initialDeps) {
     try {
       // counted from before the request, so the link is never shown past the server's own deadline
       const expires = Date.now() + LINK_LIFETIME;
-      const { token, bot } = await deps.subscribe();
+      const { token, bot } = await telegramSubscribe();
       if (destroyed) {
         return false;
       }
@@ -253,7 +235,7 @@ function telegramForm(slot, props, initialDeps) {
         setStep('subscribed');
         return false;
       }
-      error = extractErrorMessageFromResponse(/** @type {any} */ (err), deps.intl);
+      error = extractErrorMessageFromResponse(/** @type {any} */ (err), intl);
       return false;
     } finally {
       if (showLoading) {
@@ -270,8 +252,7 @@ function telegramForm(slot, props, initialDeps) {
     const { token } = telegram;
     loading = true;
     render();
-    deps
-      .check(token)
+    telegramCurrentSubscribtion({ token })
       .then(({ updated }) => {
         error = null;
         if (updated) {
@@ -281,7 +262,7 @@ function telegramForm(slot, props, initialDeps) {
       .catch((err) => {
         // a refusal of a link that has been replaced meanwhile says nothing about the one on screen
         if (telegram?.token === token) {
-          error = extractErrorMessageFromResponse(err, deps.intl);
+          error = extractErrorMessageFromResponse(err, intl);
         }
       })
       .finally(() => {
@@ -294,11 +275,11 @@ function telegramForm(slot, props, initialDeps) {
     loading = true;
     render();
     try {
-      await deps.unsubscribe();
+      await telegramUnsubcribe();
       error = null;
       setStep('unsubscribed');
     } catch (err) {
-      error = extractErrorMessageFromResponse(/** @type {any} */ (err), deps.intl);
+      error = extractErrorMessageFromResponse(/** @type {any} */ (err), intl);
     } finally {
       loading = false;
       render();
@@ -315,9 +296,7 @@ function telegramForm(slot, props, initialDeps) {
   }
 
   return {
-    /** @param {TelegramSubscriptionDeps} next */
-    update(next) {
-      deps = next;
+    update() {
       render();
     },
     destroy() {

@@ -3,9 +3,12 @@
 // profile after a node the caller owns once there is somebody to show, keeps it current, and
 // destroy() takes it away with its listeners and comments.
 
-import { classes, placeChildren } from '../../common/dom.js';
+import { getUserComments } from '../../common/api.ts';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { getDirection } from '../../common/direction.ts';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
+import { requestDeletion } from '../../utils/email.ts';
 import { parseQuery } from '../../utils/parse-query.ts';
 import { setStyles } from '../../utils/set-dom-props.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
@@ -32,14 +35,6 @@ const GRAVATAR_AVATARS_URL = 'https://gravatar.com/profile/avatars';
 /** @typedef {import('../../common/types.ts').Profile} ProfileUser */
 /** @typedef {import('../../common/types.ts').User} User */
 
-/**
- * @typedef {object} ProfileDeps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
- * @property {(id: string, page: { skip: number, limit: number }) => Promise<{ comments: CommentData[], count: number }>} getUserComments
- * @property {() => Promise<void>} requestDeletion
- * @property {import('../comment/votes.js').VotesDeps} votes  for the comments, whose votes are shown and not taken
- */
-
 /** Email sign-in is the only provider whose avatar is taken from Gravatar */
 function isEmailUser(/** @type {string} */ id) {
   return id.startsWith('email_');
@@ -56,10 +51,8 @@ function signout() {
 
 /**
  * @param {Node} anchor  the profile goes right after it, in the same parent
- * @param {ProfileDeps} initialDeps
  */
-export function mountProfile(anchor, initialDeps) {
-  let deps = initialDeps;
+export function mountProfile(anchor) {
   let destroyed = false;
   const query = parseQuery();
 
@@ -87,87 +80,71 @@ export function mountProfile(anchor, initialDeps) {
   /** @type {Array<{ article: HTMLElement, comment: ReturnType<typeof mountComment> }>} */
   const mounted = [];
 
-  const say = (/** @type {keyof typeof messages} */ name) => deps.intl.formatMessage(messages[name]);
+  const say = (/** @type {keyof typeof messages} */ name) => intl.formatMessage(messages[name]);
 
   function parts() {
-    const closeWrapper = document.createElement('div');
-    closeWrapper.className = classes('profile-close-button-wrapper', styles.closeButtonWrapper);
-    closeWrapper.addEventListener('click', () => handleClickClose());
     const close = iconButtonElement();
+    close.title = say('close');
     close.append(crossIcon('16'));
-    closeWrapper.append(close);
+    const closeWrapper = element('div', { class: classes('profile-close-button-wrapper', styles.closeButtonWrapper) }, [
+      close,
+    ]);
+    closeWrapper.addEventListener('click', () => handleClickClose());
 
-    const sidebar = document.createElement('aside');
-    const header = document.createElement('header');
-    header.className = classes('profile-header', styles.header);
-    const avatarBox = document.createElement('div');
-    avatarBox.className = classes('profile-avatar', styles.avatar);
+    const sidebar = element('aside');
+    const header = element('header', { class: classes('profile-header', styles.header) });
     const avatar = avatarElement(avatarProps());
-    avatarBox.append(avatar.img);
-    const info = document.createElement('div');
-    info.className = styles.info;
-    const name = document.createElement('div');
-    name.className = classes('profile-title', styles.name);
-    const id = document.createElement('div');
-    id.className = classes('profile-id', styles.id);
-    info.append(name, id);
-    const signoutButton = document.createElement('button');
-    signoutButton.className = classes('profile-signout', styles.signout);
-    signoutButton.title = '';
+    const avatarBox = element('div', { class: classes('profile-avatar', styles.avatar) }, [avatar.img]);
+    const name = element('div', { class: classes('profile-title', styles.name) });
+    const id = element('div', { class: classes('profile-id', styles.id) });
+    const info = element('div', { class: styles.info }, [name, id]);
+    const signoutButton = element('button', {
+      class: classes('profile-signout', styles.signout),
+      title: intl.formatMessage(authMessages.signout),
+    });
     signoutButton.addEventListener('click', () => handleClickLogout());
     const signoutIcon = signOutIcon();
     /** @type {HTMLDivElement | undefined} */
     let signoutSpinner;
 
-    const editAvatar = document.createElement('p');
-    editAvatar.className = classes('profile-edit-avatar', styles.editAvatar);
-    const editAvatarLink = document.createElement('a');
-    editAvatarLink.href = GRAVATAR_AVATARS_URL;
-    editAvatarLink.target = '_blank';
-    editAvatarLink.rel = 'noopener noreferrer';
-    const editAvatarHint = document.createElement('span');
-    editAvatarHint.className = styles.editAvatarHint;
-    editAvatar.append(editAvatarLink, editAvatarHint);
+    const editAvatar = element('p', { class: classes('profile-edit-avatar', styles.editAvatar) }, [
+      element('a', { href: GRAVATAR_AVATARS_URL, target: '_blank', rel: 'noopener noreferrer' }, [say('editAvatar')]),
+      element('span', { class: styles.editAvatarHint }, [say('editAvatarHint')]),
+    ]);
 
-    const content = document.createElement('section');
-    content.className = styles.content;
-    const errorContent = document.createElement('div');
-    errorContent.className = styles.errorContent;
-    const errorText = document.createElement('p');
-    errorText.className = classes('profile-error', styles.error);
+    const content = element('section', { class: styles.content });
     const retry = buttonElement({ kind: 'link', size: 'sm' });
+    retry.textContent = say('retry');
     retry.addEventListener('click', () => fetchComments());
-    errorContent.append(errorText, retry);
-    const preloader = preloaderElement(deps.intl, styles.preloader);
+    const errorContent = element('div', { class: styles.errorContent }, [
+      element('p', { class: classes('profile-error', styles.error) }, [say('error')]),
+      retry,
+    ]);
+    const preloader = preloaderElement(styles.preloader);
 
-    const titleWrapper = document.createElement('div');
-    titleWrapper.className = styles.titleWrapper;
-    const title = document.createElement('h3');
-    title.className = classes('profile-title', styles.title);
-    const counterWrapper = document.createElement('div');
-    counterWrapper.className = styles.counterWrapper;
+    const titleWrapper = element('div', { class: styles.titleWrapper });
+    const title = element('h3', { class: classes('profile-title', styles.title) });
+    const counterWrapper = element('div', { class: styles.counterWrapper });
     /** @type {HTMLDivElement | undefined} */
     let counter;
-    const loadMoreWrapper = document.createElement('div');
-    loadMoreWrapper.className = styles.loadMoreWrapper;
+    const loadMoreWrapper = element('div', { class: styles.loadMoreWrapper });
     const loadMore = buttonElement({ kind: 'link', size: 'sm' });
+    loadMore.textContent = say('loadMore');
     loadMore.addEventListener('click', () => fetchComments());
     /** @type {HTMLDivElement | undefined} */
     let loadMoreSpinner;
-    const emptyState = document.createElement('p');
-    emptyState.className = classes('profile-emptyState', styles.emptyState);
+    const emptyState = element('p', { class: classes('profile-emptyState', styles.emptyState) }, [say('empty')]);
 
-    const footer = document.createElement('footer');
-    footer.className = classes('profile-footer', styles.footer);
-    const deletionError = document.createElement('p');
-    deletionError.className = classes('profile-error', styles.error);
-    deletionError.setAttribute('role', 'alert');
+    const footer = element('footer', { class: classes('profile-footer', styles.footer) });
+    const deletionError = element('p', { class: classes('profile-error', styles.error), role: 'alert' }, [
+      say('error'),
+    ]);
     const removeData = buttonElement({ kind: 'hollow', size: 'sm' });
+    removeData.textContent = say('requestDeletion');
     removeData.addEventListener('click', () => handleClickRequestRemoveData());
 
     return {
       closeWrapper,
-      close,
       sidebar,
       header,
       avatarBox,
@@ -177,14 +154,10 @@ export function mountProfile(anchor, initialDeps) {
       id,
       signoutButton,
       signoutIcon,
-      signoutSpinner: () => (signoutSpinner ??= spinnerElement(deps.intl)),
+      signoutSpinner: () => (signoutSpinner ??= spinnerElement()),
       editAvatar,
-      editAvatarLink,
-      editAvatarHint,
       content,
       errorContent,
-      errorText,
-      retry,
       preloader,
       titleWrapper,
       title,
@@ -200,7 +173,7 @@ export function mountProfile(anchor, initialDeps) {
       },
       loadMoreWrapper,
       loadMore,
-      loadMoreSpinner: () => (loadMoreSpinner ??= spinnerElement(deps.intl, 'gray')),
+      loadMoreSpinner: () => (loadMoreSpinner ??= spinnerElement('gray')),
       emptyState,
       footer,
       deletionError,
@@ -227,7 +200,7 @@ export function mountProfile(anchor, initialDeps) {
     render();
 
     try {
-      const page = await deps.getUserComments(userId, { skip, limit: COMMENTS_LIMIT });
+      const page = await getUserComments(userId, { skip, limit: COMMENTS_LIMIT });
       // the skip count moves on after a successful fetch, before the page is drawn
       skip += COMMENTS_LIMIT;
       comments = [...(comments || []), ...page.comments];
@@ -265,7 +238,7 @@ export function mountProfile(anchor, initialDeps) {
     deletionFailed = false;
     render();
     try {
-      await deps.requestDeletion();
+      await requestDeletion();
     } catch {
       // the reader stays signed in, so the request can be made again
       deletionFailed = true;
@@ -295,24 +268,16 @@ export function mountProfile(anchor, initialDeps) {
     });
   }
 
-  function commentDeps() {
-    return { intl: deps.intl, partsIntl: deps.intl, votes: deps.votes, actions: {} };
-  }
-
   function render() {
     if (destroyed || !user) {
       return;
     }
     if (!root) {
-      root = document.createElement('div');
-      root.dir = getDirection(deps.intl.locale);
-      root.className = classes('profile', styles.root);
+      root = element('div', { dir: getDirection(intl.locale), class: classes('profile', styles.root) });
       view = parts();
       anchor.parentNode?.insertBefore(root, anchor.nextSibling);
     }
     const p = /** @type {ReturnType<typeof parts>} */ (view);
-
-    p.close.title = say('close');
 
     p.sidebar.className = classes('profile-sidebar', isCurrent && 'profile_current', styles.sidebar);
     p.avatar.update(avatarProps());
@@ -322,7 +287,6 @@ export function mountProfile(anchor, initialDeps) {
     /** @type {Node[]} */
     const headerParts = [p.avatarBox, p.info];
     if (isCurrent) {
-      p.signoutButton.title = /** @type {string} */ (deps.intl.formatMessage(authMessages.signout));
       p.signoutButton.disabled = isSigningOut;
       placeChildren(p.signoutButton, [isSigningOut ? p.signoutSpinner() : p.signoutIcon]);
       headerParts.push(p.signoutButton);
@@ -332,16 +296,12 @@ export function mountProfile(anchor, initialDeps) {
     /** @type {Node[]} */
     const sidebarParts = [p.header];
     if (isCurrent && isEmailUser(user.id)) {
-      p.editAvatarLink.textContent = say('editAvatar');
-      p.editAvatarHint.textContent = say('editAvatarHint');
       sidebarParts.push(p.editAvatar);
     }
 
     /** @type {Node[]} */
     const contentParts = [];
     if (error) {
-      p.errorText.textContent = say('error');
-      p.retry.textContent = say('retry');
       contentParts.push(p.errorContent);
     }
     if (comments === null && isCommentsLoading) {
@@ -359,10 +319,10 @@ export function mountProfile(anchor, initialDeps) {
         // the list only grows, a page at a time
         comments.forEach((data, i) => {
           if (mounted[i]) {
-            mounted[i].comment.update(commentProps(data), commentDeps());
+            mounted[i].comment.update(commentProps(data));
           } else {
-            const article = document.createElement('article');
-            mounted.push({ article, comment: mountComment(article, commentProps(data), commentDeps()) });
+            const article = element('article');
+            mounted.push({ article, comment: mountComment(article, commentProps(data)) });
           }
           contentParts.push(mounted[i].article);
         });
@@ -371,13 +331,11 @@ export function mountProfile(anchor, initialDeps) {
           if (isCommentsLoading) {
             placeChildren(p.loadMoreWrapper, [p.loadMoreSpinner()]);
           } else {
-            p.loadMore.textContent = say('loadMore');
             placeChildren(p.loadMoreWrapper, [p.loadMore]);
           }
           contentParts.push(p.loadMoreWrapper);
         }
       } else {
-        p.emptyState.textContent = say('empty');
         contentParts.push(p.emptyState);
       }
     }
@@ -385,10 +343,6 @@ export function mountProfile(anchor, initialDeps) {
     sidebarParts.push(p.content);
 
     if (isCurrent && !isUserAnonymous(/** @type {User} */ (/** @type {unknown} */ (user)))) {
-      p.removeData.textContent = say('requestDeletion');
-      if (deletionFailed) {
-        p.deletionError.textContent = say('error');
-      }
       placeChildren(p.footer, deletionFailed ? [p.deletionError, p.removeData] : [p.removeData]);
       sidebarParts.push(p.footer);
     }
@@ -437,11 +391,6 @@ export function mountProfile(anchor, initialDeps) {
   }
 
   return {
-    /** @param {ProfileDeps} next */
-    update(next) {
-      deps = next;
-      render();
-    },
     destroy() {
       destroyed = true;
       document.removeEventListener('keydown', handleKeydown);

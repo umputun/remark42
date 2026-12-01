@@ -2,7 +2,9 @@
 // site and of the replies to the reader.
 
 import { API_BASE, BASE_URL } from '../../../common/constants.config.ts';
+import { intl } from '../../../common/intl.ts';
 import { defineMessages } from '../../../common/intl-message.ts';
+import { element } from '../../../common/dom.js';
 import { siteId, url } from '../../../common/settings.ts';
 import { dropdownElement } from '../../dropdown/dropdown-element.js';
 import { dropdownItemElement } from '../../dropdown/dropdown-item-element.js';
@@ -19,60 +21,40 @@ export function createSubscribeUrl(type, urlParams = '') {
 }
 
 /**
- * @typedef {object} RssProps
- * @property {string | null} userId
- */
-
-/**
  * @param {HTMLElement} root  an empty div; its attributes and children are this component's
- * @param {RssProps} initial
- * @param {import('../../../common/intl-message.ts').IntlShape} initialIntl
+ * @param {import('../../../common/types.ts').User | null} initial  the reader, whose replies one feed has
  */
-export function mountSubscribeByRss(root, initial, initialIntl) {
-  let props = initial;
-  let intl = initialIntl;
+export function mountSubscribeByRss(root, initial) {
+  let user = initial;
+  const dropdownProps = {
+    title: intl.formatMessage(messages.title),
+    buttonTitle: intl.formatMessage(messages.buttonTitle),
+    mix: styles.rssDropdown,
+  };
 
-  const dropdown = dropdownElement(root, dropdownProps(), (items) => {
+  const dropdown = dropdownElement(root, dropdownProps, (items) => {
     items.replaceChildren(
-      ...feeds().map(([href, label]) => {
-        const link = document.createElement('a');
-        link.href = href;
-        link.className = styles.link;
-        link.target = '_blank';
-        link.rel = 'noreferrer';
-        link.textContent = label;
-        return dropdownItemElement([link]);
-      })
+      ...feeds().map(([href, label]) =>
+        dropdownItemElement([element('a', { href, class: styles.link, target: '_blank', rel: 'noreferrer' }, [label])])
+      )
     );
     return { destroy() {} };
   });
-
-  function dropdownProps() {
-    return {
-      title: intl.formatMessage(messages.title),
-      buttonTitle: intl.formatMessage(messages.buttonTitle),
-      mix: styles.rssDropdown,
-    };
-  }
 
   /** @returns {Array<[string, string]>} */
   function feeds() {
     return [
       [createSubscribeUrl('post', `&url=${url}`), intl.formatMessage(messages.thread)],
       [createSubscribeUrl('site'), intl.formatMessage(messages.site)],
-      [createSubscribeUrl('reply', `&user=${props.userId}`), intl.formatMessage(messages.replies)],
+      [createSubscribeUrl('reply', `&user=${user?.id ?? null}`), intl.formatMessage(messages.replies)],
     ];
   }
 
   return {
-    /**
-     * @param {RssProps} next
-     * @param {import('../../../common/intl-message.ts').IntlShape} [nextIntl]
-     */
-    update(next, nextIntl = intl) {
-      props = next;
-      intl = nextIntl;
-      dropdown.update(dropdownProps());
+    /** @param {import('../../../common/types.ts').User | null} next */
+    update(next) {
+      user = next;
+      dropdown.update(dropdownProps);
     },
     destroy() {
       dropdown.destroy();

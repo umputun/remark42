@@ -1,4 +1,4 @@
-import { classes } from '../../common/dom.js';
+import { classes, element } from '../../common/dom.js';
 import { webAssetUrl } from '../../common/web-asset.ts';
 import styles from './avatar.module.css';
 
@@ -15,7 +15,7 @@ import styles from './avatar.module.css';
  * @param {AvatarProps} initial
  */
 export function avatarElement(initial) {
-  const img = document.createElement('img');
+  const img = element('img', { alt: '', decoding: 'async', 'aria-hidden': 'true' });
 
   /** @param {AvatarProps} props */
   function update({ url, size, identicon }) {
@@ -32,9 +32,6 @@ export function avatarElement(initial) {
     }
     img.width = size;
     img.height = size;
-    img.alt = '';
-    img.setAttribute('decoding', 'async');
-    img.setAttribute('aria-hidden', 'true');
   }
 
   update(initial);

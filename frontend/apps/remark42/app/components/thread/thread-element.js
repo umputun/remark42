@@ -1,8 +1,9 @@
 // A thread in plain JavaScript: a comment, the replies drawn under it and the control that folds
 // them, drawn from the state.
 
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
 import { keyedList } from '../../common/list.js';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
@@ -66,29 +67,21 @@ export function getReplies(id, level) {
 }
 
 /**
- * @typedef {object} ThreadDeps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
- * @property {() => ReadonlySet<string>} revealed  ids of comments drawn in full whether or not
- *   they are in view
- */
-
-/**
  * @param {HTMLElement} root  an empty element on the page; its attributes and children are this
  *   thread's. It has to be on the page already, since a comment out of view measures the
  *   placeholder it draws
  * @param {{ id: string, level: number }} props
- * @param {ThreadDeps} deps
+ * @param {() => ReadonlySet<string>} revealed  ids of comments drawn in full whether or not they
+ *   are in view
  */
-export function mountThread(root, props, deps) {
+export function mountThread(root, props, revealed) {
   const { id, level } = props;
-  const { intl } = deps;
   let inView = false;
 
-  const article = document.createElement('article');
+  const article = element('article');
   root.append(article);
 
-  const list = document.createElement('div');
-  list.setAttribute('role', 'list');
+  const list = element('div', { role: 'list' });
   /** @type {Map<string, ReturnType<typeof mountThread>>} */
   const replies = new Map();
   const items = keyedList(
@@ -96,19 +89,18 @@ export function mountThread(root, props, deps) {
     (replyId) => replyId,
     (replyId) => {
       // put on the page before it is drawn; the list puts it in its place afterwards
-      const node = list.appendChild(document.createElement('div'));
-      replies.set(replyId, mountThread(node, { id: replyId, level: level + 1 }, deps));
+      const node = list.appendChild(element('div'));
+      replies.set(replyId, mountThread(node, { id: replyId, level: level + 1 }, revealed));
       return node;
     },
     (_, replyId) => replies.get(replyId)?.update()
   );
 
-  const toggle = document.createElement('div');
-  // the class comes first among its attributes, as the preact thread wrote them
-  toggle.className = styles.collapse;
-  toggle.setAttribute('role', 'button');
-  toggle.tabIndex = 0;
-  toggle.append(document.createElement('div'));
+  const toggle = element(
+    'div',
+    { class: styles.collapse, role: 'button', tabindex: 0, 'aria-label': intl.formatMessage(messages.toggleThread) },
+    [element('div')]
+  );
   const collapse = () => setCollapse(id, !isThreadCollapsed(state, state.comments.allComments[id]));
   toggle.addEventListener('click', collapse);
   toggle.addEventListener('keypress', (event) => {
@@ -124,10 +116,10 @@ export function mountThread(root, props, deps) {
     data: state.comments.allComments[id],
     repliesCount: state.comments.childComments[id]?.length ?? 0,
     level,
-    inView: inView || deps.revealed().has(id),
+    inView: inView || revealed().has(id),
   });
 
-  const comment = mountConnectedComment(article, own(), intl);
+  const comment = mountConnectedComment(article, own());
   const stopWatching = watchInView(article, (now) => {
     inView = now;
     comment.update(own());
@@ -156,7 +148,6 @@ export function mountThread(root, props, deps) {
     }
     if (level < MAX_LEVEL) {
       toggle.className = collapsed ? styles.collapsed : styles.collapse;
-      toggle.setAttribute('aria-label', intl.formatMessage(messages.toggleThread));
       toggle.setAttribute('aria-expanded', String(!collapsed));
       children.push(toggle);
     }

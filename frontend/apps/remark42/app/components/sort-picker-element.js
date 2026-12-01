@@ -1,6 +1,8 @@
 // The "Sort by" control above the comments, in plain JavaScript.
 
+import { intl } from '../common/intl.ts';
 import { defineMessages } from '../common/intl-message.ts';
+import { updateSorting } from '../state/comments.ts';
 import { selectElement } from './select/select-element.js';
 
 /** the orders in the order they are offered */
@@ -15,58 +17,41 @@ const SORTS = /** @type {const} */ ([
   ['+controversy', 'leastControversial'],
 ]);
 
-/**
- * @typedef {object} SortPickerProps
- * @property {import('../common/types.ts').Sorting | undefined} sort  the order the comments are in
- * @property {(sort: import('../common/types.ts').Sorting) => void} onChange  the reader picked an order
- */
+/** @typedef {import('../common/types.ts').Sorting | undefined} Sorting */
 
 /**
  * @param {HTMLElement} root  an empty element; its class and children are this component's
- * @param {SortPickerProps} initial
- * @param {import('../common/intl-message.ts').IntlShape} initialIntl
+ * @param {Sorting} initial  the order the comments are in
  */
-export function mountSortPicker(root, initial, initialIntl) {
-  let props = initial;
-  let intl = initialIntl;
+export function mountSortPicker(root, initial) {
+  let sort = initial;
+
+  const items = SORTS.map(([value, name]) => ({ value, label: intl.formatMessage(messages[name]) }));
+  const sortBy = intl.formatMessage(messages.sortBy);
 
   root.className = 'sort-picker';
-  const label = document.createTextNode('');
   const select = selectElement(selectProps());
-  root.append(label, document.createTextNode(' '), select.root);
+  root.append(sortBy, ' ', select.root);
 
   function selectProps() {
-    const items = SORTS.map(([value, name]) => ({ value, label: intl.formatMessage(messages[name]) }));
-    const sortBy = intl.formatMessage(messages.sortBy);
     return {
       items,
-      selected: items.find((item) => item.value === props.sort) ?? items[0],
+      selected: items.find((item) => item.value === sort) ?? items[0],
       attributes: { 'aria-label': sortBy },
       onChange: (/** @type {string} */ value) => {
         const known = SORTS.find(([sort]) => sort === value);
         if (known) {
-          props.onChange(known[0]);
+          updateSorting(known[0]);
         }
       },
     };
   }
 
-  function render() {
-    label.data = intl.formatMessage(messages.sortBy);
-    select.update(selectProps());
-  }
-
-  render();
-
   return {
-    /**
-     * @param {SortPickerProps} next
-     * @param {import('../common/intl-message.ts').IntlShape} [nextIntl]
-     */
-    update(next, nextIntl = intl) {
-      props = next;
-      intl = nextIntl;
-      render();
+    /** @param {Sorting} next */
+    update(next) {
+      sort = next;
+      select.update(selectProps());
     },
   };
 }

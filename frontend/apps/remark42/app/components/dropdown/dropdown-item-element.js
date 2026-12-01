@@ -1,3 +1,4 @@
+import { element } from '../../common/dom.js';
 import styles from './__item/dropdown-item.module.css';
 
 /**
@@ -6,8 +7,5 @@ import styles from './__item/dropdown-item.module.css';
  * @param {Node[]} children
  */
 export function dropdownItemElement(children) {
-  const item = document.createElement('div');
-  item.className = styles.root;
-  item.append(...children);
-  return item;
+  return element('div', { class: styles.root }, children);
 }

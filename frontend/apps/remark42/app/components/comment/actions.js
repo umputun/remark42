@@ -3,7 +3,8 @@
 // and destroy() stops the countdown. Each button calls the handler of the latest props, so a
 // caller may pass new functions on every update.
 
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { buttonElement } from '../auth/components/button-element.js';
 import { countdown } from '../countdown.js';
@@ -41,38 +42,50 @@ import styles from './comment-actions.module.css';
 /**
  * @param {HTMLElement} root  an empty element; its attributes and children are this component's
  * @param {ActionsProps} initial
- * @param {import('../../common/intl-message.ts').IntlShape} initialIntl
  */
-export function mountActions(root, initial, initialIntl) {
+export function mountActions(root, initial) {
   let props = initial;
-  let intl = initialIntl;
 
   root.className = classes('comment-actions', styles.root);
   root.setAttribute('data-nosnippet', 'true');
 
-  const link = () => buttonElement({ kind: 'link', size: 'sm' });
+  /** @param {keyof typeof messages} [label]  the text, when it does not change */
+  const link = (label) => {
+    const button = buttonElement({ kind: 'link', size: 'sm' });
+    if (label) {
+      button.textContent = intl.formatMessage(messages[label]);
+    }
+    return button;
+  };
   const reply = link();
   const edit = link();
-  const timer = document.createElement('span');
-  timer.setAttribute('role', 'timer');
-  timer.title = '';
-  timer.className = classes('comment-actions-countdown', styles.countdown);
   const timeLeft = countdown(() => props.onDisableEditing());
-  timer.append(timeLeft.text);
+  const timer = element(
+    'span',
+    {
+      role: 'timer',
+      title: intl.formatMessage(messages.editCountdown),
+      class: classes('comment-actions-countdown', styles.countdown),
+    },
+    [timeLeft.text]
+  );
 
-  const additional = document.createElement('div');
-  additional.dataset.testid = 'comment-actions-additional';
-  additional.className = classes('comment-actions-additional', styles.additionalActions);
-  const hide = link();
+  const additional = element('div', {
+    'data-testid': 'comment-actions-additional',
+    class: classes('comment-actions-additional', styles.additionalActions),
+  });
+  const hide = link('hide');
   const copy = link();
   const pin = link();
   const approve = link();
-  const unblock = link();
-  const remove = link();
+  const unblock = link('unblock');
+  const remove = link('delete');
+  const blockItems = getBlockingDurations();
+  const blockTitle = intl.formatMessage(messages.blockingPeriod);
   const blockProps = () => ({
-    items: getBlockingDurations(intl),
+    items: blockItems,
     size: /** @type {const} */ ('sm'),
-    title: intl.formatMessage(messages.blockingPeriod),
+    title: blockTitle,
     onChange: (/** @type {string} */ ttl) =>
       props.onBlockUser(/** @type {import('../../common/types.ts').BlockTTL} */ (ttl)),
   });
@@ -110,14 +123,10 @@ export function mountActions(root, initial, initialIntl) {
 
     reply.textContent = say(replying ? 'cancel' : 'reply');
     edit.textContent = say(editing ? 'cancel' : 'edit');
-    timer.title = say('editCountdown');
-    hide.textContent = say('hide');
     copy.textContent = say(copied ? 'copied' : 'copy');
     copy.disabled = Boolean(copied);
     pin.textContent = say(pinned ? 'unpin' : 'pin');
     approve.textContent = say(pendingApproval ? 'approve' : 'disapprove');
-    unblock.textContent = say('unblock');
-    remove.textContent = say('delete');
     // a new select each time it comes back, so after a block and an unblock it offers the periods
     // afresh and picking the same one again blocks again
     if (admin && !bannedUser) {
@@ -170,13 +179,9 @@ export function mountActions(root, initial, initialIntl) {
   }
 
   return {
-    /**
-     * @param {ActionsProps} next
-     * @param {import('../../common/intl-message.ts').IntlShape} [nextIntl]
-     */
-    update(next, nextIntl = intl) {
+    /** @param {ActionsProps} next */
+    update(next) {
       props = next;
-      intl = nextIntl;
       render();
     },
     destroy() {

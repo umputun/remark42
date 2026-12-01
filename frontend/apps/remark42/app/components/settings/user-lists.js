@@ -5,9 +5,11 @@
 // The lists are the ones the page opened with. A user shown again or unblocked stays in the list,
 // dimmed, with the action that takes the change back, until the page is opened again.
 
-import { classes, placeChildren } from '../../common/dom.js';
+import { classes, element, placeChildren } from '../../common/dom.js';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { keyedList } from '../../common/list.js';
+import { blockUser, hideUser, unblockUser, unhideUser } from '../../state/user.ts';
 import styles from './settings.module.css';
 
 /** @typedef {import('../../common/types.ts').User} User */
@@ -15,14 +17,9 @@ import styles from './settings.module.css';
 
 /**
  * @typedef {object} SettingsProps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
  * @property {User | null} user  the reader
  * @property {readonly BlockedUser[]} blockedUsers
  * @property {Record<string, User>} hiddenUsers
- * @property {(id: string, name: string, ttl: import('../../common/types.ts').BlockTTL) => Promise<void>} blockUser
- * @property {(id: string) => Promise<void>} unblockUser
- * @property {(user: User) => void} hideUser
- * @property {(id: string) => void} unhideUser
  * @property {() => void} onUnblockSomeone
  */
 
@@ -50,13 +47,13 @@ export function mountSettings(root, initial) {
   /** @type {Map<string, RowParts>} */
   const blockedParts = new Map();
 
-  const hiddenSection = section();
-  const hiddenEmpty = dimmed();
+  const hiddenSection = section(say('hiddenUsers'), say('hiddenUsersHeader'));
+  const hiddenEmpty = dimmed(say('noHiddenUsers'));
   const hiddenList = list();
   const hiddenRows = keyedList(hiddenList, (/** @type {Keyed<User>} */ row) => row.key, hiddenRow);
 
-  const blockedSection = section();
-  const blockedEmpty = dimmed();
+  const blockedSection = section(say('blockedUsers'), say('blockedUsersHeader'));
+  const blockedEmpty = dimmed(say('noBlockedUsers'));
   const blockedList = list();
   const blockedRows = keyedList(blockedList, (/** @type {Keyed<BlockedUser>} */ row) => row.key, blockedRow);
 
@@ -64,17 +61,17 @@ export function mountSettings(root, initial) {
 
   /** @param {keyof typeof messages} name @param {Record<string, string>} [values] */
   function say(name, values) {
-    return /** @type {string} */ (props.intl.formatMessage(messages[name], values));
+    return /** @type {string} */ (intl.formatMessage(messages[name], values));
   }
 
   /** @param {User} user */
   function toggleHidden(user) {
     if (unhidden.has(user.id)) {
       unhidden.delete(user.id);
-      props.hideUser(user);
+      hideUser(user);
     } else {
       unhidden.add(user.id);
-      props.unhideUser(user.id);
+      unhideUser(user.id);
       props.onUnblockSomeone();
     }
     render();
@@ -88,14 +85,14 @@ export function mountSettings(root, initial) {
       }
       unblocked.delete(user.id);
       render();
-      props.blockUser(user.id, user.name, 'permanently');
+      blockUser(user.id, user.name, 'permanently');
     } else {
       if (!window.confirm(say('unblockUser', { userName: user.name }))) {
         return;
       }
       unblocked.add(user.id);
       render();
-      props.unblockUser(user.id);
+      unblockUser(user.id);
       props.onUnblockSomeone();
     }
   }
@@ -103,7 +100,7 @@ export function mountSettings(root, initial) {
   /** @param {Keyed<User>} entry */
   function hiddenRow({ key, user }) {
     const row = userRow(user);
-    const action = actionButton(() => toggleHidden(user), 'action-first');
+    const action = actionButton(() => toggleHidden(user));
     row.node.append(row.username, action, row.idLine);
     hiddenParts.set(key, { username: row.username, action });
     return row.node;
@@ -112,10 +109,9 @@ export function mountSettings(root, initial) {
   /** @param {Keyed<BlockedUser>} entry */
   function blockedRow({ key, user }) {
     const row = userRow(user);
-    const period = document.createElement('span');
     const periodText = document.createTextNode('');
-    period.append(' ', periodText);
-    const action = actionButton(() => toggleBlocked(user), 'role-first');
+    const period = element('span', {}, [' ', periodText]);
+    const action = actionButton(() => toggleBlocked(user));
     row.node.append(row.username, period, action, row.idLine);
     blockedParts.set(key, { username: row.username, action, periodText });
     return row.node;
@@ -127,26 +123,16 @@ export function mountSettings(root, initial) {
     if (time.getFullYear() - new Date().getFullYear() >= 50) {
       return say('permanently');
     }
-    return say('blockTime', { day: props.intl.formatDate(time), time: props.intl.formatTime(time) });
+    return say('blockTime', { day: intl.formatDate(time), time: intl.formatTime(time) });
   }
 
   /**
-   * A clickable span that works from the keyboard as well. Its attributes come in the order the
-   * preact component wrote them, which differed between the two lists.
+   * A clickable span that works from the keyboard as well.
    *
    * @param {() => void} onPress
-   * @param {'action-first' | 'role-first'} order
    */
-  function actionButton(onPress, order) {
-    const button = document.createElement('span');
-    if (order === 'action-first') {
-      button.className = styles.action;
-    }
-    button.setAttribute('role', 'button');
-    button.tabIndex = 0;
-    if (order === 'role-first') {
-      button.className = styles.action;
-    }
+  function actionButton(onPress) {
+    const button = element('span', { class: styles.action, role: 'button', tabindex: 0 });
     const press = () => {
       if (!destroyed) {
         onPress();
@@ -166,9 +152,6 @@ export function mountSettings(root, initial) {
     const { user } = props;
     root.className = styles.root;
 
-    hiddenSection.node.setAttribute('aria-label', say('hiddenUsers'));
-    setText(hiddenSection.title, say('hiddenUsersHeader'));
-    setText(hiddenEmpty, say('noHiddenUsers'));
     hiddenRows.update(hiddenUsers);
     for (const { key, user: hidden } of hiddenUsers) {
       const parts = /** @type {RowParts} */ (hiddenParts.get(key));
@@ -182,9 +165,6 @@ export function mountSettings(root, initial) {
     /** @type {Node[]} */
     const sections = [hiddenSection.node];
     if (user && user.admin) {
-      blockedSection.node.setAttribute('aria-label', say('blockedUsers'));
-      setText(blockedSection.title, say('blockedUsersHeader'));
-      setText(blockedEmpty, say('noBlockedUsers'));
       blockedRows.update(blockedUsers);
       for (const { key, user: blocked } of blockedUsers) {
         const parts = /** @type {RowParts} */ (blockedParts.get(key));
@@ -268,42 +248,31 @@ function setText(element, text) {
  * @param {{ id: string }} user
  */
 function userRow(user) {
-  const node = document.createElement('li');
-  node.className = styles.listItem;
-  const username = document.createElement('span');
-  username.className = styles.username;
-  if (user.id !== undefined) {
-    username.title = user.id;
-  }
-  const idLine = document.createElement('div');
-  const label = document.createElement('span');
-  label.className = styles.userId;
-  const value = document.createElement('span');
-  value.textContent = user.id;
-  label.append('id: ', value);
-  idLine.append(label);
+  const node = element('li', { class: styles.listItem });
+  const username = element('span', { class: styles.username, title: user.id });
+  // a record written by something else may lack the id
+  const id = element('span', {}, [user.id ?? '']);
+  const idLine = element('div', {}, [element('span', { class: styles.userId }, ['id: ', id])]);
   return { node, username, idLine };
 }
 
-function section() {
-  const node = document.createElement('div');
-  node.className = styles.section;
-  node.setAttribute('role', 'region');
-  node.setAttribute('aria-label', '');
-  const title = document.createElement('h3');
+/**
+ * @param {string} label  what the region is called
+ * @param {string} heading
+ */
+function section(label, heading) {
+  const node = element('div', { class: styles.section, role: 'region', 'aria-label': label });
+  const title = element('h3', {}, [heading]);
   return { node, title };
 }
 
-function dimmed() {
-  const element = document.createElement('h4');
-  element.className = styles.dimmed;
-  return element;
+/** @param {string} text */
+function dimmed(text) {
+  return element('h4', { class: styles.dimmed }, [text]);
 }
 
 function list() {
-  const element = document.createElement('ul');
-  element.className = styles.list;
-  return element;
+  return element('ul', { class: styles.list });
 }
 
 const messages = defineMessages({

@@ -5,6 +5,8 @@
 // buttons are not registered as custom elements, and their tag names stay for the pages that
 // style them.
 
+import { element } from '../../common/dom.js';
+import { intl } from '../../common/intl.ts';
 import { defineMessages } from '../../common/intl-message.ts';
 import { insertText } from './insert-text.js';
 import { formatSelection, STYLES } from './markdown-format.js';
@@ -54,13 +56,6 @@ const GROUPS = [
  */
 
 /**
- * @typedef {object} ToolbarDeps
- * @property {import('../../common/intl-message.ts').IntlShape} intl
- * @property {() => HTMLTextAreaElement | null} field  the field the buttons edit
- * @property {(files: File[]) => Promise<void>} uploadImages
- */
-
-/**
  * The buttons a key can move between: those on the page, in order. One that takes no space is
  * skipped, as the package skipped it.
  *
@@ -80,20 +75,20 @@ function visibleButtons(toolbar) {
 }
 
 /**
+ * @param {HTMLTextAreaElement} field  the field the buttons edit
+ * @param {(files: File[]) => Promise<void>} uploadImages  attaches the images picked
  * @param {ToolbarProps} initial
- * @param {ToolbarDeps} initialDeps
  */
-export function markdownToolbar(initial, initialDeps) {
+export function markdownToolbar(field, uploadImages, initial) {
   let props = initial;
-  let deps = initialDeps;
 
-  const root = document.createElement('div');
-  root.className = styles.toolbar;
-  root.setAttribute('role', 'toolbar');
-  root.setAttribute('tabindex', '0');
+  const root = element('div', { class: styles.toolbar, role: 'toolbar', tabindex: '0' });
 
-  /** @type {Array<{ node: HTMLElement, label: keyof typeof messages }>} */
-  const labelled = [];
+  /** @param {keyof typeof messages} label */
+  const itemAttributes = (label) => {
+    const text = intl.formatMessage(messages[label]);
+    return { class: styles.item, title: text, 'aria-label': text };
+  };
 
   /**
    * @param {string} style
@@ -101,10 +96,6 @@ export function markdownToolbar(initial, initialDeps) {
    */
   function apply(style, evt) {
     evt?.preventDefault();
-    const field = deps.field();
-    if (!field) {
-      return;
-    }
     field.focus();
     const edit = formatSelection(field.value, field.selectionStart, field.selectionEnd, STYLES[style]);
     field.setSelectionRange(edit.start, edit.end);
@@ -112,41 +103,31 @@ export function markdownToolbar(initial, initialDeps) {
   }
 
   const groups = GROUPS.map((buttons) => {
-    const group = document.createElement('div');
-    group.className = styles.group;
+    const group = element('div', { class: styles.group });
     for (const { tag, style, label, icon } of buttons) {
-      const button = document.createElement(tag);
-      button.className = styles.item;
+      const button = element(tag, itemAttributes(label), [toolbarIcons[icon]()]);
       button.addEventListener('click', (evt) => apply(style, evt));
       button.addEventListener('keydown', (evt) => {
         if (evt.key === ' ' || evt.key === 'Enter') {
           apply(style, evt);
         }
       });
-      button.append(toolbarIcons[icon]());
-      labelled.push({ node: button, label });
       group.append(button);
     }
     root.append(group);
     return group;
   });
 
-  const upload = document.createElement('label');
-  upload.className = styles.item;
-  labelled.push({ node: upload, label: 'attachImage' });
-  const fileInput = document.createElement('input');
-  fileInput.multiple = true;
-  fileInput.className = styles.fileInput;
-  fileInput.type = 'file';
+  const fileInput = element('input', { multiple: true, class: styles.fileInput, type: 'file' });
+  const upload = element('label', itemAttributes('attachImage'), [fileInput, toolbarIcons.image()]);
   fileInput.addEventListener('change', async () => {
     const files = fileInput.files;
     if (!(props.allowUpload && files && files.length !== 0)) {
       return;
     }
-    await deps.uploadImages(Array.from(files));
+    await uploadImages(Array.from(files));
     fileInput.value = '';
   });
-  upload.append(fileInput, toolbarIcons.image());
 
   /** @param {KeyboardEvent} evt */
   function onKeydown(evt) {
@@ -189,11 +170,6 @@ export function markdownToolbar(initial, initialDeps) {
   root.addEventListener('focus', onFirstFocus, { once: true });
 
   function render() {
-    for (const { node, label } of labelled) {
-      const text = deps.intl.formatMessage(messages[label]);
-      node.title = text;
-      node.setAttribute('aria-label', text);
-    }
     if (props.allowUpload && upload.parentNode !== groups[1]) {
       groups[1].append(upload);
     } else if (!props.allowUpload) {
@@ -205,13 +181,9 @@ export function markdownToolbar(initial, initialDeps) {
 
   return {
     root,
-    /**
-     * @param {ToolbarProps} next
-     * @param {ToolbarDeps} nextDeps
-     */
-    update(next, nextDeps) {
+    /** @param {ToolbarProps} next */
+    update(next) {
       props = next;
-      deps = nextDeps;
       render();
     },
     destroy() {
