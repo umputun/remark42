@@ -5,9 +5,6 @@
     "module": "esnext",
     "lib": ["es2021", "dom"],
     "noEmit": true,
-    // the entries written without packages are plain JavaScript, typed in JSDoc comments
-    "allowJs": true,
-    "checkJs": true,
     // the dependency-free tests and every module they reach import with an explicit .ts
     // extension, which is the only form node --test resolves; the build and this compiler both
     // accept it. shipped modules are among them, so the option is not test-only
@@ -23,5 +20,5 @@
     // to the top, and without this list the compiler would load all of them
     "types": ["node"]
   },
-  "include": ["app/typings", "app/**/*.tsx", "app/**/*.ts", "app/**/*.js"]
+  "include": ["app/typings", "app/**/*.tsx", "app/**/*.ts"]
 }

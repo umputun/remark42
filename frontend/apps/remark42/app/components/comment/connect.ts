@@ -4,7 +4,7 @@ import { shallowEqual } from '../../state/shallow-equal.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed } from '../../state/thread.ts';
 
-import { mountComment } from './comment-element.js';
+import { mountComment } from './comment-element.ts';
 
 type CommentProps = Parameters<typeof mountComment>[1];
 

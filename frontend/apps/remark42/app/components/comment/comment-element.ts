@@ -1,0 +1,723 @@
+// A comment in plain TypeScript: its author, time, votes, text and actions, and the reply or edit
+// form under it. mountComment fills an article the caller owns and keeps it current: update()
+// changes the nodes in place, so an open form keeps its text, focus and caret while the comment
+// redraws, and destroy() stops the comment's timers and its parts.
+
+import { classes, element, placeChildren, svgElement, SVG_NS } from '../../common/dom.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
+import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
+import { webAssetUrl } from '../../common/web-asset.ts';
+import { StaticStore } from '../../common/static-store.ts';
+import { copy } from '../../common/copy.ts';
+import { sizeImages } from '../../common/sized-images.ts';
+import {
+  CommentMode,
+  type BlockTTL,
+  type Comment as CommentData,
+  type PostInfo,
+  type User,
+} from '../../common/types.ts';
+import * as comments from '../../state/comments.ts';
+import * as users from '../../state/user.ts';
+import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
+import { postMessageToParent } from '../../utils/post-message.ts';
+import { issueReaderToken } from '../../utils/reader.ts';
+import { avatarElement } from '../avatar/avatar-element.ts';
+import { verificationIcon } from '../icons.ts';
+import { mountCommentForm, type CommentFormProps } from '../comment-form/comment-form-element.ts';
+import { getBlockingDurations } from './getBlockingDurations.ts';
+import { mountVotes } from './votes.ts';
+import { mountActions, type ActionsProps } from './actions.ts';
+import styles from './comment.module.css';
+import './raw-content.css';
+
+// how long Copy shows that the text was copied, and how long a pick of a blocking period waits
+// for the select to settle before it asks
+const COPIED_MS = 3000;
+const BLOCK_WAIT_MS = 100;
+// a delay past 2^31-1 ms fires at once, so a longer edit window is waited out in steps
+const LONGEST_TIMEOUT = 2 ** 31 - 1;
+
+export interface CommentProps {
+  data: CommentData;
+  /** the reader */
+  user: User | null;
+  repliesCount?: number;
+  post_info?: PostInfo;
+  /** the author is blocked */
+  isUserBanned?: boolean;
+  /** whether the reply or the edit form is open */
+  editMode?: CommentMode;
+  /** the thread, the pinned block, or a profile */
+  view: 'main' | 'pinned' | 'user';
+  /** a copy shown outside the thread, with no id of its own */
+  disabled?: boolean;
+  collapsed?: boolean;
+  level?: number;
+  mix?: string;
+}
+
+/** @param root  an empty article; its attributes and children are this component's */
+export function mountComment(root: HTMLElement, initial: CommentProps) {
+  let props = initial;
+  let destroyed = false;
+  let rendering = false;
+  let again = false;
+
+  // what the preact component kept as its state
+  let isCopied = false;
+  let editDeadline: number | undefined = deadlineFor(props);
+  let watchedDeadline: number | undefined;
+  /** the class last written on the article, which a redraw writes again only when it changes */
+  let drawnClass: string | undefined;
+
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let blockTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const say = (name: keyof typeof messages, values: Record<string, string> = {}) =>
+    intl.formatMessage(messages[name], values) as string;
+
+  const titleLink = element('a', { class: styles.titleLink });
+  const title = element('div', { class: styles.title }, [titleLink]);
+
+  const info = element('div', { class: styles.info, 'data-nosnippet': 'true' });
+
+  const avatarBox = element('div', { class: styles.avatar });
+  // made when it is first shown: a collapsed comment or one in a profile shows none
+  let avatar: ReturnType<typeof avatarElement> | undefined;
+
+  const user = element('div', { class: styles.user });
+  const username = element('button', { class: styles.username });
+  username.addEventListener('click', () => toggleUserInfoVisibility());
+
+  const adminBadge = verificationIcon(12, { class: '', title: '' });
+  const verificationButton = element('button', { class: styles.verificationButton, title: say('toggleVerification') }, [
+    adminBadge,
+  ]);
+  verificationButton.addEventListener('click', () => toggleVerify());
+  const readerBadge = verificationIcon(12, {
+    class: styles.verificationIcon,
+    title: say('verifiedUser'),
+  });
+
+  // its source is set when it is first shown: an image loads its source even while it is off the page
+  const patreon = element('img', { width: 12, height: 12 });
+
+  const timeText = element('time');
+  const time = element('a', { href: '', class: styles.time }, [timeText]);
+
+  const parentLink = element('a', { class: styles.threadStarterAnchor, href: '', title: say('goToParent') }, [
+    svgElement('svg', { width: '7', height: '11', xmlns: SVG_NS, viewBox: '0 0 7 11', 'aria-hidden': 'true' }, [
+      svgElement('path', {
+        fill: 'currentColor',
+        d: 'M.815 5.905L2.915 4v7H4.08V4l2.105 1.905.815-.74-3.5-3.17L0 5.165l.815.74zM0 1.045h7V0H0v1.045z',
+      }),
+    ]),
+  ]);
+  parentLink.addEventListener('click', (evt) => scrollToParent(evt));
+
+  const blocked = element('span', { class: styles.status }, [say('blockedUser')]);
+  const deleted = element('span', { class: styles.status }, [say('deletedBadge')]);
+  const pending = element('span', { class: styles.warning }, [say('pendingApproval')]);
+
+  const hiddenNote = element('div', { class: styles.hiddenNote, 'data-nosnippet': 'true' }, [say('hiddenComment')]);
+
+  const body = element('div', { class: styles.body });
+  const text = element('div', { class: classes(styles.text, 'raw-content'), dir: 'auto' });
+  let textHtml: string | undefined;
+
+  let votes: { root: HTMLSpanElement; votes: ReturnType<typeof mountVotes> } | undefined;
+  let actions: { root: HTMLDivElement; actions: ReturnType<typeof mountActions> } | undefined;
+  let form:
+    | {
+        mode: CommentMode;
+        root: HTMLDivElement;
+        form?: ReturnType<typeof mountCommentForm>;
+      }
+    | undefined;
+
+  function deadlineFor(p: CommentProps) {
+    // the reader is taken from the props the deadline is computed for: a comment stays mounted
+    // while the reader signs in or out, and that is exactly when the two differ. Whoever does not
+    // own the comment has no deadline
+    const isOwn = p.user !== null && p.data.user.id === p.user?.id;
+    if (!isOwn) {
+      return undefined;
+    }
+    if (p.user?.admin && StaticStore.config.admin_edit) {
+      return Infinity;
+    }
+    const editDuration = StaticStore.config.edit_duration;
+    // the server allows no edit with a zero window, however the clock correction moves the deadline
+    if (!(editDuration > 0)) {
+      return undefined;
+    }
+    const timeDiff = StaticStore.serverClientTimeDiffMs || 0;
+    const deadline = new Date(p.data.time).getTime() + timeDiff + editDuration * 1000;
+    return deadline > Date.now() ? deadline : undefined;
+  }
+
+  const isAdmin = () => Boolean(props.user?.admin);
+  const isGuest = () => props.user === null;
+  const isAnonymous = () => isUserAnonymous(props.user);
+  const isCurrentUser = () => !isGuest() && props.data.user.id === props.user?.id;
+
+  function avatarProps() {
+    const { user: author } = props.data;
+    return { url: author.picture, size: 24, identicon: isUserAnonymous(author) };
+  }
+
+  function isVotesDisabled() {
+    return Boolean(
+      props.view !== 'main' ||
+      props.post_info?.read_only ||
+      props.data.delete ||
+      isCurrentUser() ||
+      isGuest() ||
+      (!StaticStore.config.anon_vote && isAnonymous())
+    );
+  }
+
+  function setReplyEditState(state: CommentMode) {
+    comments.setCommentMode({ id: props.data.id, state });
+  }
+
+  function toggleReplying() {
+    setReplyEditState(props.editMode === CommentMode.Reply ? CommentMode.None : CommentMode.Reply);
+  }
+
+  function toggleEditing() {
+    setReplyEditState(props.editMode === CommentMode.Edit ? CommentMode.None : CommentMode.Edit);
+  }
+
+  function toggleUserInfoVisibility() {
+    // the page embedding the widget receives this message, so it carries the fields the profile
+    // shows and nothing else of the record, which for an admin holds the commenter's IP hash. Nor
+    // does it say whether the author is the reader: the profile frame asks this frame that itself
+    const { id, name, picture } = props.data.user;
+    postMessageToParent({ profile: { id, name, picture, token: issueReaderToken() } });
+  }
+
+  function togglePin() {
+    const value = !props.data.pin;
+    if (window.confirm(say(value ? 'pinComment' : 'unpinComment'))) {
+      comments.setPinState(props.data.id, value);
+    }
+  }
+
+  function toggleVerify() {
+    const value = !props.data.user.verified;
+    const { id, name } = props.data.user;
+    if (window.confirm(say(value ? 'verifyUser' : 'unverifyUser', { userName: name }))) {
+      users.setVerifiedStatus(id, value);
+    }
+  }
+
+  function blockUser(ttl: BlockTTL) {
+    // the select reports a pick at once, and the question waits for it to settle
+    clearTimeout(blockTimer);
+    blockTimer = setTimeout(() => {
+      const { user: author } = props.data;
+      const blockDuration = getBlockingDurations().find((el) => el.value === ttl);
+      // the placeholder option has no duration
+      if (!blockDuration) {
+        return;
+      }
+      // only the first letter is lowered, so the label reads mid-sentence while languages that
+      // capitalise nouns, such as German, keep them capitalised
+      const duration = blockDuration.label;
+      const question = say('blockUser', {
+        userName: author.name,
+        duration: duration.charAt(0).toLowerCase() + duration.slice(1),
+      });
+      if (window.confirm(question)) {
+        users.blockUser(author.id, author.name, ttl);
+      }
+    }, BLOCK_WAIT_MS);
+  }
+
+  function unblockUser() {
+    const { user: author } = props.data;
+    if (window.confirm(say('unblockUser', { userName: author.name }))) {
+      users.unblockUser(author.id);
+    }
+  }
+
+  function deleteComment() {
+    if (window.confirm(say('deleteMessage'))) {
+      setReplyEditState(CommentMode.None);
+      comments.removeComment(props.data.id);
+    }
+  }
+
+  function toggleApprove() {
+    const { data } = props;
+    comments.approveComment(data.id, data.text, Boolean(data.pendingApproval));
+  }
+
+  function hideUser() {
+    if (!window.confirm(say('hideUserComments', { userName: props.data.user.name }))) {
+      return;
+    }
+    users.hideUser(props.data.user);
+  }
+
+  function scrollToParent(evt: Event) {
+    const parentNode = document.getElementById(`${COMMENT_NODE_CLASSNAME_PREFIX}${props.data.pid}`);
+    evt.preventDefault();
+    if (!parentNode) {
+      return;
+    }
+    const top = parentNode.getBoundingClientRect().top;
+    if (postMessageToParent({ scrollTo: top })) {
+      return;
+    }
+    parentNode.scrollIntoView();
+  }
+
+  async function copyComment() {
+    const { name } = props.data.user;
+    const when = localDatetime(new Date(props.data.time));
+    // the text as shown, which a collapsed comment does not show
+    const content = text.isConnected ? (text.textContent ?? '') : '';
+    try {
+      await copy(`${name} ${when}\n${content}`);
+    } catch (e) {
+      console.log(e);
+    }
+    if (destroyed) {
+      return;
+    }
+    isCopied = true;
+    render();
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => {
+      isCopied = false;
+      render();
+    }, COPIED_MS);
+  }
+
+  /** clears the deadline when it passes, whether or not the countdown next to Edit is shown */
+  function watchEditDeadline() {
+    clearTimeout(deadlineTimer);
+    deadlineTimer = undefined;
+    const deadline = editDeadline;
+    if (deadline === undefined || !Number.isFinite(deadline)) {
+      return;
+    }
+    deadlineTimer = setTimeout(
+      () => {
+        deadlineTimer = undefined;
+        if (Date.now() < deadline) {
+          watchEditDeadline();
+          return;
+        }
+        editDeadline = undefined;
+        render();
+      },
+      Math.min(deadline - Date.now(), LONGEST_TIMEOUT)
+    );
+  }
+
+  function formProps(mode: CommentMode) {
+    const o = props.data;
+    const p: CommentFormProps =
+      mode === CommentMode.Reply
+        ? {
+            id: o.id,
+            user: props.user,
+            mode: 'reply',
+            mix: styles.input,
+            autofocus: true,
+          }
+        : {
+            id: o.id,
+            user: props.user,
+            value: o.orig,
+            mode: 'edit',
+            isReply: Boolean(o.pid),
+            mix: styles.input,
+            errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
+            autofocus: true,
+          };
+    return p;
+  }
+
+  /** What the form does with its text: a reply is added under the comment, an edit replaces its text. */
+  function formHandlers(mode: CommentMode) {
+    return mode === CommentMode.Reply
+      ? {
+          onSubmit: async (value: string, pageTitle: string) => {
+            await comments.addComment(value, pageTitle, props.data.id);
+            setReplyEditState(CommentMode.None);
+          },
+          onCancel: toggleReplying,
+        }
+      : {
+          onSubmit: async (value: string) => {
+            await comments.updateComment(props.data.id, value);
+            setReplyEditState(CommentMode.None);
+          },
+          onCancel: toggleEditing,
+        };
+  }
+
+  /** the form under the comment, or none, as the mode and view ask */
+  function placeForm() {
+    const mode = props.editMode ?? CommentMode.None;
+    const wanted = props.view === 'main' && mode !== CommentMode.None ? mode : CommentMode.None;
+    if (form && form.mode !== wanted) {
+      form.form?.destroy();
+      form = undefined;
+    }
+    if (wanted === CommentMode.None) {
+      return;
+    }
+    if (form) {
+      form.form?.update(formProps(wanted));
+      return;
+    }
+    // mounted by mountPlacedForm once its element is on the page: the form sizes its field to the
+    // text when it mounts, and a detached field has no height to measure
+    form = { mode: wanted, root: element('div') };
+  }
+
+  /** mounts a form placeForm made, now that its element is on the page */
+  function mountPlacedForm() {
+    if (!form || form.form) {
+      return;
+    }
+    form.form = mountCommentForm(form.root, formProps(form.mode), formHandlers(form.mode));
+  }
+
+  function placeVotes() {
+    if (props.view === 'pinned') {
+      votes?.votes.destroy();
+      votes = undefined;
+      return;
+    }
+    const votesProps = {
+      id: props.data.id,
+      vote: props.data.vote,
+      votes: props.data.score,
+      controversy: props.data.controversy,
+      disabled: isVotesDisabled(),
+    };
+    if (votes) {
+      votes.votes.update(votesProps);
+      return;
+    }
+    const votesRoot = element('span');
+    votes = { root: votesRoot, votes: mountVotes(votesRoot, votesProps) };
+  }
+
+  function placeActions() {
+    // only a comment in the thread can be replied to, edited or moderated: a pinned copy and a
+    // comment in a reader's profile draw no actions row
+    if (!((!props.collapsed || !props.data.delete) && props.view === 'main')) {
+      actions?.actions.destroy();
+      actions = undefined;
+      return;
+    }
+    const admin = isAdmin();
+    const editing = props.editMode === CommentMode.Edit;
+    const actionsProps: ActionsProps = {
+      admin,
+      pinned: props.data.pin,
+      copied: isCopied,
+      pendingApproval: props.data.pendingApproval,
+      premoderation: StaticStore.config.premoderation,
+      deleted: props.data.delete,
+      editing,
+      replying: props.editMode === CommentMode.Reply,
+      editable:
+        editDeadline !== undefined &&
+        (props.repliesCount === 0 || (admin && Boolean(StaticStore.config.admin_edit))) &&
+        // the server refuses a commenter's edit on a read-only post; an admin's still goes through.
+        // An editor already open keeps its Cancel
+        (!props.post_info?.read_only || admin || editing),
+      editDeadline,
+      readOnly: props.post_info?.read_only,
+      onToggleReplying: toggleReplying,
+      onDisableEditing: () => {
+        editDeadline = undefined;
+        render();
+      },
+      currentUser: isCurrentUser(),
+      bannedUser: props.isUserBanned,
+      onCopy: () => copyComment(),
+      onTogglePin: togglePin,
+      onToggleEditing: toggleEditing,
+      onDelete: deleteComment,
+      onHideUser: hideUser,
+      onBlockUser: blockUser,
+      onUnblockUser: unblockUser,
+      onToggleApprove: toggleApprove,
+    };
+    if (actions) {
+      actions.actions.update(actionsProps);
+      return;
+    }
+    const actionsRoot = element('div');
+    actions = { root: actionsRoot, actions: mountActions(actionsRoot, actionsProps) };
+  }
+
+  function render() {
+    if (destroyed) {
+      return;
+    }
+    // a part may call back while it is being drawn, as the countdown does when it runs out: the
+    // comment then draws once more after this pass instead of inside it
+    if (rendering) {
+      again = true;
+      return;
+    }
+    rendering = true;
+    try {
+      do {
+        again = false;
+        draw();
+      } while (again && !destroyed);
+    } finally {
+      rendering = false;
+    }
+  }
+
+  function draw() {
+    const o = props.data;
+    const id = props.disabled ? undefined : `${COMMENT_NODE_CLASSNAME_PREFIX}${o.id}`;
+
+    if (watchedDeadline !== editDeadline) {
+      watchedDeadline = editDeadline;
+      watchEditDeadline();
+    }
+
+    // the comment of an author the reader hid is one line that keeps its place and its id, so
+    // the replies under it still have a parent to point at. Nothing of the comment itself is on
+    // the page: no name, no picture, no text and no actions
+    if (o.hidden) {
+      const hiddenClass = classes(styles.root, props.collapsed && styles.collapsed);
+      if (hiddenClass !== drawnClass) {
+        root.className = hiddenClass;
+        drawnClass = hiddenClass;
+      }
+      setId(id);
+      destroyParts();
+      placeChildren(root, [hiddenNote]);
+      return;
+    }
+
+    const admin = isAdmin();
+    const isReplying = props.editMode === CommentMode.Reply;
+    const isEditing = props.editMode === CommentMode.Edit;
+    // TODO: we also have critical_score, so we need to collapse comments with it in future
+    const isUseless =
+      Boolean(props.isUserBanned) ||
+      Boolean(o.delete) ||
+      (o.score < StaticStore.config.low_score && !o.pin && !props.disabled);
+
+    let viewClass;
+    if (props.view === 'main' || props.view === 'pinned') {
+      viewClass = o.user.admin ? styles.viewAdmin : undefined;
+    } else if (props.view === 'user') {
+      viewClass = styles.viewUser;
+    }
+
+    const rootClass = classes(
+      styles.root,
+      viewClass,
+      isUseless && styles.useless,
+      props.view === 'main' && isReplying && styles.replying,
+      props.view === 'main' && isEditing && styles.editing,
+      props.collapsed && styles.collapsed,
+      props.mix
+    );
+    // only when it differs, as preact wrote it: the thread adds a class of its own to highlight the
+    // comment a link points at, and a redraw must leave it on
+    if (rootClass !== drawnClass) {
+      root.className = rootClass;
+      drawnClass = rootClass;
+    }
+    setId(id);
+
+    const link = `${o.locator.url}#${COMMENT_NODE_CLASSNAME_PREFIX}${o.id}`;
+    const top: Node[] = [];
+
+    if (props.view === 'user' && o.title) {
+      titleLink.href = link;
+      titleLink.textContent = o.title;
+      top.push(title);
+    }
+
+    const infoParts: Node[] = [];
+    if (props.view !== 'user' && !props.collapsed) {
+      if (avatar) {
+        avatar.update(avatarProps());
+      } else {
+        avatar = avatarElement(avatarProps());
+        avatarBox.append(avatar.img);
+      }
+      infoParts.push(avatarBox);
+    }
+
+    const userParts: Node[] = [];
+    if (props.view !== 'user') {
+      username.textContent = o.user.name;
+      userParts.push(username);
+    }
+    if (admin && props.view !== 'user') {
+      adminBadge.setAttribute('title', say(o.user.verified ? 'verifiedUser' : 'unverifiedUser'));
+      adminBadge.setAttribute(
+        'class',
+        classes(styles.verificationIcon, !o.user.verified && styles.verificationIconInactive)
+      );
+      userParts.push(verificationButton);
+    }
+    if (!admin && o.user.verified && props.view !== 'user') {
+      userParts.push(readerBadge);
+    }
+    if (o.user.paid_sub) {
+      const patreonSrc = webAssetUrl('patreon.svg');
+      if (patreon.getAttribute('src') !== patreonSrc) {
+        patreon.src = patreonSrc;
+        patreon.alt = say('paidPatreon');
+      }
+      userParts.push(patreon);
+    }
+    placeChildren(user, userParts);
+    infoParts.push(user);
+
+    const when = new Date(o.time);
+    time.href = link;
+    if (Number.isNaN(when.getTime())) {
+      timeText.removeAttribute('datetime');
+    } else {
+      timeText.dateTime = when.toISOString();
+    }
+    timeText.textContent = localDatetime(when);
+    infoParts.push(time);
+
+    if (Boolean(props.level) && (props.level as number) > 0 && props.view === 'main') {
+      parentLink.href = `${o.locator.url}#${COMMENT_NODE_CLASSNAME_PREFIX}${o.pid}`;
+      infoParts.push(parentLink);
+    }
+    if (props.isUserBanned && props.view !== 'user') {
+      infoParts.push(blocked);
+    }
+    if (admin && !props.isUserBanned && o.delete) {
+      infoParts.push(deleted);
+    }
+    // a comment held before premoderation was turned off stays held, so this does not depend on the config
+    if ((admin || isCurrentUser()) && o.pendingApproval && !o.delete) {
+      infoParts.push(pending);
+    }
+    placeVotes();
+    if (votes) {
+      infoParts.push(votes.root);
+    }
+    placeChildren(info, infoParts);
+    top.push(info);
+
+    const bodyParts: Node[] = [];
+    if (!props.collapsed || props.view === 'pinned') {
+      const masked = Boolean(o.pendingApproval) && !o.delete && !admin && !isCurrentUser();
+      const html = o.delete ? say('deletedComment') : masked ? say('pendingApprovalText') : o.text;
+      // only when it differs: setting it again would replace the nodes, and reload the images
+      if (html !== textHtml) {
+        text.innerHTML = html;
+        sizeImages(text);
+        textHtml = html;
+      }
+      // a deleted comment, and one a reader may not see yet, shows the widget's own sentence in place of its text
+      if (o.delete || masked) {
+        text.setAttribute('data-nosnippet', 'true');
+      } else {
+        text.removeAttribute('data-nosnippet');
+      }
+      bodyParts.push(text);
+    }
+    placeActions();
+    if (actions) {
+      bodyParts.push(actions.root);
+    }
+    placeChildren(body, bodyParts);
+    top.push(body);
+
+    placeForm();
+    if (form) {
+      top.push(form.root);
+    }
+
+    placeChildren(root, top);
+    mountPlacedForm();
+  }
+
+  function setId(id: string | undefined) {
+    if (id === undefined) {
+      root.removeAttribute('id');
+    } else {
+      root.id = id;
+    }
+  }
+
+  function destroyParts() {
+    votes?.votes.destroy();
+    votes = undefined;
+    actions?.actions.destroy();
+    actions = undefined;
+    form?.form?.destroy();
+    form = undefined;
+  }
+
+  render();
+
+  return {
+    update(next: CommentProps) {
+      props = next;
+      editDeadline = deadlineFor(props);
+      render();
+    },
+    destroy() {
+      destroyed = true;
+      clearTimeout(deadlineTimer);
+      clearTimeout(copiedTimer);
+      clearTimeout(blockTimer);
+      destroyParts();
+    },
+  };
+}
+
+function localDatetime(date: Date) {
+  return intl.formatMessage(messages.commentTime, {
+    day: intl.formatDate(date),
+    time: intl.formatTime(date),
+  }) as string;
+}
+
+const messages = defineMessages({
+  deleteMessage: { id: 'comment.delete-message', defaultMessage: 'Do you really want to delete this comment?' },
+  hideUserComments: {
+    id: 'comment.hide-user-comment',
+    defaultMessage: 'Do you want to hide all comments by {userName}?',
+  },
+  pinComment: { id: 'comment.pin-comment', defaultMessage: 'Do you want to pin this comment?' },
+  unpinComment: { id: 'comment.unpin-comment', defaultMessage: 'Do you want to unpin this comment?' },
+  verifyUser: { id: 'comment.verify-user', defaultMessage: 'Do you want to verify {userName}?' },
+  unverifyUser: { id: 'comment.unverify-user', defaultMessage: 'Do you want to unverify {userName}?' },
+  blockUser: { id: 'comment.block-user', defaultMessage: 'Do you want to block {userName} {duration}?' },
+  unblockUser: { id: 'comment.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
+  deletedComment: { id: 'comment.deleted-comment', defaultMessage: 'This comment was deleted' },
+  hiddenComment: { id: 'comment.hidden-comment', defaultMessage: 'Comment by a user you have hidden' },
+  toggleVerification: { id: 'comment.toggle-verification', defaultMessage: 'Toggle verification' },
+  verifiedUser: { id: 'comment.verified-user', defaultMessage: 'Verified user' },
+  unverifiedUser: { id: 'comment.unverified-user', defaultMessage: 'Unverified user' },
+  goToParent: { id: 'comment.go-to-parent', defaultMessage: 'Go to parent comment' },
+  expiredTime: { id: 'comment.expired-time', defaultMessage: 'Editing time has expired.' },
+  commentTime: { id: 'comment.time', defaultMessage: '{day} at {time}' },
+  paidPatreon: { id: 'comment.paid-patreon', defaultMessage: 'Patreon Paid Subscriber' },
+  blockedUser: { id: 'comment.blocked-user', defaultMessage: 'Blocked' },
+  deletedBadge: { id: 'comment.deleted-badge', defaultMessage: 'Deleted' },
+  pendingApproval: { id: 'comment.pending-approval', defaultMessage: 'Comment pending approval' },
+  pendingApprovalText: { id: 'comment.pending-approval-text', defaultMessage: 'This comment is pending approval' },
+});

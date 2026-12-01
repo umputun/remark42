@@ -1,6 +1,6 @@
 ---
 worth: yes
-where: frontend/apps/remark42/app/state/loading.ts, frontend/apps/remark42/app/state/comments.ts, frontend/apps/remark42/app/components/auth/auth.module.css, frontend/apps/remark42/app/components/icon-button/icon-button.module.css, frontend/apps/remark42/app/components/comment-form/emoji-completion.js, frontend/apps/remark42/app/common/fetcher.ts, frontend/apps/remark42/app/components/comment/comment-element.js
+where: frontend/apps/remark42/app/state/loading.ts, frontend/apps/remark42/app/state/comments.ts, frontend/apps/remark42/app/components/auth/auth.module.css, frontend/apps/remark42/app/components/icon-button/icon-button.module.css, frontend/apps/remark42/app/components/comment-form/emoji-completion.ts, frontend/apps/remark42/app/common/fetcher.ts, frontend/apps/remark42/app/components/comment/comment-element.ts
 added: 2026-11-30
 ---
 # known widget defects
@@ -35,7 +35,7 @@ Reproduce: load a thread, block `/api/v1/find` in the browser's developer tools,
 ## Keyboard focus on the sign-in provider choices is invisible
 
 `components/auth/auth.module.css`, `.radio` and `.provider`, with the markup from `openDropdown` in
-`components/auth/sign-in.js`: with more than one form provider each choice is a native radio
+`components/auth/sign-in.ts`: with more than one form provider each choice is a native radio
 button followed by its label. The radio is zero by zero pixels with zero opacity, and the label is
 styled only for `:checked`, which the chosen one already matched. Tabbing into the group moves
 focus with no visible change.
@@ -57,7 +57,7 @@ Chrome's developer tools), press Tab until Sign out has focus.
 
 ## The emoji completion popup has no accessible name
 
-`components/comment-form/emoji-completion.js`, `suggestions` and `activate`: typing `:` and a few
+`components/comment-form/emoji-completion.ts`, `suggestions` and `activate`: typing `:` and a few
 letters opens a list of matches. The textarea becomes a combobox that announces a listbox popup,
 and the list is a `ul` with `role="listbox"` and `role="option"` items, but it has no name. A name,
 such as "Emoji suggestions", needs a new message in every catalogue.
@@ -68,7 +68,7 @@ form, and inspect the popup in the accessibility tree.
 ## A sign-in error with a JSON `null` body shows no error
 
 `common/fetcher.ts`, `responseError`, with `handleSubmit` and `errorText` in
-`components/auth/sign-in.js`: for a status the catalogue has no message for (any but 401, 403, 409,
+`components/auth/sign-in.ts`: for a status the catalogue has no message for (any but 401, 403, 409,
 429 and 500) and a body that parses as JSON, the request rejects with the parsed body. A body of
 `null` rejects with `null`, which the form takes as no error: the spinner stops and the form stays
 without a word. The auth endpoints do not send such a body, and a gateway's HTML error page reaches
@@ -80,8 +80,8 @@ anonymously.
 
 ## Saving an edit clears a reply draft to the same comment
 
-`components/comment/comment-element.js`, `formProps`, with `send` and `onInput` in
-`components/comment-form/comment-form-element.js`: the reply form and the edit form of a comment
+`components/comment/comment-element.ts`, `formProps`, with `send` and `onInput` in
+`components/comment-form/comment-form-element.ts`: the reply form and the edit form of a comment
 both keep their draft under the comment's id. Saving an edit removes that key, and typing in the
 edit form overwrites it, so a reply drafted to one's own comment is lost.
 

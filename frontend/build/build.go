@@ -31,7 +31,7 @@ var entries = []struct {
 }{
 	{name: "embed", imports: []string{"./app/embed.ts"}},
 	{name: "deleteme", imports: []string{"./app/deleteme.ts"}},
-	{name: "last-comments", imports: []string{"./app/styles/last-comments-properties.css", "./app/last-comments.js"}},
+	{name: "last-comments", imports: []string{"./app/styles/last-comments-properties.css", "./app/last-comments.ts"}},
 	{name: "remark", imports: []string{"./app/styles/custom-properties.css", "./app/remark.ts"}},
 }
 

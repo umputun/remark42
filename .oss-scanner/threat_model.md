@@ -2,7 +2,7 @@
 
 ## What this project does and where untrusted input enters
 
-Remark42 is a self-hosted comment engine. A Go server (`backend/`) stores comments in BoltDB and serves a REST API; a widget written without a framework, in TypeScript and JSDoc-typed JavaScript (`frontend/apps/remark42/`) is embedded into third-party sites through an iframe and renders comments in the Remark42 origin. The pages that host the widget and the comment counter script `counter.mjs` are plain files in `backend/app/webassets/assets/`, embedded in the binary outside the widget build. One server can host several sites (`--site`), each with its own comments. With the default shared admin store (`--admin.type=shared`), the admin list and admin email are the same for every site (`store/admin/admin.go`); only the RPC admin store (`--admin.type=rpc`) can give each site its own admins.
+Remark42 is a self-hosted comment engine. A Go server (`backend/`) stores comments in BoltDB and serves a REST API; a widget written without a framework, in TypeScript (`frontend/apps/remark42/`) is embedded into third-party sites through an iframe and renders comments in the Remark42 origin. The pages that host the widget and the comment counter script `counter.mjs` are plain files in `backend/app/webassets/assets/`, embedded in the binary outside the widget build. One server can host several sites (`--site`), each with its own comments. With the default shared admin store (`--admin.type=shared`), the admin list and admin email are the same for every site (`store/admin/admin.go`); only the RPC admin store (`--admin.type=rpc`) can give each site its own admins.
 
 Untrusted input comes from:
 

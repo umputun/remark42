@@ -27,13 +27,13 @@
   }
 
   /* the server gives an image it holds its own width and height and the class, and the widget copies
-     them into --width and --height (common/sized-images.js). The image is as wide as its own width and
+     them into --width and --height (common/sized-images.ts). The image is as wide as its own width and
      the height limit allow, max-width narrows it to the column, and its height follows from its width,
      so the browser keeps its space before the image loads. The column stays out of the width itself:
      in a table cell a percentage there has nothing to resolve against before the image loads. contain
      keeps the picture's shape in a box a stored rounded size makes a fraction off */
   & img.sized {
-    /* stylelint-disable-next-line csstools/value-no-unknown-custom-properties -- set by common/sized-images.js */
+    /* stylelint-disable-next-line csstools/value-no-unknown-custom-properties -- set by common/sized-images.ts */
     width: min(calc(var(--width) * 1px), calc(var(--max-height) * var(--width) / var(--height)));
     height: auto;
     object-fit: contain;

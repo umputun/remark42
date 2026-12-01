@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { formatSelection, STYLES } from './markdown-format.js';
+import { formatSelection, STYLES } from './markdown-format.ts';
 
 /**
  * The text after a button, with the selection marked: `[` and `]` around a selection, `|` for a

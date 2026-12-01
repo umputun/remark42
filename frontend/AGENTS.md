@@ -78,11 +78,11 @@ Dockerfile's test step and in `release.yml`.
 
 ## No entry imports a package
 
-No entry imports a package: `app/last-comments.js` with `app/components/list-comments/list-comments.js`
+No entry imports a package: `app/last-comments.ts` with `app/components/list-comments/list-comments.ts`
 builds its list with the DOM API, and the widget in `remark.mjs` is made of plain modules with no
 framework. Most draw into an element they are given and return `update` and `destroy`; the root
 draws itself again from the state and returns nothing, since the widget's document goes with its
-frame, and the profile places itself after the node it is given. They make their elements with `element()` from `common/dom.js`, and their
+frame, and the profile places itself after the node it is given. They make their elements with `element()` from `common/dom.ts`, and their
 SVG with `svgElement()` beside it. What holds it there:
 
 - `refusePackages` in `frontend/build/build.go` fails the build when any entry reaches a file in
@@ -92,8 +92,6 @@ SVG with `svgElement()` beside it. What holds it there:
 
 The rest of this section is about `last-comments`:
 
-- The files are `.js` with types in JSDoc comments. `tsconfig.json` has `allowJs` and `checkJs`, so
-  the type check covers them like the rest, and eslint and prettier cover `.js` already.
 - They import the helpers the rest of the widget uses (`common/constants.config.ts`,
   `common/direction.ts`, `common/fetcher-core.ts`, `utils/getLocale.ts`), by relative path with the
   extension. A helper may be imported there only while it reaches no package itself.

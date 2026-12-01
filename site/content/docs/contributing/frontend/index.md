@@ -6,7 +6,7 @@ aliases:
 
 ## Prerequisites
 
-Frontend for Remark42 is written in TypeScript and plain JavaScript with no framework. Most parts of the widget are modules that draw into an element they are given and return `update`, which brings them up to date with new props, and `destroy`, which takes their timers and listeners away; the root draws itself again from the state. The state is one plain object, `app/state/state.ts`, changed by plain functions that draw the widget again, and the i18n helpers are small local modules under `app/` too. No entry imports a package from `node_modules`.
+Frontend for Remark42 is written in TypeScript with no framework. Most parts of the widget are modules that draw into an element they are given and return `update`, which brings them up to date with new props, and `destroy`, which takes their timers and listeners away; the root draws itself again from the state. The state is one plain object, `app/state/state.ts`, changed by plain functions that draw the widget again, and the i18n helpers are small local modules under `app/` too. No entry imports a package from `node_modules`.
 
 In order to inject Remark42 widgets into websites we use `iframe` and `postMessage` for communication between a site and the widget. Simple widgets like [counter widget](https://remark42.com/docs/configuration/frontend/#counter-widget) can be injected as a script because it doesn't have its own interface.
 
@@ -86,7 +86,7 @@ Run `go -C ../../build run .` inside `./frontend/apps/remark42`, and result file
 ## Code Style
 
 - The project uses TypeScript to analyze code statically
-- The `last-comments` entry, `app/last-comments.js` with `app/components/list-comments/list-comments.js`, is plain JavaScript that imports no package. Its types are JSDoc comments, checked by the same type check, and it builds its elements with the DOM API
+- The `last-comments` entry, `app/last-comments.ts` with `app/components/list-comments/list-comments.ts`, imports no package and builds its elements with the DOM API
 - The type check, Eslint, Stylelint and the prettier check run with `make frontend-checks` from the repository root. It builds an image from `frontend/apps/remark42/Dockerfile.checks`, installs the packages inside it, and runs the checks on a copy of the widget; `make frontend-checks CHECKS="types lint"` runs some of them (`types`, `lint`, `styles`, `format`). CI runs the same image on every pull request
 - `make frontend-format` runs prettier, `eslint --fix` and `stylelint --fix` in the same image and writes the changed files back into `frontend/apps/remark42`
 - If you want IDE integration, you need Eslint and Stylelint plugins, and the packages installed for your editor to find. Nothing in the project needs them on your machine. Eslint reads `eslint.config.mjs` from the directory it is run in, so point your editor at the app directory: for VSCode, `"eslint.workingDirectories": ["frontend/apps/remark42"]`
@@ -94,13 +94,13 @@ Run `go -C ../../build run .` inside `./frontend/apps/remark42`, and result file
 ## CSS Styles
 
 - Component styles use CSS Modules in `component.module.css` files.
-- Use `root` for the component block and camelCase for element and modifier classes; combine classes with `classes()` from `app/common/dom.js`.
-- Keep the stylesheet next to its component, for example `app/components/select/select.module.css` and `app/components/select/select-element.js`.
+- Use `root` for the component block and camelCase for element and modifier classes; combine classes with `classes()` from `app/common/dom.ts`.
+- Keep the stylesheet next to its component, for example `app/components/select/select.module.css` and `app/components/select/select-element.ts`.
 
 ## Imports
 
-- Imports for TypeScript, JavaScript files should be without extension: `./index`, not `./index.ts`
-- The exceptions are the `*.unit.test.ts` files and the plain JavaScript entry: their imports are relative and name the extension, as in `./common/direction.ts`
+- Imports for TypeScript files should be without extension: `./index`, not `./index.ts`
+- The exceptions are the `*.unit.test.ts` files, the `last-comments` entry and the components: their imports are relative and name the extension, as in `./common/direction.ts`
 - If the file resides in the same directory or subdirectory, the import should be relative: `./types/something`
 - Otherwise, it should be imported by absolute path relative to the `app` folder like `common/types` which maps to `./app/common/types.ts` in the build and tsconfig
 - The extension rule and the alias rule above are reversed inside the dependency-free test layer described under Testing, and in any module it imports: node's ESM resolver refuses an extensionless specifier and knows nothing of the alias, so those files write `./types.ts` in full and never `common/…`. The build and `tsc` both resolve the explicit relative form too, which is why the exception costs nothing outside those files. It applies to value imports only; a type-only import erases before either runtime sees it, and keeps the ordinary style
