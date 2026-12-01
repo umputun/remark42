@@ -20,6 +20,21 @@ export function stylesheets(): Array<{ path: string; css: string }> {
     .map((file) => ({ path: file.replaceAll('\\', '/'), css: readFileSync(join(app, file), 'utf8') }));
 }
 
+// Classes the scripts write that no rule styles. They are older than the rules' own names and are
+// kept as they were: a site's own styles and the browser tests find elements by them.
+export const HOOKS = [
+  'auth-back-button',
+  'auth-button',
+  'auth-form',
+  'auth-input-email',
+  'auth-input-username',
+  'auth-submit',
+  'oauth-icon',
+  'profile-title',
+  'profile_current',
+  'sort-picker',
+];
+
 /** The class a site gives the node of the last comments widget; every class of that widget starts with it. */
 export const LAST_COMMENTS_CLASS = 'remark42__last-comments';
 
@@ -143,6 +158,66 @@ export function atRules(css: string): string[] {
   return preludes(css)
     .filter(({ at }) => at)
     .map(({ text }) => text);
+}
+
+/**
+ * A custom property a stylesheet declares: on which selector, written out in full, its value, and
+ * the at-rules it stands in, such as `@media print`, which apply it only where they hold.
+ */
+export type CustomProperty = { selector: string; name: string; value: string; conditions: string[] };
+
+/**
+ * Every custom property a stylesheet declares, in the order of the stylesheet, once for each
+ * selector of the rule that holds it: nested rules are written out as ruleSelectors writes them,
+ * `:root.light, :root.dark { --a: 1 }` declares --a on each of the two, and a declaration in an
+ * at-rule nested in a rule belongs to that rule, as CSS nesting has it. A step of an animation is
+ * a selector of its own, such as `to`, under the condition of its @keyframes.
+ */
+export function customProperties(css: string): CustomProperty[] {
+  const source = withoutComments(css);
+  // strings blanked to the same length, so a brace in one counts for nothing and the positions
+  // still point into the source
+  const masked = source.replace(
+    /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g,
+    (m) => m[0] + ' '.repeat(m.length - 2) + m[0]
+  );
+  const found: CustomProperty[] = [];
+  const open: Array<{ kind: 'rule' | 'at' | 'keyframes'; text: string; resolved: string[] }> = [];
+  let start = 0;
+
+  for (let i = 0; i < masked.length; i++) {
+    const char = masked[i];
+
+    if (char === '{') {
+      const text = masked.slice(start, i).replace(/\s+/g, ' ').trim();
+      const parent = [...open].reverse().find((frame) => frame.kind === 'rule');
+      if (open[open.length - 1]?.kind === 'keyframes') {
+        open.push({ kind: 'rule', text, resolved: [text] });
+      } else if (/^@(-\w+-)?keyframes\b/.test(text)) {
+        open.push({ kind: 'keyframes', text, resolved: [] });
+      } else if (text.startsWith('@')) {
+        open.push({ kind: 'at', text, resolved: [] });
+      } else {
+        open.push({ kind: 'rule', text, resolved: resolve(selectorList(text), parent?.resolved) });
+      }
+      start = i + 1;
+    } else if (char === ';' || char === '}') {
+      const declaration = /^\s*(--[\w-]+)\s*:\s*([\s\S]*?)\s*$/.exec(source.slice(start, i));
+      const rule = [...open].reverse().find((frame) => frame.kind === 'rule');
+      if (declaration && rule) {
+        const conditions = open.filter((frame) => frame.kind !== 'rule').map((frame) => frame.text);
+        for (const selector of rule.resolved) {
+          found.push({ selector, name: declaration[1], value: declaration[2].replace(/\s+/g, ' '), conditions });
+        }
+      }
+      if (char === '}') {
+        open.pop();
+      }
+      start = i + 1;
+    }
+  }
+
+  return found;
 }
 
 /** The selector of every style rule, nested ones written out in full, a list taken apart. */

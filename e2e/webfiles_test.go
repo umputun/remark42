@@ -75,6 +75,7 @@ var documentedWebPaths = []struct {
 	{"/web/privacy.html", "configuration/authorization, pasted into an OAuth application", "text/html", "Privacy Policy"},
 	{"/web/markdown-help.html", "linked by the comment form", "text/html", "Markdown"},
 	{"/web/400x400.jpeg", "embedded by markdown-help.html", "image/jpeg", ""},
+	{"/web/custom.css", "linked by the widget's own document, configuration/frontend/custom-styles", "text/css", ""},
 }
 
 // TestWeb_DocumentedURLsResolve pins the published surface as a compatibility contract. A page or

@@ -60,4 +60,14 @@
   --error-color: 255, 160, 160;
   --error-background: 103, 35, 35;
   --line-brighter-color: 136, 136, 136;
+
+  /* code-highlight. Here and not on the highlighted text itself, so a value a site owner sets on
+     the root reaches it */
+  --chroma-bg: rgb(255, 255, 255, 0.05);
+  --chroma-base: #a0b2b2;
+  --chroma-c: #586e75;
+  --chroma-01: #9ef203;
+  --chroma-03: rgb(80, 180, 252);
+  --chroma-06: #ed403d;
+  --chroma-07: #a1e6fb;
 }

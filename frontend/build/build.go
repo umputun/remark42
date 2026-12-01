@@ -49,7 +49,9 @@ var engines = []api.Engine{
 // lowered lists syntax every engine above reads and the stylesheets still go out without, as they
 // always have: nested rules and range media queries are rewritten into their older form, and four
 // offsets are not folded into inset. A browser older than the list that still runs the scripts
-// keeps its layout, at a cost of a few hundred bytes. A nested rule is also written out as one
+// keeps its layout, at a cost of a few hundred bytes, as long as it reads cascade layers (Chrome
+// and Edge 99, Firefox 97, Safari 15.4): app/remark.css puts every built-in rule in one, which an
+// older browser ignores. A nested rule is also written out as one
 // selector per parent instead of one :is() over all of them, which matters beyond old browsers:
 // :is() takes the weight of its heaviest argument, so the rule would start winning over rules it
 // has always lost to.

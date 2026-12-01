@@ -5,33 +5,38 @@
    The order is part of the styles. Where two rules of the same weight set the same property the
    later file wins, and a component that is given a class of another's relies on coming after it:
    the token field of the sign-in form after the input, the form's buttons after the button, a
-   comment's form after the form. The variables come first. */
-@import url('./styles/custom-properties.css');
-@import url('./styles/global.css');
-@import url('./components/auth/components/button.css');
-@import url('./components/avatar/avatar.css');
-@import url('./components/button/button.css');
-@import url('./components/icon-button/icon-button.css');
-@import url('./components/input/input.css');
-@import url('./components/spinner/spinner.css');
-@import url('./components/telegram/telegram-link.css');
-@import url('./components/auth/components/oauth.css');
-@import url('./components/auth/auth.css');
-@import url('./components/auth-panel/auth-panel.css');
-@import url('./components/dropdown/dropdown.css');
-@import url('./components/comment-form/__subscribe-by-email/subscribe-by-email.css');
-@import url('./components/comment-form/__subscribe-by-rss/subscribe-by-rss.css');
-@import url('./components/comment-form/__subscribe-by-telegram/comment-form__subscribe-by-telegram.css');
-@import url('./components/comment-form/text-expander.css');
-@import url('./components/comment-form/markdown-toolbar.css');
-@import url('./components/comment-form/comment-form.css');
-@import url('./components/tooltip/tooltip.css');
-@import url('./components/comment/comment-votes.css');
-@import url('./components/select/select.css');
-@import url('./components/comment/comment-actions.css');
-@import url('./components/comment/comment.css');
-@import url('./components/comment/raw-content.css');
-@import url('./components/settings/settings.css');
-@import url('./components/thread/thread.css');
-@import url('./components/root/root.css');
-@import url('./components/profile/profile.css');
+   comment's form after the form. The variables come first.
+
+   Every file goes into the remark42 cascade layer. A rule outside any layer wins over every rule
+   in one, whatever its selector, so the instance owner's custom.css, which the widget's document
+   loads after this one, overrides the built-in styles with selectors as short as they like. A
+   built-in !important would turn that round, and there is none. */
+@import url('./styles/custom-properties.css') layer(remark42);
+@import url('./styles/global.css') layer(remark42);
+@import url('./components/auth/components/button.css') layer(remark42);
+@import url('./components/avatar/avatar.css') layer(remark42);
+@import url('./components/button/button.css') layer(remark42);
+@import url('./components/icon-button/icon-button.css') layer(remark42);
+@import url('./components/input/input.css') layer(remark42);
+@import url('./components/spinner/spinner.css') layer(remark42);
+@import url('./components/telegram/telegram-link.css') layer(remark42);
+@import url('./components/auth/components/oauth.css') layer(remark42);
+@import url('./components/auth/auth.css') layer(remark42);
+@import url('./components/auth-panel/auth-panel.css') layer(remark42);
+@import url('./components/dropdown/dropdown.css') layer(remark42);
+@import url('./components/comment-form/__subscribe-by-email/subscribe-by-email.css') layer(remark42);
+@import url('./components/comment-form/__subscribe-by-rss/subscribe-by-rss.css') layer(remark42);
+@import url('./components/comment-form/__subscribe-by-telegram/comment-form__subscribe-by-telegram.css') layer(remark42);
+@import url('./components/comment-form/text-expander.css') layer(remark42);
+@import url('./components/comment-form/markdown-toolbar.css') layer(remark42);
+@import url('./components/comment-form/comment-form.css') layer(remark42);
+@import url('./components/tooltip/tooltip.css') layer(remark42);
+@import url('./components/comment/comment-votes.css') layer(remark42);
+@import url('./components/select/select.css') layer(remark42);
+@import url('./components/comment/comment-actions.css') layer(remark42);
+@import url('./components/comment/comment.css') layer(remark42);
+@import url('./components/comment/raw-content.css') layer(remark42);
+@import url('./components/settings/settings.css') layer(remark42);
+@import url('./components/thread/thread.css') layer(remark42);
+@import url('./components/root/root.css') layer(remark42);
+@import url('./components/profile/profile.css') layer(remark42);

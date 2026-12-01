@@ -14,6 +14,7 @@ import {
   classWritingWords,
   repeatedClasses,
   extendsOneOf,
+  HOOKS,
   imported,
   importsAny,
   keyframesOf,
@@ -22,6 +23,7 @@ import {
   literalWords,
   ruleSelectors,
   stylesheets,
+  withoutComments,
   withoutTestIds,
 } from '../tests/class-names.ts';
 
@@ -49,21 +51,6 @@ const FROM_OUTSIDE = [
 // Classes more than one stylesheet may name: the theme the page is in, set on the root of the
 // widget's document and on the widget itself, which any component may style itself under.
 const SHARED = ['dark'];
-
-// Classes the scripts write that no rule styles. They are older than the rules' own names and are
-// kept as they were: a site's own styles and the browser tests find elements by them.
-const HOOKS = [
-  'auth-back-button',
-  'auth-button',
-  'auth-form',
-  'auth-input-email',
-  'auth-input-username',
-  'auth-submit',
-  'oauth-icon',
-  'profile-title',
-  'profile_current',
-  'sort-picker',
-];
 
 const defined = new Map<string, string[]>();
 // by the name in lower case: a page without a doctype, which last comments may be loaded into,
@@ -305,6 +292,30 @@ describe('the stylesheets a widget is joined from', () => {
   it('are the only ones: a list holds nothing but its files', () => {
     for (const list of LISTS) {
       assert.equal(besidesImports(read(list)), '', `${list} has rules of its own`);
+    }
+  });
+
+  // the widget's document loads the instance owner's custom.css after remark.css, and a rule in no
+  // layer wins over every layered one whatever the selectors: that is what lets the owner's
+  // `.comment-username` beat the built-in `.comment-user .comment-username`
+  it('of the comments widget are all in the remark42 layer, so custom.css wins over them', () => {
+    for (const rule of atRules(read('remark.css'))) {
+      assert.match(
+        rule,
+        /^@import url\(''\) layer\(remark42\)$/,
+        `remark.css: "${rule}" puts a file outside the remark42 layer, where it beats custom.css`
+      );
+    }
+  });
+
+  // an important declaration in a layer beats every one outside it, the owner's included
+  it('of the comments widget mark nothing important', () => {
+    for (const path of imported(read('remark.css'))) {
+      const sheet = relative(app, resolve(app, path)).replaceAll('\\', '/');
+      assert.ok(
+        !/!\s*important/i.test(withoutComments(read(sheet))),
+        `${sheet} marks a declaration important, which custom.css could then not override`
+      );
     }
   });
 });
