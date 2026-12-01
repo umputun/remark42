@@ -24,6 +24,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -686,6 +687,89 @@ func TestServerApp_Shutdown(t *testing.T) {
 		assert.NoError(t, err)
 	case <-time.After(serverStopTimeout):
 		t.Fatal("server app did not stop after context cancel")
+	}
+	app.Wait()
+}
+
+// TestServerApp_RunWaitsForHTTPShutdown checks run returns only after the http server's shutdown has ended.
+// A connection that has sent nothing keeps the shutdown waiting for its deadline, while the server's
+// Run returns as soon as the shutdown starts
+func TestServerApp_RunWaitsForHTTPShutdown(t *testing.T) {
+	app, ctx, cancel := prepServerApp(t, nil)
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- app.run(ctx) }()
+	waitForHTTPServerStart(t, app.Port)
+
+	d := net.Dialer{}
+	conn, err := d.DialContext(t.Context(), "tcp", fmt.Sprintf("127.0.0.1:%d", app.Port))
+	require.NoError(t, err)
+	defer conn.Close()
+	waitForHTTPServerStart(t, app.Port) // the server accepts in order, so once a later request is answered it holds conn
+	cancel()
+
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	case <-time.After(serverStopTimeout):
+		t.Fatal("server app did not stop after context cancel")
+	}
+	buf := make([]byte, 8<<20)
+	stacks := string(buf[:runtime.Stack(buf, true)])
+	assert.NotContains(t, stacks, "(*Rest).Shutdown", "run returned while the http server was still shutting down")
+}
+
+// TestServerApp_RunStopsHTTPWhenHTTPSCannotStart checks that with ssl, when the https server fails to start
+// while the plain http one serves, run shuts that one down too
+func TestServerApp_RunStopsHTTPWhenHTTPSCannotStart(t *testing.T) {
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(context.Background(), "tcp", ":0") // held for the whole test, on all interfaces as the https server binds
+	require.NoError(t, err)
+	defer ln.Close()
+	sslPort := ln.Addr().(*net.TCPAddr).Port
+	app, ctx, cancel := prepServerApp(t, func(o ServerCommand) ServerCommand {
+		o.SSL.Type, o.SSL.Port, o.SSL.Cert, o.SSL.Key = "static", sslPort, "testdata/cert.pem", "testdata/key.pem"
+		return o
+	})
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- app.run(ctx) }()
+	select {
+	case err := <-errCh:
+		assert.NoError(t, err)
+	case <-time.After(serverStopTimeout):
+		t.Fatal("server app did not return after its https server failed to start")
+	}
+	app.Wait()
+
+	// the http redirect server must be gone: its port can be bound again once its listener is closed
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf(":%d", app.Port))
+		if !assert.NoError(c, err, "the http port is still held after run returned") {
+			return
+		}
+		_ = l.Close()
+	}, serverStopTimeout, serverStartPoll)
+}
+
+// TestServerApp_RunReturnsWhenServerCannotStart checks run returns when the http server stops on its own,
+// here because the port is taken, while the context is still live
+func TestServerApp_RunReturnsWhenServerCannotStart(t *testing.T) {
+	app, ctx, cancel := prepServerApp(t, nil)
+	defer cancel()
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(ctx, "tcp", fmt.Sprintf(":%d", app.Port)) // the address run binds, all interfaces
+	require.NoError(t, err)
+	defer ln.Close()
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- app.run(ctx) }()
+	select {
+	case err := <-errCh:
+		assert.NoError(t, err)
+	case <-time.After(serverStopTimeout):
+		t.Fatal("server app did not return after its http server failed to start")
 	}
 	app.Wait()
 }
@@ -1961,12 +2045,8 @@ func createAppFromCmd(t *testing.T, cmd ServerCommand) (*serverApp, context.Cont
 }
 
 func TestMain(m *testing.M) {
-	// ignore is added only for GitHub Actions, can't reproduce locally
 	goleak.VerifyTestMain(
 		m,
-		// the shutdown goroutine in serverApp.run is not joined by Wait, and Rest.Shutdown gives
-		// httpServer.Shutdown a second, which can outlast goleak's retry budget on a loaded runner
-		goleak.IgnoreTopFunction("net/http.(*Server).Shutdown"),
 		// this will be fixed in https://github.com/hashicorp/golang-lru/issues/159
 		goleak.IgnoreTopFunction("github.com/hashicorp/golang-lru/v2/expirable.NewLRU[...].func1"),
 		// regexp2, pulled in by chroma for syntax highlighting, keeps one shared clock goroutine

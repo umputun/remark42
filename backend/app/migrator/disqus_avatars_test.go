@@ -257,6 +257,32 @@ func TestDisqus_ImportAvatarsReaders(t *testing.T) {
 	}
 }
 
+func TestDisqus_ImportAvatarsSkipsWhatImportSkips(t *testing.T) {
+	post := func(id, username, thread string) string {
+		return `<post dsq:id="` + id + `"><message>m</message><createdAt>2020-01-01T10:00:00Z</createdAt>` +
+			`<author><name>` + username + `</name><username>` + username + `</username></author><thread dsq:id="` + thread + `"/></post>`
+	}
+	threads := `<thread dsq:id="t1"><link>https://example.com/p1</link><createdAt>2020-01-01T09:00:00Z</createdAt></thread>` +
+		`<thread dsq:id="t2"><link>https://example.com/p2</link><isDeleted>true</isDeleted></thread>`
+	posts := post("c1", "alice", "t1") + post("c2", "gina", "t2") + post("c3", "hank", "t3")
+
+	f := newFakeDisqus(t)
+	f.images["alice"], f.images["gina"], f.images["hank"] = testPNG(t, color.White), testPNG(t, color.White), testPNG(t, color.White)
+	avatars, _, _ := testAvatars(t, f)
+	ds := newAvatarTestStore(t)
+	export := `<disqus xmlns="http://disqus.com" xmlns:dsq="http://disqus.com/disqus-internals">` + threads + posts + `</disqus>`
+	size, err := (&Disqus{DataStore: ds, avatars: avatars}).Import(strings.NewReader(export), "test")
+	require.NoError(t, err)
+	assert.Equal(t, 1, size)
+	assert.Equal(t, 1, f.requested("alice"))
+	assert.Zero(t, f.requested("gina"), "no avatar for a comment in a deleted thread")
+	assert.Zero(t, f.requested("hank"), "no avatar for a comment whose thread is not in the export")
+
+	_, err = (&Disqus{DataStore: ds, avatars: avatars}).Import(strings.NewReader(`<export>`+threads+posts+`</export>`), "test")
+	require.ErrorContains(t, err, "not a disqus export")
+	assert.Equal(t, 1, f.requested("alice"), "no avatars for a file the import refuses")
+}
+
 func TestDisqus_ImportWithoutAvatars(t *testing.T) {
 	ds := newAvatarTestStore(t)
 	fh := strings.NewReader(`<disqus xmlns="http://disqus.com" xmlns:dsq="http://disqus.com/disqus-internals">` +

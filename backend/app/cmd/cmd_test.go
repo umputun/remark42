@@ -30,6 +30,7 @@ func TestExport_ParseFileName(t *testing.T) {
 			"/tmp/fname-remark-20180821T212615.gz", false},
 		{fileParser{site: "remark", path: "/tmp/blah", file: "fname-{{.XXX}}-{{.YYYY}}-{{.MM}}.gz"},
 			"", true},
+		{fileParser{site: "remark", path: "/tmp/blah", file: "backup-{{.SITE"}, "", true}, // malformed template
 	}
 
 	now := time.Date(2018, 8, 21, 21, 26, 15, 0, time.UTC)

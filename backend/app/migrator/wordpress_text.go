@@ -35,7 +35,6 @@ var (
 	wpEmailClickable  = regexp.MustCompile(`(?i)([\s>])([.0-9a-z_+-]+)@(([0-9a-z-]+\.)+[0-9a-z]{2,})`)
 	wpNestedLinks     = regexp.MustCompile(`(?i)(<a([ \r\n\t]+[^>]+?>|>))<a [^>]+?>([^>]+?)</a></a>`)
 	wpPseudoTagURL    = regexp.MustCompile(`^<\s*\w{1,20}://`)
-	wpURLBadChars     = regexp.MustCompile(`(?i)[^a-z0-9\-~+_.?#=!&;,/:%@$|*'()\[\]\x{80}-\x{10FFFF}]`)
 )
 
 // wpMaxURLLen is the length of the longest url make_clickable links
@@ -91,7 +90,7 @@ func wpURLLink(m []string) string {
 	if url = wpEscURL(url); url == "" {
 		return m[0]
 	}
-	return m[1] + `<a href="` + url + `"` + wpRel(url) + `>` + url + `</a>` + suffix
+	return m[1] + `<a href="` + url + `">` + url + `</a>` + suffix
 }
 
 func wpWebFtpLink(m []string) string {
@@ -102,25 +101,12 @@ func wpWebFtpLink(m []string) string {
 	if dest = wpEscURL(dest); dest == "" {
 		return m[0]
 	}
-	return m[1] + `<a href="` + dest + `"` + wpRel(dest) + `>` + dest + `</a>` + ret
-}
-
-// wpRel is the rel attribute WordPress gives a link in a comment
-func wpRel(url string) string {
-	scheme, _, _ := strings.Cut(url, ":")
-	if scheme = strings.ToLower(scheme); scheme == "http" || scheme == "https" {
-		return ` rel="nofollow ugc"`
-	}
-	return ` rel="ugc"`
+	return m[1] + `<a href="` + dest + `">` + dest + `</a>` + ret
 }
 
 // wpEscURL cleans a url for display as esc_url does, and returns an empty string for a scheme WordPress does not link
 func wpEscURL(url string) string {
 	url = strings.ReplaceAll(strings.TrimSpace(url), " ", "%20")
-	url = wpURLBadChars.ReplaceAllString(url, "")
-	if url == "" {
-		return ""
-	}
 	if !strings.HasPrefix(strings.ToLower(url), "mailto:") {
 		for _, s := range []string{"%0d", "%0a", "%0D", "%0A"} {
 			url = strings.ReplaceAll(url, s, "")
