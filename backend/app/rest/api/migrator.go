@@ -340,6 +340,8 @@ func (m *Migrator) runImport(siteID, provider, tmpfile string) {
 
 // runInBackground runs an import or a remap that holds the site's migration slot, releases the slot when it ends and logs
 // how it went. A panic is logged and flushes the site's cache, so an importer bug does not stop the server.
+// Known limitation, left on purpose: shutdown does not wait for this work, so an import or remap stopped after clearing
+// the site leaves only the comments written so far and can lose the users' email, Telegram and GitHub details.
 func (m *Migrator) runInBackground(what, siteID string, work func() (int, error)) {
 	defer m.clearBusy(siteID)
 	defer func() {
