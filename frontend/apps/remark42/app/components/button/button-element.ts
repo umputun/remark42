@@ -13,13 +13,13 @@ interface ButtonLook {
   type?: 'button' | 'submit' | 'reset';
 }
 
-/** The class the preact Button in this directory gives a button. */
+/** The class of a widget button: its kind, size and any extra classes. */
 export function buttonClassName({ kind, size, mix, className }: ButtonLook) {
   return classes(styles.root, kind && KIND[kind], size && SIZE[size], ...(Array.isArray(mix) ? mix : [mix]), className);
 }
 
 /**
- * A button drawn as the preact Button in this directory draws it. The caller sets the text,
+ * A widget button with the class buttonClassName gives it. The caller sets the text,
  * handlers and any further attributes.
  */
 export function buttonElement(look: ButtonLook) {

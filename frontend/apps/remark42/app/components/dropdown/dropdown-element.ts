@@ -1,6 +1,6 @@
 // A dropdown in plain TypeScript: a link-styled title button and, while open, a panel with the
 // content. The content is built each time the panel opens and destroyed when it closes, so every
-// opening starts from a fresh state, as the preact Dropdown's children did.
+// opening starts from a fresh state.
 //
 // A click outside closes the panel, and so does the embedding page's clickOutside message, unless
 // the content keeps it open (a step that waits for something from outside the widget). Opening a
@@ -78,7 +78,7 @@ export function dropdownElement(
     root.className = classes(styles.root, active && styles.active, props.mix);
     root.dataset.dropdown = 'true';
     title.className = buttonClassName({ kind: 'link', mix: styles.title });
-    // written out as false while closed, as preact writes an aria attribute given false
+    // written out as false while closed, so assistive technology reads the button as collapsed
     title.setAttribute('aria-expanded', active ? 'true' : 'false');
     title.disabled = Boolean(props.disabled);
     if (props.buttonTitle === undefined) {

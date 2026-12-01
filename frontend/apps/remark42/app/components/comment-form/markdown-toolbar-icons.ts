@@ -1,4 +1,4 @@
-// The markdown toolbar's icons in plain TypeScript, drawn as the preact icons drew them.
+// The markdown toolbar's icons in plain TypeScript.
 
 import { svgElement } from '../../common/dom.ts';
 import styles from './markdown-toolbar.module.css';

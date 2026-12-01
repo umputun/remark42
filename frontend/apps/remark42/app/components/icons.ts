@@ -1,4 +1,4 @@
-// The widget's icons, drawn as the preact icons drew them. Each draws a new copy, and the
+// The widget's icons. Each draws a new copy, and the
 // attributes a caller passes follow the size and shape ones.
 
 import { SVG_NS, svgElement } from '../common/dom.ts';

@@ -54,8 +54,19 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
 
   const isUndeleted = (comment: Comment) => !comment.delete;
 
+  /** the requests of the thread from its start still on their way, which threadSettled waits for */
+  const fromStart = new Set<Promise<unknown>>();
+
   /** requests the thread from its start and puts it into the state, with or without the loading state */
-  const requestComments = async (withPreloader: boolean, limit: Limit = firstPage): Promise<Tree> => {
+  const requestComments = (withPreloader: boolean, limit: Limit = firstPage): Promise<Tree> => {
+    const request = loadFromStart(withPreloader, limit);
+    const settled = request.catch(() => undefined);
+    fromStart.add(settled);
+    void settled.then(() => fromStart.delete(settled));
+    return request;
+  };
+
+  const loadFromStart = async (withPreloader: boolean, limit: Limit): Promise<Tree> => {
     threadRequests++;
     const preloaderRequest = withPreloader ? ++preloaderRequests : 0;
     if (withPreloader) {
@@ -244,5 +255,17 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
     }
   };
 
-  return { fetchComments, reloadComments, loadMoreComments };
+  /**
+   * resolves once every request of the thread from its start has settled, one made while waiting
+   * included, in whatever order they answer. Such a request drops or replaces a page loaded meanwhile,
+   * so a caller that needs that page waits for this before it looks at the state. Not for use inside
+   * loadMoreComments, which a reload can wait for itself
+   */
+  const threadSettled = async (): Promise<void> => {
+    while (fromStart.size > 0) {
+      await Promise.all(fromStart);
+    }
+  };
+
+  return { fetchComments, reloadComments, loadMoreComments, threadSettled };
 }

@@ -337,6 +337,65 @@ describe('a thread loaded in pages', () => {
     assert.deepEqual(comments().page, { countLeft: 1, lastComment: 'c9', loaded: 1, undeleted: 1 });
   });
 
+  it('settles once every request of the thread from its start has answered, one made while waiting too', async () => {
+    const { request, loading, comments, sortBy } = setup();
+    const first = deferred<Tree>();
+    const second = deferred<Tree>();
+    request.returnOnce(first.promise);
+    request.returnOnce(second.promise);
+
+    const loads = [loading.fetchComments()];
+    let settled = false;
+    const waiting = loading.threadSettled().then(() => {
+      settled = true;
+    });
+    await until(() => request.calls.length === 1, 'the first request');
+    loads.push(sortBy('+time'));
+    await until(() => request.calls.length === 2, 'the second request');
+    first.resolve(tree([node('c1')], { count_left: 1, last_comment: 'c1' }));
+    await loads[0];
+    await new Promise((r) => setImmediate(r));
+    assert.equal(settled, false, 'the second request is still on its way');
+
+    request.resolveAlways(tree([node('c9')], { count_left: 0, last_comment: 'c9' }));
+    second.resolve(tree([node('c9')], { count_left: 0, last_comment: 'c9' }));
+    await waiting;
+
+    assert.deepEqual(comments().topComments, ['c9']);
+  });
+
+  it('settles only after an older request of the thread from its start answers after a newer one', async () => {
+    const { request, loading, sortBy } = setup();
+    const older = deferred<Tree>();
+    const newer = deferred<Tree>();
+    request.returnOnce(older.promise);
+    request.returnOnce(newer.promise);
+
+    const loads = [loading.fetchComments()];
+    await until(() => request.calls.length === 1, 'the older request');
+    loads.push(sortBy('+time'));
+    await until(() => request.calls.length === 2, 'the newer request');
+    let settled = false;
+    const waiting = loading.threadSettled().then(() => {
+      settled = true;
+    });
+    newer.resolve(tree([node('c9')], { count_left: 0, last_comment: 'c9' }));
+    await loads[1];
+    await new Promise((r) => setImmediate(r));
+    assert.equal(settled, false, 'the older request is still on its way');
+
+    request.resolveAlways(tree([node('c9')], { count_left: 0, last_comment: 'c9' }));
+    older.resolve(tree([node('c1')], { count_left: 1, last_comment: 'c1' }));
+    await Promise.all(loads);
+    await waiting;
+    assert.equal(settled, true);
+  });
+
+  it('settles at once with no request of the thread from its start on its way', async () => {
+    const { loading } = setup();
+    await loading.threadSettled();
+  });
+
   it('reloads as many comments as are loaded', async () => {
     const { request, loading, comments } = setup();
     // the loaded part comes back whole, up to c7 where it ended

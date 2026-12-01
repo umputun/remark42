@@ -1,4 +1,4 @@
-// The OAuth sign-in buttons in plain TypeScript, drawn as the preact OAuth component draws them.
+// The OAuth sign-in buttons in plain TypeScript.
 
 import { classes, element } from '../../../common/dom.ts';
 import { BASE_URL } from '../../../common/constants.config.ts';

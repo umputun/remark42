@@ -9,9 +9,9 @@ import { dropdownElement } from '../../dropdown/dropdown-element.ts';
 import styles from './subscribe-by-rss.module.css';
 import type { User } from '../../../common/types.ts';
 
-/** The address of a feed. */
-export function createSubscribeUrl(type: 'post' | 'site' | 'reply', urlParams: string = '') {
-  return `${BASE_URL}${API_BASE}/rss/${type}?site=${siteId}${urlParams}`;
+/** The address of a feed, with the site and the parameters given escaped. */
+export function createSubscribeUrl(type: 'post' | 'site' | 'reply', params: Record<string, string> = {}) {
+  return `${BASE_URL}${API_BASE}/rss/${type}?${new URLSearchParams({ site: siteId, ...params })}`;
 }
 
 /**
@@ -35,12 +35,16 @@ export function mountSubscribeByRss(root: HTMLElement, initial: User | null) {
     return { destroy() {} };
   });
 
+  // the feed of replies is the reader's own, so a guest has none
   function feeds(): Array<[string, string]> {
-    return [
-      [createSubscribeUrl('post', `&url=${url}`), intl.formatMessage(messages.thread)],
+    const list: Array<[string, string]> = [
+      [createSubscribeUrl('post', { url }), intl.formatMessage(messages.thread)],
       [createSubscribeUrl('site'), intl.formatMessage(messages.site)],
-      [createSubscribeUrl('reply', `&user=${user?.id ?? null}`), intl.formatMessage(messages.replies)],
     ];
+    if (user) {
+      list.push([createSubscribeUrl('reply', { user: user.id }), intl.formatMessage(messages.replies)]);
+    }
+    return list;
   }
 
   return {

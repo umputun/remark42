@@ -168,7 +168,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     children.push(submit);
     placeChildren(form, children);
     placeChildren(slot, [form]);
-    // measured only when its text changes, as the preact field was, so a height the reader dragged
+    // measured only when its text changes, so a height the reader dragged
     // survives a redraw of the comment form
     if (step !== 'token') {
       drawnToken = null;

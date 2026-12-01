@@ -1,6 +1,6 @@
 // The comment form in plain TypeScript: the markdown toolbar, the field with its emoji completion,
-// the errors, the buttons, the sign-in form for a guest, the subscriptions and the preview. It draws
-// the markup the preact class component drew and updates its nodes in place, so the field keeps
+// the errors, the buttons, the sign-in form for a guest, the subscriptions and the preview. It
+// updates its nodes in place, so the field keeps
 // its focus, caret and undo history while the form redraws.
 
 import { getPreview as fetchPreview, uploadImage as sendImage } from '../../common/api.ts';
@@ -213,8 +213,8 @@ export function mountCommentForm(
     const text = value.substring(0, StaticStore.config.max_comment_size);
     updatePersistedComments(props.id, value);
     if (text !== value) {
-      // text cut at the limit goes back into the field once the event is over, as the preact form
-      // wrote it after its render: an insert that fired the event checks the field's text when the
+      // text cut at the limit goes back into the field once the event is over: an insert that fired
+      // the event checks the field's text when the
       // event returns, and the cut text would make it give up the browser's own insert for good
       cutPending = true;
       queueMicrotask(() => {

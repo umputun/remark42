@@ -11,7 +11,7 @@ interface AvatarProps {
   identicon?: boolean;
 }
 
-/** The user's picture, drawn as the preact Avatar draws it. update() changes the same image. */
+/** The user's picture. update() changes the same image. */
 export function avatarElement(initial: AvatarProps) {
   const img = element('img', { alt: '', decoding: 'async', 'aria-hidden': 'true' });
   // set before the source, which starts the load: a picture out of view waits until it nears the

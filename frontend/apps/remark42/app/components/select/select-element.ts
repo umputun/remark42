@@ -28,9 +28,9 @@ interface SelectProps {
 const ICON_SIZE = { sm: 10, md: 12 };
 
 /**
- * A select drawn as the preact Select draws it: the selected item's label over a native select
- * that holds every item. A pick the reader makes stays until the selected item passed changes, as
- * with the preact one, so with none passed the label stays the first item's after a change.
+ * A select drawn as the selected item's label over a native select that holds every item. A pick
+ * the reader makes stays until the selected item passed changes, so with none passed the label
+ * stays the first item's after a change.
  */
 export function selectElement(initial: SelectProps) {
   let props = initial;
