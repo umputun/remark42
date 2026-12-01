@@ -156,6 +156,14 @@ enforce this, and the fix has to be a separate `import type { ... }` statement. 
 still loaded. That is also why `no-duplicate-imports` runs with `allowSeparateTypeImports`, since a
 module legitimately appears twice.
 
+## Only syntax that erases
+
+esbuild and node's test runner both drop the types one file at a time, so the sources use only
+TypeScript that disappears with them: no `enum`, no `namespace` that holds values, no parameter
+property and no `import x = require()`. `erasableSyntaxOnly` in `tsconfig.json` fails the type check
+on any of them; node fails only the files a unit test loads. A set of named values is a `const`
+object with `as const` and a type of its values, as `CommentMode` in `common/types.ts` is.
+
 ## Held-back majors
 
 These were deliberately not bumped because each is a config-migration or bundle-changing major, not a drop-in update — don't bump them opportunistically inside an unrelated dependency PR:

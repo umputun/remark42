@@ -12,6 +12,10 @@
     "strict": true,
     "moduleResolution": "node",
     "verbatimModuleSyntax": true,
+    // only syntax that goes away with the types: no enum, no namespace with values, no parameter
+    // property, no import assignment. esbuild and node --test drop the types of one file at a
+    // time, so what a source says is what runs
+    "erasableSyntaxOnly": true,
     "resolveJsonModule": true,
     "baseUrl": "app",
     "esModuleInterop": true,
