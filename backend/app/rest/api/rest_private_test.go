@@ -1044,6 +1044,64 @@ func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
 	}
 }
 
+// an edit that puts a published comment on hold again is announced to the admins, as a new held comment is, since
+// the comment disappears from the page until one of them approves it. An edit that keeps the comment published,
+// an edit of a comment already held and a delete send nothing
+func TestRest_UpdateHoldingAgainNotifiesAdmins(t *testing.T) {
+	for _, tc := range []struct {
+		strategy        string
+		published, held string // the text of an edit that keeps the comment published, and of one that holds it
+	}{
+		{strategy: "all", published: "hello world", held: "hello changed world"},
+		{strategy: "links", published: "hello again", held: "hello [link](https://example.com)"},
+	} {
+		t.Run(tc.strategy, func(t *testing.T) {
+			mockDestination := &fakeDestination{}
+			ts, srv := startupT(t, func(srv *Rest) {
+				p, err := NewPremoderator(tc.strategy, srv.DataService)
+				require.NoError(t, err)
+				srv.Premoderator = p
+				srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+			})
+			defer srv.NotifyService.Close()
+
+			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+			id := addComment(t, store.Comment{Text: "hello world", Locator: locator}, ts)
+			waitForCount(t, 1, func() int { return len(mockDestination.Get()) }, "the new comment is announced")
+			_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
+			require.NoError(t, err)
+
+			edit := func(text string, del bool) {
+				body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+					fmt.Sprintf(`{"text": %q, "summary": "edit", "delete": %t}`, text, del), devToken)
+				require.Equal(t, http.StatusOK, code, body)
+			}
+			// the next announcement, made after the calls that send nothing, is that of a comment by another user
+			nextIsOther := func(want int, msg string) {
+				otherID := addComment(t, store.Comment{Text: "another comment", Locator: store.Locator{SiteID: "remark42",
+					URL: "https://radio-t.com/blah2"}}, ts)
+				waitForCount(t, want, func() int { return len(mockDestination.Get()) })
+				assert.Equal(t, otherID, mockDestination.Get()[want-1].Comment.ID, msg)
+			}
+
+			edit(tc.published, false)
+			nextIsOther(2, "an edit that keeps the comment published sends nothing")
+
+			edit(tc.held, false)
+			waitForCount(t, 3, func() int { return len(mockDestination.Get()) }, "the edit that holds the comment is announced")
+			r := mockDestination.Get()[2]
+			assert.Equal(t, id, r.Comment.ID)
+			assert.Equal(t, notify.AudienceAdmins, r.Audience, "to the admins only")
+			assert.True(t, r.Comment.PendingApproval, "as a held comment")
+			assert.Contains(t, r.Comment.Orig, tc.held, "with the new text")
+
+			edit(tc.held+" more", false)
+			edit("", true)
+			nextIsOther(4, "an edit of a held comment and a delete send nothing")
+		})
+	}
+}
+
 // TestRest_UpdatePremoderationLinks verifies the PremoderationLinks strategy on edit:
 // removing links auto-approves, verified/admin bypass link changes, and unchanged links keep status.
 func TestRest_UpdatePremoderationLinks(t *testing.T) {

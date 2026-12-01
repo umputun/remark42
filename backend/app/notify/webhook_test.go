@@ -140,4 +140,19 @@ func TestWebhook_HeldComment(t *testing.T) {
 	// a user-only request reaches no webhook
 	require.NoError(t, wh.Send(context.Background(), Request{Comment: store.Comment{ID: "1"}, Audience: AudienceUsers}))
 	assert.JSONEq(t, `{"text": "comment is pending approval", "orig": "comment is pending approval"}`, got, "nothing sent")
+
+	// an edit that held a published comment again leaves out the summary the author gave it, which is not shown either,
+	// and keeps the time of the edit, while an edit of a published comment keeps both
+	wh, err = NewWebhook(WebhookParams{URL: ts.URL,
+		Template: `{"summary": {{.Edit.Summary | escapeJSONString}}, "time": {{.Edit.Timestamp.Format "2006-01-02" | escapeJSONString}}}`})
+	require.NoError(t, err)
+	edit := &store.Edit{Timestamp: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Summary: "the summary as typed"}
+	c.Edit = edit
+	require.NoError(t, wh.Send(context.Background(), Request{Comment: c, Audience: AudienceAdmins}))
+	assert.JSONEq(t, `{"summary": "", "time": "2026-12-01"}`, got, "a held edit")
+	assert.Equal(t, "the summary as typed", edit.Summary, "the caller's edit is left as it is")
+
+	c.PendingApproval = false
+	require.NoError(t, wh.Send(context.Background(), Request{Comment: c, Audience: AudienceAdmins}))
+	assert.JSONEq(t, `{"summary": "the summary as typed", "time": "2026-12-01"}`, got, "a published edit")
 }

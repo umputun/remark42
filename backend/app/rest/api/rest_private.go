@@ -297,6 +297,7 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	editReq := service.EditRequest{Orig: edit.Text, Summary: edit.Summary, Delete: edit.Delete, Admin: user.Admin}
+	heldAgain := false // the edit put a published comment on hold, set by NeedApproval
 
 	// the new text is held to the rules of a new comment; a delete carries no text and is not checked
 	if !edit.Delete {
@@ -312,13 +313,16 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// decided from the comment as stored when the edit is made, as an admin may approve or reject it meanwhile
+		// decided from the comment as stored when the edit is made, as an admin may approve or reject it meanwhile.
+		// The call runs under the lock of the post, which also tells whether the edit holds a published comment again
 		editReq.NeedApproval = func(stored store.Comment) (bool, error) {
-			return s.premoderator.UpdateNeedApproval(stored, edited)
+			pending, e := s.premoderator.UpdateNeedApproval(stored, edited)
+			heldAgain = e == nil && pending && !stored.PendingApproval
+			return pending, e
 		}
 	}
 
-	_, err = s.dataService.EditComment(locator, id, editReq)
+	updated, err := s.dataService.EditComment(locator, id, editReq)
 	if errors.Is(err, service.ErrRestrictedWordsFound) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentRestrictWords)
 		return
@@ -331,6 +335,12 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope, user.ID))
+
+	// a published comment the edit put on hold disappears from the page, so the admins are told about it as about
+	// a new held comment. Its readers were told when it was published, and learn about the new text once it is approved
+	if heldAgain && s.notifyService != nil {
+		s.notifyService.Submit(notify.Request{Comment: updated, Audience: notify.AudienceAdmins})
+	}
 
 	// answer with what a read returns: the record EditComment hands back is the stored one
 	res, err := s.dataService.Get(locator, id, rest.GetUserOrEmpty(r))
