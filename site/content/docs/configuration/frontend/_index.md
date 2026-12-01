@@ -175,6 +175,10 @@ var remark_config = {
 follows the theme as it switches, through `changeTheme` or `'auto'`. Check a value passed only in `custom_properties`
 on white and on the dark theme's dark grey.
 
+The colors of highlighted code in comments, the `--chroma-` variables, follow the same rule: a value
+passed in `custom_properties` applies in both themes, and the same name in `custom_properties_dark`
+replaces it while the widget is dark.
+
 `custom_properties` and `custom_properties_dark` reach the comments widget only. The last comments
 widget renders into your page and keeps the defaults, and the counter takes its styling from your
 page.
