@@ -263,6 +263,8 @@ func TestComment_SetDeleted(t *testing.T) {
 		Votes:     map[string]bool{"uu": true},
 		Pin:       true,
 		PostTitle: "post title",
+		// held for premoderation, which a delete ends
+		PendingApproval: true,
 	}
 
 	comment.SetDeleted(SoftDelete)
@@ -276,6 +278,7 @@ func TestComment_SetDeleted(t *testing.T) {
 	assert.True(t, comment.Deleted)
 	assert.Nil(t, comment.Edit)
 	assert.False(t, comment.Pin)
+	assert.False(t, comment.PendingApproval, "a deleted comment is not held")
 	assert.Equal(t, User{Name: "username", ID: "userid", Picture: "pic", Admin: false, Blocked: false, IP: "123"}, comment.User)
 }
 
@@ -292,6 +295,8 @@ func TestComment_SetDeletedHard(t *testing.T) {
 		Votes:     map[string]bool{"uu": true},
 		Pin:       true,
 		PostTitle: "post title",
+		// held for premoderation, which a delete ends
+		PendingApproval: true,
 	}
 
 	comment.SetDeleted(HardDelete)
@@ -305,6 +310,7 @@ func TestComment_SetDeletedHard(t *testing.T) {
 	assert.True(t, comment.Deleted)
 	assert.Nil(t, comment.Edit)
 	assert.False(t, comment.Pin)
+	assert.False(t, comment.PendingApproval, "a deleted comment is not held")
 	assert.Equal(t, User{Name: "deleted", ID: "deleted", Picture: "", Admin: false, Blocked: false, IP: ""}, comment.User)
 }
 

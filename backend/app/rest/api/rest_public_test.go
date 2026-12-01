@@ -805,7 +805,7 @@ func TestPublic_FindCommentsCtrl_ConsistentCount(t *testing.T) {
 		{"sort=-score&url=test-url&since=" + sinceTS[3], fmt.Sprintf(`"score":-2,"vote":0,"controversy":1.5874010519681994,"time":%q,"pendingApproval":false}],"info":{"url":"test-url","count":3`, formattedTS[6])},
 		{"sort=+controversy&url=test-url&since=" + sinceTS[5], fmt.Sprintf(`"score":-2,"vote":0,"controversy":1.5874010519681994,"time":%q,"pendingApproval":false}],"info":{"url":"test-url","count":1`, formattedTS[6])},
 		// three comments of which last one deleted and doesn't have controversy so returned last
-		{"sort=-controversy&url=test-url&since=" + sinceTS[5], fmt.Sprintf(`"score":0,"vote":0,"time":%q,"delete":true,"pendingApproval":true}],"info":{"url":"test-url","count":1`, formattedTS[7])},
+		{"sort=-controversy&url=test-url&since=" + sinceTS[5], fmt.Sprintf(`"score":0,"vote":0,"time":%q,"delete":true,"pendingApproval":false}],"info":{"url":"test-url","count":1`, formattedTS[7])},
 		// test readonly status for the post without comments
 		{"url=readonly-test", `"info":{"count":0,"count_left":0,"read_only":true`},
 		{"format=tree&url=readonly-test", `"info":{"count":0,"count_left":0,"read_only":true`},

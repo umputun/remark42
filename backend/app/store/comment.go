@@ -115,7 +115,9 @@ func (c *Comment) SetDeleted(mode DeleteMode) {
 	c.Edit = nil
 	c.Deleted = true
 	c.Pin = false
-	c.PendingApproval = true
+	// a deleted comment has nothing left to approve, and stays in its thread as the parent of its replies, so it
+	// is not held whatever it was before
+	c.PendingApproval = false
 
 	if mode == HardDelete {
 		c.User.Name = "deleted"
