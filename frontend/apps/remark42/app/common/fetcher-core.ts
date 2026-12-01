@@ -16,7 +16,7 @@ export type Payload = BodyInit | Record<string, unknown> | null;
 export const JWT_HEADER = 'X-JWT';
 /** Header name for XSRF token */
 export const XSRF_HEADER = 'X-XSRF-TOKEN';
-/** Header asking the backend to set its auth cookies in the partitioned form as well */
+/** Header marking a framed widget's request for the backend's embedded-session handling; see frameHeaders */
 export const PARTITIONED_COOKIE_HEADER = 'X-Remark42-Partitioned-Cookie';
 
 /**

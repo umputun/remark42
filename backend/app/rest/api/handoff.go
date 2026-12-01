@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -140,12 +139,8 @@ var (
 // create starts a transaction and returns its id and the value of its binding cookie
 func (s *handoffStore) create(challenge, site string) (id, binding string, err error) {
 	idb, bb := make([]byte, 16), make([]byte, 32)
-	if _, err = rand.Read(idb); err != nil {
-		return "", "", fmt.Errorf("can't make sign-in id: %w", err)
-	}
-	if _, err = rand.Read(bb); err != nil {
-		return "", "", fmt.Errorf("can't make sign-in binding: %w", err)
-	}
+	_, _ = rand.Read(idb) // never returns an error, aborts the program on failure
+	_, _ = rand.Read(bb)
 	id, binding = hex.EncodeToString(idb), base64.RawURLEncoding.EncodeToString(bb)
 
 	s.mu.Lock()
@@ -371,7 +366,7 @@ func (h *handoffs) servesSite(site string) bool {
 	if site == "" {
 		return false
 	}
-	if h.tokens == nil || h.tokens.AudienceReader == nil {
+	if h.tokens.AudienceReader == nil {
 		return len(site) <= handoffMaxSite
 	}
 	sites, err := h.tokens.AudienceReader.Get()
@@ -568,10 +563,7 @@ func (h *handoffs) redeemCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cid := make([]byte, 20)
-	if _, err = rand.Read(cid); err != nil {
-		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't make claim's id", rest.ErrInternal)
-		return
-	}
+	_, _ = rand.Read(cid) // never returns an error, aborts the program on failure
 	// a session of its own: the same account, issued now, with an id, and so an xsrf token, the
 	// session the popup holds does not share
 	claims := token.Claims{
@@ -828,7 +820,7 @@ func (h *handoffs) sessions(next http.Handler) http.Handler {
 // not a session this server issued
 func (h *handoffs) embeddedClaims(r *http.Request) (claims token.Claims, mine bool) {
 	c, err := r.Cookie(embeddedJWTCookie)
-	if err != nil || h.tokens == nil {
+	if err != nil {
 		return token.Claims{}, false
 	}
 	claims, err = h.tokens.Parse(c.Value)
@@ -841,7 +833,7 @@ func (h *handoffs) embeddedClaims(r *http.Request) (claims token.Claims, mine bo
 // seesAccount returns the first of the ordinary JWTs that is a session of the account and site of
 // claims, renewable or not: the frame sees remark42's own session for it
 func (h *handoffs) seesAccount(ordinary []string, claims token.Claims) (token.Claims, bool) {
-	if claims.User == nil || h.tokens == nil {
+	if claims.User == nil {
 		return token.Claims{}, false
 	}
 	for _, tkn := range ordinary {

@@ -6,7 +6,7 @@ title: API
 
 A request is authenticated in one of three ways:
 
-- the `JWT` cookie set at login, with the `X-XSRF-TOKEN` header carrying the value of the `XSRF-TOKEN` cookie. An expired cookie token is renewed;
+- the `JWT` cookie set at login, with the `X-XSRF-TOKEN` header carrying the value of the `XSRF-TOKEN` cookie. An expired cookie token is renewed. A widget framed by another site over HTTPS sends `X-Remark42-Partitioned-Cookie: 1` with its requests, and when it uses a session of its own, the session's cookies are `__Host-JWT-EMBEDDED` and `__Host-XSRF-TOKEN-EMBEDDED`, used in the same way;
 - the token in the `X-JWT` header, with no XSRF header; a token in the `jwt` query parameter is ignored. A header token must not be expired, and it takes precedence over the cookie, so a request carrying one does not renew the cookie session. With `AUTH_SEND_JWT_HEADER` set, a response that issues or renews a token carries it in the `X-JWT` header, which the built-in CORS policy does not expose to cross-origin scripts. A response served from the session of a widget framed by another site, which lives in that widget's own cookies, carries none;
 - Basic auth as user `admin` with the `ADMIN_PASSWD` password, which makes the request an admin of every site.
 
@@ -71,7 +71,7 @@ const (
 - `GET /auth/list` - list of enabled providers
 - `GET /auth/logout` - logout
 
-Any other path under `/auth/` gets 404, apart from `/auth/{provider}/callback`, where a provider sends the user back.
+The authentication handler answers no other path under `/auth/` and returns 404 for it, apart from `/auth/{provider}/callback`, where a provider sends the user back, and `/auth/{provider}/logout` of a registered provider, which signs out as `/auth/logout` does. Paths under `/auth/handoff/` are internal to the widget framed by another site, which uses them to bring a sign-in made in a popup into its own cookies.
 
 ## Commenting
 
@@ -336,7 +336,7 @@ http://oldsite.com/from-old-page/1 https://newsite.com/to-new-page/1
 - `PUT /api/v1/admin/pin/{id}?site=site-id&url=post-url&pin=1` - pin (`pin=1`) or unpin (any other value) comment
 - `PUT /api/v1/admin/comment/{id}/approve?site=site-id&url=post-url&approved=1` - approve (`approved=1`) or reject (any other value) a comment held for premoderation. Under `PREMODERATION=first`, approving a held comment also releases the author's other held comments. A deleted comment is left as it is. With `PREMODERATION=none` a rejection gets 400 and changes nothing, while an approval is accepted, for a comment held before premoderation was turned off. Returns `{"id": "...", "locator": {"site": "...", "url": "..."}, "approved": true}`
 - `GET /api/v1/admin/user/{userid}?site=site-id` - get user's info, taken from the user's latest comment that is not deleted; a user without one gets 400
-- `DELETE /api/v1/admin/user/{userid}?site=site-id` - delete the user's comments and stored details; succeeds even if the user has no comments or is already absent. The comments stay as deleted placeholders without the text and the user's name. The pictures the user uploaded that the user's comments show are removed too, except those that another user's comment on the same posts shows. The avatar is removed when a comment that is not deleted gives its URL
+- `DELETE /api/v1/admin/user/{userid}?site=site-id` - delete the user's comments and stored details; succeeds even if the user has no comments or is already absent. The comments stay as deleted placeholders without the text and the user's name. The pictures the user uploaded that the user's comments show are removed too, except those that another user's comment on the same posts shows. The avatar is kept, since every site of the instance shares it
 - `PUT /api/v1/admin/readonly?site=site-id&url=post-url&ro=1` - set (`ro=1`) or clear (any other value) read-only status. A post that is read-only by `READONLY_AGE` cannot be cleared and gets 403
 - `PUT /api/v1/admin/verify/{userid}?site=site-id&verified=1` - set (`verified=1`) or clear (any other value) verified status
 - `PUT /api/v1/admin/title/{id}?site=site-id&url=post-url` - set the comment's `title` to the title of the post page

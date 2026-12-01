@@ -312,34 +312,31 @@ func TestAdmin_DeleteUserPictures(t *testing.T) {
 	}
 }
 
-func TestAdmin_DeleteUserAvatar(t *testing.T) {
-	for _, tt := range []struct{ avatarExists, held bool }{{true, false}, {false, false}, {true, true}} {
-		avatarExists := tt.avatarExists
-		// a held comment, the only one the user has, gives the avatar as well
-		t.Run(fmt.Sprintf("avatar exists %v, held %v", avatarExists, tt.held), func(t *testing.T) {
+// a site admin's deletion removed the avatar every site of the server shares
+func TestAdmin_DeleteUserKeepsAvatar(t *testing.T) {
+	for _, commented := range []bool{true, false} {
+		t.Run(fmt.Sprintf("commented on this site %v", commented), func(t *testing.T) {
 			ts, srv := startupT(t)
+			avatars := srv.Authenticator.AvatarProxy().Store
 
-			avatarFile := testAvatarDir(srv) + "/42/pic.image"
-			if avatarExists {
-				require.NoError(t, os.MkdirAll(filepath.Dir(avatarFile), 0o700))
-				require.NoError(t, os.WriteFile(avatarFile, []byte("some image data"), 0o600))
-			}
-			c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
-				User:            store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/pic.image"},
-				PendingApproval: tt.held}
-			_, err := srv.DataService.Create(c)
+			avatarID, err := avatars.Put("user1", strings.NewReader("picture"))
 			require.NoError(t, err)
+			if commented {
+				_, err = srv.DataService.Create(store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
+					URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1", ID: "user1",
+					Picture: "https://demo.remark42.com/api/v1/avatar/" + avatarID}})
+				require.NoError(t, err)
+			}
 
-			_, code := call(t, http.MethodDelete, ts.URL+"/api/v1/admin/user/user1?site=remark42", "", adminPasswd)
-			assert.Equal(t, http.StatusOK, code, "a missing avatar does not fail the deletion")
-			assert.NoFileExists(t, avatarFile, "user's avatar removed on admin user deletion")
+			body, code := call(t, http.MethodDelete, ts.URL+"/api/v1/admin/user/user1?site=remark42", "", adminPasswd)
+			require.Equal(t, http.StatusOK, code, body)
+			_, _, err = avatars.Get(avatarID)
+			require.NoError(t, err, "avatar kept")
 		})
 	}
 }
 
-// a failed avatar removal leaves the user in place, so a retry still finds the avatar in the comments,
-// and a successful deletion flushes the cached comments
-func TestAdmin_DeleteUserAvatarRemoveError(t *testing.T) {
+func TestAdmin_DeleteUserFlushesCache(t *testing.T) {
 	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
 	require.NoError(t, err)
 	ts, srv := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
@@ -361,21 +358,7 @@ func TestAdmin_DeleteUserAvatarRemoveError(t *testing.T) {
 	}
 	require.Contains(t, findText(), "test test #1") // cached from here on
 
-	// a non-empty directory where the avatar file is expected makes Store.Remove fail with a real error
-	avatarFile := testAvatarDir(srv) + "/42/pic.image"
-	require.NoError(t, os.MkdirAll(avatarFile, 0o700))
-	require.NoError(t, os.WriteFile(avatarFile+"/child", []byte("x"), 0o600))
-
-	assert.Equal(t, http.StatusInternalServerError, deleteUser(), "avatar-store failure surfaces")
-	comments, err := srv.DataService.User("remark42", "user1", 0, 0, store.User{})
-	require.NoError(t, err, "comments stay when the avatar removal fails")
-	require.Len(t, comments, 1)
-
-	// the store works again: the retry removes the avatar and the comments
-	require.NoError(t, os.RemoveAll(avatarFile))
-	require.NoError(t, os.WriteFile(avatarFile, []byte("some image data"), 0o600))
 	assert.Equal(t, http.StatusOK, deleteUser())
-	assert.NoFileExists(t, avatarFile, "avatar removed on retry")
 	assert.Empty(t, findText(), "cached comments flushed after the deletion")
 }
 
@@ -1309,40 +1292,33 @@ func TestAdmin_ApprovePreviousComments(t *testing.T) {
 // a user's avatar can be stored twice: under the user ID, where the providers store it, and in another
 // file the current picture names, as for a GitHub user signed in before the account check. A deletion
 // removes both
-func TestAdmin_DeleteUserAvatarUnderUserID(t *testing.T) {
-	for _, byAdmin := range []bool{true, false} {
-		t.Run(fmt.Sprintf("by admin %v", byAdmin), func(t *testing.T) {
-			ts, srv := startupT(t)
-			avatars := srv.Authenticator.AvatarProxy().Store
+func TestAdmin_DeleteMeAvatarUnderUserID(t *testing.T) {
+	ts, srv := startupT(t)
+	avatars := srv.Authenticator.AvatarProxy().Store
 
-			earlier, err := avatars.Put("user1", strings.NewReader("earlier picture"))
-			require.NoError(t, err)
-			current, err := avatars.Put("user1-account", strings.NewReader("current picture"))
-			require.NoError(t, err)
-			require.NotEqual(t, earlier, current)
-			user := store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/" + current}
-			_, err = srv.DataService.Create(store.Comment{Text: "test", Locator: store.Locator{SiteID: "remark42",
-				URL: "https://radio-t.com/blah"}, User: user})
-			require.NoError(t, err)
+	earlier, err := avatars.Put("user1", strings.NewReader("earlier picture"))
+	require.NoError(t, err)
+	current, err := avatars.Put("user1-account", strings.NewReader("current picture"))
+	require.NoError(t, err)
+	require.NotEqual(t, earlier, current)
+	user := store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/" + current}
+	_, err = srv.DataService.Create(store.Comment{Text: "test", Locator: store.Locator{SiteID: "remark42",
+		URL: "https://radio-t.com/blah"}, User: user})
+	require.NoError(t, err)
 
-			method, url := http.MethodDelete, ts.URL+"/api/v1/admin/user/user1?site=remark42"
-			if !byAdmin {
-				method, url = http.MethodGet, ts.URL+"/api/v1/admin/deleteme?token="+deleteMeToken(t, srv, "remark42", "user1", user.Picture)
-			}
-			body, code := call(t, method, url, "", adminPasswd)
-			require.Equal(t, http.StatusOK, code, body)
+	body, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/deleteme?token="+deleteMeToken(t, srv, "remark42", "user1", user.Picture),
+		"", adminPasswd)
+	require.Equal(t, http.StatusOK, code, body)
 
-			for name, avatarID := range map[string]string{"the picture's avatar": current, "the avatar under the user id": earlier} {
-				_, _, err = avatars.Get(avatarID)
-				assert.Error(t, err, "%s is removed", name)
-			}
-		})
+	for name, avatarID := range map[string]string{"the picture's avatar": current, "the avatar under the user id": earlier} {
+		_, _, err = avatars.Get(avatarID)
+		assert.Error(t, err, "%s is removed", name)
 	}
 }
 
 // a GitHub user who signed in before the account check has the earlier picture under the login-based ID and
 // the current one under the account-based ID; a deletion that knows only the earlier one removes both
-func TestAdmin_DeleteUserAvatarOfGithubAccount(t *testing.T) {
+func TestAdmin_DeleteMeAvatarOfGithubAccount(t *testing.T) {
 	ts, srv := startupT(t)
 	avatars := srv.Authenticator.AvatarProxy().Store
 
@@ -1357,7 +1333,8 @@ func TestAdmin_DeleteUserAvatarOfGithubAccount(t *testing.T) {
 		URL: "https://radio-t.com/blah"}, User: user})
 	require.NoError(t, err)
 
-	body, code := call(t, http.MethodDelete, ts.URL+"/api/v1/admin/user/github_login?site=remark42", "", adminPasswd)
+	body, code := call(t, http.MethodGet,
+		ts.URL+"/api/v1/admin/deleteme?token="+deleteMeToken(t, srv, "remark42", "github_login", user.Picture), "", adminPasswd)
 	require.Equal(t, http.StatusOK, code, body)
 
 	for name, avatarID := range map[string]string{"the earlier picture": earlier, "the current picture": current} {
