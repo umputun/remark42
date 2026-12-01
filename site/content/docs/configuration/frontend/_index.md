@@ -121,12 +121,15 @@ var remark_config = {
 The widget reads this once, when it loads. Changing it after the widget is already showing has no
 effect until the page is reloaded.
 
-**Note:** `custom_properties` technically accepts any CSS custom property the widget's stylesheets
-define (see [`custom-properties.css`](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/styles/custom-properties.css)).
-The supported ones are `--font-family` and the four color variables in
-[Changing the widget's colors](#changing-the-widgets-colors). Anything else is best-effort: `--font-size`,
-for example, isn't wired to anything, because most components set their own font size, and any other
-property can be renamed, change what it colors or stop working in a future version.
+**Note:** `custom_properties` takes any of the color variables listed in
+[Custom styles](/docs/configuration/frontend/custom-styles/), and those keep their names between
+versions. What each one colors can change: the four color variables in
+[Changing the widget's colors](#changing-the-widgets-colors) and `--font-family` are the ones meant
+for this option. `--font-size`, for example, isn't wired to anything, because most components set
+their own font size.
+
+To change more than colors and the font, give the widget a stylesheet of your own: see
+[Custom styles](/docs/configuration/frontend/custom-styles/).
 
 #### Changing the widget's colors
 

@@ -20,7 +20,7 @@ Remark42 is a self-hosted, lightweight and simple (yet functional) comment engin
 * No external databases, everything embedded in a single data file
 * Fully dockerized and can be deployed in a single command
 * Self-contained executable can be deployed directly to Linux, Windows, macOS and FreeBSD
-* Clean, lightweight and customizable UI with light and dark themes
+* Clean, lightweight and customizable UI with light and dark themes, and [a stylesheet of your own](https://remark42.com/docs/configuration/frontend/custom-styles/) on top
 * Multi-site mode from a single instance
 * Integration with automatic SSL (direct or via [Reproxy](https://remark42.com/docs/manuals/reproxy/))
 * [Privacy focused](https://remark42.com/#privacy)

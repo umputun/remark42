@@ -14,6 +14,7 @@ import {
   classWritingWords,
   repeatedClasses,
   extendsOneOf,
+  HOOKS,
   imported,
   importsAny,
   keyframesOf,
@@ -50,21 +51,6 @@ const FROM_OUTSIDE = [
 // Classes more than one stylesheet may name: the theme the page is in, set on the root of the
 // widget's document and on the widget itself, which any component may style itself under.
 const SHARED = ['dark'];
-
-// Classes the scripts write that no rule styles. They are older than the rules' own names and are
-// kept as they were: a site's own styles and the browser tests find elements by them.
-const HOOKS = [
-  'auth-back-button',
-  'auth-button',
-  'auth-form',
-  'auth-input-email',
-  'auth-input-username',
-  'auth-submit',
-  'oauth-icon',
-  'profile-title',
-  'profile_current',
-  'sort-picker',
-];
 
 const defined = new Map<string, string[]>();
 // by the name in lower case: a page without a doctype, which last comments may be loaded into,

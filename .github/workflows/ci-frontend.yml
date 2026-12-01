@@ -11,6 +11,10 @@ on:
       # the message catalogs, which the translation check and the tests read
       - "backend/app/webassets/assets/*.json"
       - "!**.md"
+      # the unit tests check this page lists the class names and colour variables the widget has
+      - "site/content/docs/configuration/frontend/custom-styles.md"
+      # and that the widget's document keeps the classes of its own markup
+      - "backend/app/webassets/assets/iframe.html"
   pull_request:
     paths:
       - ".github/workflows/ci-frontend.yml"
@@ -19,6 +23,10 @@ on:
       # the message catalogs, which the translation check and the tests read
       - "backend/app/webassets/assets/*.json"
       - "!**.md"
+      # the unit tests check this page lists the class names and colour variables the widget has
+      - "site/content/docs/configuration/frontend/custom-styles.md"
+      # and that the widget's document keeps the classes of its own markup
+      - "backend/app/webassets/assets/iframe.html"
 
 jobs:
   translations-check:

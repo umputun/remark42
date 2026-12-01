@@ -20,6 +20,10 @@
 				"href": "/configuration/frontend/spa/"
 			},
 			{
+				"title": "Custom styles",
+				"href": "/configuration/frontend/custom-styles/"
+			},
+			{
 				"title": "Backend configuration",
 				"href": "/configuration/parameters/"
 			},
