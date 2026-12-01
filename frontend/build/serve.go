@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"path"
 	"strings"
 	"sync"
@@ -143,45 +141,4 @@ func devHandler(latest *built, assetsDir string, backend *url.URL) http.Handler 
 	mux.Handle("/web/", web)
 	mux.Handle("/{$}", http.RedirectHandler("/web/", http.StatusFound))
 	return mux
-}
-
-// readEnvFile reads KEY=VALUE lines the way node's own reader does: a value may be quoted, with
-// either quote or with backticks, and what follows a # after an unquoted value is a comment. A missing file is the usual case and
-// reads as empty.
-func readEnvFile(file string) (map[string]string, error) {
-	f, err := os.Open(file) //nolint:gosec // the path is the app directory given on the command line
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close() //nolint:errcheck // read-only
-
-	env := map[string]string{}
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
-		if !ok {
-			continue
-		}
-		env[strings.TrimSpace(key)] = envValue(strings.TrimSpace(value))
-	}
-	return env, scanner.Err()
-}
-
-func envValue(value string) string {
-	if value != "" && strings.ContainsRune("\"'`", rune(value[0])) {
-		if end := strings.IndexByte(value[1:], value[0]); end >= 0 {
-			return value[1 : end+1]
-		}
-	}
-	if comment := strings.IndexByte(value, '#'); comment >= 0 {
-		value = value[:comment]
-	}
-	return strings.TrimSpace(value)
 }

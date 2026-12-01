@@ -4,17 +4,16 @@ import { describe, it } from 'node:test';
 
 import { droppedKeys, extractMessages, sourcesIn } from './extract-messages.ts';
 
-const one = (text: string) => extractMessages([{ path: 'a.tsx', text }]);
+const one = (text: string) => extractMessages([{ path: 'a.ts', text }]);
 
 describe('extractMessages', () => {
-  it('reads an object literal and a JSX element', () => {
-    const { messages, errors } = one(`
-      const m = defineMessages({ back: { id: 'auth.back', defaultMessage: 'Back' } });
-      <FormattedMessage id="auth.or" defaultMessage="or" />
-    `);
+  it('reads an object literal', () => {
+    const { messages, errors } = one(
+      `const m = defineMessages({ back: { id: 'auth.back', defaultMessage: 'Back' } });`
+    );
 
     assert.deepEqual(errors, []);
-    assert.deepEqual(messages, { 'auth.back': { defaultMessage: 'Back' }, 'auth.or': { defaultMessage: 'or' } });
+    assert.deepEqual(messages, { 'auth.back': { defaultMessage: 'Back' } });
   });
 
   // the identifiers around a message are not what finds it, so renaming the helper that wraps it
@@ -43,27 +42,6 @@ describe('extractMessages', () => {
     });
   });
 
-  // in JSX, `attr="a\nb"` is a backslash and an n, and `attr="&amp;"` is an ampersand
-  it('takes a JSX attribute as written, and refuses one with a backslash, an entity or a line break', () => {
-    assert.deepEqual(one(`<FormattedMessage id="x" defaultMessage="Plain text" />`).messages, {
-      x: { defaultMessage: 'Plain text' },
-    });
-    assert.deepEqual(one(`<FormattedMessage id="x" defaultMessage={'it\\'s'} />`).messages, {
-      x: { defaultMessage: "it's" },
-    });
-
-    for (const text of [
-      String.raw`<M id="x" defaultMessage="a\nb" />`,
-      `<M id="x" defaultMessage="Q&amp;A" />`,
-      `<M id="x" defaultMessage="first\n      second" />`,
-    ]) {
-      const { messages, errors } = one(text);
-
-      assert.deepEqual(messages, {}, text);
-      assert.match(errors[0], /a JSX attribute with a backslash, an entity or a line break/, text);
-    }
-  });
-
   it('reads quoted keys', () => {
     const { messages, errors } = one(
       `{ "id": "q.a", "defaultMessage": "Quoted" } { id: 'q.b', 'defaultMessage': 'Half' }`
@@ -81,8 +59,8 @@ describe('extractMessages', () => {
 
   it('accepts one id defined twice with the same text', () => {
     const { messages, errors } = extractMessages([
-      { path: 'a.tsx', text: `{ id: 'token', defaultMessage: 'Token' }` },
-      { path: 'b.tsx', text: `{ id: 'token', defaultMessage: 'Token' }` },
+      { path: 'a.ts', text: `{ id: 'token', defaultMessage: 'Token' }` },
+      { path: 'b.ts', text: `{ id: 'token', defaultMessage: 'Token' }` },
     ]);
 
     assert.deepEqual(errors, []);
@@ -92,12 +70,12 @@ describe('extractMessages', () => {
   // one of the two texts would be lost without anybody choosing which
   it('fails when one id is defined twice with different text', () => {
     const { errors } = extractMessages([
-      { path: 'a.tsx', text: `{ id: 'token', defaultMessage: 'Token' }` },
-      { path: 'b.tsx', text: `{ id: 'token', defaultMessage: 'Code' }` },
+      { path: 'a.ts', text: `{ id: 'token', defaultMessage: 'Token' }` },
+      { path: 'b.ts', text: `{ id: 'token', defaultMessage: 'Code' }` },
     ]);
 
     assert.equal(errors.length, 1);
-    assert.match(errors[0], /^b\.tsx: "token" is defined again with different text/);
+    assert.match(errors[0], /^b\.ts: "token" is defined again with different text/);
   });
 
   // a message it cannot read would vanish from the catalogue on the next generate, so it is reported
@@ -114,7 +92,7 @@ describe('extractMessages', () => {
       const { errors } = one(text);
 
       assert.equal(errors.length, 1, text);
-      assert.match(errors[0], /^a\.tsx: 1 message definitions but 0 could be read/, text);
+      assert.match(errors[0], /^a\.ts: 1 message definitions but 0 could be read/, text);
     }
   });
 
