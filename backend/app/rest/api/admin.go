@@ -64,32 +64,16 @@ func (a *admin) deleteCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	R.RenderJSON(w, R.JSON{"id": id, "locator": locator})
 }
 
-// DELETE /user/{userid}?site=siteID - removes the user's avatar, hard-deletes all their comments and the
-// pictures they uploaded that no other user's comment on those pages uses, and drops their stored details
+// DELETE /user/{userid}?site=siteID - hard-deletes all the user's comments on the site and the pictures
+// they uploaded that no other user's comment on those pages uses, and drops their stored details. The
+// avatar stays: the avatar store is shared by every site of the server, and a site admin can't tell
+// whether the user's comments on another site still show it
 func (a *admin) deleteUserCtrl(w http.ResponseWriter, r *http.Request) {
 	userID := r.PathValue("userid")
 	siteID := r.URL.Query().Get("site")
 	log.Printf("[INFO] delete all user comments for %s, site %s", userID, siteID)
 
-	// the route carries only the user ID, so take the avatar from a comment and remove it before the
-	// hard delete clears the comments: if the removal fails, nothing is deleted yet and a retry still
-	// finds the avatar, and a retry after a failed DeleteUser meets avatar.ErrNotFound, which is tolerated
-	picture := ""
-	// read as the user, so a held comment, which may be all they have, gives the avatar as well
-	comments, err := a.dataService.User(siteID, userID, 1, 0, store.User{ID: userID})
-	switch {
-	case err == nil && len(comments) > 0:
-		picture = comments[0].User.Picture
-	case err != nil:
-		log.Printf("[WARN] can't get comments of user %s on site %s to find the avatar, %v", userID, siteID, err)
-	}
-	if err = a.removeAvatar(picture, userID, siteID); err != nil {
-		rest.SendErrorJSONAs(w, r, http.StatusInternalServerError, err, fmt.Errorf("avatar store error"),
-			"can't delete user's avatar", rest.ErrInternal)
-		return
-	}
-
-	if err = a.dataService.DeleteUser(siteID, userID, store.HardDelete); err != nil {
+	if err := a.dataService.DeleteUser(siteID, userID, store.HardDelete); err != nil {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't delete user", rest.ErrInternal)
 		return
 	}

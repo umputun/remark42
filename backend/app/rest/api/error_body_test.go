@@ -164,26 +164,6 @@ func TestRest_VoteSameIP(t *testing.T) {
 	assert.NotContains(t, body, store.HashValue("127.0.0.1", secret), "no address hash in the body")
 }
 
-func TestAdmin_DeleteUserAvatarErrorBody(t *testing.T) {
-	ts, srv := startupT(t)
-	logs := captureLog(t)
-
-	c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
-		User: store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/pic.image"}}
-	_, err := srv.DataService.Create(c)
-	require.NoError(t, err)
-	avatarFile := blockAvatarRemoval(t, srv)
-
-	body, code := call(t, http.MethodDelete, ts.URL+"/api/v1/admin/user/user1?site=remark42", "", adminPasswd)
-	e := decodeError(t, body)
-
-	assert.Equal(t, http.StatusInternalServerError, code)
-	assert.Equal(t, errorResponse{Error: "avatar store error", Details: "can't delete user's avatar", Code: 0}, e,
-		"the store error is replaced in the body")
-	assert.NotContains(t, body, serverDir(srv), "no server path in the body")
-	assert.Contains(t, logs.String(), avatarFile, "the store error, with the path, is still logged")
-}
-
 func TestAdmin_DeleteMeRequestAvatarErrorBody(t *testing.T) {
 	ts, srv := startupT(t)
 	logs := captureLog(t)
