@@ -100,8 +100,10 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
         change((s) => {
           s.comments.isFetching = false;
           // the failure is the reader's to see only while there is no thread: once one has loaded,
-          // even an empty one or by a request made later, it stays on screen as it was
-          if (!threadLoaded) s.comments.loadError = err;
+          // even an empty one or by a request made later, it stays on screen as it was. A request can
+          // be rejected with nothing, as an error status with the JSON body `null` is, and null here
+          // means no failure, so such a rejection is kept as an error of its own
+          if (!threadLoaded) s.comments.loadError = err ?? new Error('the request failed without a reason');
         });
       }
       throw err;

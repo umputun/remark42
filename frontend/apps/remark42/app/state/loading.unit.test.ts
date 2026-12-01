@@ -841,6 +841,17 @@ describe('a first load that fails', () => {
     assert.notEqual(comments().loadError, null);
   });
 
+  it('shows a failure that came with no reason', async () => {
+    const { request, loading, comments } = setup();
+    // what the fetcher rejects with for an error status whose body is the JSON `null`
+    request.returnOnce(Promise.reject(null));
+
+    await assert.rejects(loading.fetchComments());
+
+    assert.equal(comments().isFetching, false);
+    assert.ok(comments().loadError instanceof Error, 'a failure with no reason still has to reach the reader');
+  });
+
   it('leaves the preloader to a later request still on its way', async () => {
     const { request, loading, comments } = setup();
     let fail!: (err: Error) => void;
