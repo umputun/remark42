@@ -339,7 +339,8 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	s.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope, user.ID))
 
 	// a published comment the edit put on hold disappears from the page, so the admins are told about it as about
-	// a new held comment. Its readers were told when it was published, and learn about the new text once it is approved
+	// a new held comment. Its readers see the new text once it is approved; a reply notification goes to them at a
+	// comment's first release only, see DataStore.ApproveComments
 	if heldAgain && s.notifyService != nil {
 		s.notifyService.Submit(notify.Request{Comment: updated, Audience: notify.AudienceAdmins})
 	}

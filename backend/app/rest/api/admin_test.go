@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1459,6 +1460,48 @@ func TestAdmin_ApproveCommentsNotificationsFirstFailed(t *testing.T) {
 	assert.Equal(t, notify.AudienceUsers, r.Audience)
 }
 
+// an approval that fails part-way flushes the cache also when it changed only comments released before, which it
+// does not announce, so readers see the comment it released again
+func TestAdmin_ApproveCommentsFailedReleaseFlushesCache(t *testing.T) {
+	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+	require.NoError(t, err)
+	var eng *failUpdateEngine
+	ts, _ := startupT(t, func(srv *Rest) {
+		p, e := NewPremoderator("first", srv.DataService)
+		require.NoError(t, e)
+		srv.Premoderator = p
+		srv.Cache = cache.NewScache[[]byte](lru)
+		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
+		srv.DataService.Engine = eng
+	})
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	aID := addComment(t, store.Comment{Text: "held a", Locator: locator}, ts)
+	bID := addComment(t, store.Comment{Text: "held b", Locator: locator}, ts)
+	approve := func(id, status string) int {
+		_, code := callAdminOnly(t, http.MethodPut,
+			ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url=https://radio-t.com/blah1&approved="+status,
+			adminUmputunToken)
+		return code
+	}
+	require.Equal(t, http.StatusOK, approve(aID, "1"), "releases both")
+	require.Equal(t, http.StatusOK, approve(aID, "0"))
+	require.Equal(t, http.StatusOK, approve(bID, "0"))
+	guestIDs := func() (ids []string) {
+		res := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?site=remark42&url="+locator.URL, "", "")
+		for _, c := range res.Comments {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+	require.Empty(t, guestIDs(), "both held again, and the answer cached")
+
+	// the approval releases a again, which was announced at its first release, and fails on b
+	eng.fail(bID)
+	require.Equal(t, http.StatusBadRequest, approve(aID, "1"))
+	assert.Equal(t, []string{aID}, guestIDs(), "the cache is flushed, so a guest sees the comment released again")
+}
+
 // failUpdateEngine fails every Update of the comment set with fail
 type failUpdateEngine struct {
 	engine.Interface
@@ -1480,6 +1523,47 @@ func (e *failUpdateEngine) Update(c store.Comment) error {
 		return errors.New("update failed")
 	}
 	return e.Interface.Update(c)
+}
+
+// an approval announces a comment to its readers once: approved again after a rejection, it is not announced again
+func TestAdmin_ApproveCommentsAnnouncedOnce(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+	})
+	defer srv.NotifyService.Close()
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	id := addComment(t, store.Comment{Text: "held", Locator: locator}, ts)
+	approve := func(status string) {
+		body, code := callAdminOnly(t, http.MethodPut,
+			ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url=https://radio-t.com/blah1&approved="+status,
+			adminUmputunToken)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+	approve("1")
+	approve("0")
+	approve("1")
+
+	// a comment on another post, created after the approvals, is announced after anything they sent
+	otherID := addComment(t, store.Comment{Text: "another", Locator: store.Locator{SiteID: "remark42",
+		URL: "https://radio-t.com/blah2"}}, ts)
+	announced := func() (res []string) {
+		for _, r := range mockDestination.Get() {
+			res = append(res, fmt.Sprintf("%s:%d", r.Comment.ID, r.Audience))
+		}
+		return res
+	}
+	require.Eventually(t, func() bool { return slices.Contains(announced(), fmt.Sprintf("%s:%d", otherID, notify.AudienceAdmins)) },
+		waitTimeout, pollInterval)
+	assert.Equal(t, []string{
+		fmt.Sprintf("%s:%d", id, notify.AudienceAdmins),      // held when created
+		fmt.Sprintf("%s:%d", id, notify.AudienceUsers),       // the first release
+		fmt.Sprintf("%s:%d", otherID, notify.AudienceAdmins), // and nothing for the second
+	}, announced())
 }
 
 // gatedDestination records requests as fakeDestination does, each only once the gate is open

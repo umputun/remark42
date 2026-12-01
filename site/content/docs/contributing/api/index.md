@@ -94,6 +94,7 @@ type Comment struct {
     Deleted     bool      `json:"delete,omitempty"`      // delete status, read only
     Imported    bool      `json:"imported,omitempty"`    // imported from a backup, read only
     PostTitle   string    `json:"title,omitempty"`       // post title
+    Released    bool      `json:"released,omitempty"`    // released from premoderation once, read only
 }
 
 type Locator struct {

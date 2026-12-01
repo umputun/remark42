@@ -35,6 +35,7 @@ type Comment struct {
 	Imported        bool                   `json:"imported,omitempty" bson:"imported"`
 	PostTitle       string                 `json:"title,omitempty" bson:"title"`
 	PendingApproval bool                   `json:"pendingApproval" bson:"pendingApproval"`
+	Released        bool                   `json:"released,omitempty" bson:"released,omitempty"` // released from premoderation once, and announced then
 }
 
 // Locator keeps site and url of the post
@@ -101,6 +102,7 @@ func (c *Comment) PrepareUntrusted() {
 	c.Deleted = false
 	c.Imported = false
 	c.PendingApproval = true
+	c.Released = false
 }
 
 // SetDeleted clears comment info, reset to deleted state. hard flag will clear all user info as well

@@ -384,8 +384,8 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// admins were told when the comments were created, so a release from premoderation goes to the users
-	// the comments belong to, and only for the comments that actually changed. The comments released before
-	// an error stay released, so they are announced, and the cache flushed, whether the call failed or not.
+	// the comments belong to, and only for the comments released for the first time. The comments released
+	// before an error stay released, so they are announced, and the cache flushed, whether the call failed or not.
 	// A release under first can be larger than the notification queue, so none of it is dropped for a full queue
 	if a.notifyService != nil {
 		reqs := make([]notify.Request, 0, len(released))
@@ -394,14 +394,11 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 		a.notifyService.SubmitAll(reqs)
 	}
+	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
 	if err != nil {
-		if len(released) > 0 {
-			a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
-		}
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
 		return
 	}
 
-	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
 	R.RenderJSON(w, R.JSON{"id": id, "locator": locator, "approved": !comment.PendingApproval})
 }

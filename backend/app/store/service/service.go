@@ -822,13 +822,14 @@ func (s *DataStore) SetTitle(locator store.Locator, commentID string) (comment s
 
 // ApproveComments sets the approved status on comments. The boolean approvePrevious defines
 // whether or not previous message should be approved as well.
-// Returns the approved message and the comments it released from premoderation, the approved one included
-// when it changed; nothing is returned when no comment changed, as for a repeated approval. The other comments
+// Returns the approved message and the comments it released from premoderation for the first time, the approved
+// one included, which are the ones to announce: a comment released once, rejected and approved again was announced
+// at its first release. Nothing is returned when no comment changed, as for a repeated approval. The other comments
 // are released only by the approval that releases this one, so a repeated approval does not undo a rejection
 // of one of them. On an error the comments released before it are returned with it, as they stay released.
 func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus, approvePrevious bool) (
 	comment store.Comment, released []store.Comment, err error) {
-	comment, changed, err := s.setApproval(locator, commentID, approveStatus)
+	comment, changed, first, err := s.setApproval(locator, commentID, approveStatus)
 	if err != nil {
 		return comment, nil, err
 	}
@@ -838,7 +839,9 @@ func (s *DataStore) ApproveComments(locator store.Locator, commentID string, app
 	if !approveStatus {
 		return comment, nil, nil
 	}
-	released = append(released, comment)
+	if first {
+		released = append(released, comment)
+	}
 	if !approvePrevious {
 		return comment, released, nil
 	}
@@ -856,34 +859,37 @@ func (s *DataStore) ApproveComments(locator store.Locator, commentID string, app
 
 	// approve the other unapproved ones, each read again under the lock of its own post
 	for _, c := range held {
-		rc, rcChanged, e := s.setApproval(c.Locator, c.ID, true)
+		rc, _, rcFirst, e := s.setApproval(c.Locator, c.ID, true)
 		if e != nil {
 			return comment, released, e
 		}
-		if rcChanged {
+		if rcFirst {
 			released = append(released, rc)
 		}
 	}
 	return comment, released, nil
 }
 
-// setApproval approves the comment or holds it again, and reports whether its status changed. It holds the lock
-// of the post that edits, votes and pins take, as the whole comment is written back, see EditComment. A deleted
-// comment is returned as it is
-func (s *DataStore) setApproval(locator store.Locator, commentID string, approve bool) (comment store.Comment, changed bool, err error) {
+// setApproval approves the comment or holds it again, and reports whether its status changed and whether the
+// approval released it for the first time. It holds the lock of the post that edits, votes and pins take, as the
+// whole comment is written back, see EditComment. A deleted comment is returned as it is
+func (s *DataStore) setApproval(locator store.Locator, commentID string, approve bool) (
+	comment store.Comment, changed, firstRelease bool, err error) {
 	unlock := s.lockScope(locator.URL)
 	defer unlock()
 
 	comment, err = s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
 	if err != nil || comment.Deleted || comment.PendingApproval == !approve {
-		return comment, false, err
+		return comment, false, false, err
 	}
+	firstRelease = approve && !comment.Released
 	comment.PendingApproval = !approve
+	comment.Released = comment.Released || approve
 	comment.Locator = locator
 	if e := s.Engine.Update(comment); e != nil {
-		return comment, false, e
+		return comment, false, false, e
 	}
-	return comment, true, nil
+	return comment, true, firstRelease, nil
 }
 
 // Counts returns postID+count list for given comments

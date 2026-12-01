@@ -4870,6 +4870,52 @@ func TestService_ApprovalKeepsConcurrentChanges(t *testing.T) {
 	}
 }
 
+// a comment is announced at its first release only: approved, rejected and approved again, it is released again
+// without being returned for an announcement, also when a release under first takes it along
+func TestService_ApproveCommentsReleasedOnce(t *testing.T) {
+	eng, teardown := prepStoreEngine(t)
+	defer teardown()
+	svc := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	locator := store.Locator{URL: "https://radio-t.com/once", SiteID: "radio-t"}
+	user := store.User{ID: "user-once", Name: "user name"}
+	create := func(text string) string {
+		id, err := svc.Create(store.Comment{Text: text, Locator: locator, User: user, PendingApproval: true})
+		require.NoError(t, err)
+		return id
+	}
+	ids := func(cc []store.Comment) []string {
+		res := make([]string, 0, len(cc))
+		for _, c := range cc {
+			res = append(res, c.ID)
+		}
+		return res
+	}
+	approve := func(id string, status, previous bool) []string {
+		_, released, err := svc.ApproveComments(locator, id, status, previous)
+		require.NoError(t, err)
+		return ids(released)
+	}
+
+	a := create("a")
+	assert.Equal(t, []string{a}, approve(a, true, false), "the first release is announced")
+	stored, err := eng.Get(getReq(locator, a))
+	require.NoError(t, err)
+	assert.True(t, stored.Released, "and recorded")
+	assert.Empty(t, approve(a, false, false), "a rejection announces nothing")
+	assert.Empty(t, approve(a, true, false), "a second release is not announced")
+	stored, err = eng.Get(getReq(locator, a))
+	require.NoError(t, err)
+	assert.False(t, stored.PendingApproval, "although the comment is released again")
+
+	// under first, a release takes along the author's other held comments, the one released before among them
+	assert.Empty(t, approve(a, false, false))
+	b := create("b")
+	assert.Equal(t, []string{b}, approve(b, true, true), "only the comment never released before is announced")
+	stored, err = eng.Get(getReq(locator, a))
+	require.NoError(t, err)
+	assert.False(t, stored.PendingApproval, "the other one is released along")
+}
+
 // a release in "first" mode lists the held comments of the author on every post, which a plain listing
 // leaves out, and leaves the held comments of other authors as they are
 func TestService_ApproveCommentsReleasedFirst(t *testing.T) {
