@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { readStored, writeStored, type SessionStore } from './session-storage.ts';
+import { readStored, type SessionStore, writeStored } from './session-storage.ts';
 
 /**
  * The decoder behind useSessionStorage. Every case here is a shape a browser cannot be asked to

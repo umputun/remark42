@@ -47,15 +47,15 @@ services:
 The `nginx.conf` would then look something like:
 
 ```nginx
-  location ^~ /remark42/ {
-    client_max_body_size 10m; # image uploads up to IMAGE_MAX_SIZE, 5 MB by default
-    rewrite /remark42/(.*) /$1 break;
-    proxy_pass http://remark42:8080/; # use internal docker name of remark42 container for proxy
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-  }
+location ^~ /remark42/ {
+  client_max_body_size 10m; # image uploads up to IMAGE_MAX_SIZE, 5 MB by default
+  rewrite /remark42/(.*) /$1 break;
+  proxy_pass http://remark42:8080/; # use internal docker name of remark42 container for proxy
+  proxy_set_header Host $http_host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+}
 ```
 
 With `^~`, a request whose longest matching prefix is `/remark42/` goes to this location without nginx checking regular expression locations. Without it, a regular expression location elsewhere in the server block, such as `location ~ \.(png|jpg|ico|cur|css)$` for static files, catches requests like `/remark42/web/remark.css` and looks for them among the site's own files instead of passing them to Remark42, so they return 404.

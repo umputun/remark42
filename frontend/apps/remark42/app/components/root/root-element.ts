@@ -145,8 +145,9 @@ export function mountRoot(node: HTMLElement) {
     mix: 'root-input',
     mode: 'main',
   });
-  const form = slot(blank('div'), (root) =>
-    mountCommentForm(root, formProps(), { onSubmit: (text, title) => addComment(text, title) })
+  const form = slot(
+    blank('div'),
+    (root) => mountCommentForm(root, formProps(), { onSubmit: (text, title) => addComment(text, title) }),
   );
 
   const pinnedRegion = element('div', {
@@ -158,7 +159,7 @@ export function mountRoot(node: HTMLElement) {
     pinnedRegion,
     'article',
     (article, id) => mountConnectedComment(article, pinnedProps(id)),
-    (part, id) => part.update(pinnedProps(id))
+    (part, id) => part.update(pinnedProps(id)),
   );
 
   const sortPickerBox = element('div', { class: 'root-sort-picker', 'data-nosnippet': 'true' });
@@ -175,7 +176,7 @@ export function mountRoot(node: HTMLElement) {
     threadList,
     'div',
     (item, id) => mountThread(item, { id, level: 0 }),
-    (part) => part.update()
+    (part) => part.update(),
   );
   const commentsPreloader = preloaderElement('root-preloader');
   const showMoreButton = buttonElement({ className: 'root-more-comments' });
@@ -344,7 +345,7 @@ export function mountRoot(node: HTMLElement) {
   function loadComments(): Promise<boolean> {
     return fetchComments().then(
       () => true,
-      () => false
+      () => false,
     );
   }
 
@@ -368,7 +369,7 @@ export function mountRoot(node: HTMLElement) {
           render();
         },
         // the button stays for another try
-        (err) => console.error('Remark42: failed to load more comments', err)
+        (err) => console.error('Remark42: failed to load more comments', err),
       )
       .finally(() => {
         isLoadingMore = false;
@@ -425,9 +426,9 @@ export function mountRoot(node: HTMLElement) {
         () =>
           loadMoreComments({ rest: true }).then(
             () => checkUrlHash(undefined, restTries + 1),
-            (err) => console.error('Remark42: failed to load the linked comment', err)
+            (err) => console.error('Remark42: failed to load the linked comment', err),
           ),
-        () => undefined
+        () => undefined,
       );
       return;
     }

@@ -1,5 +1,5 @@
-import { defineMessages, intl } from 'common/intl';
-import type { BlockTTL } from 'common/types';
+import { defineMessages, intl } from '../../common/intl.ts';
+import type { BlockTTL } from '../../common/types.ts';
 
 export interface BlockingDuration {
   label: string;

@@ -1,7 +1,7 @@
 // Loading the thread: the first page, a reload of the loaded part, and the pages after it, with the
 // races between them. The request for comments, the page size, the state and what changes it are
 // passed in, so this runs with no API, settings or browser behind it, and the paging rules can be
-// tested under plain node.
+// tested outside a browser.
 
 import type { Comment, Node, Sorting, Tree } from '../common/types.ts';
 import { cmpRef } from '../utils/cmpRef.ts';

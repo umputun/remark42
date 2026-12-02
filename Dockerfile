@@ -1,44 +1,32 @@
-FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend-deps
+# everything run over the widget's sources ahead of the build: the type check, the linter, the
+# format check, the translation check and the unit tests. All of it is deno, set up as tasks in
+# deno.json; the image holds that one binary, and no packages are installed
+FROM --platform=$BUILDPLATFORM denoland/deno:alpine-2.9.8 AS test-frontend
 
 ARG SKIP_FRONTEND_TEST
-# CI=true is set as GitHub Actions sets it, so the tools here run as they do in CI; the test stage
-# sets it too
-ENV CI=true
-
-WORKDIR /srv/frontend/apps/remark42/
-
-COPY ./frontend/apps/remark42/package.json ./frontend/apps/remark42/package-lock.json /srv/frontend/apps/remark42/
-
-# the packages are for the checks in the next stage only: the widget build needs none of them.
-# npm ci installs exactly what the lockfile holds
-RUN --mount=type=cache,id=npm,target=/root/.npm \
-  if [ -z "$SKIP_FRONTEND_TEST" ]; then \
-    npm ci --ignore-scripts --no-audit --no-fund; \
-  fi
-
-
-FROM --platform=$BUILDPLATFORM frontend-deps AS test-frontend
-
-ARG SKIP_FRONTEND_TEST
-ENV CI=true
+ENV DENO_NO_PROMPT=1 NO_COLOR=1
 
 WORKDIR /srv/frontend/apps/remark42/
 
 COPY ./frontend/apps/remark42/ /srv/frontend/apps/remark42/
-# the message catalogs live with the assets embedded in the backend; the translation check and the
-# unit tests below read them from there
-COPY ./backend/app/webassets/assets/*.json /srv/backend/app/webassets/assets/
+# the type check and lint settings, and the format settings outside the widget, which the widget's
+# deno.json takes as a workspace member
+COPY ./deno.json /srv/deno.json
+# what the checks read of the assets embedded in the backend: the message catalogs, for the
+# translation check and the unit tests, and counter.mjs, which is type checked and linted with
+# the widget's sources. The format check covers what is copied here, not the whole repository
+COPY ./backend/app/webassets/assets/*.json ./backend/app/webassets/assets/counter.mjs /srv/backend/app/webassets/assets/
 
 RUN \
   if [ -z "$SKIP_FRONTEND_TEST" ]; then \
-    npm run lint && npm run type-check && npm run translation-check && npm run test:unit; \
+    deno task check && deno task translation:check && deno task test; \
   else \
     echo 'Skip frontend test'; \
   fi
 
-# the widget is compiled by a go program, so this stage has go and no node. It takes the sources
+# the widget is compiled by a go program, so this stage has go and nothing else. It takes the sources
 # from the stage that tested them, which also puts the tests ahead of the build. No entry imports a
-# package, and the build fails if one does, so it reads nothing from node_modules
+# package, and the build fails if one does
 FROM --platform=$BUILDPLATFORM umputun/baseimage:buildgo-v1.21.1 AS build-frontend
 
 ARG SKIP_FRONTEND_BUILD

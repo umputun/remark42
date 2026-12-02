@@ -36,14 +36,6 @@ jobs:
           go-mod: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      # node serves the frontend tests below, which run on a tag push. The release assets need
-      # none of it: prepare-release-assets.sh compiles them with the go program in frontend/build
-      - name: install node
-        if: github.event_name == 'push'
-        uses: actions/setup-node@v7
-        with:
-          node-version: 26
-
       - name: test and build backend
         if: github.event_name == 'push'
         run: |
@@ -62,19 +54,15 @@ jobs:
         env:
           TZ: "America/Chicago"
 
-      # the type check, eslint, stylelint and prettier run in the checks image, which installs its
-      # packages inside itself
-      - name: check frontend sources
+      # the type check, the linter, the format check and the unit tests are deno's, in the checks
+      # image, which installs no packages. The release assets need none of it:
+      # prepare-release-assets.sh compiles them with the go program in frontend/build
+      - name: check and test frontend
         if: github.event_name == 'push'
         run: |
           docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
-          docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks
-
-      # no package install, as in the unit job of ci-frontend.yml: these tests need none
-      - name: test frontend
-        if: github.event_name == 'push'
-        run: node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
-        working-directory: frontend/apps/remark42
+          docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks check
+          docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks test
 
       - name: check goreleaser snapshot
         if: github.event_name == 'pull_request'

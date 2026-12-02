@@ -1,17 +1,17 @@
-import { setIntl } from 'common/intl';
-import { getDirection } from 'common/direction';
-import { getDocumentLang } from 'common/document-lang';
-import { loadLocale } from 'utils/loadLocale';
-import { parseMessage, isFromParent } from 'utils/post-message';
-import { mountRoot } from 'components/root/root-element.ts';
-import { mountProfile } from 'components/profile/profile-element.ts';
-import { NODE_ID, THEMES } from 'common/constants';
-import type { Theme } from 'common/types';
-import { StaticStore } from 'common/static-store';
-import { getConfig } from 'common/api';
+import { setIntl } from './common/intl.ts';
+import { getDirection } from './common/direction.ts';
+import { getDocumentLang } from './common/document-lang.ts';
+import { loadLocale } from './utils/loadLocale.ts';
+import { isFromParent, parseMessage } from './utils/post-message.ts';
+import { mountRoot } from './components/root/root-element.ts';
+import { mountProfile } from './components/profile/profile-element.ts';
+import { NODE_ID, THEMES } from './common/constants.ts';
+import type { Theme } from './common/types.ts';
+import { StaticStore } from './common/static-store.ts';
+import { getConfig } from './common/api.ts';
 import { fetchHiddenUsers, followReaderAcrossFrames, setTheme } from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
-import { locale, theme, rawParams } from 'common/settings';
+import { locale, rawParams, theme } from './common/settings.ts';
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);

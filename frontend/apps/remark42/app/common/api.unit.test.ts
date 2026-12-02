@@ -54,7 +54,7 @@ describe('getUser', () => {
     assert.equal(asked('/api/v1/user'), 0);
     assert.deepEqual(
       cookieWrites.map((c) => c.split('=')[0]),
-      ['JWT', 'XSRF-TOKEN']
+      ['JWT', 'XSRF-TOKEN'],
     );
   });
 

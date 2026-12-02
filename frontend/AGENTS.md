@@ -1,56 +1,103 @@
 # Frontend gotchas
 
-Non-obvious constraints in the frontend toolchain and widget. Read before bumping dependencies or the node version, and before changing how the widget renders or how translations are extracted.
+Non-obvious constraints in the frontend toolchain and widget. Read before changing the checks or the deno version, and before changing how the widget renders or how translations are extracted.
 
-## npm runs inside images only
+## No packages, and two tools: go and deno
 
-Nothing on a developer's machine or a CI runner installs packages. The type check,
-eslint, stylelint and prettier run in the image built from `frontend/apps/remark42/Dockerfile.checks`
-(`make frontend-checks`, and `make frontend-format` to apply fixes); the image calls the package.json
-scripts, so it does not repeat them; the production `Dockerfile` installs packages in its test stage, and
-`.oss-scanner/Dockerfile` in its own image. The build, the development server, the translation
-scripts, the size check and the dependency-free tests need no packages and run as `go` and `node`
-commands. Do not add a step that runs `npm install` or `npm ci` on a host.
+The widget has no `package.json` and no lockfile, and nothing installs packages: not a developer's
+machine, not a CI runner, not an image. Go builds the widget and serves it in development
+(`frontend/build`). Everything else is one deno binary. `apps/remark42/deno.json` holds the
+`tasks`, which are the commands, and the widget's format settings; the type check and lint
+settings, and the format settings for the rest of the repository, are in the `deno.json` at
+the repository root, which makes `apps/remark42` its one workspace member:
 
-## The node version is pinned in many places, not one
+<!-- deno-fmt-ignore -->
+| task | what it runs |
+| --- | --- |
+| `check` | `types`, `lint` and `format` below, in that order |
+| `types` | `deno check` over `app`, `tasks` and `counter.mjs` |
+| `lint` | `deno lint` over the same |
+| `format` | `deno fmt --check` over the whole repository |
+| `fix` | `deno fmt` over the repository and `deno lint --fix` over the widget, writing the files |
+| `test` | `deno test` over the `*.unit.test.ts` files |
+| `translation:extract`, `translation:generate`, `translation:check` | the scripts in `tasks/` |
+| `snippets:check` | `tasks/check-config-snippets.ts`: every `remark_config` object literal in the docs, the demo pages and `e2e/hostsite` against `RemarkConfig` |
+| `size` | `tasks/check-size.ts`, after a build |
 
-CI staying green does **not** mean every pin is consistent: CI compares only `.nvmrc` and the installation page against `package.json` (`scripts/check-documented-versions.sh`, run by `ci-docs-versions.yml`), and the other places below can silently drift. After changing the node version, grep the whole repo and update every one of these, not just the ones CI exercises:
+Node is not used anywhere in the widget. `make frontend-checks` runs `check`, `translation:check`,
+`test` and `snippets:check`, which is everything that needs no build, in the image built from
+`apps/remark42/Dockerfile.checks`, which holds the deno binary, with the repository mounted
+read-only; `CHECKS="lint size"` picks tasks, `make frontend-format` runs `fix` and
+`make frontend-translations` runs the two translation tasks that write, both as the user who
+runs make, so that no file in the checkout ends up owned by root. CI runs the same
+image, and the production `Dockerfile` runs `check`, `translation:check` and `test` in its
+`test-frontend` stage, which copies the root `deno.json` beside the widget, so its format check
+covers only what that stage copies. With deno installed, `deno task <name>` in `apps/remark42` does the same
+without Docker.
 
-- `Dockerfile` (production image) and `frontend/apps/remark42/Dockerfile.checks` — `FROM node:X-alpine`
-- `frontend/.nvmrc` — what a human running `nvm use` gets. It sat at `16` through the whole node-20 migration because nothing red pointed at it; `check-documented-versions.sh` now fails when it differs from `engines.node`.
-- `frontend/apps/remark42/package.json`'s `engines` block
-- `node:` matrices and `node-version:` values in `.github/workflows/ci-frontend.yml` (every entry, not just the first) and `release.yml`
-- `.oss-scanner/Dockerfile` — `FROM node:X-bookworm`
-- the versions stated in `site/content/docs/getting-started/installation/index.md` (checked by CI), `site/content/docs/contributing/frontend/index.md` and the release procedure in the root `AGENTS.md`
-- the dependency-free commands live in `package.json` as `test:unit`, `translation:extract`, `translation:check` and `size-check`, and are **repeated inline** in the `unit`, `translations-check` and `size-limit` jobs of `ci-frontend.yml`, which install no packages by design. Change a script and that job keeps running the old one, green
+The scripts and the tests keep node's module names (`node:test`, `node:fs`, `node:path`), which
+deno provides, so no test had to move to another API. Each task names what it may touch,
+and the ones that load code carry `--no-remote --no-npm`: deno would otherwise fetch a package
+the moment a file imports one by an `npm:`, `jsr:` or `https:` name, and write a `deno.lock`.
+With the flags such an import fails the type check and the tests.
 
-`engines.node` states the major we support, currently `>=26`, which is the active LTS; 24 has dropped to maintenance. Individual dev dependencies can be stricter within that major; do not chase those patch floors into `engines` or the docs, or every lockfile refresh becomes a documentation change.
+Imports are relative and carry their extension, `./types.ts`, which is the one form deno and the
+build both resolve. `tsconfig.json` is read by the build alone; the comment in it says what each
+option changes in the bundle. Do not add a `package.json` or a step that runs `npm`: deno reads
+a `package.json` it finds, and an import of a package listed there fails the type check and the
+tests, which run with `--no-npm`.
 
-## One manifest, at `frontend/apps/remark42`
+## The deno version is named in three images
 
-`frontend/` holds no `package.json` and no lockfile. Everything npm reads lives in
-`frontend/apps/remark42`: the dependencies, `engines`, the `overrides` block and
-`package-lock.json`.
+`apps/remark42/Dockerfile.checks`, the production `Dockerfile` and `.oss-scanner/Dockerfile` each
+name the deno release in their `FROM denoland/deno:…` line. `scripts/check-documented-versions.sh`,
+run by `ci-docs-versions.yml`, fails when the last two differ from the first. A new release can
+change what `deno fmt` writes and what the bundled TypeScript accepts, so move all three in one
+change and run `make frontend-format` in it.
 
-The directory nesting is kept because every path in the repository points at it, from the Dockerfile
-and the workflows to the published contributing docs. `frontend/` still carries `.nvmrc` and this
-file, neither of which npm reads.
+## What replaced eslint, prettier and stylelint
 
-## `overrides` pin vulnerable transitive versions
-
-Most entries in `overrides` raise a transitive dependency past a security fix. An entry for a package nothing installs any more does nothing, so drop it in the change that removes the last package pulling it in; the lockfile's `packages` section shows what is installed.
-
-npm hoists the whole tree to the top of `node_modules`, so every `@types` package any dependency pulls in sits where the compiler looks for types. `tsconfig.json` lists the ones the code is written against in `types`; without the list every hoisted typing loads too, and one can change what the DOM types allow.
+- **Lint**: deno's recommended rules plus the ones listed under `lint.rules.include` in the root
+  `deno.json`. `no-window` and `no-window-prefix` are off, since they are about code that runs in
+  deno; `no-undef` stays off because it does not know the DOM globals, and the type check finds
+  an undeclared name anyway. A rule is silenced for one line with
+  `// deno-lint-ignore <rule> -- reason`.
+- **Format**: `deno fmt` with 120 columns over the whole repository: the widget, with single quotes
+  set in its own `deno.json`, and the Markdown, YAML, JSON, HTML, CSS and XML elsewhere, with double
+  quotes set in the root one. `fmt.exclude` in the root
+  `deno.json` lists what it leaves out and why: `site/layouts/`, for one, since the formatter rewrites
+  `{{- end }}` as `{{ -end }}`, which Hugo cannot parse, and `apps/remark42/README.md`, a link the
+  image's test stage copies without its target. Go templates are not a type it knows. A `// deno-fmt-ignore` line keeps `site_id:"remark"` in the demo pages as the server's
+  substitution needs it, and a `<!-- deno-fmt-ignore -->` line directly above a Markdown table that
+  would be wider than 120 columns once padded keeps it as written; a narrower table is formatted. The root `.editorconfig` gives editors the same indentation.
+- **Stylesheets**: stylelint's rules that guarded behaviour are unit tests in `app/styles/`:
+  `colours.unit.test.ts` (a colour is given through a variable), `declared-properties.unit.test.ts`
+  (every `var(--x)` is declared in its own stylesheet or in `custom-properties.css`; the two a
+  script sets are listed there with the script) and `logical-properties.unit.test.ts`
+  (`margin-inline-start`, not `margin-left`, so right-to-left needs no second stylesheet; it reads
+  the property names inside `transition` and `will-change` too). Each
+  has the rule as a function with a failing and a passing fixture beside the sweep of the real
+  stylesheets. The build fails on a property esbuild takes for a misspelling, `colr` for `color`
+  (`refuseMisspelledCSS` in `build.go`). Nothing checks the rest of what
+  `stylelint-config-standard` did: an unknown property that resembles no real one, an unknown
+  pseudo-class or unit, a duplicate selector, descending specificity.
+- **`counter.mjs`** in `backend/app/webassets/assets` is type checked and linted with the widget:
+  the `types` and `lint` tasks name it, and its types are JSDoc comments. It lies outside the
+  workspace member, so it is checked by the root settings, which is why they live at the root. It
+  is formatted with the rest of the repository and not built, since it is served as written.
+- **Compiler options** beyond `strict`: `noUnusedLocals`, `noUnusedParameters`,
+  `noFallthroughCasesInSwitch`, `noImplicitReturns`, and unreachable code and unused labels as
+  errors.
 
 ## The bundle is compiled by `frontend/build`
 
 The widget is built by the go program in `frontend/build`, which calls esbuild through its go API.
-The `build` and `dev` scripts name it (`go -C ../../build run .`, with `-serve` for the development
-server, which keeps its build in memory), and so do the Dockerfile and
-`scripts/prepare-release-assets.sh`. There is no bundler configuration in JavaScript: the entries,
+It is run as `go -C ../../build run .` from `apps/remark42`, with `-serve` for the development
+server, which keeps its build in memory; the Dockerfile and `scripts/prepare-release-assets.sh` run
+the same program. There is no bundler configuration in JavaScript: the entries,
 the browser floor and the CSS handling are all in `build.go`, each with the reason beside it. The
-build needs go and nothing npm installs: no entry bundles a package. `build_test.go` builds a small fixture app, so the builder's own tests
-need nothing installed.
+build needs go and no packages: no entry bundles one. `build_test.go` builds a small fixture app,
+so the builder's own tests need nothing installed.
 
 Five things about the build are easy to undo by accident:
 
@@ -72,10 +119,14 @@ Five things about the build are easy to undo by accident:
 
 The `data-testid` attributes ship in the bundle as written; nothing strips them.
 
-`tsconfig.json` types but never emits. Its `target` does not choose the output syntax, which is
-`engines`' job, but esbuild does read the file: the `baseUrl` the imports resolve from, `verbatimModuleSyntax`, and from `target` that class fields are assigned in
-the constructor. The build does not type check: the checks image does (`make frontend-checks CHECKS=types`), in the
-Dockerfile's test step and in `release.yml`.
+`tsconfig.json` is there for esbuild, which reads three options from it: `verbatimModuleSyntax`,
+`strict`, which puts `"use strict"` into every bundle, and from `target` that class fields are
+assigned in the constructor. `target` does not choose the output syntax, which is `engines`' job.
+The build does not type check: deno does, from the root `deno.json` (`make frontend-checks CHECKS=types`), in
+the Dockerfile's test stage and in `release.yml`.
+
+A property esbuild takes for a misspelled one fails the build and a rebuild of the development
+server alike (`refuseMisspelledCSS`); esbuild itself only warns.
 
 ## No entry imports a package
 
@@ -141,35 +192,30 @@ Three rules keep this working, and each is held by something that fails:
 The `*-data.ts` modules are plain functions over the state with no API or browser behind them.
 Loading the thread (`state/loading.ts`) and the reader across frames (`state/reader-sync.ts`) take
 what they need as arguments, so their tests hand them a state of their own from `createState()`.
-`state/comments.ts` loads under node as well, after `app/tests/browser-globals.ts` and with `fetch`
+`state/comments.ts` loads outside a browser as well, after `app/tests/browser-globals.ts` and with `fetch`
 stood in for, which is how `comments.unit.test.ts` tests a function that talks to the server.
 
 ## Type-only imports have to say so
 
-esbuild compiles one file at a time with no type information, as node does for the unit tests, so it
+esbuild compiles one file at a time with no type information, as deno does for the unit tests, so it
 cannot tell that an import is types-only. Left unmarked, the module and everything it imports stay in the bundle, and a single
 type import of a component that reads the state is enough to pull the state and the API into an
 entry that never uses them.
 
-`verbatimModuleSyntax` in `tsconfig.json` and `@typescript-eslint/consistent-type-imports` are what
-enforce this, and the fix has to be a separate `import type { ... }` statement. Inline
-`import { type X }` does **not** work here: verbatim semantics keep the statement, so the module is
-still loaded. That is also why `no-duplicate-imports` runs with `allowSeparateTypeImports`, since a
-module legitimately appears twice.
+`verbatimModuleSyntax` in `tsconfig.json` makes esbuild keep what is written, and deno lint's
+`verbatim-module-syntax` rule is what fails an import that is all types and does not say so. The
+fix is a separate `import type { ... }` statement. An inline `import { type X }` with nothing else
+in the braces does **not** work: verbatim semantics keep the statement, so the module is still
+loaded, and the rule reports it too. A module that gives both values and types is imported in one
+statement, `import { a, type B }`.
 
 ## Only syntax that erases
 
-esbuild and node's test runner both drop the types one file at a time, so the sources use only
-TypeScript that disappears with them: no `enum`, no `namespace` that holds values, no parameter
-property and no `import x = require()`. `erasableSyntaxOnly` in `tsconfig.json` fails the type check
-on any of them; node fails only the files a unit test loads. A set of named values is a `const`
+esbuild drops the types one file at a time, so the sources use only TypeScript that disappears
+with them: no `enum`, no `namespace` that holds values, no parameter
+property and no `import x = require()`. `erasableSyntaxOnly` in the root `deno.json` fails the type check
+on any of them. A set of named values is a `const`
 object with `as const` and a type of its values, as `CommentMode` in `common/types.ts` is.
-
-## Held-back majors
-
-These were deliberately not bumped because each is a config-migration or bundle-changing major, not a drop-in update — don't bump them opportunistically inside an unrelated dependency PR:
-
-- `eslint` 10 and `typescript` 7
 
 ## `/web` has a second source
 
@@ -182,9 +228,11 @@ extracts CSS to files as the production build does, and after it `custom.css`, a
 that an instance owner replaces with their own styles. The three pages that name a site spell it
 `site_id:"remark"`, exactly, because the server replaces that text with the first configured site,
 and `comments.html` carries `{% REMARK_URL %}`, which the server fills in too. `counter.mjs`, the
-comment counter for host pages, is a script written by hand in the same directory: no type checking,
-no lint, no transpiling. It has to stay a classic script with no module syntax, since the server
-answers `counter.js` with its bytes, and `TestFS_CounterIsAClassicScript` checks that. The widget
+comment counter for host pages, is a script written by hand in the same directory and served as
+written: no transpiling and no minifying, so its syntax is what an old browser gets. Its types are
+JSDoc comments, and it is type checked and linted with the widget. It has to stay a classic script
+with no module syntax, since the server answers `counter.js` with its bytes, and
+`TestFS_CounterIsAClassicScript` checks that. The widget
 addresses the images by name through `webAssetUrl` in `app/common/web-asset.ts`; the bundle resolves
 no image files. The comment form fetches `emoji.json` relative to its own document on the first `:`
 typed (`emoji-data.ts`), and `emoji-search.ts` matches names against it. The message catalogues are
@@ -197,8 +245,10 @@ screen, and `extract-messages.unit.test.ts` fails until the two agree again. The
 for any name present in both, which is what
 lets an operator override one by dropping a file next to the frontend files in `--web-root`. That
 directory replaces the embedded frontend outright when it exists, so an override belongs in a
-populated one. These files sit outside this toolchain: prettier, stylelint and eslint do not
-see them, and they are served unminified. `devServer.static` lists the build output first and that
+populated one. These files are not built, and they are served unminified; deno formats them with the
+rest of the repository, apart from `emoji.json` and the SVG icons. Three kinds
+are checked all the same: `counter.mjs` by the type check and the linter, the catalogues by
+`translation:check` and the unit tests, and `emoji.json` by a unit test. `devServer.static` lists the build output first and that
 directory second, matching the backend's order, so links to them resolve on the dev port too.
 
 The published entry scripts, `embed`, `counter` and `last-comments`, stay classic scripts under
@@ -208,27 +258,12 @@ widget imports in future may use module syntax and needs no classic `.js` twin. 
 lands, `TestWeb_EveryBundleServesUnderBothSuffixes`, which today requires every emitted `.mjs` to
 parse as a classic script, is narrowed to the listed entry points.
 
-## eslint config resolves from the process cwd
-
-`eslint.config.mjs` lives in `apps/remark42`, and eslint loads the config next to the directory it
-is *run from* rather than the one nearest the file being linted. Anything that invokes eslint has
-to have `apps/remark42` as its working directory: it is where every script runs, and an IDE
-integration needs
-`"eslint.workingDirectories": ["frontend/apps/remark42"]`.
-
-Rules that only exist under a plugin's flat-config export are spread in explicitly; the block that
-re-enables project rules is the last entry in the array, because `eslint-config-prettier` (pulled in
-by `prettierRecommended`) switches several of them off and later entries win.
-
 ## Verifying a build didn't regress
 
-There's no automated build-output diff in CI. Before merging a dependency PR that touches the bundler/build tooling, manually diff the build output against a clean `master` checkout:
+There's no automated build-output diff in CI. Before merging a change to the build tooling, such as a new esbuild in `frontend/build/go.mod`, manually diff the build output against a clean `master` checkout:
+
 - `apps/remark42`: expect minified identifiers to differ — that's normal churn from an esbuild bump. The stylesheets should be identical: class names, values and the order of the rules.
 - `site`: asset URLs carry a content hash, so a stylesheet or script change moves the filename on every page referencing it. Anything else differing is a real regression.
-
-## Where the alerts actually were
-
-When clearing Dependabot/audit alerts, check whether the flagged package is actually reachable from production code or only from the dev/test toolchain — `npm audit` does not distinguish. Several alerts here were in build-time-only tooling (webpack-dev-server, laravel-mix-equivalent dev deps) with no patched release available; those are lower-risk than a runtime dependency with the same severity label.
 
 ## i18n is a hand-written binding, and extraction reads `id` and `defaultMessage` pairs
 
@@ -237,14 +272,14 @@ widget's one formatter: `remark.ts` sets it with `setIntl` before anything is dr
 for the life of the page, and the parts import it. The module imports nothing, and it is where
 every rule below is implemented. A message
 with tags is formatted with a handler per tag, and the handler returns the node the tagged text goes
-into, as the widget's footer does with its link. `translation:extract` is `tasks/extract-messages.ts`, a node script with no
-dependencies. It reads every `id` written just before its `defaultMessage`, both as plain strings,
+into, as the widget's footer does with its link. `translation:extract` is `tasks/extract-messages.ts`, a script with no
+dependencies, run by deno. It reads every `id` written just before its `defaultMessage`, both as plain strings,
 in an object literal, whatever function they are passed to, so
-renaming a helper loses nothing. It has no parser: it tells a key from a ternary by prettier's
-spacing, which eslint enforces, and it reads comments like code, so a commented-out message keeps
-its key. A text given by a variable is not seen at all.
+renaming a helper loses nothing. It has no parser: it tells a key from a ternary, an assignment or a
+destructuring default by the formatter's spacing, which the format check enforces, and it reads comments like
+code, so a commented-out message keeps its key. A text given by a variable is not seen at all.
 
-It fails instead of writing in these cases, because `tasks/generateDictionary.js` calls
+It fails instead of writing in these cases, because `tasks/generateDictionary.ts` calls
 `removeAbandonedKeys` and `translation:generate` would otherwise delete the lost keys from every
 catalogue in `backend/app/webassets/assets/`:
 
@@ -253,8 +288,9 @@ catalogue in `backend/app/webassets/assets/`:
 - a template literal with an expression
 - one `id` is defined twice with different text
 - a key in `en.json` is no longer in the source. When the message was removed on
-  purpose, `node ./tasks/extract-messages.ts --allow-removal` writes the file and `translation:generate`
-  then drops the key from the catalogues
+  purpose, `deno task translation:extract --allow-removal` writes the file and `translation:generate`
+  then drops the key from the catalogues; `make frontend-translations ARGS=--allow-removal` runs
+  both in the checks image
 
 `tasks/extract-messages.unit.test.ts` covers each case, and checks that the whole widget source
 yields exactly the keys and texts of `en.json`.
@@ -265,7 +301,10 @@ nothing else of ICU: no plural, select or selectordinal, no typed arguments such
 rule rejects, so it falls back to English wherever values are passed and shows its raw text
 where they are not; `''` simply stays as two apostrophes.
 
-`translation:check` validates every translated value's markup and placeholders against the
+`translation:check` reads the messages out of the source itself and writes nothing. It fails on
+a key of any catalogue that the source no longer has, and on a message of the source that
+`en.json` lacks; a translation that lacks a message is not an error, since the widget shows that
+one in English. It also validates every translated value's markup and placeholders against the
 English string it translates, mirroring the binding's rule, and the catalogue sweep in
 `app/common/intl-catalogues.unit.test.ts` additionally formats the two messages that carry a link in every shipped catalogue.
 `app/common/intl.unit.test.ts` covers the formatter's own edge cases -- broken markup, an
@@ -276,33 +315,25 @@ both are concerned. A message the binding cannot resolve falls back to the Engli
 rather than reaching the page, so without these checks a broken translation is invisible in
 the interface.
 
-## `*.unit.test.ts` runs with no toolchain, and that is what it is for
+## `*.unit.test.ts` runs with no packages, and that is what it is for
 
 The widget's tests are this layer and the e2e suite in `e2e/`, which drives the widget in real browsers. `*.unit.test.ts`
-files, in `app/` and in `tasks/`, import nothing but the module under test, its fixtures and node's
-own modules, and run under plain node straight from source:
+files, in `app/` and in `tasks/`, import nothing but the module under test, its fixtures and the
+`node:` modules deno provides (`node:test`, `node:assert`), and run straight from source:
 
 ```sh
-node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"
+make frontend-checks CHECKS=test     # in the checks image, from the repository root
+deno task test                       # with deno installed, from frontend/apps/remark42
 ```
 
-The `unit` job in `ci-frontend.yml` runs them with **no package install step**, deliberately.
-`release.yml` runs the same command, with no install either, as a second gate. The layer's value
-is that a function over plain values can be tested without a bundler, a DOM or a `node_modules`, and the
-absent install is the only thing that keeps that true: add an import that needs resolving and the
-job goes red instead of quietly acquiring the dependency.
+The `unit` job in `ci-frontend.yml` runs the `test` task in the same checks image, with
+`--coverage` added, and `release.yml` runs it there again as a second gate. The layer's value is that a function over plain values can be tested without a
+bundler, a DOM or a package, and what keeps that true is `--no-remote --no-npm` in the task:
+an import that needs fetching fails instead of quietly acquiring a dependency. `deno test` fails when it finds no test file, so a renamed suffix cannot pass as a
+green run. It takes a file for a test by its name, `*.test.ts`, so the suffix has to stay.
 
-`node --test` exits 0 on a glob that matches nothing, so it cannot tell a renamed suffix from a
-passing run. The CI step counts the files first and fails when none match. Two import rules follow
-from node's ESM resolver, and they contradict the repository's usual style, so they are local to
-this layer:
-
-- **write the extension in full**, `./types.ts`. This is why the modules under `app/state`,
-  `app/common/json-store.ts` and `app/utils/errorUtils.ts` carry it. `allowImportingTsExtensions` in `tsconfig.json` is what
-  stops `tsc` rejecting it, and the builder resolves the explicit path unchanged
-- **import by relative path**, never through the `common/…` alias, which only the builder and `tsc` know
-  about. A type-only import of an alias is fine, since it erases before either runtime
-  sees the file
+The count deno prints is not the number of tests: a top-level `describe` or `it` is one entry
+under "passed", and whatever is nested in it is a step.
 
 A module that mixes computation with browser state gets split instead of skipped:
 `app/hooks/session-storage.ts` holds the reading and writing the Telegram subscription keeps its

@@ -1,8 +1,8 @@
-import { NODE_ID, COMMENT_NODE_CLASSNAME_PREFIX } from 'common/constants.config';
-import { parseMessage, postMessageToIframe } from 'utils/post-message';
-import { createIframe } from 'utils/create-iframe';
-import type { Theme, ThemeSetting } from 'common/types';
-import { closeProfile, openProfile, ownsWindow, removeProfile } from 'profile';
+import { COMMENT_NODE_CLASSNAME_PREFIX, NODE_ID } from './common/constants.config.ts';
+import { parseMessage, postMessageToIframe } from './utils/post-message.ts';
+import { createIframe } from './utils/create-iframe.ts';
+import type { Theme, ThemeSetting } from './common/types.ts';
+import { closeProfile, openProfile, ownsWindow, removeProfile } from './profile.ts';
 
 // marks the iframes this module builds, so a createInstance can tell one no widget owns any more,
 // such as one copied in with the element's markup, from a loading placeholder the integrator left
@@ -66,7 +66,7 @@ function mountKey(config: typeof window.remark_config): string {
   return JSON.stringify(
     Object.keys(rest)
       .sort()
-      .map((name) => [name, rest[name as keyof typeof rest]])
+      .map((name) => [name, rest[name as keyof typeof rest]]),
   );
 }
 

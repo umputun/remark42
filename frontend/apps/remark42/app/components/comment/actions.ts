@@ -73,7 +73,7 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
       title: intl.formatMessage(messages.editCountdown),
       class: 'comment-actions-countdown',
     },
-    [timeLeft.text]
+    [timeLeft.text],
   );
 
   const additional = element('div', {

@@ -51,7 +51,7 @@ export function writeCollapsed(
   stored: CollapsedComments,
   siteId: string,
   url: string,
-  info: Comment['id'][]
+  info: Comment['id'][],
 ): CollapsedComments {
   const site = { ...stored[siteId], [url]: info };
   const next = { ...stored, [siteId]: site };
@@ -92,7 +92,7 @@ export function collapsedFrom(ids: Comment['id'][]): State['collapsedThreads'] {
 export function withCollapse(
   folds: State['collapsedThreads'],
   id: Comment['id'],
-  collapsed: boolean
+  collapsed: boolean,
 ): State['collapsedThreads'] {
   return { ...folds, [id]: collapsed };
 }

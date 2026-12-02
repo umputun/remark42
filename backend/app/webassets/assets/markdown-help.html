@@ -7,176 +7,176 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="robots" content="noindex" />
     <style>
+    html {
+      color: #222;
+      font-size: 1em;
+      line-height: 1.4;
+    }
+
+    a {
+      color: #4183c4;
+    }
+
+    /* neither the picture nor an example wider than the screen widens the page: the picture
+       shrinks to the column and the example scrolls by itself. On paper nothing scrolls, so
+       there an example keeps running past its box */
+    img {
+      vertical-align: middle;
+      max-width: 100%;
+      height: auto;
+    }
+
+    @media screen {
+      pre {
+        overflow-x: auto;
+      }
+    }
+
+    body {
+      font: 16px/26px Helvetica, 'Helvetica Neue', Arial, sans-serif;
+    }
+
+    .wrapper {
+      width: 90%;
+      margin: 0 5%;
+    }
+
+    .title {
+      color: #222;
+      margin: 40px 0 0 0;
+    }
+
+    .main {
+      padding: 30px 0;
+    }
+
+    .main aside {
+      color: #222;
+      padding: 20px 40px;
+    }
+
+    .main aside p {
+      margin: 0 0 20px 0;
+      padding: 0;
+      font-size: 1.2em;
+    }
+
+    .main aside p:last-child {
+      margin-bottom: 0;
+    }
+
+    /* the widget's dark theme: its background and text colors, and this page's link color made
+       lighter to stay readable on them. The page opens in a tab of its own and cannot see the
+       theme of the widget it was opened from, so it follows the reader's system setting */
+    @media (prefers-color-scheme: dark) {
       html {
-        color: #222;
-        font-size: 1em;
-        line-height: 1.4;
+        background: #262626;
+      }
+
+      html,
+      .title,
+      .main aside {
+        color: #f1f5f9;
       }
 
       a {
-        color: #4183c4;
+        color: #6ea8dc;
       }
+    }
 
-      /* neither the picture nor an example wider than the screen widens the page: the picture
-         shrinks to the column and the example scrolls by itself. On paper nothing scrolls, so
-         there an example keeps running past its box */
-      img {
-        vertical-align: middle;
-        max-width: 100%;
-        height: auto;
-      }
-
-      @media screen {
-        pre {
-          overflow-x: auto;
-        }
-      }
-
-      body {
-        font: 16px/26px Helvetica, 'Helvetica Neue', Arial, sans-serif;
-      }
-
-      .wrapper {
-        width: 90%;
-        margin: 0 5%;
-      }
-
-      .title {
-        color: #222;
-        margin: 40px 0 0 0;
-      }
-
-      .main {
-        padding: 30px 0;
+    @media only screen and (min-width: 768px) {
+      .main article {
+        float: left;
+        width: 57%;
       }
 
       .main aside {
-        color: #222;
-        padding: 20px 40px;
+        float: right;
+        width: 28%;
+      }
+    }
+
+    @media only screen and (min-width: 1140px) {
+      .wrapper {
+        /* 1140px - 10% for margins */
+        width: 1026px;
+        margin: 0 auto;
+      }
+    }
+
+    .clearfix::before,
+    .clearfix::after {
+      content: ' ';
+      display: table;
+    }
+
+    .clearfix::after {
+      clear: both;
+    }
+
+    @media print {
+      *,
+      *::before,
+      *::after {
+        background: transparent !important;
+        color: #000 !important;
+        box-shadow: none !important;
+        text-shadow: none !important;
       }
 
-      .main aside p {
-        margin: 0 0 20px 0;
-        padding: 0;
-        font-size: 1.2em;
+      aside {
+        display: none;
       }
 
-      .main aside p:last-child {
-        margin-bottom: 0;
+      a,
+      a:visited {
+        text-decoration: underline;
       }
 
-      /* the widget's dark theme: its background and text colors, and this page's link color made
-         lighter to stay readable on them. The page opens in a tab of its own and cannot see the
-         theme of the widget it was opened from, so it follows the reader's system setting */
-      @media (prefers-color-scheme: dark) {
-        html {
-          background: #262626;
-        }
-
-        html,
-        .title,
-        .main aside {
-          color: #f1f5f9;
-        }
-
-        a {
-          color: #6ea8dc;
-        }
+      a[href]::after {
+        content: ' (' attr(href) ')';
       }
 
-      @media only screen and (min-width: 768px) {
-        .main article {
-          float: left;
-          width: 57%;
-        }
-
-        .main aside {
-          float: right;
-          width: 28%;
-        }
+      abbr[title]::after {
+        content: ' (' attr(title) ')';
       }
 
-      @media only screen and (min-width: 1140px) {
-        .wrapper {
-          /* 1140px - 10% for margins */
-          width: 1026px;
-          margin: 0 auto;
-        }
+      a[href^='#']::after,
+      a[href^='javascript:']::after {
+        content: '';
       }
 
-      .clearfix::before,
-      .clearfix::after {
-        content: ' ';
-        display: table;
+      pre,
+      blockquote {
+        border: 1px solid #999;
+        break-inside: avoid;
       }
 
-      .clearfix::after {
-        clear: both;
+      thead {
+        display: table-header-group;
       }
 
-      @media print {
-        *,
-        *::before,
-        *::after {
-          background: transparent !important;
-          color: #000 !important;
-          box-shadow: none !important;
-          text-shadow: none !important;
-        }
-
-        aside {
-          display: none;
-        }
-
-        a,
-        a:visited {
-          text-decoration: underline;
-        }
-
-        a[href]::after {
-          content: ' (' attr(href) ')';
-        }
-
-        abbr[title]::after {
-          content: ' (' attr(title) ')';
-        }
-
-        a[href^='#']::after,
-        a[href^='javascript:']::after {
-          content: '';
-        }
-
-        pre,
-        blockquote {
-          border: 1px solid #999;
-          break-inside: avoid;
-        }
-
-        thead {
-          display: table-header-group;
-        }
-
-        tr,
-        img {
-          break-inside: avoid;
-        }
-
-        img {
-          max-width: 100% !important;
-        }
-
-        p,
-        h2,
-        h3 {
-          orphans: 3;
-          widows: 3;
-        }
-
-        h2,
-        h3 {
-          break-after: avoid;
-        }
+      tr,
+      img {
+        break-inside: avoid;
       }
+
+      img {
+        max-width: 100% !important;
+      }
+
+      p,
+      h2,
+      h3 {
+        orphans: 3;
+        widows: 3;
+      }
+
+      h2,
+      h3 {
+        break-after: avoid;
+      }
+    }
     </style>
   </head>
 

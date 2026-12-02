@@ -39,7 +39,7 @@ interface DropdownContent {
 export function dropdownElement(
   root: HTMLElement,
   initial: DropdownProps,
-  openContent: (items: HTMLDivElement, control: DropdownControl) => DropdownContent
+  openContent: (items: HTMLDivElement, control: DropdownControl) => DropdownContent,
 ) {
   let props = initial;
   let active = false;

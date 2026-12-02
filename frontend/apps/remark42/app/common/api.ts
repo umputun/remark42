@@ -1,17 +1,17 @@
 import { siteId, url } from './settings.ts';
-import { BASE_URL, API_BASE } from './constants.ts';
+import { API_BASE, BASE_URL } from './constants.ts';
 import type {
-  Config,
+  BlockedUser,
+  BlockTTL,
   Comment,
+  Config,
+  EmailSubVerificationStatus,
+  Image,
+  Sorting,
   Tree,
   User,
-  BlockedUser,
-  Sorting,
-  BlockTTL,
-  Image,
-  EmailSubVerificationStatus,
-} from './types';
-import { apiFetcher, adminFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher.ts';
+} from './types.ts';
+import { adminFetcher, apiFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher.ts';
 
 /* API methods */
 
@@ -36,7 +36,7 @@ export const getComment = (id: Comment['id']): Promise<Comment> =>
 
 export const getUserComments = (
   userId: User['id'],
-  config: { limit: number; skip?: number } = { limit: 10, skip: 0 }
+  config: { limit: number; skip?: number } = { limit: 10, skip: 0 },
 ): Promise<{ comments: Comment[]; count: number }> => apiFetcher.get('/comments', { user: userId, ...config });
 
 export const putCommentVote = ({
@@ -64,7 +64,7 @@ export const addComment = ({
       text,
       locator: { site: siteId, url },
       ...(pid ? { pid } : {}),
-    }
+    },
   );
 
 export const updateComment = ({ text, id }: { text: string; id: Comment['id'] }): Promise<Comment> =>
@@ -182,7 +182,7 @@ export const removeComment = (id: Comment['id']): Promise<void> => adminFetcher.
 
 export const blockUser = (
   id: User['id'],
-  ttl: BlockTTL
+  ttl: BlockTTL,
 ): Promise<{
   block: boolean;
   site_id: string;
@@ -190,7 +190,7 @@ export const blockUser = (
 }> => adminFetcher.put(`/user/${id}`, { block: 1, ttl: ttl === 'permanently' ? undefined : ttl });
 
 export const unblockUser = (
-  id: User['id']
+  id: User['id'],
 ): Promise<{
   block: boolean;
   site_id: string;

@@ -34,9 +34,9 @@ You also need to set `NOTIFY_ADMINS=slack` for the Slack notification to be acti
 By default, the notifications are sent to the `general` channel on Slack. If you need another channel, you can specify it with `NOTIFY_SLACK_CHAN`, either as a channel name or as an ID. A value made of `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits only is taken as the ID of a channel, private channel, direct message or user and used as is; any other value is a channel name, which Remark42 looks up through the Slack API, and the lookup is what needs the `channels:read` scope.
 
 ```
-    - NOTIFY_ADMINS=slack
-    - NOTIFY_SLACK_CHAN=general
-    - NOTIFY_SLACK_TOKEN=xoxb-....
+- NOTIFY_ADMINS=slack
+- NOTIFY_SLACK_CHAN=general
+- NOTIFY_SLACK_TOKEN=xoxb-....
 ```
 
 ### Verify the notifications on Slack
@@ -45,8 +45,8 @@ If all goes fine, you should be able to see the following message on your Slack 
 
 > New comment from _author_ → _original author_
 >
-> > [↦ Demo | Remark42](http://127.0.0.1:8080/web/#remark42__comment-11288987987)
-> > This is the comment written by the _author_
+>> [↦ Demo | Remark42](http://127.0.0.1:8080/web/#remark42__comment-11288987987)
+>> This is the comment written by the _author_
 
 ## WebHook admin notifications
 
@@ -58,6 +58,7 @@ Remark42 sends the rendered template as the body of a `POST` request to `NOTIFY_
 
 Here are some additional common variables that you can use with your template:
 
+<!-- deno-fmt-ignore -->
 | Variable      | Type        | Description                                                                                           |
 |---------------|-------------|-------------------------------------------------------------------------------------------------------|
 | `ID`          | `string`    |                                                                                                       |

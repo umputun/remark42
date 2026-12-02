@@ -6,10 +6,10 @@ Load the widget script once, in your `index.html`, after a global `remark_config
 
 ```html
 <script>
-  var remark_config = {
-    host: 'https://demo.remark42.com', // your Remark42 host
-    site_id: 'remark', // your site ID
-  }
+var remark_config = {
+  host: "https://demo.remark42.com", // your Remark42 host
+  site_id: "remark", // your site ID
+};
 </script>
 <script defer type="module" src="https://demo.remark42.com/web/embed.mjs"></script>
 ```
@@ -51,20 +51,20 @@ The script dispatches `REMARK42::ready` when it initialises, even on a page with
 - Ensure that this is called every time route changes
 
 ```ts
-  @Watch('$route.path')
-  onRouteChange() {
-    this.initRemark42()
-  }
+@Watch('$route.path')
+onRouteChange() {
+  this.initRemark42()
+}
 ```
 
 - And, destroyed before routeLeave
 
 ```ts
-  beforeRouteLeave() {
-    if (this.remark42Instance) {
-      this.remark42Instance.destroy()
-    }
+beforeRouteLeave() {
+  if (this.remark42Instance) {
+    this.remark42Instance.destroy()
   }
+}
 ```
 
 ## Several widgets on one page
@@ -75,17 +75,17 @@ A page can hold several comment widgets, each for a thread of its own, for examp
 <div class="comments" data-url="https://example.com/posts/first/"></div>
 <div class="comments" data-url="https://example.com/posts/second/"></div>
 <script>
-  function mountComments() {
-    document.querySelectorAll('.comments').forEach(function (node) {
-      window.REMARK42.createInstance(Object.assign({}, window.remark_config, { node: node, url: node.dataset.url }))
-    })
-  }
+function mountComments() {
+  document.querySelectorAll(".comments").forEach(function (node) {
+    window.REMARK42.createInstance(Object.assign({}, window.remark_config, { node: node, url: node.dataset.url }));
+  });
+}
 
-  if (window.REMARK42) {
-    mountComments()
-  } else {
-    window.addEventListener('REMARK42::ready', mountComments)
-  }
+if (window.REMARK42) {
+  mountComments();
+} else {
+  window.addEventListener("REMARK42::ready", mountComments);
+}
 </script>
 ```
 

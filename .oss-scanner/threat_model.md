@@ -28,10 +28,10 @@ Lower priority: admin import, export and remap parsers (`rest/api/migrator.go`, 
 
 ## How to exercise it
 
-The image contains `/src/backend`, `/src/frontend/apps/remark42` and the git history in `/src/.git`; the docs, site and e2e directories are not in it. Go dependencies are vendored and work offline; widget dependencies are installed in `node_modules`.
+The image contains `/src/backend`, `/src/frontend/apps/remark42` and the git history in `/src/.git`; the docs, site and e2e directories are not in it. Go dependencies are vendored and work offline; the widget has no dependencies, and its tests run on the deno binary in the image.
 
 - Backend tests: `cd /src/backend/app && go test ./...`. Tests in `rest/api` start the full server and are the easiest base for an end-to-end reproducer.
-- Widget tests: `cd /src/frontend/apps/remark42 && node --test "app/**/*.unit.test.ts" "tasks/**/*.unit.test.ts"`.
+- Widget tests: `cd /src/frontend/apps/remark42 && deno task test`.
 - Running server: `/usr/local/bin/remark42` is built with the widget embedded. A minimal local instance: `SECRET=test REMARK_URL=http://127.0.0.1:8080 remark42 server --site=remark --auth.anon --admin-passwd=password --store.bolt.path=/tmp/r42 --backup=/tmp/r42`, then use the API with `curl`. Admin basic auth is user `admin` with that password.
 
 ## How to rate severity
@@ -45,7 +45,7 @@ A report should name the attacker position (anonymous, commenter, admin of anoth
 
 ## Anything to leave alone
 
-- Code in `backend/vendor` and `node_modules`; report it only if Remark42 calls it in an unsafe way.
+- Code in `backend/vendor`; report it only if Remark42 calls it in an unsafe way.
 - The `--auth.dev` provider, which exists for local development.
 - Missing hardening headers or cookie flags without a working attack.
 - Behavior controlled entirely by the operator's own configuration.

@@ -7,7 +7,7 @@
 // node stays, so a field keeps its focus and caret.
 
 import { getSignedInUser, getUser } from '../../common/api.ts';
-import { element, placeChildren, svgElement, SVG_NS } from '../../common/dom.ts';
+import { element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
 import { getCookie } from '../../common/cookies.ts';
 import { XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';
@@ -136,7 +136,7 @@ export function mountSignIn(root: HTMLElement) {
         title: '',
         placeholder: intl.formatMessage(messages.username),
         dir: 'auto',
-      }
+      },
     );
     nameField.addEventListener('input', () => {
       username = nameField.value;
@@ -149,7 +149,7 @@ export function mountSignIn(root: HTMLElement) {
 
     const emailField = inputElement(
       { className: 'auth-input-email', type: 'email' },
-      { required: true, name: 'email', placeholder: intl.formatMessage(messages.emailAddress), dir: 'auto' }
+      { required: true, name: 'email', placeholder: intl.formatMessage(messages.emailAddress), dir: 'auto' },
     );
     emailField.addEventListener('input', () => {
       email = emailField.value;
@@ -218,9 +218,9 @@ export function mountSignIn(root: HTMLElement) {
               'stroke-linecap': 'round',
               'stroke-linejoin': 'round',
             }),
-          ]
+          ],
         ),
-        intl.formatMessage(messages.back)
+        intl.formatMessage(messages.back),
       );
       back.addEventListener('click', (evt) => {
         evt.preventDefault();
@@ -271,7 +271,7 @@ export function mountSignIn(root: HTMLElement) {
             placeholder: intl.formatMessage(messages.token),
             disabled: false,
           },
-          { onInput: handleTokenInput }
+          { onInput: handleTokenInput },
         );
         token = {
           row: element('div', { class: 'auth-row' }, [field.textarea]),
@@ -329,7 +329,7 @@ export function mountSignIn(root: HTMLElement) {
           const emailStep = view === 'email';
           nameField.pattern = emailStep ? EMAIL_USERNAME_PATTERN : USERNAME_PATTERN;
           nameField.title = intl.formatMessage(
-            emailStep ? messages.emailUsernameRestriction : messages.usernameRestriction
+            emailStep ? messages.emailUsernameRestriction : messages.usernameRestriction,
           );
           nameField.disabled = loading;
           if (nameField.value !== username) {

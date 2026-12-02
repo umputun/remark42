@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const app = join(import.meta.dirname, '..');
+const app = join(import.meta.dirname!, '..');
 
 /** A stylesheet with its comments taken out. */
 export function withoutComments(css: string): string {
@@ -179,7 +179,7 @@ export function customProperties(css: string): CustomProperty[] {
   // still point into the source
   const masked = source.replace(
     /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g,
-    (m) => m[0] + ' '.repeat(m.length - 2) + m[0]
+    (m) => m[0] + ' '.repeat(m.length - 2) + m[0],
   );
   const found: CustomProperty[] = [];
   const open: Array<{ kind: 'rule' | 'at' | 'keyframes'; text: string; resolved: string[] }> = [];

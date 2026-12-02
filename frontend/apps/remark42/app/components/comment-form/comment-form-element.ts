@@ -58,7 +58,7 @@ interface FormState {
 
 /** A part mounted while it is shown and destroyed once it is not. */
 function mounted<T extends { update: (...args: never[]) => void; destroy: () => void }>(
-  mount: (root: HTMLDivElement) => T
+  mount: (root: HTMLDivElement) => T,
 ) {
   let current: { root: HTMLDivElement; part: T } | null = null;
   return {
@@ -95,7 +95,7 @@ interface CommentFormHandlers {
 export function mountCommentForm(
   root: HTMLElement,
   initial: CommentFormProps,
-  { onSubmit, onCancel }: CommentFormHandlers
+  { onSubmit, onCancel }: CommentFormHandlers,
 ) {
   let props = initial;
   let destroyed = false;
@@ -149,7 +149,7 @@ export function mountCommentForm(
       spellcheck: 'true',
       dir: 'auto',
     },
-    { onInput, controlled: true }
+    { onInput, controlled: true },
   );
   const field = area.textarea;
   field.addEventListener('keydown', onKeyDown);
@@ -187,7 +187,7 @@ export function mountCommentForm(
   const markdownTip = element(
     'div',
     { class: 'comment-form-markdown' },
-    (Array.isArray(tip) ? tip : [tip]).map((part) => (part instanceof Node ? part : String(part)))
+    (Array.isArray(tip) ? tip : [tip]).map((part) => (part instanceof Node ? part : String(part))),
   );
 
   const subscribeBy = document.createTextNode(`${intl.formatMessage(messages.subscribeBy)} `);
@@ -232,7 +232,7 @@ export function mountCommentForm(
           render();
           field.setSelectionRange(
             Math.min(selectionStart, field.value.length),
-            Math.min(selectionEnd, field.value.length)
+            Math.min(selectionEnd, field.value.length),
           );
         }
       });
@@ -352,8 +352,8 @@ export function mountCommentForm(
           intl.formatMessage(messages.uploadFileFail, {
             fileName: file.name,
             errorMessage: extractErrorMessageFromResponse(err, intl),
-          })
-        )
+          }),
+        ),
     );
   }
 
@@ -380,7 +380,9 @@ export function mountCommentForm(
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       const placeholderStart = state.text.length === 0 ? '' : '\n';
-      const placeholder = `${placeholderStart}![${intl.formatMessage(messages.uploadingFile, { fileName: file.name })}]()`;
+      const placeholder = `${placeholderStart}![${
+        intl.formatMessage(messages.uploadingFile, { fileName: file.name })
+      }]()`;
       const selection: [number, number] = [field.selectionStart, field.selectionEnd];
       const originalText = state.text;
 
@@ -411,8 +413,8 @@ export function mountCommentForm(
 
       const markdown = `${placeholderStart}![${result.name}](${result.url})`;
       setState({
-        text:
-          state.text.substring(0, selection[0]) + markdown + state.text.substring(selection[0] + placeholder.length),
+        text: state.text.substring(0, selection[0]) + markdown +
+          state.text.substring(selection[0] + placeholder.length),
       });
       updatePersistedComments(props.id, state.text);
       await wait(SETTLE_DELAY);
@@ -471,7 +473,7 @@ export function mountCommentForm(
       'comment-form',
       (!mode || mode === 'reply') && 'comment-form_reply',
       StaticStore.config.simple_view && 'comment-form_simple',
-      ...(Array.isArray(mix) ? mix : [mix])
+      ...(Array.isArray(mix) ? mix : [mix]),
     );
   }
 

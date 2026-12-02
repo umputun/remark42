@@ -143,7 +143,6 @@ jobs:
           path: /tmp/digests/ghcr/*
           retention-days: 1
 
-
   merge:
     name: Create multi-arch manifest
     runs-on: ubuntu-latest

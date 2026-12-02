@@ -1,4 +1,4 @@
-import type { Sorting, ThemeSetting } from 'common/types';
+import type { Sorting, ThemeSetting } from '../common/types.ts';
 
 type RemarkConfig = {
   // URL of Remark42 server including the scheme, same as REMARK_URL in backend config, e.g. "https://demo.remark42.com".
@@ -14,6 +14,9 @@ type RemarkConfig = {
   // doesn't contain query params and hash. For example, default URL for 'https://example.com/example-post?id=1#hash'
   // would be 'https://example.com/example-post'. Everything from '#' on is dropped, also from a url set here.
   url?: string;
+  // Optional, ['embed'] by default. The widgets to load on the page; read by the loader snippet from the
+  // docs, which loads web/<name>.mjs for each, and not by the widget itself.
+  components?: ('embed' | 'last-comments' | 'counter')[];
   // Optional, the DOM element to mount the widget into, e.g. a ref of a single-page application component.
   // The element with the id 'remark42' is used when it is not set. It is read by the embed script only
   // and never passed on to the widget.
@@ -74,9 +77,9 @@ declare global {
       destroy?: () => void;
       createInstance: (remark_config: RemarkConfig) =>
         | {
-            changeTheme(theme: ThemeSetting): void;
-            destroy(): void;
-          }
+          changeTheme(theme: ThemeSetting): void;
+          destroy(): void;
+        }
         | undefined;
     };
   }

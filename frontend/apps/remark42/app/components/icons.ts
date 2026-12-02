@@ -12,12 +12,12 @@ function outlined(
   size: number | string,
   viewBox: string,
   path: Record<string, string>,
-  attributes: Record<string, string | undefined>
+  attributes: Record<string, string | undefined>,
 ) {
   return svgElement(
     'svg',
     { width: String(size), height: String(size), viewBox, fill: 'none', xmlns: SVG_NS, ...attributes },
-    [svgElement('path', path)]
+    [svgElement('path', path)],
   );
 }
 
@@ -33,7 +33,7 @@ export function arrowIcon(size: number = 14, attributes: Record<string, string |
       'stroke-linecap': 'round',
       'stroke-linejoin': 'round',
     },
-    attributes
+    attributes,
   );
 }
 
@@ -49,7 +49,7 @@ export function crossIcon(size: number | string = 14, attributes: Record<string,
       'stroke-linecap': 'round',
       'stroke-linejoin': 'round',
     },
-    attributes
+    attributes,
   );
 }
 
@@ -65,7 +65,7 @@ export function signOutIcon(size: number | string = 16, attributes: Record<strin
       'stroke-width': '1.5',
       d: 'M5.7 15H2.6A1.6 1.6 0 011 13.4V2.6A1.6 1.6 0 012.6 1h3M11.1 11.9L15 8l-3.9-3.9M15 8H5.7',
     },
-    attributes
+    attributes,
   );
 }
 
@@ -87,6 +87,6 @@ export function verificationIcon(size: number = 12, attributes: Record<string, s
         'stroke-linejoin': 'round',
         d: 'M4.755 8.252 7 10.5l4.495-4.495',
       }),
-    ]
+    ],
   );
 }

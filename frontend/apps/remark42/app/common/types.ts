@@ -116,6 +116,7 @@ export type DefaultOAuthProvider =
   | 'discord'
   | 'telegram'
   | 'dev';
+// deno-lint-ignore ban-types -- keeps the known names in editor completion while taking any string
 export type OAuthProvider = DefaultOAuthProvider | (string & {});
 export type FormProvider = 'email' | 'anonymous';
 export type Provider = OAuthProvider | FormProvider;
@@ -152,8 +153,7 @@ export type ThemeSetting = Theme | 'auto';
  * whether it should have reply or edit Input shown
  */
 export const CommentMode = { None: 0, Reply: 1, Edit: 2 } as const;
-// the value and its type share a name, as they did when this was an enum, which node cannot load
-// eslint-disable-next-line @typescript-eslint/no-redeclare
+// the value and its type share a name, as they did when this was an enum
 export type CommentMode = (typeof CommentMode)[keyof typeof CommentMode];
 
 /**

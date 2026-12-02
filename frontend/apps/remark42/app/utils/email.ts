@@ -12,7 +12,7 @@ const LINE_BREAK_CODE = '%0D%0A';
 export function getDeleteInformationMessage(
   userId: string,
   siteId: string,
-  link: string
+  link: string,
 ): {
   subject: string;
   message: string;

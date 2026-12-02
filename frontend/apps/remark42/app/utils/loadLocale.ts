@@ -1,5 +1,5 @@
-import supportedLocales from '../../tasks/supportedLocales.json';
-import { BASE_URL } from 'common/constants.config';
+import supportedLocales from '../../tasks/supportedLocales.json' with { type: 'json' };
+import { BASE_URL } from '../common/constants.config.ts';
 
 // the catalogues are plain files among the assets embedded in the binary, served as
 // /web/<locale>.json. English is never fetched: the messages in the code are the English text,

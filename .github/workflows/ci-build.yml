@@ -6,6 +6,8 @@ on:
       - ".github/workflows/ci-build.yml"
       - "backend/**"
       - ".dockerignore"
+      # the type check and lint settings the image's test stage reads
+      - "deno.json"
       - "!**.md"
 
 concurrency:

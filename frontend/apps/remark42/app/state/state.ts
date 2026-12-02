@@ -86,13 +86,10 @@ export function createState(): State {
 }
 
 /** T with no field, list or map in it assignable, down to the records, which stay as the server types them */
-type Shut<T> = T extends Comment | User | BlockedUser | PostInfo
-  ? T
-  : T extends (infer U)[]
-    ? readonly Shut<U>[]
-    : T extends object
-      ? { readonly [K in keyof T]: Shut<T[K]> }
-      : T;
+type Shut<T> = T extends Comment | User | BlockedUser | PostInfo ? T
+  : T extends (infer U)[] ? readonly Shut<U>[]
+  : T extends object ? { readonly [K in keyof T]: Shut<T[K]> }
+  : T;
 
 /** the state as it is read */
 export type ReadState = Shut<State>;

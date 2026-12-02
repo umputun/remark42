@@ -82,7 +82,7 @@ For a clean persistent setup without lengthy command line parameters:
 ### Build from the source
 
 - to build a Docker image, run `make docker`. It produces an image tagged both `umputun/remark42` and `ghcr.io/umputun/remark42`
-- to build a single binary for direct execution, run `make OS=<linux|darwin|freebsd|windows> ARCH=<amd64|arm64|386>` (`linux` and `amd64` by default). This requires Go 1.27 and Git, builds the frontend assets locally with the Go program in `frontend/build` and produces an executable `remark42` file with everything embedded. The frontend's own checks run in Docker with `make frontend-checks`, which installs their packages inside the image; the few that need no packages run on Node 26+
+- to build a single binary for direct execution, run `make OS=<linux|darwin|freebsd|windows> ARCH=<amd64|arm64|386>` (`linux` and `amd64` by default). This requires Go 1.27 and Git, builds the frontend assets locally with the Go program in `frontend/build` and produces an executable `remark42` file with everything embedded. The frontend's own checks and tests run in Docker with `make frontend-checks`, in an image that holds one [deno](https://deno.com) binary and installs no packages
 
 ## Setup on Your Website
 
@@ -93,10 +93,10 @@ Add config for Remark on a page of your site ([here](/docs/configuration/fronten
 
 ```html
 <script>
-	var remark_config = {
-		host: "REMARK_URL",
-		site_id: "YOUR_SITE_ID",
-	}
+var remark_config = {
+  host: "REMARK_URL",
+  site_id: "YOUR_SITE_ID",
+};
 </script>
 ```
 
@@ -104,20 +104,20 @@ For example:
 
 ```html
 <script>
-	var remark_config = {
-		host: "https://demo.remark42.com",
-		site_id: "remark",
-	}
+var remark_config = {
+  host: "https://demo.remark42.com",
+  site_id: "remark",
+};
 </script>
 ```
 
 After that place the code snippet right after config.
 
-<!-- prettier-ignore-start -->
+<!-- deno-fmt-ignore-start -->
 ```html
 <script>!function(e,n){for(var o=0;o<e.length;o++){var r=n.createElement("script"),d=n.head||n.body;r.type="module",r.async=!0,r.defer=!0,r.src=remark_config.host+"/web/"+e[o]+".mjs",d.appendChild(r)}}(remark_config.components||["embed"],document);</script>
 ```
-<!-- prettier-ignore-end -->
+<!-- deno-fmt-ignore-end -->
 
 {{< note "💡" >}}
 **Note:** You can place the config with the snippet in any place of the HTML code of your site. If it is closer to start of the HTML (for example in `<head>`) it will start loading sooner and show comments faster.

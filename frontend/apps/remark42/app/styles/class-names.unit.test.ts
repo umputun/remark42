@@ -12,7 +12,6 @@ import {
   classesOf,
   classPositionWords,
   classWritingWords,
-  repeatedClasses,
   extendsOneOf,
   HOOKS,
   imported,
@@ -21,13 +20,14 @@ import {
   LAST_COMMENTS_CLASS,
   limitedTo,
   literalWords,
+  repeatedClasses,
   ruleSelectors,
   stylesheets,
   withoutComments,
   withoutTestIds,
 } from '../tests/class-names.ts';
 
-const app = join(import.meta.dirname, '..');
+const app = join(import.meta.dirname!, '..');
 const read = (file: string) => readFileSync(join(app, file), 'utf8');
 const files = (readdirSync(app, { recursive: true }) as string[]).map((file) => file.replaceAll('\\', '/')).sort();
 
@@ -230,22 +230,26 @@ describe('reading the sources', () => {
 
   it('tells a selector limited to the widget from one that reaches the page', () => {
     const widget = 'remark42__last-comments';
-    for (const selector of [
-      '.remark42__last-comments',
-      '.dark .remark42__last-comments-item > a',
-      '.remark42__last-comments-item + .remark42__last-comments-item',
-    ]) {
+    for (
+      const selector of [
+        '.remark42__last-comments',
+        '.dark .remark42__last-comments-item > a',
+        '.remark42__last-comments-item + .remark42__last-comments-item',
+      ]
+    ) {
       assert.ok(limitedTo(selector, widget), selector);
     }
-    for (const selector of [
-      'p',
-      ':not(.remark42__last-comments-item)',
-      ':is(.remark42__last-comments, p)',
-      '.remark42__last-comments ~ p',
-      '.remark42__last-comments[dir=rtl i] + p',
-      '.remark42__last-comments[ dir ] ~ p',
-      '.remark42__last-commentsx',
-    ]) {
+    for (
+      const selector of [
+        'p',
+        ':not(.remark42__last-comments-item)',
+        ':is(.remark42__last-comments, p)',
+        '.remark42__last-comments ~ p',
+        '.remark42__last-comments[dir=rtl i] + p',
+        '.remark42__last-comments[ dir ] ~ p',
+        '.remark42__last-commentsx',
+      ]
+    ) {
       assert.ok(!limitedTo(selector, widget), selector);
     }
   });
@@ -253,9 +257,9 @@ describe('reading the sources', () => {
   it('reads the files a list imports', () => {
     assert.deepEqual(
       imported(
-        `/* @import './no.css'; */ @import './a.css';\n@import "./b/c.css";\n@import url('./d.css') screen;\n@import url(./e.css);`
+        `/* @import './no.css'; */ @import './a.css';\n@import "./b/c.css";\n@import url('./d.css') screen;\n@import url(./e.css);`,
       ),
-      ['./a.css', './b/c.css', './d.css', './e.css']
+      ['./a.css', './b/c.css', './d.css', './e.css'],
     );
     assert.ok(importsAny(`@import url("./e.css");`));
     assert.ok(!importsAny(`/* @import './no.css'; */ .a { top: 0; }`));
@@ -303,7 +307,7 @@ describe('the stylesheets a widget is joined from', () => {
       assert.match(
         rule,
         /^@import url\(''\) layer\(remark42\)$/,
-        `remark.css: "${rule}" puts a file outside the remark42 layer, where it beats custom.css`
+        `remark.css: "${rule}" puts a file outside the remark42 layer, where it beats custom.css`,
       );
     }
   });
@@ -314,7 +318,7 @@ describe('the stylesheets a widget is joined from', () => {
       const sheet = relative(app, resolve(app, path)).replaceAll('\\', '/');
       assert.ok(
         !/!\s*important/i.test(withoutComments(read(sheet))),
-        `${sheet} marks a declaration important, which custom.css could then not override`
+        `${sheet} marks a declaration important, which custom.css could then not override`,
       );
     }
   });
@@ -389,7 +393,7 @@ describe('the stylesheets of last comments', () => {
       for (const name of classesOf(read(sheet))) {
         assert.ok(
           name.startsWith(LAST_COMMENTS_CLASS) || name === 'dark',
-          `${sheet} has .${name}, which the site's page may use for anything`
+          `${sheet} has .${name}, which the site's page may use for anything`,
         );
       }
     }
@@ -406,7 +410,7 @@ describe('the stylesheets of last comments', () => {
       for (const rule of atRules(read(sheet))) {
         assert.ok(
           /^@(media|supports|container)\b/.test(rule) || rule.startsWith(`@keyframes ${LAST_COMMENTS_CLASS}`),
-          `${sheet}: "${rule}" reaches the site's page`
+          `${sheet}: "${rule}" reaches the site's page`,
         );
       }
     }
@@ -417,7 +421,7 @@ describe('the stylesheets of last comments', () => {
       for (const selector of ruleSelectors(read(sheet))) {
         assert.ok(
           limitedTo(selector, LAST_COMMENTS_CLASS),
-          `${sheet}: the rule "${selector}" is not limited to the widget`
+          `${sheet}: the rule "${selector}" is not limited to the widget`,
         );
       }
     }

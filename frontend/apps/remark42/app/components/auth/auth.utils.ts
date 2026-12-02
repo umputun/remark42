@@ -1,10 +1,10 @@
-import { isJwtExpired } from 'common/fetcher-core';
-import { StaticStore } from 'common/static-store';
-import type { FormProvider, OAuthProvider } from 'common/types';
+import { isJwtExpired } from '../../common/fetcher-core.ts';
+import { StaticStore } from '../../common/static-store.ts';
+import type { FormProvider, OAuthProvider } from '../../common/types.ts';
 
-import type { messages } from './auth.messages';
-import { setItem, getItem } from 'common/local-storage';
-import { LS_EMAIL_KEY } from 'common/constants';
+import type { messages } from './auth.messages.ts';
+import { getItem, setItem } from '../../common/local-storage.ts';
+import { LS_EMAIL_KEY } from '../../common/constants.ts';
 
 export function getProviders(): [OAuthProvider[], FormProvider[]] {
   const oauthProviders: OAuthProvider[] = [];
@@ -24,7 +24,7 @@ export function getTokenInvalidReason(token: string): null | keyof typeof messag
     if (isJwtExpired(token)) {
       return 'expiredToken';
     }
-  } catch (e) {
+  } catch {
     return 'invalidToken';
   }
 

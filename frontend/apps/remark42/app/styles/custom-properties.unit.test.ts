@@ -29,10 +29,12 @@ const lastCommentsStyles = imported(source('../last-comments.css'))
   .filter((path) => path !== '../styles/last-comments-properties.css');
 
 describe('the palette of last comments', () => {
-  for (const [own, from] of [
-    ['.remark42__last-comments', ':root'],
-    ['.dark .remark42__last-comments, .remark42__last-comments.dark', ':root.dark'],
-  ]) {
+  for (
+    const [own, from] of [
+      ['.remark42__last-comments', ':root'],
+      ['.dark .remark42__last-comments, .remark42__last-comments.dark', ':root.dark'],
+    ]
+  ) {
     it(`gives ${own} the values ${from} has in custom-properties.css`, () => {
       const declared = lastComments.get(own);
       const defaults = widget.get(from);
@@ -58,7 +60,7 @@ describe('the palette of last comments', () => {
   it('sets every variable the dark theme of custom-properties.css sets that its stylesheets read', () => {
     const dark = lastComments.get('.dark .remark42__last-comments, .remark42__last-comments.dark');
     const read = new Set(
-      lastCommentsStyles.flatMap((path) => [...source(path).matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))
+      lastCommentsStyles.flatMap((path) => [...source(path).matchAll(/var\((--[\w-]+)/g)].map((m) => m[1])),
     );
     const widgetDark = widget.get(':root.dark');
     assert.ok(dark);
@@ -67,7 +69,7 @@ describe('the palette of last comments', () => {
       if (read.has(name)) {
         assert.ok(
           dark.has(name),
-          `the dark theme sets ${name}, which last comments reads and does not set in the dark`
+          `the dark theme sets ${name}, which last comments reads and does not set in the dark`,
         );
       }
     }

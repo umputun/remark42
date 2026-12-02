@@ -74,41 +74,43 @@ The light and the dark theme are the classes `light` and `dark` on the root elem
 The variables and their built-in values:
 
 <!-- color variables -->
-| Variable | Light | Dark |
-| --- | --- | --- |
-| `--chroma-bg` | `rgb(0, 0, 0, 0.05)` | `rgb(255, 255, 255, 0.05)` |
-| `--chroma-base` | `#586e75` | `#a0b2b2` |
-| `--chroma-c` | `#7d7d7d` | `#586e75` |
-| `--chroma-01` | `#589000` | `#9ef203` |
-| `--chroma-02` | `#cb4b16` | `#cb4b16` |
-| `--chroma-03` | `#268bd2` | `rgb(80, 180, 252)` |
-| `--chroma-04` | `#2aa198` | `#2aa198` |
-| `--chroma-06` | `#d33682` | `#ed403d` |
-| `--chroma-07` | `#00aee2` | `#a1e6fb` |
-| `--primary-color` | `0, 117, 117` | `0, 153, 153` |
-| `--primary-brighter-color` | `0, 92, 92` | `0, 170, 170` |
-| `--link-color` | `0, 117, 117` | `0, 170, 170` |
-| `--link-hover-color` | `0, 92, 92` | `0, 197, 197` |
-| `--primary-text-color` | `38, 38, 38` | `241, 245, 249` |
-| `--secondary-text-color` | `100, 116, 139` | `209, 213, 219` |
-| `--inverse-text-color` | `255, 255, 255` | `255, 255, 255` |
-| `--lighter-text-color` | `106, 106, 106` | `150, 150, 150` |
-| `--deactivated-color` | `106, 106, 106` | `136, 136, 136` |
-| `--primary-background-color` | `255, 255, 255` | `38, 38, 38` |
-| `--secondary-background-color` | `238, 238, 238` | `51, 51, 51` |
-| `--highlight-color` | `241, 245, 249` | `64, 64, 64` |
-| `--selection-color` | `198, 239, 239` | `198, 239, 239` |
-| `--shadow-color` | `27, 31, 35, 0.15` | `27, 31, 35, 0.15` |
-| `--downvote-color` | `204, 6, 6` | `204, 6, 6` |
-| `--upvote-color` | `37, 158, 6` | `37, 158, 6` |
-| `--verified-color` | `14, 126, 157` | `14, 126, 157` |
-| `--ghost-color` | `156, 221, 219` | `156, 221, 219` |
-| `--white-color` | `255, 255, 255` | `255, 255, 255` |
-| `--error-color` | `185, 28, 28` | `255, 160, 160` |
-| `--error-background` | `255, 222, 230` | `103, 35, 35` |
-| `--line-color` | `226, 239, 239` | `87, 87, 87` |
-| `--line-brighter-color` | `203, 213, 225` | `136, 136, 136` |
-| `--font-family` | `system-ui, -apple-system, 'Segoe UI', roboto, ubuntu, cantarell, 'Noto Sans', sans-serif` | `system-ui, -apple-system, 'Segoe UI', roboto, ubuntu, cantarell, 'Noto Sans', sans-serif` |
+
+| Variable                       | Light                                                                                      | Dark                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `--chroma-bg`                  | `rgb(0, 0, 0, 0.05)`                                                                       | `rgb(255, 255, 255, 0.05)`                                                                 |
+| `--chroma-base`                | `#586e75`                                                                                  | `#a0b2b2`                                                                                  |
+| `--chroma-c`                   | `#7d7d7d`                                                                                  | `#586e75`                                                                                  |
+| `--chroma-01`                  | `#589000`                                                                                  | `#9ef203`                                                                                  |
+| `--chroma-02`                  | `#cb4b16`                                                                                  | `#cb4b16`                                                                                  |
+| `--chroma-03`                  | `#268bd2`                                                                                  | `rgb(80, 180, 252)`                                                                        |
+| `--chroma-04`                  | `#2aa198`                                                                                  | `#2aa198`                                                                                  |
+| `--chroma-06`                  | `#d33682`                                                                                  | `#ed403d`                                                                                  |
+| `--chroma-07`                  | `#00aee2`                                                                                  | `#a1e6fb`                                                                                  |
+| `--primary-color`              | `0, 117, 117`                                                                              | `0, 153, 153`                                                                              |
+| `--primary-brighter-color`     | `0, 92, 92`                                                                                | `0, 170, 170`                                                                              |
+| `--link-color`                 | `0, 117, 117`                                                                              | `0, 170, 170`                                                                              |
+| `--link-hover-color`           | `0, 92, 92`                                                                                | `0, 197, 197`                                                                              |
+| `--primary-text-color`         | `38, 38, 38`                                                                               | `241, 245, 249`                                                                            |
+| `--secondary-text-color`       | `100, 116, 139`                                                                            | `209, 213, 219`                                                                            |
+| `--inverse-text-color`         | `255, 255, 255`                                                                            | `255, 255, 255`                                                                            |
+| `--lighter-text-color`         | `106, 106, 106`                                                                            | `150, 150, 150`                                                                            |
+| `--deactivated-color`          | `106, 106, 106`                                                                            | `136, 136, 136`                                                                            |
+| `--primary-background-color`   | `255, 255, 255`                                                                            | `38, 38, 38`                                                                               |
+| `--secondary-background-color` | `238, 238, 238`                                                                            | `51, 51, 51`                                                                               |
+| `--highlight-color`            | `241, 245, 249`                                                                            | `64, 64, 64`                                                                               |
+| `--selection-color`            | `198, 239, 239`                                                                            | `198, 239, 239`                                                                            |
+| `--shadow-color`               | `27, 31, 35, 0.15`                                                                         | `27, 31, 35, 0.15`                                                                         |
+| `--downvote-color`             | `204, 6, 6`                                                                                | `204, 6, 6`                                                                                |
+| `--upvote-color`               | `37, 158, 6`                                                                               | `37, 158, 6`                                                                               |
+| `--verified-color`             | `14, 126, 157`                                                                             | `14, 126, 157`                                                                             |
+| `--ghost-color`                | `156, 221, 219`                                                                            | `156, 221, 219`                                                                            |
+| `--white-color`                | `255, 255, 255`                                                                            | `255, 255, 255`                                                                            |
+| `--error-color`                | `185, 28, 28`                                                                              | `255, 160, 160`                                                                            |
+| `--error-background`           | `255, 222, 230`                                                                            | `103, 35, 35`                                                                              |
+| `--line-color`                 | `226, 239, 239`                                                                            | `87, 87, 87`                                                                               |
+| `--line-brighter-color`        | `203, 213, 225`                                                                            | `136, 136, 136`                                                                            |
+| `--font-family`                | `system-ui, -apple-system, 'Segoe UI', roboto, ubuntu, cantarell, 'Noto Sans', sans-serif` | `system-ui, -apple-system, 'Segoe UI', roboto, ubuntu, cantarell, 'Noto Sans', sans-serif` |
+
 <!-- /color variables -->
 
 `--shadow-color` adds a fourth number, the opacity. `--font-family` holds the list of fonts, and the `--chroma-` variables of the code highlighting hold whole colors, without the `r, g, b` form.
@@ -180,6 +182,7 @@ The last comments widget and the comment counter draw into your own page, so the
 ## The class names
 
 <!-- class names -->
+
 ### The widget and its theme
 
 `light`, `preloader`, `preloader_view_iframe`, `dark`
@@ -235,4 +238,5 @@ The last comments widget and the comment counter draw into your own page, so the
 ### Last comments
 
 `remark42__last-comments`, `remark42__last-comments-item`, `remark42__last-comments-title`, `remark42__last-comments-title-link`, `remark42__last-comments-info`, `remark42__last-comments-username`, `remark42__last-comments-text`, `remark42__last-comments-body`, `remark42__last-comments-item_deleted`
+
 <!-- /class names -->

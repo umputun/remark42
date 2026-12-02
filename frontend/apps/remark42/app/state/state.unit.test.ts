@@ -73,7 +73,7 @@ describe('a change of the state', () => {
         change(() => {
           throw new Error('the change');
         }),
-      /the change/
+      /the change/,
     );
 
     assert.equal(draws, 0);

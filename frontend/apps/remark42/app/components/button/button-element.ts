@@ -19,7 +19,7 @@ export function buttonClassName({ kind, size, mix, className }: ButtonLook) {
     kind && KIND[kind],
     size && SIZE[size],
     ...(Array.isArray(mix) ? mix : [mix]),
-    className
+    className,
   );
 }
 

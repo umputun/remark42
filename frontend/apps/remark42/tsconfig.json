@@ -1,28 +1,11 @@
 {
+  // read by the build alone (esbuild, in frontend/build); the type check is deno's, set up in
+  // deno.json. Each option changes what esbuild emits: target decides how class fields are
+  // compiled, strict puts "use strict" into every bundle, and verbatimModuleSyntax keeps an
+  // import not marked as a type import, since esbuild strips types one file at a time
   "compilerOptions": {
-    "incremental": true,
     "target": "es6",
-    "module": "esnext",
-    "lib": ["es2021", "dom"],
-    "noEmit": true,
-    // the dependency-free tests and every module they reach import with an explicit .ts
-    // extension, which is the only form node --test resolves; the build and this compiler both
-    // accept it. shipped modules are among them, so the option is not test-only
-    "allowImportingTsExtensions": true,
     "strict": true,
-    "moduleResolution": "node",
-    "verbatimModuleSyntax": true,
-    // only syntax that goes away with the types: no enum, no namespace with values, no parameter
-    // property, no import assignment. esbuild and node --test drop the types of one file at a
-    // time, so what a source says is what runs
-    "erasableSyntaxOnly": true,
-    "resolveJsonModule": true,
-    "baseUrl": "app",
-    "esModuleInterop": true,
-    "skipLibCheck": true,
-    // the type packages the code is written against. npm hoists every @types package of the tree
-    // to the top, and without this list the compiler would load all of them
-    "types": ["node"]
-  },
-  "include": ["app/typings", "app/**/*.tsx", "app/**/*.ts"]
+    "verbatimModuleSyntax": true
+  }
 }

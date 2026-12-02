@@ -1,6 +1,6 @@
 // The reader across the widget frames of one site, on this page or in another tab: a frame tells
 // the others when the reader signed in or out in it, and each shows the reader it is told about.
-// What it needs from the browser, the API and the state is passed in, so this runs under plain node.
+// What it needs from the browser, the API and the state is passed in, so this runs outside a browser.
 
 import type { User } from '../common/types.ts';
 
@@ -52,7 +52,7 @@ export function createReaderSync({ channel, getUser, dropSession, shown, show }:
           }
           show(user, user?.id !== shown()?.id);
         },
-        () => undefined
+        () => undefined,
       );
     };
   };

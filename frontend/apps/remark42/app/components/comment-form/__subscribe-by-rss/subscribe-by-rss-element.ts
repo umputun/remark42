@@ -31,7 +31,7 @@ export function mountSubscribeByRss(root: HTMLElement, initial: User | null) {
         element('div', {}, [
           element('a', { href, class: 'subscribe-by-rss-link', target: '_blank', rel: 'noreferrer' }, [label]),
         ])
-      )
+      ),
     );
     return { destroy() {} };
   });

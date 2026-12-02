@@ -3,6 +3,7 @@ worth: yes
 where: frontend/apps/remark42/app/state/loading.ts, frontend/apps/remark42/app/state/comments.ts, frontend/apps/remark42/app/components/auth/auth.css, frontend/apps/remark42/app/components/icon-button/icon-button.css, frontend/apps/remark42/app/components/comment-form/emoji-completion.ts, frontend/apps/remark42/app/common/fetcher.ts, frontend/apps/remark42/app/components/comment/comment-element.ts
 added: 2026-11-30
 ---
+
 # known widget defects
 
 Seven defects on master, found while the widget's other defects were fixed, which none of those

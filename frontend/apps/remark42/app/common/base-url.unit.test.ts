@@ -63,7 +63,7 @@ describe('resolveBaseUrl', () => {
   it('refuses a javascript url', (t) => {
     const errors = t.mock.method(console, 'error', () => {});
 
-    // eslint-disable-next-line no-script-url -- the scheme is the input under test
+    // the scheme is the input under test
     assert.throws(() => resolveBaseUrl('javascript:alert(1)', 'http:'), /Invalid host URL/);
     assert.ok(messages(errors).includes('Remark42: Wrong protocol in host URL.'));
   });
@@ -114,12 +114,14 @@ describe('resolveBaseUrl', () => {
   it('refuses a host carrying a query or a fragment, even an empty one', (t) => {
     const errors = t.mock.method(console, 'error', () => {});
 
-    for (const host of [
-      'https://example.com/api/v1/admin/wait?site=blog#',
-      'https://example.com/api/v1/user?site=blog&x=',
-      'https://example.com/sub?',
-      'https://example.com/sub#',
-    ]) {
+    for (
+      const host of [
+        'https://example.com/api/v1/admin/wait?site=blog#',
+        'https://example.com/api/v1/user?site=blog&x=',
+        'https://example.com/sub?',
+        'https://example.com/sub#',
+      ]
+    ) {
       assert.throws(() => resolveBaseUrl(host, 'https:'), /Invalid host URL/, host);
     }
     assert.ok(messages(errors).includes('Remark42: Query or fragment in host URL.'));

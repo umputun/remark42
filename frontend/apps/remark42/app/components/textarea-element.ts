@@ -1,4 +1,4 @@
-import { element, type AttributeValue } from '../common/dom.ts';
+import { type AttributeValue, element } from '../common/dom.ts';
 
 function autoResize(textarea: HTMLTextAreaElement) {
   textarea.style.height = '';
@@ -20,7 +20,7 @@ interface TextareaOptions {
  */
 export function textareaElement(
   attributes: Record<string, AttributeValue>,
-  { onInput, controlled = false }: TextareaOptions = {}
+  { onInput, controlled = false }: TextareaOptions = {},
 ) {
   const textarea = element('textarea', { ...attributes, dir: 'auto' });
   textarea.addEventListener('input', (evt) => {

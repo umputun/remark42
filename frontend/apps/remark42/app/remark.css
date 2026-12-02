@@ -26,7 +26,8 @@
 @import url('./components/dropdown/dropdown.css') layer(remark42);
 @import url('./components/comment-form/__subscribe-by-email/subscribe-by-email.css') layer(remark42);
 @import url('./components/comment-form/__subscribe-by-rss/subscribe-by-rss.css') layer(remark42);
-@import url('./components/comment-form/__subscribe-by-telegram/comment-form__subscribe-by-telegram.css') layer(remark42);
+@import url('./components/comment-form/__subscribe-by-telegram/comment-form__subscribe-by-telegram.css')
+  layer(remark42);
 @import url('./components/comment-form/text-expander.css') layer(remark42);
 @import url('./components/comment-form/markdown-toolbar.css') layer(remark42);
 @import url('./components/comment-form/comment-form.css') layer(remark42);

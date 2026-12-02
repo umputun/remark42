@@ -2,7 +2,7 @@
 // and holding a form that is made each time it opens and destroyed when it closes.
 
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
-import { dropdownElement, type DropdownControl } from '../dropdown/dropdown-element.ts';
+import { type DropdownControl, dropdownElement } from '../dropdown/dropdown-element.ts';
 import type { User } from '../../common/types.ts';
 
 /**
@@ -14,7 +14,7 @@ export function subscriptionDropdown<F extends { update(user: User | null): void
   root: HTMLElement,
   initial: User | null,
   labels: { title: string; buttonTitle: string; onlyRegistered: string },
-  openForm: (items: HTMLDivElement, user: User | null, control: DropdownControl) => F
+  openForm: (items: HTMLDivElement, user: User | null, control: DropdownControl) => F,
 ) {
   let user = initial;
   let form: F | null = null;

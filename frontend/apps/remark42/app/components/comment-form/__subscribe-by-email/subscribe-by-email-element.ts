@@ -100,7 +100,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   });
   const tokenField = textareaElement(
     { class: 'subscribe-by-email-token-input', placeholder: say('token'), autofocus: true },
-    { onInput: onToken, controlled: true }
+    { onInput: onToken, controlled: true },
   );
 
   const errorBox = element('div', { class: 'subscribe-by-email-error', role: 'alert' });

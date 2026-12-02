@@ -1,4 +1,4 @@
-import type { User } from 'common/types';
+import type { User } from '../../common/types.ts';
 
 import {
   authFetcher,
@@ -13,7 +13,7 @@ import { BASE_URL } from '../../common/constants.config.ts';
 import { getSignedInUser, getUser } from '../../common/api.ts';
 import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
 
-import { handoffStartURL, handoffTxn, HANDOFF_ACK, POPUP_BLOCKED, takeHandoff } from './auth.handoff.ts';
+import { HANDOFF_ACK, handoffStartURL, handoffTxn, POPUP_BLOCKED, takeHandoff } from './auth.handoff.ts';
 
 export { POPUP_BLOCKED };
 
@@ -176,7 +176,7 @@ async function completeHandoff(a: Attempt, live: () => boolean): Promise<User> {
   // another site served from this host. A request that did not get through says nothing, and
   // redeeming on it would move a frame that shares the site's session onto one of its own
   async function seenUser(): Promise<User | null> {
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0;; attempt++) {
       let failure: unknown;
       try {
         const { status, user } = await probeSignedInUser<User>();
@@ -213,7 +213,7 @@ async function completeHandoff(a: Attempt, live: () => boolean): Promise<User> {
 
   try {
     // the rate limit answers ahead of the handler, so the transaction is still there to redeem
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0;; attempt++) {
       try {
         await handoff('redeem', body);
         break;
@@ -315,7 +315,7 @@ export function oauthSignin(url: string): Promise<User | null> {
             // is through, and the done page closes itself anyway
             try {
               a.popup.close();
-            } catch (err) {
+            } catch {
               // the provider may have cut the popup off from this frame
             }
             resolve(user);
@@ -341,11 +341,11 @@ export function oauthSignin(url: string): Promise<User | null> {
             e instanceof RequestError
               ? e
               : e instanceof TypeError
-                ? new RequestError(errorMessages['fetch-error'].defaultMessage as string, 'fetch-error')
-                : new RequestError(errorMessages[0].defaultMessage as string, 0)
+              ? new RequestError(errorMessages['fetch-error'].defaultMessage as string, 'fetch-error')
+              : new RequestError(errorMessages[0].defaultMessage as string, 0),
           );
           unsubscribe();
-        }
+        },
       );
     }
 
@@ -375,7 +375,7 @@ export function oauthSignin(url: string): Promise<User | null> {
           handleWindowVisibilityChange();
         }, 60 * 1000);
 
-        return null;
+        return;
       }
 
       resolve(user);
@@ -393,7 +393,7 @@ export function oauthSignin(url: string): Promise<User | null> {
         // with a code, which the panel shows in the reader's language
         reject(new RequestError('Timed out waiting for the authorization window', 0));
       },
-      5 * 60 * 1000
+      5 * 60 * 1000,
     );
 
     document.addEventListener('visibilitychange', handleWindowVisibilityChange);

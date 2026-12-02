@@ -47,8 +47,8 @@
 - Compare against the review base. A behavior that already shipped by design is not a new defect:
   with no trusted proxies configured, forwarding headers are trusted from any client, as documented
   and as in v1.18.0. Report a regression or a newly introduced unsafe default.
-- Noise here: style the linters already enforce (`backend/.golangci.yml`, eslint, stylelint,
-  prettier), hypothetical attacks that need a compromised admin or server, alternative designs
+- Noise here: style the linters already enforce (`backend/.golangci.yml`, `deno lint`,
+  `deno fmt`), hypothetical attacks that need a compromised admin or server, alternative designs
   without a concrete defect, and missing tests where existing tests already assert the affected
   behavior. Code that is only exercised, not asserted, is not covered.
 - Operator misconfiguration that the docs already warn about is not a defect.

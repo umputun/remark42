@@ -1,4 +1,4 @@
-import { classes, element, setAttributes, type AttributeValue } from '../../common/dom.ts';
+import { type AttributeValue, classes, element, setAttributes } from '../../common/dom.ts';
 import { arrowIcon } from '../icons.ts';
 
 interface SelectItem {
@@ -59,7 +59,7 @@ export function selectElement(initial: SelectProps) {
       ]);
       option.selected = item.value === drawnSelected;
       return option;
-    })
+    }),
   );
   select.addEventListener('focus', () => {
     focused = true;

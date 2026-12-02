@@ -115,7 +115,7 @@ function telegramForm(slot: HTMLElement, userId: string) {
       }
       if (step === 'subscribed' || step === 'unsubscribed') {
         note.textContent = intl.formatMessage(
-          step === 'subscribed' ? messages.haveSubscribed : messages.haveUnsubscribed
+          step === 'subscribed' ? messages.haveSubscribed : messages.haveUnsubscribed,
         );
         action.textContent = intl.formatMessage(step === 'subscribed' ? messages.unsubscribe : messages.resubscribe);
         children.push(note, action);
@@ -161,7 +161,7 @@ function telegramForm(slot: HTMLElement, userId: string) {
             checkLater();
           }
         },
-        Math.min(EXPIRY_CHECK_INTERVAL, shown.expires - Date.now())
+        Math.min(EXPIRY_CHECK_INTERVAL, shown.expires - Date.now()),
       );
     };
     checkLater();

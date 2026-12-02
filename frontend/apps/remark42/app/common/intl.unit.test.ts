@@ -10,8 +10,7 @@ import { createIntl, defineMessages } from './intl.ts';
  * placeholder, and surviving those is what this code is for. Rendering a locale in a browser proves
  * the catalogue loads; it says nothing about what happens to a catalogue like that.
  *
- * It runs with no bundler, no jsdom and no `node_modules`: `node --test` and `bun test` both take it
- * unchanged, straight from source.
+ * It runs with no bundler, no jsdom and no packages: `deno test` takes it straight from source.
  */
 
 const bold = (chunk: string) => ({ tag: 'b', chunk });
@@ -97,7 +96,7 @@ test('interpolates inside a rich-text chunk', () => {
   const intl = createIntl('en', {});
   const out = intl.formatMessage(
     { id: 'x', defaultMessage: '<b>hi {name}</b>' },
-    { b: bold, name: 'you' }
+    { b: bold, name: 'you' },
   ) as unknown[];
 
   assert.deepEqual(out, [{ tag: 'b', chunk: 'hi you' }]);
@@ -193,7 +192,7 @@ test('escapes a tag name that carries a regular-expression metacharacter', () =>
   // gives the same answer as escaping it and the case passes against the defect it names
   const out = intl.formatMessage(
     { id: 'x', defaultMessage: '<axb>decoy</axb><a.b>text</a.b>' },
-    { 'a.b': dot }
+    { 'a.b': dot },
   ) as unknown[];
 
   // unescaped, the pattern for `a.b` matches the decoy first and hands it to the handler
@@ -231,11 +230,13 @@ test('honours explicit time options instead of adding defaults', () => {
   const intl = createIntl('en-GB', {});
   const at = Date.UTC(2020, 0, 2, 3, 4, 5);
 
-  for (const options of [
-    { hour: 'numeric' },
-    { minute: 'numeric' },
-    { second: 'numeric' },
-  ] as Intl.DateTimeFormatOptions[]) {
+  for (
+    const options of [
+      { hour: 'numeric' },
+      { minute: 'numeric' },
+      { second: 'numeric' },
+    ] as Intl.DateTimeFormatOptions[]
+  ) {
     assert.match(intl.formatTime(at, options), /^\d{1,2}$/, JSON.stringify(options));
   }
 

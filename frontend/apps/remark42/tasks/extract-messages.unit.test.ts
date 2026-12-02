@@ -9,7 +9,7 @@ const one = (text: string) => extractMessages([{ path: 'a.ts', text }]);
 describe('extractMessages', () => {
   it('reads an object literal', () => {
     const { messages, errors } = one(
-      `const m = defineMessages({ back: { id: 'auth.back', defaultMessage: 'Back' } });`
+      `const m = defineMessages({ back: { id: 'auth.back', defaultMessage: 'Back' } });`,
     );
 
     assert.deepEqual(errors, []);
@@ -30,7 +30,7 @@ describe('extractMessages', () => {
         String.raw`{ id: "a", defaultMessage: "say \"hi\"" } { id: 'b', defaultMessage: 'it\'s' } `,
         String.raw`{ id: 'c', defaultMessage: 'tab\there, \u2026, \x41, \u{1F600}, back\\slash' } `,
         '{ id: `d`, defaultMessage: `line\\nnext` }',
-      ].join(' ')
+      ].join(' '),
     );
 
     assert.deepEqual(errors, []);
@@ -44,7 +44,7 @@ describe('extractMessages', () => {
 
   it('reads quoted keys', () => {
     const { messages, errors } = one(
-      `{ "id": "q.a", "defaultMessage": "Quoted" } { id: 'q.b', 'defaultMessage': 'Half' }`
+      `{ "id": "q.a", "defaultMessage": "Quoted" } { id: 'q.b', 'defaultMessage': 'Half' }`,
     );
 
     assert.deepEqual(errors, []);
@@ -80,15 +80,17 @@ describe('extractMessages', () => {
 
   // a message it cannot read would vanish from the catalogue on the next generate, so it is reported
   it('fails on a message text it cannot read', () => {
-    for (const text of [
-      `{ id: 'a', defaultMessage: 'one ' + 'two' }`,
-      `{ id: 'a', defaultMessage: 'Text'.trim() }`,
-      `{ id: 'a', defaultMessage: 'Hello' /* note */ + ' world' }`,
-      `{ id: 'a', defaultMessage: 'Text' || fallback }`,
-      `{ id: 'a', defaultMessage: 'Text' && other }`,
-      `{ defaultMessage: 'B', id: 'b' }`,
-      `{ id: someVariable, defaultMessage: 'C' }`,
-    ]) {
+    for (
+      const text of [
+        `{ id: 'a', defaultMessage: 'one ' + 'two' }`,
+        `{ id: 'a', defaultMessage: 'Text'.trim() }`,
+        `{ id: 'a', defaultMessage: 'Hello' /* note */ + ' world' }`,
+        `{ id: 'a', defaultMessage: 'Text' || fallback }`,
+        `{ id: 'a', defaultMessage: 'Text' && other }`,
+        `{ defaultMessage: 'B', id: 'b' }`,
+        `{ id: someVariable, defaultMessage: 'C' }`,
+      ]
+    ) {
       const { errors } = one(text);
 
       assert.equal(errors.length, 1, text);
@@ -98,7 +100,6 @@ describe('extractMessages', () => {
 
   it('fails on a template literal with an expression in it', () => {
     // the expression is the text under test, not one to fill in here
-    // eslint-disable-next-line no-template-curly-in-string
     const { messages, errors } = one('{ id: `a`, defaultMessage: `Hello ${name}` }');
 
     assert.deepEqual(messages, {});
@@ -134,7 +135,7 @@ describe('extractMessages', () => {
         '/* start',
         "`; const b = { id: 'b', defaultMessage: 'B' }; // */",
         `const live = { id: 'live', defaultMessage: 'See https://remark42.com' };`,
-      ].join('\n')
+      ].join('\n'),
     );
 
     assert.deepEqual(errors, []);
@@ -161,7 +162,7 @@ describe('the widget source', () => {
   it('yields exactly the messages of the English catalogue, with no errors', () => {
     const { messages, errors } = extractMessages(sourcesIn(new URL('../app', import.meta.url).pathname));
     const english = JSON.parse(
-      readFileSync(new URL('../../../../backend/app/webassets/assets/en.json', import.meta.url), 'utf8')
+      readFileSync(new URL('../../../../backend/app/webassets/assets/en.json', import.meta.url), 'utf8'),
     );
 
     assert.deepEqual(errors, []);

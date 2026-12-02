@@ -57,7 +57,7 @@ describe('blocked users', () => {
 
     assert.deepEqual(
       s.bannedUsers.map((u) => u.id),
-      ['b', 'a']
+      ['b', 'a'],
     );
   });
 
@@ -78,7 +78,7 @@ describe('blocked users', () => {
 
     assert.deepEqual(
       s.bannedUsers.map((u) => u.id),
-      ['a', 'c']
+      ['a', 'c'],
     );
   });
 
@@ -98,7 +98,7 @@ describe('blocked users', () => {
     removeBlocked(lists({ bannedUsers: list }), 'a');
     assert.deepEqual(
       list.map((u) => u.id),
-      ['a']
+      ['a'],
     );
   });
 });

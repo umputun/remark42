@@ -44,7 +44,7 @@ export function prepareHandoff(): void {
       (digest) => {
         ready = { verifier, challenge: base64url(new Uint8Array(digest)) };
       },
-      () => undefined
+      () => undefined,
     )
     .finally(() => {
       making = false;
@@ -68,7 +68,7 @@ export function handoffStartURL(loginURL: string, challenge: string): string | n
   let u: URL;
   try {
     u = new URL(loginURL, window.location.href);
-  } catch (e) {
+  } catch {
     return null;
   }
   const m = u.pathname.match(/^(.*)\/auth\/([^/]+)\/login$/);

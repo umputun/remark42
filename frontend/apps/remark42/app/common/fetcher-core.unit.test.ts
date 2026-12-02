@@ -161,7 +161,7 @@ describe('requestURL', () => {
   it('keeps the caller query beside it', () => {
     assert.equal(
       requestURL('http://x/api', '/find', { url: 'http://p/', sort: '-active' }, 'remark'),
-      'http://x/api/find?site=remark&url=http%3A%2F%2Fp%2F&sort=-active'
+      'http://x/api/find?site=remark&url=http%3A%2F%2Fp%2F&sort=-active',
     );
   });
 
@@ -172,7 +172,7 @@ describe('requestURL', () => {
   it('renders a numeric value', () => {
     assert.equal(
       requestURL('http://x/api', '/vote/1', { vote: 1 }, 'remark'),
-      'http://x/api/vote/1?site=remark&vote=1'
+      'http://x/api/vote/1?site=remark&vote=1',
     );
   });
 

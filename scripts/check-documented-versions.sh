@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# the installation page states the toolchain a source build needs. nothing else keeps those
-# numbers in step with the manifests they describe, and the drift is silent: a wrong version in
-# the docs builds and tests exactly as well as a right one.
+# the installation page states the toolchain a source build needs, and three images name the
+# deno release that checks the widget. nothing else keeps those numbers in step, and the drift
+# is silent: a wrong version in the docs builds and tests exactly as well as a right one, and an
+# image left behind checks with another release than the rest.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 DOC="$ROOT/site/content/docs/getting-started/installation/index.md"
 GOMOD="$ROOT/backend/go.mod"
-PKG="$ROOT/frontend/apps/remark42/package.json"
-NVMRC="$ROOT/frontend/.nvmrc"
+# the image the widget's checks run in, which names the deno release, and the other images
+# that run deno
+DENO_SOURCE="frontend/apps/remark42/Dockerfile.checks"
+DENO_USERS=("Dockerfile" ".oss-scanner/Dockerfile")
 
 fail=0
 
@@ -25,11 +28,20 @@ need() {
 go_want=$(sed -n 's/^go \([0-9]*\.[0-9]*\).*/\1/p' "$GOMOD" | head -1)
 need "the go version" "$go_want" "$GOMOD"
 
-node_want=$(sed -n 's/.*"node": *">=\([0-9]*\)".*/\1/p' "$PKG" | head -1)
-need "engines.node" "$node_want" "$PKG"
+deno_version() {
+  sed -n 's/^FROM .*denoland\/deno:[a-z]*-\([0-9][0-9.]*\).*/\1/p' "$ROOT/$1" | sort -u
+}
 
-nvmrc=$(tr -d '[:space:]' < "$NVMRC")
-need "the node version" "$nvmrc" "$NVMRC"
+deno_want=$(deno_version "$DENO_SOURCE")
+need "the deno version" "$deno_want" "$DENO_SOURCE"
+for file in "${DENO_USERS[@]}"; do
+  found=$(deno_version "$file")
+  need "the deno version" "$found" "$file"
+  if [[ "$found" != "$deno_want" ]]; then
+    echo "error: $file runs deno '$found' where $DENO_SOURCE runs '$deno_want'" >&2
+    fail=1
+  fi
+done
 
 check() {
   local label="$1" pattern="$2" want="$3"
@@ -50,14 +62,8 @@ check() {
 }
 
 check "Go" "Go [0-9]+\.[0-9]+" "Go $go_want"
-check "Node" "Node [0-9]+\+" "Node $node_want+"
-
-if [[ "$nvmrc" != "$node_want" ]]; then
-  echo "error: frontend/.nvmrc says '$nvmrc' where engines.node says '>=$node_want'" >&2
-  fail=1
-fi
 
 if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
-echo "documented versions match the repository: Go $go_want, Node $node_want+"
+echo "documented versions match the repository: Go $go_want; every image runs deno $deno_want"

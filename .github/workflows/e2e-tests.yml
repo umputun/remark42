@@ -11,6 +11,8 @@ on:
       - "e2e/**"
       - "compose-e2e-test.yml"
       - "Dockerfile"
+      # the type check and lint settings the image's test stage reads
+      - "deno.json"
       - "docker-init.sh"
       - ".dockerignore"
       - "!**.md"
@@ -25,6 +27,8 @@ on:
       - "e2e/**"
       - "compose-e2e-test.yml"
       - "Dockerfile"
+      # the type check and lint settings the image's test stage reads
+      - "deno.json"
       - "docker-init.sh"
       - ".dockerignore"
       - "!**.md"

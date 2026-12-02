@@ -1,4 +1,4 @@
-import type { Profile, User } from 'common/types';
+import type { Profile, User } from '../common/types.ts';
 
 // The profile frame learns from the widget frame who the reader is. Both are frames of this origin
 // on the page embedding them, and a message one posts to the other addressed to this origin is

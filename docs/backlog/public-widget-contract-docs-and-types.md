@@ -3,6 +3,7 @@ worth: yes
 where: site/content/docs/configuration/frontend/_index.md, frontend/apps/remark42/app/typings/global.d.ts
 added: 2026-08-21
 ---
+
 # The public embed contract has no reference page and no shippable type declaration
 
 Discussion #1714 asked for a description of `window.REMARK42` and TypeScript types, in December 2023.
@@ -27,7 +28,7 @@ Three behaviours are documented nowhere and will bite anyone building against it
   does nothing. The reuse also leaves the first instance's `message`, `hashchange` and `click` listeners
   installed, so each call adds another set
 
-Also undocumented: the embed script creates an instance *before* dispatching `REMARK42::ready`, so the
+Also undocumented: the embed script creates an instance _before_ dispatching `REMARK42::ready`, so the
 event means the global is safe to touch rather than that nothing is mounted; and `__colors__` reaches
 the iframe through `window.name` (the inline script in `backend/app/webassets/assets/iframe.html`) rather than the URL, so it is read once
 at boot and is not a runtime API.
@@ -48,7 +49,7 @@ direction we have just moved away from: #1715 declined packaging the widgets and
    (`integration-with-astro/index.md:150`, `integration-with-gatsby/index.md:109`), which is our own
    documentation admitting the gap.
 2. A types-only npm package. Note this does not contradict #1715: that was declined because shipping
-   *widget code* through npm puts the widget in the host origin and breaks OAuth. A package containing
+   _widget code_ through npm puts the widget in the host origin and breaks OAuth. A package containing
    no runtime code has none of that problem. It does add a publish step and a version to keep in sync.
 
 Option 1 clears the reported need. Option 2 only pays off if we want `npm i -D` ergonomics, which is a

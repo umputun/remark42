@@ -8,12 +8,12 @@ With `PREMODERATION` set to anything but `none`, a new comment can be held for a
 
 The parameter takes one of four values:
 
-| Value   | What is held                                                                                       |
-| ------- | -------------------------------------------------------------------------------------------------- |
-| `none`  | nothing, every comment is approved on arrival                                                      |
-| `links` | a comment that contains a link, the default                                                         |
+| Value   | What is held                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------------- |
+| `none`  | nothing, every comment is approved on arrival                                                                       |
+| `links` | a comment that contains a link, the default                                                                         |
 | `first` | every comment of a user until one of their comments is approved, after which their comments are approved on arrival |
-| `all`   | every comment                                                                                       |
+| `all`   | every comment                                                                                                       |
 
 Admins and verified users are never held, whatever the value. A comment that is edited is checked again: under `all` a changed text is held again, a change of case included, and under `links` a comment that gains a link or has one changed is held again, while removing links or leaving the text as it was keeps the comment as it is. An edit never releases a held comment, whatever the value: only an admin's approval does.
 

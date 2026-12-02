@@ -39,7 +39,7 @@ export function oauthList(providers: OAuthProvider[], onOauthClick: (evt: MouseE
         'data-provider-name': name,
         title: intl.formatMessage(messages.oauthTitle, { provider: name }),
       },
-      [icon]
+      [icon],
     );
     button.addEventListener('click', onOauthClick);
     root.append(element('li', { class: 'oauth-item' }, [button]));

@@ -47,7 +47,7 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
       role: 'tooltip',
       class: 'tooltip tooltip_permanent tooltip_top-left',
     },
-    [errorText]
+    [errorText],
   );
   tooltip.addEventListener('mouseleave', hideError);
 
@@ -115,7 +115,7 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
     score.className = classes(
       'comment-votes-score',
       votes < 0 && 'comment-votes-score_negative',
-      votes > 0 && 'comment-votes-score_positive'
+      votes > 0 && 'comment-votes-score_positive',
     );
     score.textContent = String(value);
 

@@ -115,7 +115,7 @@ describe('findPinnedComments', () => {
   it('finds a pinned root', () => {
     assert.deepEqual(
       findPinnedComments(node('a', undefined, true)).map((c) => c.id),
-      ['a']
+      ['a'],
     );
   });
 
@@ -124,7 +124,7 @@ describe('findPinnedComments', () => {
 
     assert.deepEqual(
       findPinnedComments(thread).map((c) => c.id),
-      ['a1x']
+      ['a1x'],
     );
   });
 
@@ -133,7 +133,7 @@ describe('findPinnedComments', () => {
 
     assert.deepEqual(
       findPinnedComments(thread).map((c) => c.id),
-      ['a', 'a1']
+      ['a', 'a1'],
     );
   });
 
@@ -142,14 +142,14 @@ describe('findPinnedComments', () => {
 
     assert.deepEqual(
       findPinnedComments(thread).map((c) => c.id),
-      ['a1', 'a1x', 'a2']
+      ['a1', 'a1x', 'a2'],
     );
   });
 
   it('finds a pin at the end of a chain of replies longer than the stack is deep', () => {
     assert.deepEqual(
       findPinnedComments(chain(DEEP, true)).map((c) => c.id),
-      [`c${DEEP}`]
+      [`c${DEEP}`],
     );
   });
 });
@@ -160,7 +160,7 @@ describe('getPinnedComments', () => {
 
     assert.deepEqual(
       getPinnedComments(threads).map((c) => c.id),
-      ['a1', 'b']
+      ['a1', 'b'],
     );
   });
 
@@ -184,7 +184,7 @@ describe('countComments', () => {
 
     assert.equal(
       countComments(tree, (comment) => !comment.pin),
-      3
+      3,
     );
   });
 

@@ -15,7 +15,9 @@ function apply(marked: string, style: keyof typeof STYLES): string {
   const text = value.slice(0, edit.start) + edit.text + value.slice(edit.end);
   return edit.selectionStart === edit.selectionEnd
     ? `${text.slice(0, edit.selectionStart)}|${text.slice(edit.selectionStart)}`
-    : `${text.slice(0, edit.selectionStart)}[${text.slice(edit.selectionStart, edit.selectionEnd)}]${text.slice(edit.selectionEnd)}`;
+    : `${text.slice(0, edit.selectionStart)}[${text.slice(edit.selectionStart, edit.selectionEnd)}]${
+      text.slice(edit.selectionEnd)
+    }`;
 }
 
 describe('formatSelection', () => {
