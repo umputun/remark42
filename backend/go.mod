@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/Depado/bfchroma/v3 v3.0.0
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/alecthomas/chroma/v3 v3.0.0
+	github.com/alecthomas/chroma/v3 v3.1.0
 	github.com/didip/tollbooth/v8 v8.0.1
 	github.com/go-pkgz/auth/v2 v2.7.0
 	github.com/go-pkgz/jrpc v0.5.0

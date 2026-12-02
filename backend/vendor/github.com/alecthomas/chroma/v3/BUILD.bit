@@ -123,4 +123,26 @@ explicit upload = exec {
   depends_on = [chromad]
 }
 
+# Tag HEAD with the next version from conventional commits and push the tag,
+# which triggers a release. It resolves while no new version is due.
+explicit bump = exec {
+  command = <<-EOF
+    set -eu
+    # Only release commits that have landed, so every tag is reachable from master.
+    git fetch --quiet origin master
+    if ! git merge-base --is-ancestor HEAD origin/master; then
+      echo "::error::HEAD is not on origin/master"
+      exit 1
+    fi
+    next="$(svu next)"
+    test "$(svu current)" = "$next" && exit 0
+    git tag "$next"
+    # Push only the new tag, because each version tag pushed publishes a release.
+    # A tag left behind by a failed push would block the retry.
+    git push origin "refs/tags/$next" || { git tag --delete "$next"; exit 1; }
+    echo "::success::Bumped to $next"
+  EOF
+  resolve = 'test "$(svu current)" = "$(svu next)" && svu current'
+}
+
 group default = [test, lint, chromad, readme, tokentype, lexer-metadata]

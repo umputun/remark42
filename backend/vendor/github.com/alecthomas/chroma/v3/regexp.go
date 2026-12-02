@@ -284,6 +284,11 @@ func (l *LexerState) Iterator() iter.Seq[Token] { // nolint: gocognit
 	}
 }
 
+// MatchTimeout bounds each attempt to match a rule.
+//
+// It is read when a lexer is first used, so set it before then.
+var MatchTimeout = 2 * time.Second
+
 // RegexLexer is the default lexer implementation used in Chroma.
 type RegexLexer struct {
 	registry *LexerRegistry // The LexerRegistry this Lexer is associated with, if any.
@@ -357,7 +362,7 @@ func (r *RegexLexer) maybeCompile() (err error) {
 				if err != nil {
 					return fmt.Errorf("failed to compile rule %s.%d: %s", state, i, err)
 				}
-				rule.Regexp.MatchTimeout = time.Millisecond * 250
+				rule.Regexp.MatchTimeout = MatchTimeout
 			}
 		}
 	}
