@@ -13,7 +13,7 @@ require (
 require (
 	github.com/Depado/bfchroma/v3 v3.0.0 // indirect
 	github.com/PuerkitoBio/goquery v1.14.0 // indirect
-	github.com/alecthomas/chroma/v3 v3.0.0 // indirect
+	github.com/alecthomas/chroma/v3 v3.1.0 // indirect
 	github.com/andybalholm/cascadia v1.3.5 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.13.3 // indirect
