@@ -204,8 +204,10 @@ export function mountCommentForm(
   const previewWrapper = element('div', { class: 'comment-form-preview-wrapper' }, [previewNode]);
   let previewHtml = null as string | null;
 
+  // the server refuses images and strips them from comments, so no reader may attach one
+  const imagesDisabled = () => StaticStore.config.image_disabled;
   // only a registered reader may attach an image
-  const canUpload = () => !isUserAnonymous(props.user);
+  const canUpload = () => !isUserAnonymous(props.user) && !imagesDisabled();
 
   function onKeyDown(evt: KeyboardEvent) {
     // send on cmd+enter or ctrl+enter
@@ -245,6 +247,9 @@ export function mountCommentForm(
   }
 
   async function onPaste(evt: ClipboardEvent) {
+    if (imagesDisabled()) {
+      return;
+    }
     if (!(evt.clipboardData && evt.clipboardData.files.length > 0)) {
       return;
     }
@@ -315,7 +320,8 @@ export function mountCommentForm(
     if (!props.user) {
       evt.preventDefault();
     }
-    if (!canUpload() || StaticStore.config.max_image_size === 0 || !evt.dataTransfer) {
+    const disabled = imagesDisabled();
+    if ((!disabled && (!canUpload() || StaticStore.config.max_image_size === 0)) || !evt.dataTransfer) {
       return;
     }
     const items = Array.from(evt.dataTransfer.items);
@@ -323,10 +329,21 @@ export function mountCommentForm(
       return;
     }
     evt.preventDefault();
-    evt.dataTransfer.dropEffect = 'copy';
+    // with images off the drag is cancelled with no drop effect: the cursor shows "not allowed" and no drop
+    // follows, so the browser does not open the dragged file in the frame
+    evt.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
   }
 
   function onDrop(evt: DragEvent) {
+    if (imagesDisabled()) {
+      // nothing to attach and nothing to explain, but a dropped image must not reach the browser's default, nor
+      // any file a reader who may not upload drops, as without the option
+      const unsigned = !props.user || isUserAnonymous(props.user);
+      if (unsigned || Array.from(evt.dataTransfer?.files ?? []).some((file) => IMAGE_MIME.test(file.type))) {
+        evt.preventDefault();
+      }
+      return;
+    }
     const anonymous = props.user && isUserAnonymous(props.user);
     if (!props.user || anonymous) {
       const message = anonymous ? messages.anonymousUploadingDisabled : messages.unauthorizedUploadingDisabled;

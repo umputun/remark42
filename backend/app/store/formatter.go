@@ -13,6 +13,7 @@ import (
 	"github.com/alecthomas/chroma/v3/formatters/html"
 	log "github.com/go-pkgz/lgr"
 	bf "github.com/russross/blackfriday/v2"
+	xhtml "golang.org/x/net/html"
 
 	"github.com/umputun/remark42/backend/app/store/internal/markdown"
 )
@@ -147,15 +148,22 @@ func StripImages(commentHTML string) string {
 	if images.Length() == 0 {
 		return commentHTML
 	}
+	// the links and paragraphs around each image are noted, every image goes, and then each of them is checked once,
+	// the inner ones first, so a comment of thousands of images, linked or not, costs a single walk over it
+	wrappers := map[*xhtml.Node]bool{}
 	images.Each(func(_ int, img *goquery.Selection) {
-		parent := img.Parent()
-		img.Remove()
-		for isEmptyWrapper(parent) {
-			next := parent.Parent()
-			parent.Remove()
-			parent = next
+		for p := img.Parent(); p.Length() > 0 && p.Is("a, p") && !wrappers[p.Get(0)]; p = p.Parent() {
+			wrappers[p.Get(0)] = true
 		}
 	})
+	images.Remove()
+	// walked from the end of the document, the elements inside a wrapper come before it
+	candidates := doc.Find("a, p")
+	for i := candidates.Length() - 1; i >= 0; i-- {
+		if c := candidates.Eq(i); wrappers[c.Get(0)] && isEmptyWrapper(c) {
+			c.Remove()
+		}
+	}
 	resHTML, err := doc.Find("body").Html()
 	if err != nil {
 		return ""

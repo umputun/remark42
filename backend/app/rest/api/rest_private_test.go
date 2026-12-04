@@ -3089,7 +3089,7 @@ func TestRest_SavePictureCtrlImagesDisabled(t *testing.T) {
 }
 
 func TestRest_CommentsImagesDisabled(t *testing.T) {
-	ts, _ := startupT(t, disableImagesHook)
+	ts, _ := startupT(t, disableImagesHook, func(srv *Rest) { srv.UpdateLimiter = 100 })
 
 	const locator = `"locator":{"url": "https://radio-t.com/blah1", "site": "remark42"}`
 	errCode := func(t *testing.T, body []byte) float64 {
@@ -3130,6 +3130,34 @@ func TestRest_CommentsImagesDisabled(t *testing.T) {
 		b := []byte(body)
 		assert.Equal(t, http.StatusBadRequest, code, string(b))
 		assert.InDelta(t, 4.0, errCode(t, b), 0, "rest.ErrCommentValidation")
+	})
+
+	// an image inside other markup leaves that markup empty, which is not text to post either; a horizontal rule is
+	t.Run("only images inside markup are rejected", func(t *testing.T) {
+		for _, text := range []string{
+			"**![](https://example.com/a.png)**",
+			"- ![](https://example.com/a.png)",
+			"# ![](https://example.com/a.png)",
+			"> ![](https://example.com/a.png)",
+			"<span>![](https://example.com/a.png)</span>",
+			"![](https://example.com/a.png)\n![](https://example.com/b.png)",
+		} {
+			for _, path := range []string{"/api/v1/comment?site=remark42", "/api/v1/preview"} {
+				t.Run(path+" "+text, func(t *testing.T) {
+					body, code := call(t, http.MethodPost, ts.URL+path,
+						fmt.Sprintf(`{"text": %q, %s}`, text, locator), "basic:password")
+					require.Equal(t, http.StatusBadRequest, code, body)
+					assert.InDelta(t, 4.0, errCode(t, []byte(body)), 0, "rest.ErrCommentValidation")
+				})
+			}
+		}
+		for _, text := range []string{"plain text", "---"} {
+			for _, path := range []string{"/api/v1/comment?site=remark42", "/api/v1/preview"} {
+				body, code := call(t, http.MethodPost, ts.URL+path,
+					fmt.Sprintf(`{"text": %q, %s}`, text, locator), "basic:password")
+				assert.Less(t, code, 300, "%s %q is accepted: %s", path, text, body)
+			}
+		}
 	})
 
 	t.Run("preview strips image", func(t *testing.T) {

@@ -275,7 +275,7 @@ Caveats:
 With it on:
 
 - Uploading an image is refused by the server (`403`), so a direct API call fails the same way the widget would.
-- Images are removed from new, previewed and edited comments, whether they were uploaded or linked from another site. The rest of the comment is posted. A comment holding nothing but an image has nothing left to post and is rejected as invalid.
+- Images are removed from new, previewed and edited comments, whether they were uploaded or linked from another site. The rest of the comment is posted. A comment holding nothing but images, on their own or inside other markup such as emphasis, a list, a heading or a quote, has nothing left to post and is rejected as invalid.
 - The comment form drops its image button and ignores images pasted or dropped into it.
 
 What it does not do:

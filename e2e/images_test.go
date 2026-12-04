@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -35,7 +36,9 @@ var imageInstances = []imageInstance{
 }
 
 // imageMarkdown is an external image, so nothing here depends on an upload having worked
-const imageMarkdown = "![x](http://example.com/a.png)"
+// the picture is on the host page's name, which the browser maps to the loopback, so rendering the control makes no
+// request outside the stack; nothing serves it, as the cases count images and never load one
+const imageMarkdown = "![x](" + hostSiteURL + "/a.png)"
 
 // signInImageReader signs in as a reader the widget offers an image uploader to. Anonymous
 // readers never get one (root.tsx, comment.tsx), so on the disabled instance an anonymous reader
@@ -145,13 +148,21 @@ func TestImages_ImageOnlyCommentIsRejected(t *testing.T) {
 			postComment(t, frame, anchor)
 
 			form := frame.Locator(commentFormSel).First()
-			submitForm(t, form, imageMarkdown)
+			// the reload below waits for the server's answer, so it neither cancels the request nor reads the
+			// thread before the comment is stored
+			resp, err := page.ExpectResponse(regexp.MustCompile(`/api/v1/comment(\?|$)`), func() error {
+				submitForm(t, form, imageMarkdown)
+				return nil
+			}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err, "submitting the comment asked the server nothing")
+			require.Equal(t, http.MethodPost, resp.Request().Method())
 
-			wantArticles := 2
+			wantArticles, wantStatus := 2, http.StatusCreated
 			if in.disabled {
-				wantArticles = 1
+				wantArticles, wantStatus = 1, http.StatusBadRequest
 				waitVisible(t, form.Locator(`p[role="alert"]`))
 			}
+			assert.Equal(t, wantStatus, resp.Status(), "the server's answer to the image-only comment")
 
 			// no wait on the anchor's text after the reload: on the default instance the image-only
 			// comment sits above it and pushes it below the fold, where it is an empty placeholder
@@ -279,8 +290,9 @@ func TestImages_FormOffersNoImageControls(t *testing.T) {
 			frame = reload(t, page)
 			waitVisible(t, frame.Locator(`[title="Sign out"]`))
 			form := frame.Locator(commentFormSel).First()
-			// by element name, which the production bundle keeps, see TestWidgets_SimpleViewHidesTheEditingFurniture
-			waitVisible(t, form.Locator("md-bold"))
+			// the toolbar's Bold button, as TestWidgets_SimpleViewHidesTheEditingFurniture finds it, shows the toolbar is drawn
+			waitVisible(t, form.GetByRole(*playwright.AriaRoleButton,
+				playwright.LocatorGetByRoleOptions{Name: "Bold", Exact: new(true)}))
 
 			upload := form.Locator(`input[type="file"]`)
 			if !in.disabled {

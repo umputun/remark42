@@ -24,6 +24,7 @@ import (
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/microcosm-cc/bluemonday"
 
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
@@ -1301,10 +1302,14 @@ func (s *private) savePictureCtrl(w http.ResponseWriter, r *http.Request) {
 	R.RenderJSON(w, R.JSON{"id": id})
 }
 
-// noTextLeft tells whether the formatted comment text is empty. With images disabled this means the
-// comment held nothing but images, so there is nothing left to post
+// textOnlyPolicy keeps the text of a comment and drops every tag but a horizontal rule, which is content of its own
+var textOnlyPolicy = bluemonday.StrictPolicy().AllowElements("hr")
+
+// noTextLeft tells whether the formatted comment text holds nothing to read. With images disabled this means the
+// comment held nothing but images, and the markup that wrapped them, such as a link, emphasis, a list or a quote, is
+// left empty, so there is nothing to post
 func (s *private) noTextLeft(formattedText string) bool {
-	return s.disableImages && strings.TrimSpace(formattedText) == ""
+	return s.disableImages && strings.TrimSpace(textOnlyPolicy.Sanitize(formattedText)) == ""
 }
 
 func (s *private) isReadOnly(locator store.Locator) bool {
