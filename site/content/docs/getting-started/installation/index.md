@@ -28,6 +28,13 @@ _This is the recommended way to run Remark42_
 - pull prepared images from the GitHub Container Registry and start - `docker compose pull && docker compose up -d`
 - alternatively, compile from the sources - `docker compose build && docker compose up -d`
 
+### Deploy on Weeny Cloud
+
+[Deploy Remark42 on Weeny Cloud](https://weeny.cloud/deploy/remark42) to run the Docker image on a VM
+with a persistent comment store and a private HTTPS route. Test the widget on the private URL before
+configuring authentication and opening the route for a public site. The
+[deployment guide](https://weeny.cloud/recipes/remark42) covers setup and backups.
+
 ### Installation with Binary
 
 - download [archive for the stable release](https://github.com/umputun/remark42/releases)
