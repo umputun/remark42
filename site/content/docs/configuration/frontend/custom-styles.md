@@ -229,7 +229,7 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Profile
 
-`profile`, `profile_appear`, `profile_disappear`, `profile-sidebar`, `profile-close-button-wrapper`, `profile-header`, `profile-edit-avatar`, `profile-edit-avatar-hint`, `profile-comments`, `profile-error-content`, `profile-error`, `profile-footer`, `profile-avatar`, `profile-info`, `profile-name`, `profile-id`, `profile-signout`, `profile-title-wrapper`, `profile-comments-title`, `profile-counter-wrapper`, `profile-preloader`, `profile-emptyState`, `profile-load-more-wrapper`, `comments-counter`, `avatar`, `avatar_identicon`, `avatar_ghost`, `profile-title`, `profile_current`
+`profile`, `profile_appear`, `profile_disappear`, `profile-sidebar`, `profile-close-button-wrapper`, `profile-header`, `profile-edit-avatar`, `profile-edit-avatar-hint`, `profile-comments`, `profile-error-content`, `profile-error`, `profile-footer`, `profile-avatar`, `profile-info`, `profile-name`, `profile-id`, `profile-signout`, `profile-title-wrapper`, `profile-comments-title`, `profile-counter-wrapper`, `profile-preloader`, `profile-emptyState`, `profile-load-more-wrapper`, `comments-counter`, `avatar`, `avatar_identicon`, `avatar_ghost`, `profile-title`, `profile_current`, `profile-website`, `profile-website-toggle`, `profile-website-form`, `profile-website-input`, `profile-website-error`, `profile-website-actions`
 
 ### Controls
 
