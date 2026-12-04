@@ -1,0 +1,19 @@
+.avatar {
+  display: block;
+  max-width: 100%;
+
+  /* the wrapper reserves the box; a loaded picture keeps its own size, shrunk to the wrapper, as
+     before width and height were set on it */
+  width: auto;
+  height: auto;
+  border-radius: 4px;
+}
+
+.avatar_identicon {
+  image-rendering: pixelated;
+}
+
+.avatar_ghost {
+  box-sizing: border-box;
+  border: 1px solid rgb(var(--ghost-color));
+}

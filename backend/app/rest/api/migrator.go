@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,88 +38,88 @@ type Migrator struct {
 	lock sync.Mutex
 }
 
-// POST /import?secret=key&site=site-id&provider=disqus|remark|wordpress
-// imports comments from post body.
+// POST /import?site=siteID&provider=native|disqus|wordpress|commento - saves the request body, starts the
+// import in the background and answers 202; GET /wait reports when it is done. No provider means native
 func (m *Migrator) importCtrl(w http.ResponseWriter, r *http.Request) {
-	siteID := r.URL.Query().Get("site")
-
-	if !m.claim(w, r, siteID, "import rejected") {
-		return
-	}
-	handedOff := false
-	defer func() {
-		if !handedOff {
-			m.clearBusy(siteID)
+	m.startImport(w, r, func() string {
+		tmpfile, err := m.saveTemp(r.Body)
+		if err != nil {
+			rest.SendErrorJSONAs(w, r, http.StatusInternalServerError, err, withoutPath(err, fmt.Errorf("temp file error")),
+				"can't save request to temp file", rest.ErrInternal)
+			return ""
 		}
-	}()
-
-	tmpfile, err := m.saveTemp(r.Body)
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't save request to temp file", rest.ErrInternal)
-		return
-	}
-
-	handedOff = true
-	go m.runImport(siteID, r.URL.Query().Get("provider"), tmpfile)
-
-	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "import request accepted"})
+		return tmpfile
+	})
 }
 
-// POST /import/form?secret=key&site=site-id&provider=disqus|remark|wordpress
-// imports comments from form body.
+// POST /import/form?site=siteID&provider=native|disqus|wordpress|commento - the same as POST /import, with the
+// file in the "file" field of a multipart form
 func (m *Migrator) importFormCtrl(w http.ResponseWriter, r *http.Request) {
-	siteID := r.URL.Query().Get("site")
+	m.startImport(w, r, func() string {
+		r.Body = http.MaxBytesReader(w, r.Body, 256*1024*1024) // hard cap on upload to prevent memory exhaustion
+		reader, err := r.MultipartReader()
+		if err != nil {
+			rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't parse multipart form", rest.ErrDecode)
+			return ""
+		}
+		for {
+			part, err := reader.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't parse multipart form", rest.ErrDecode)
+				return ""
+			}
+			if part.FormName() != "file" {
+				_ = part.Close()
+				continue
+			}
 
-	if !m.claim(w, r, siteID, "import rejected") {
+			tmpfile, err := m.saveTemp(part)
+			if closeErr := part.Close(); err == nil && closeErr != nil {
+				err = closeErr
+			}
+			if err != nil {
+				rest.SendErrorJSONAs(w, r, http.StatusInternalServerError, err, withoutPath(err, fmt.Errorf("temp file error")),
+					"can't save request to temp file", rest.ErrInternal)
+				return ""
+			}
+			return tmpfile
+		}
+		rest.SendErrorJSON(w, r, http.StatusInternalServerError, fmt.Errorf("file field missing"),
+			"can't get import file from the request", rest.ErrInternal)
+		return ""
+	})
+}
+
+// startImport claims the site before the upload is read, so a competing request is refused at once,
+// then runs the import in the background. save stores the upload in a temp file and returns its name,
+// or answers the request with an error and returns "".
+func (m *Migrator) startImport(w http.ResponseWriter, r *http.Request, save func() string) {
+	siteID := r.URL.Query().Get("site")
+	if !m.knownProvider(w, r) || !m.claim(w, r, siteID, "import rejected") {
 		return
 	}
-	handedOff := false
+	tmpfile := ""
 	defer func() {
-		if !handedOff {
+		if tmpfile == "" { // not handed off to runImport, which frees the site when done
 			m.clearBusy(siteID)
 		}
 	}()
-
-	r.Body = http.MaxBytesReader(w, r.Body, 256*1024*1024) // hard cap on upload to prevent memory exhaustion
-	reader, err := r.MultipartReader()
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't parse multipart form", rest.ErrDecode)
+	if tmpfile = save(); tmpfile == "" {
 		return
 	}
-
-	tmpfile := ""
-	for {
-		part, err := reader.NextPart()
-		if err == io.EOF {
-			break
+	provider := r.URL.Query().Get("provider")
+	if err := checkBackupSite(provider, siteID, tmpfile); err != nil {
+		if e := os.Remove(tmpfile); e != nil {
+			log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, e)
 		}
-		if err != nil {
-			rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't parse multipart form", rest.ErrDecode)
-			return
-		}
-		if part.FormName() != "file" {
-			_ = part.Close()
-			continue
-		}
-
-		tmpfile, err = m.saveTemp(part)
-		if closeErr := part.Close(); err == nil && closeErr != nil {
-			err = closeErr
-		}
-		if err != nil {
-			rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't save request to temp file", rest.ErrInternal)
-			return
-		}
-		break
-	}
-	if tmpfile == "" {
-		rest.SendErrorJSON(w, r, http.StatusInternalServerError, fmt.Errorf("file field missing"),
-			"can't get import file from the request", rest.ErrInternal)
+		tmpfile = ""
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "import rejected", rest.ErrActionRejected)
 		return
 	}
-
-	handedOff = true
-	go m.runImport(siteID, r.URL.Query().Get("provider"), tmpfile)
+	go m.runImport(siteID, provider, tmpfile)
 
 	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "import request accepted"})
 }
@@ -150,8 +151,8 @@ func (m *Migrator) waitCtrl(w http.ResponseWriter, r *http.Request) {
 	R.RenderJSON(w, R.JSON{"status": "completed", "site_id": siteID})
 }
 
-// GET /export?site=site-id&secret=12345&?mode=file|stream
-// exports all comments for siteID as gz file
+// GET /export?site=siteID&mode=file|stream - exports all comments of the site; mode=file sends them as a gzipped
+// attachment, any other mode streams them uncompressed
 func (m *Migrator) exportCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
 
@@ -159,7 +160,7 @@ func (m *Migrator) exportCtrl(w http.ResponseWriter, r *http.Request) {
 		// buffer to memory to handle errors before committing to response
 		var buf bytes.Buffer
 		gzWriter := gzip.NewWriter(&buf)
-		if _, err := m.NativeExporter.Export(gzWriter, siteID); err != nil {
+		if _, err := m.NativeExporter.Export(ctxWriter{ctx: r.Context(), w: gzWriter}, siteID); err != nil {
 			code, errCode := exportErrStatus(err)
 			rest.SendErrorJSON(w, r, code, err, "export failed", errCode)
 			return
@@ -180,10 +181,24 @@ func (m *Migrator) exportCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// stream mode - write directly to response
-	if _, err := m.NativeExporter.Export(w, siteID); err != nil {
+	if _, err := m.NativeExporter.Export(ctxWriter{ctx: r.Context(), w: w}, siteID); err != nil {
 		code, errCode := exportErrStatus(err)
 		rest.SendErrorJSON(w, r, code, err, "export failed", errCode)
 	}
+}
+
+// ctxWriter fails every write once ctx is done, which stops an export of a canceled request at its next write,
+// as the Exporter takes no context
+type ctxWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (cw ctxWriter) Write(p []byte) (int, error) {
+	if err := cw.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return cw.w.Write(p)
 }
 
 // exportErrStatus maps an export failure to an HTTP status and error code: an unknown
@@ -214,82 +229,134 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// start remap procedure with mapper
-	go func() {
-		defer m.clearBusy(siteID)
-
-		// do export
-		fh, e := os.CreateTemp("", "remark42_convert")
-		if e != nil {
-			log.Printf("[WARN] failed to make temp file %+v", e)
-			return
+	go m.runInBackground("remap for site="+siteID, siteID, func() (int, error) {
+		fh, err := os.CreateTemp("", "remark42_convert")
+		if err != nil {
+			return 0, fmt.Errorf("can't make temp file: %w", err)
 		}
 		defer func() {
-			if e = os.Remove(fh.Name()); e != nil { //nolint:gosec // fh.Name() is from os.CreateTemp, server-controlled
+			_ = fh.Close()
+			if e := os.Remove(fh.Name()); e != nil { //nolint:gosec // fh.Name() is from os.CreateTemp, server-controlled
 				log.Printf("[WARN] failed to remove temp file %+v", e)
 			}
 		}()
 		log.Printf("[DEBUG] start export for site=%s", siteID)
-		if _, e = m.NativeExporter.Export(fh, siteID); e != nil {
-			log.Printf("[WARN] export failed with %+v", e)
-			return
+		if _, err = m.NativeExporter.Export(fh, siteID); err != nil {
+			return 0, fmt.Errorf("export failed: %w", err)
 		}
-
-		if _, e = fh.Seek(0, 0); e != nil {
-			log.Printf("[WARN] failed to seek file %+v", e)
-			return
+		if _, err = fh.Seek(0, io.SeekStart); err != nil {
+			return 0, fmt.Errorf("can't seek temp file: %w", err)
 		}
-
 		log.Printf("[DEBUG] start import for site=%s", siteID)
-		mappedReader := migrator.WithMapper(fh, mapper)
-		size, e := m.NativeImporter.Import(mappedReader, siteID)
+		mapped := migrator.WithMapper(fh, mapper)
+		defer func() { // an importer that stops before the end of its input leaves the mapper writing to it
+			if c, ok := mapped.(io.Closer); ok {
+				_ = c.Close()
+			}
+		}()
+		size, err := m.NativeImporter.Import(mapped, siteID)
 		m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
-		if e != nil {
-			log.Printf("[WARN] import failed with %+v", e)
-			return
-		}
-
-		log.Printf("[DEBUG] convert request completed. site=%s, comments=%d", siteID, size)
-	}()
+		return size, err
+	})
 
 	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "convert request accepted"})
 }
 
-// runImport reads from tmpfile and import for given siteID and provider
-func (m *Migrator) runImport(siteID, provider, tmpfile string) {
-	defer func() {
-		m.clearBusy(siteID)
-		if err := os.Remove(tmpfile); err != nil {
-			log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, err)
-		}
-	}()
+// checkBackupSite refuses a native backup made from a site other than siteID, or one whose header names no site
+// and whose first comment can't be read for one, so the request gets the answer the background import would
+// only log. Anything else about the file is left for the import to report.
+func checkBackupSite(provider, siteID, tmpfile string) error {
+	if !nativeProvider(provider) {
+		return nil
+	}
+	fh, err := os.Open(tmpfile) //nolint:gosec // the name comes from os.CreateTemp
+	if err != nil {
+		return nil // the import reports it
+	}
+	defer fh.Close()
+	err = migrator.CheckNativeSite(fh, siteID)
+	if errors.Is(err, migrator.ErrSiteMismatch) || errors.Is(err, migrator.ErrSiteUnknown) {
+		return err
+	}
+	return nil
+}
 
-	var importer migrator.Importer
+// nativeProvider reports whether the provider query parameter names the native backup format
+func nativeProvider(provider string) bool {
+	switch provider {
+	case "", "native", "remark":
+		return true
+	}
+	return false
+}
+
+// importer returns the importer for the provider query parameter. The native backup format is the default,
+// and "native" and "remark" name it explicitly.
+func (m *Migrator) importer(provider string) (migrator.Importer, bool) {
 	switch provider {
 	case "disqus":
-		importer = m.DisqusImporter
+		return m.DisqusImporter, true
 	case "wordpress":
-		importer = m.WordPressImporter
+		return m.WordPressImporter, true
 	case "commento":
-		importer = m.CommentoImporter
-	default:
-		importer = m.NativeImporter
+		return m.CommentoImporter, true
 	}
-	log.Printf("[DEBUG] import request for site=%s, provider=%s", siteID, provider)
+	if nativeProvider(provider) {
+		return m.NativeImporter, true
+	}
+	return nil, false
+}
 
-	fh, err := os.Open(tmpfile) // nolint
+// knownProvider rejects a request for an import provider the server does not have
+func (m *Migrator) knownProvider(w http.ResponseWriter, r *http.Request) bool {
+	provider := r.URL.Query().Get("provider")
+	if _, ok := m.importer(provider); ok {
+		return true
+	}
+	rest.SendErrorJSONFromHelper(w, r, http.StatusBadRequest, fmt.Errorf("unknown import provider %q", provider),
+		"import rejected", rest.ErrActionRejected)
+	return false
+}
+
+// runImport imports tmpfile into the site with the provider's importer and removes the file
+func (m *Migrator) runImport(siteID, provider, tmpfile string) {
+	m.runInBackground(fmt.Sprintf("import for site=%s, provider=%s", siteID, provider), siteID, func() (int, error) {
+		defer func() {
+			if err := os.Remove(tmpfile); err != nil {
+				log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, err)
+			}
+		}()
+		importer, _ := m.importer(provider) // the handlers accept known providers only
+		fh, err := os.Open(tmpfile)         // nolint
+		if err != nil {
+			return 0, err
+		}
+		defer fh.Close()
+		size, err := importer.Import(fh, siteID)
+		m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
+		return size, err
+	})
+}
+
+// runInBackground runs an import or a remap that holds the site's migration slot, releases the slot when it ends and logs
+// how it went. A panic is logged and flushes the site's cache, so an importer bug does not stop the server.
+// Known limitation, left on purpose: shutdown does not wait for this work, so an import or remap stopped after clearing
+// the site leaves only the comments written so far and can lose the users' email, Telegram and GitHub details.
+func (m *Migrator) runInBackground(what, siteID string, work func() (int, error)) {
+	defer m.clearBusy(siteID)
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("[ERROR] %s panicked, %v\n%s", what, rec, debug.Stack())
+			m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID))
+		}
+	}()
+	log.Printf("[DEBUG] %s started", what)
+	size, err := work()
 	if err != nil {
-		log.Printf("[WARN] import failed, %v", err)
+		log.Printf("[WARN] %s failed, %v", what, err)
 		return
 	}
-
-	size, err := importer.Import(fh, siteID)
-	m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
-	if err != nil {
-		log.Printf("[WARN] import failed, %v", err)
-		return
-	}
-	log.Printf("[DEBUG] import request completed. site=%s, provider=%s, comments=%d", siteID, provider, size)
+	log.Printf("[INFO] %s completed, comments=%d", what, size)
 }
 
 // saveTemp reads from reader and saves to temp file
@@ -324,7 +391,7 @@ func (m *Migrator) claim(w http.ResponseWriter, r *http.Request, siteID, details
 	if m.setBusyIfFree(siteID) {
 		return true
 	}
-	rest.SendErrorJSON(w, r, http.StatusConflict, fmt.Errorf("already running"), details, rest.ErrActionRejected)
+	rest.SendErrorJSONFromHelper(w, r, http.StatusConflict, fmt.Errorf("already running"), details, rest.ErrActionRejected)
 	return false
 }
 

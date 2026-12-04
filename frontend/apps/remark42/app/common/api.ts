@@ -1,28 +1,42 @@
-import { siteId, url } from './settings';
-import { BASE_URL, API_BASE } from './constants';
+import { siteId, url } from './settings.ts';
+import { API_BASE, BASE_URL } from './constants.ts';
 import type {
-  Config,
+  BlockedUser,
+  BlockTTL,
   Comment,
+  Config,
+  EmailSubVerificationStatus,
+  Image,
+  Sorting,
   Tree,
   User,
-  BlockedUser,
-  Sorting,
-  BlockTTL,
-  Image,
-  EmailSubVerificationStatus,
-} from './types';
-import { apiFetcher, adminFetcher, authFetcher, JWT_COOKIE_NAME, XSRF_COOKIE } from './fetcher';
-import { clearAuthCookie } from './cookies';
+} from './types.ts';
+import { adminFetcher, apiFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher.ts';
 
 /* API methods */
 
 export const getConfig = (): Promise<Config> => apiFetcher.get('/config');
 
-export const getPostComments = (sort: Sorting) => apiFetcher.get<Tree>('/find', { url, sort, format: 'tree' });
+/**
+ * Requests the thread as a tree. `limit` asks for whole top-level threads up to that many comments,
+ * `offsetId` for the ones after the given top-level comment; without either the whole thread comes.
+ */
+export const getPostComments = (sort: Sorting, { limit, offsetId }: { limit?: number; offsetId?: string } = {}) =>
+  apiFetcher.get<Tree>('/find', {
+    url,
+    sort,
+    format: 'tree',
+    limit: limit || undefined,
+    offset_id: offsetId || undefined,
+  });
+
+/** Requests one comment of this thread; the server answers 400 for an id this thread does not hold */
+export const getComment = (id: Comment['id']): Promise<Comment> =>
+  apiFetcher.get(`/id/${encodeURIComponent(id)}`, { url });
 
 export const getUserComments = (
   userId: User['id'],
-  config: { limit: number; skip?: number } = { limit: 10, skip: 0 }
+  config: { limit: number; skip?: number } = { limit: 10, skip: 0 },
 ): Promise<{ comments: Comment[]; count: number }> => apiFetcher.get('/comments', { user: userId, ...config });
 
 export const putCommentVote = ({
@@ -50,7 +64,7 @@ export const addComment = ({
       text,
       locator: { site: siteId, url },
       ...(pid ? { pid } : {}),
-    }
+    },
   );
 
 export const updateComment = ({ text, id }: { text: string; id: Comment['id'] }): Promise<Comment> =>
@@ -63,6 +77,7 @@ export const getPreview = (text: string): Promise<string> => apiFetcher.post('/p
 
 export async function getUser(): Promise<User | null> {
   // probe auth state via /auth/status (always 200, no console 401)
+  const session = currentSession();
   const status = await authFetcher.get<{ status: string }>('/status').catch(() => null);
   if (status === null) {
     // probe failed (network blip, transient 5xx) - leave cookies alone, treat as unknown
@@ -70,8 +85,7 @@ export async function getUser(): Promise<User | null> {
   }
   if (status.status !== 'logged in') {
     // explicit "not logged in" - clear stale cookies, preserving cleanup-on-probe behaviour previously triggered by /user 401
-    clearAuthCookie(JWT_COOKIE_NAME);
-    clearAuthCookie(XSRF_COOKIE);
+    clearSessionCookies(false, session);
     return null;
   }
   return getSignedInUser().catch(() => null);
@@ -108,14 +122,13 @@ export const telegramSubscribe = (): Promise<{
 /**
  * Start process of telegram subscription to updates
  * Example of error response: {"code":0,"details":"can't set telegram for user","error":"request is not verified yet"}
- * Example of success response: {"address":"223211010","updated":true}
+ * Example of success response: {"updated":true}
  */
 export const telegramCurrentSubscribtion = ({
   token,
 }: {
   token: string;
 }): Promise<{
-  address: string;
   updated: boolean;
 }> => apiFetcher.get('/telegram/subscribe', { tkn: token });
 
@@ -137,6 +150,11 @@ export const emailVerificationForSubscribe = (emailAddress: string): Promise<Ema
  * @param token confirmation token from email
  */
 export const emailConfirmationForSubscribe = (token: string) => apiFetcher.post('/email/confirm', {}, { token });
+
+/**
+ * The address the signed-in user is subscribed with, empty when there is none
+ */
+export const getEmailSubscription = (): Promise<{ user: User; address: string }> => apiFetcher.get('/email');
 
 /**
  * Decline current subscription to updates
@@ -164,7 +182,7 @@ export const removeComment = (id: Comment['id']): Promise<void> => adminFetcher.
 
 export const blockUser = (
   id: User['id'],
-  ttl: BlockTTL
+  ttl: BlockTTL,
 ): Promise<{
   block: boolean;
   site_id: string;
@@ -172,7 +190,7 @@ export const blockUser = (
 }> => adminFetcher.put(`/user/${id}`, { block: 1, ttl: ttl === 'permanently' ? undefined : ttl });
 
 export const unblockUser = (
-  id: User['id']
+  id: User['id'],
 ): Promise<{
   block: boolean;
   site_id: string;
@@ -184,3 +202,14 @@ export const getBlocked = (): Promise<BlockedUser[] | null> => adminFetcher.get(
 export const disableComments = (): Promise<void> => adminFetcher.put('/readonly', { url, ro: 1 });
 
 export const enableComments = (): Promise<void> => adminFetcher.put('/readonly', { url, ro: 0 });
+
+export const approveComment = ({
+  approved,
+  id,
+  text,
+}: {
+  approved: number;
+  id: Comment['id'];
+  text: string;
+}): Promise<{ id: string; approved: boolean }> =>
+  adminFetcher.put(`/comment/${id}/approve`, { url, approved }, { text });

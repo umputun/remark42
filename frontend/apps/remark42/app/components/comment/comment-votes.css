@@ -1,0 +1,77 @@
+.comment-votes {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  top: 5px;
+  inset-inline-end: 0;
+  min-width: 72px;
+  font-weight: 700;
+  text-align: end;
+  line-height: 16px;
+  user-select: none;
+}
+
+.comment-votes_disabled {
+  justify-content: center;
+}
+
+.comment-votes-button {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  opacity: 0.4;
+  color: rgb(var(--lighter-text-color));
+  transition:
+    opacity 0.15s,
+    color 0.15s;
+}
+
+.comment-votes:hover .comment-votes-button {
+  opacity: 1;
+}
+
+.comment-votes-up:hover,
+.comment-votes-up_active {
+  color: rgb(var(--upvote-color));
+  opacity: 1;
+}
+
+.comment-votes-down:hover,
+.comment-votes-down_active {
+  color: rgb(var(--downvote-color));
+  opacity: 1;
+}
+
+.comment-votes-score {
+  margin: 0 4px;
+  padding: 2px 6px;
+  font-weight: 700;
+  border-radius: 3px;
+  min-width: 16px;
+  text-align: center;
+  color: rgb(var(--lighter-text-color));
+
+  /* the score is a number, not prose: pin it to ltr regardless of locale so a negative value's
+     minus sign stays next to the digit instead of drifting to the other side under rtl */
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.comment-votes-score_negative {
+  color: rgb(var(--downvote-color));
+  background-color: rgb(var(--downvote-color), 0.1);
+}
+
+.comment-votes-score_positive {
+  color: rgb(var(--upvote-color));
+  background-color: rgb(var(--upvote-color), 0.1);
+}
+
+.comment-votes-up-icon {
+  transform: rotate(180deg);
+}
+
+.comment-votes-error {
+  white-space: nowrap;
+  font-weight: 500;
+}

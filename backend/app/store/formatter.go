@@ -1,13 +1,20 @@
 package store
 
 import (
+	"bytes"
+	"html/template"
+	"io"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
-	"github.com/Depado/bfchroma/v2"
+	"github.com/Depado/bfchroma/v3"
 	"github.com/PuerkitoBio/goquery"
-	"github.com/alecthomas/chroma/v2/formatters/html"
+	"github.com/alecthomas/chroma/v3/formatters/html"
+	log "github.com/go-pkgz/lgr"
 	bf "github.com/russross/blackfriday/v2"
+
+	"github.com/umputun/remark42/backend/app/store/internal/markdown"
 )
 
 // CommentFormatter implements all generic formatting ops on comment
@@ -43,15 +50,34 @@ func (f *CommentFormatter) Format(c Comment, raw bool) Comment {
 // FormatText converts text with markdown processor, applies external converters and shortens links
 //
 // raw=true disables SmartyPants for HTML rendering (replacement of quotes, dashes, fractions, etc).
+//
+// A code block that can't be highlighted is rendered as plain code. Text the markdown processor
+// panics on is returned HTML-escaped, as a paragraph with line breaks.
 func (f *CommentFormatter) FormatText(txt string, raw bool) (res string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("[WARN] can't format comment text, returned it escaped, %v", rec)
+			res = "<p>" + strings.ReplaceAll(template.HTMLEscapeString(txt), "\n", "<br/>\n") + "</p>\n"
+		}
+	}()
 	mdExt, rend := GetMdExtensionsAndRenderer(raw)
-	res = string(bf.Run([]byte(txt), bf.WithExtensions(mdExt), bf.WithRenderer(rend)))
-	res = f.unEscape(res)
+	res = string(bf.Run([]byte(txt), bf.WithExtensions(mdExt), bf.WithRenderer(plainCodeOnPanic{rend})))
+	return f.FormatHTML(strings.ReplaceAll(res, "&amp;mdash;", "—"))
+}
 
+// FormatHTML shortens the links of text that is already HTML, sanitizes it, applies external converters and
+// marks its images lazy.
+//
+// The converters and lazyImage find images with an HTML parser, while the sanitizer reads tags one at a time,
+// and the two can disagree: an <img> inside an HTML comment within an SVG <title> is comment text to the parser
+// and a tag to the sanitizer. Sanitizing first gives the converters the tags that are stored. Links are
+// shortened before that, as the sanitizer can re-encode a link's href so that it no longer equals its text.
+func (f *CommentFormatter) FormatHTML(commentHTML string) (res string) {
+	res = f.shortenAutoLinks(commentHTML, shortURLLen)
+	res = sanitizeBalanced(res)
 	for _, conv := range f.converters {
 		res = conv.Convert(res)
 	}
-	res = f.shortenAutoLinks(res, shortURLLen)
 	res = f.lazyImage(res)
 	return res
 }
@@ -64,7 +90,8 @@ func (f *CommentFormatter) shortenAutoLinks(commentHTML string, maximum int) (re
 	}
 	doc.Find("a").Each(func(_ int, s *goquery.Selection) {
 		if href, ok := s.Attr("href"); ok {
-			if href != s.Text() || len(href) < maximum+3 || maximum < 3 {
+			// the link is cut by runes below, so its length is counted in runes too
+			if href != s.Text() || utf8.RuneCountInString(href) < maximum+3 || maximum < 3 {
 				return
 			}
 			commentURL, e := url.Parse(href)
@@ -91,19 +118,6 @@ func (f *CommentFormatter) shortenAutoLinks(commentHTML string, maximum int) (re
 	return resHTML
 }
 
-func (f *CommentFormatter) unEscape(txt string) (res string) {
-	elems := []struct {
-		from, to string
-	}{
-		{`&amp;mdash;`, "—"},
-	}
-	res = txt
-	for _, e := range elems {
-		res = strings.ReplaceAll(res, e.from, e.to)
-	}
-	return res
-}
-
 // lazyImage adds loading=“lazy” attribute to all images
 func (f *CommentFormatter) lazyImage(commentHTML string) (resHTML string) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(commentHTML))
@@ -125,10 +139,6 @@ func (f *CommentFormatter) lazyImage(commentHTML string) (resHTML string) {
 //
 // raw=true disables SmartyPants for HTML rendering (replacement of quotes, dashes, fractions, etc).
 func GetMdExtensionsAndRenderer(raw bool) (bf.Extensions, *bfchroma.Renderer) {
-	mdExt := bf.NoIntraEmphasis | bf.Tables | bf.FencedCode |
-		bf.Strikethrough | bf.SpaceHeadings | bf.HardLineBreak |
-		bf.BackslashLineBreak | bf.Autolink
-
 	flags := bf.HTMLFlags(0)
 	if !raw {
 		flags = bf.Smartypants | bf.SmartypantsFractions | bf.SmartypantsDashes | bf.SmartypantsAngledQuotes
@@ -137,5 +147,41 @@ func GetMdExtensionsAndRenderer(raw bool) (bf.Extensions, *bfchroma.Renderer) {
 	rend := bf.NewHTMLRenderer(bf.HTMLRendererParameters{Flags: flags})
 
 	extRend := bfchroma.NewRenderer(bfchroma.Extend(rend), bfchroma.ChromaOptions(html.WithClasses(true)))
-	return mdExt, extRend
+	return markdown.Extensions, extRend
+}
+
+// plainCodeOnPanic renders a code block as plain code when its highlighting fails or panics, and writes
+// nothing of the highlighting that failed halfway. The lexer is picked by the language the commenter
+// names after the fence, and some of chroma's lexers panic on some input; chroma's HTML formatter
+// returns such a panic as an error.
+type plainCodeOnPanic struct {
+	*bfchroma.Renderer
+}
+
+// RenderNode satisfies the Renderer interface
+func (r plainCodeOnPanic) RenderNode(w io.Writer, node *bf.Node, entering bool) bf.WalkStatus {
+	if node.Type != bf.CodeBlock {
+		return r.Renderer.RenderNode(w, node, entering)
+	}
+	var buf bytes.Buffer // nothing reaches w if the highlighting panics halfway
+	if !r.highlight(&buf, node) {
+		return r.Base.RenderNode(w, node, entering)
+	}
+	_, _ = buf.WriteTo(w)
+	return bf.SkipChildren
+}
+
+// highlight writes the code block highlighted by chroma to w and reports whether it succeeded
+func (r plainCodeOnPanic) highlight(w io.Writer, node *bf.Node) (ok bool) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("[WARN] can't highlight code block, rendered it plain, %v", rec)
+			ok = false
+		}
+	}()
+	if err := r.RenderWithChroma(w, node.Literal, node.CodeBlockData); err != nil {
+		log.Printf("[WARN] can't highlight code block, rendered it plain, %v", err)
+		return false
+	}
+	return true
 }

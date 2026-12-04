@@ -5,13 +5,12 @@
 
 version: 2
 
-# npm updates are switched off entirely. open-pull-requests-limit bounds version
-# updates only, so the ignore entries below are what also stops security updates;
-# removing the npm entries would not work, as security updates come from alerts
-# rather than from this file.
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # "/" covers .github/workflows only; the composite actions need their own entry
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "monthly"
     groups:
@@ -32,30 +31,14 @@ updates:
     groups:
       "Go modules updates":
         dependency-type: "production"
-  - package-ecosystem: "npm"
-    directory: "/frontend"
-    open-pull-requests-limit: 0
-    ignore:
-      - dependency-name: "*"
+  # the program that compiles the widget, whose one dependency is the compiler itself
+  - package-ecosystem: "gomod"
+    directory: "/frontend/build"
     schedule:
       interval: "monthly"
     groups:
-      "NPM modules updates":
+      "Go modules updates":
         dependency-type: "production"
-      "NPM modules updates for tests":
-        dependency-type: "development"
-  - package-ecosystem: "npm"
-    directory: "/frontend/apps/remark42"
-    open-pull-requests-limit: 0
-    ignore:
-      - dependency-name: "*"
-    schedule:
-      interval: "monthly"
-    groups:
-      "NPM modules updates":
-        dependency-type: "production"
-      "NPM modules updates for tests":
-        dependency-type: "development"
   - package-ecosystem: "docker"
     directory: "/site"
     schedule:

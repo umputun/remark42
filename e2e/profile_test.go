@@ -4,8 +4,10 @@ package e2e
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,10 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The profile overlay is a second document the widget opens against its own origin, and everything
-// about it beyond "it opens" is covered by jest alone: the comment list, the pagination and the
-// controls a reader is or is not offered. Those are the states a reader actually meets, and jsdom
-// sees none of the layout, none of the real API and none of the iframe boundary they live behind.
+// The profile overlay is a second document the widget opens against its own origin. The cases here
+// cover the states a reader actually meets in it: the comment list, the pagination and the controls
+// a reader is or is not offered, behind the real API and the iframe boundary.
 
 // profileFrame opens the overlay from a signed-in widget and hands back its frame. The overlay is
 // appended to the host page's body, outside the widget's container, so it is addressed through the
@@ -70,17 +71,13 @@ func TestProfile_ListsTheReadersOwnCommentsAndPaginates(t *testing.T) {
 	// on it. A second fetch repeating the first, or returning somebody else's comments, satisfies
 	// any assertion made on counts alone.
 	//
-	// A text filter is sound for an absence here only because profile.tsx renders every comment
-	// eagerly. The thread does not, which is why comment() says the same filter cannot be trusted
-	// there: an article below the fold renders empty under in-view and matches no text. Should the
-	// profile adopt that too, this assertion passes without checking anything
+	// A text filter is sound for an absence here because the page has been counted above: every
+	// comment the profile holds is drawn with its text
 	absent, err := overlay.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: oldest}).Count()
 	require.NoError(t, err)
 	require.Zero(t, absent, "the oldest comment is on the first page, so the page size is not being applied")
 
-	// the count beside the heading, which nothing else reads. The class is kept outside the css
-	// modules for this; the unit suite selects the same element by a data-testid the production
-	// bundle strips
+	// the count beside the heading, which nothing else reads, found by its class
 	counter := overlay.Locator(".comments-counter").First()
 	waitVisible(t, counter)
 	eventually(t, waitTimeout, "the profile never showed the number of comments the reader has", func() bool {
@@ -172,13 +169,7 @@ func TestProfile_LoadingAndFailureStates(t *testing.T) {
 	profileList := regexp.MustCompile(`/api/v1/comments\?.*user=`)
 	require.NoError(t, page.Route(profileList, func(route playwright.Route) {
 		<-release
-		if err := route.Fulfill(playwright.RouteFulfillOptions{
-			Status:      playwright.Int(http.StatusInternalServerError),
-			ContentType: new("application/json"),
-			Body:        new(`{"error":"failed"}`),
-		}); err != nil {
-			t.Errorf("fulfill profile comments failure: %v", err)
-		}
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
 	}))
 
 	overlay := profileFrame(t, page, frame)
@@ -207,4 +198,367 @@ func TestProfile_LoadingAndFailureStates(t *testing.T) {
 		"the profile offered another page after the list failed to load")
 	waitHidden(t, overlay.Locator("h3.profile-title"),
 		"the profile showed its comments heading after the list failed to load")
+}
+
+// TestProfile_PageLearnsNothingOfTheReader covers the messages the widget posts to open a profile,
+// which any page framing it reads. Opening one's own profile has to name nobody, and opening the
+// profile of the author of a comment has to leave out whether that author is the reader. The
+// profile frame still recognizes the reader in both, by asking the widget frame, so each half also
+// requires the sign-out the reader's own profile offers: without it, a widget that sent nothing at
+// all would pass
+func TestProfile_PageLearnsNothingOfTheReader(t *testing.T) {
+	t.Parallel()
+
+	t.Run("own profile from the auth panel", func(t *testing.T) {
+		t.Parallel()
+
+		page, frame, _ := quietReader(t, threadURL(t), "profilequietpanel")
+		require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+		waitVisible(t, profileSignout(page))
+
+		messages := profileMessages(t, page)
+		require.NotEmpty(t, messages, "the page saw no profile message, so nothing here was checked")
+		for _, m := range messages {
+			for _, key := range []string{"id", "name", "picture", "current"} {
+				assert.NotContains(t, m, key, "the page was told the %s of the reader: %v", key, m)
+			}
+			assertProfileKeysAllowed(t, m)
+		}
+
+		// the sidebar slides in once the widget frame has answered, and its close button is on it.
+		// A sidebar that never slid in leaves the reader under a dimmed page with no way out
+		require.NoError(t, page.FrameLocator(`iframe[src*="page=profile"]`).
+			GetByTitle("Close profile").Click())
+		waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the reader's own profile did not close")
+	})
+
+	t.Run("own name above a comment", func(t *testing.T) {
+		t.Parallel()
+
+		page, frame, reader := quietReader(t, threadURL(t), "profilequietname")
+		comment := frame.Locator("article").Filter(playwright.LocatorFilterOptions{HasText: "profile quiet " + reader})
+		require.NoError(t, comment.Locator("button", playwright.LocatorLocatorOptions{HasText: reader}).First().Click())
+		waitVisible(t, profileSignout(page))
+
+		messages := profileMessages(t, page)
+		require.NotEmpty(t, messages, "the page saw no profile message, so nothing here was checked")
+		for _, m := range messages {
+			assert.NotContains(t, m, "current", "the page was told the author is the reader: %v", m)
+			assertProfileKeysAllowed(t, m)
+		}
+	})
+
+	// with AUTH_SEND_JWT_HEADER the widget frame keeps the session as a token in its memory. A
+	// browser that blocks third-party cookies stores none for the frame, which is the case here once
+	// the cookies are gone: the profile frame then has no session, and only the widget frame can say
+	// who the reader is. The page is on another site, so the two frames find each other as frames
+	// of a foreign page
+	t.Run("own profile in header mode on another site", func(t *testing.T) {
+		t.Parallel()
+
+		page, frame, _ := quietReader(t, httpsThread(t, "profile-quiet-header"), "profilequietheader")
+		require.NoError(t, page.Context().ClearCookies())
+
+		require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+		waitVisible(t, profileSignout(page))
+
+		// read after the profile opened, since a response on the way could have set a cookie again
+		cookies, err := page.Context().Cookies(httpsURL)
+		require.NoError(t, err)
+		assert.False(t, slices.ContainsFunc(cookies, func(c playwright.Cookie) bool { return c.Name == "JWT" }),
+			"the profile frame had a cookie session of its own, so this case does not show the widget frame answering")
+	})
+}
+
+// profileKeys are the only fields a profile message may carry to the page: what the profile frame
+// needs to show an author, and the token it asks the widget frame with. Anything else the comment
+// holds about its author, such as an address, a verified flag or a subscription, would reach every
+// page that frames the widget
+var profileKeys = []string{"id", "name", "picture", "token"}
+
+// assertProfileKeysAllowed fails on any field of a profile message outside profileKeys
+func assertProfileKeysAllowed(t *testing.T, m map[string]any) {
+	t.Helper()
+	for key := range m {
+		assert.Contains(t, profileKeys, key, "a profile message told the page the reader's %s: %v", key, m)
+	}
+}
+
+// TestProfile_SignOutInTheProfileSignsTheWidgetOut covers the sign-out the reader's own profile
+// offers. The profile is a document of its own and leaves the request to the widget frame, so the
+// widget has to act on the profile's message: it asks the server to end the session, the panel
+// shows the reader signed out, and a reload finds no session
+func TestProfile_SignOutInTheProfileSignsTheWidgetOut(t *testing.T) {
+	t.Parallel()
+
+	page, frame, _ := quietReader(t, threadURL(t), "profilesignout")
+	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+	signout := profileSignout(page)
+	waitVisible(t, signout)
+
+	pauseForAuthLimit()
+	// the widget clears its own cookies as well, so a reload alone would pass without the server
+	// ever being asked
+	resp, err := page.ExpectResponse("**/auth/logout**", func() error {
+		return signout.Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "signing out in the profile never asked the server to end the session")
+	require.Equal(t, http.StatusOK, resp.Status(), "the server refused to end the session")
+	waitVisible(t, frame.Locator(".auth-button"))
+	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the widget still shows the reader after the profile signed them out")
+
+	frame = reload(t, page)
+	waitVisible(t, frame.Locator(".auth-button"))
+	waitHidden(t, frame.Locator(`[title="Sign out"]`),
+		"the session survived a sign-out from the profile that the server accepted")
+}
+
+// quietReader signs a new reader in, posts a comment as them and starts recording every profile
+// message the widget posts to the page from then on
+func quietReader(t *testing.T, thread, prefix string) (playwright.Page, playwright.FrameLocator, string) {
+	t.Helper()
+
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	reader := anonName(prefix)
+	signInAnon(t, page, frame, reader)
+	postComment(t, frame, "profile quiet "+reader)
+
+	_, err := page.Evaluate(`() => {
+		window.e2eMessages = [];
+		window.addEventListener('message', (e) => {
+			if (e.data && typeof e.data === 'object') window.e2eMessages.push(e.data);
+		});
+	}`)
+	require.NoError(t, err)
+	return page, frame, reader
+}
+
+// profileMessages hands back the profile messages the page has received since quietReader. The
+// answer the widget frame gives the profile frame must not be among what the page received at all
+func profileMessages(t *testing.T, page playwright.Page) []map[string]any {
+	t.Helper()
+
+	got, err := page.Evaluate(`() => window.e2eMessages`)
+	require.NoError(t, err)
+	var out []map[string]any
+	for _, m := range got.([]any) {
+		msg, ok := m.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, key := range []string{"reader", "readerAnswer", "readerAsk"} {
+			assert.NotContains(t, msg, key, "the page received the exchange between the frames: %v", msg)
+		}
+		if p, ok := msg["profile"].(map[string]any); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// profileSignout is the sign-out the profile offers on the reader's own profile only
+func profileSignout(page playwright.Page) playwright.Locator {
+	return page.FrameLocator(`iframe[src*="page=profile"]`).Locator(".profile-signout")
+}
+
+// TestProfile_SlidesInAndClosesOnEscape opens the reader's own profile, waits for the sidebar to
+// slide into the window, and closes the profile with Escape pressed inside it
+func TestProfile_SlidesInAndClosesOnEscape(t *testing.T) {
+	t.Parallel()
+
+	page, frame, _ := quietReader(t, threadURL(t), "profileescape")
+	profile := profileFrame(t, page, frame)
+	sidebar := profile.Locator(".profile-sidebar")
+	waitVisible(t, profileSignout(page))
+
+	eventually(t, waitTimeout, "the sidebar did not slide into the window", func() bool {
+		box, err := sidebar.BoundingBox()
+		if err != nil || box == nil {
+			return false
+		}
+		size := page.ViewportSize()
+		return box.X >= 0 && box.X+box.Width <= float64(size.Width)+0.5
+	})
+
+	// the host page's own console stays the site's: the overlay listens to every key while the
+	// profile is open, and must not print them
+	var logged []string
+	var loggedMu sync.Mutex
+	page.OnConsole(func(msg playwright.ConsoleMessage) {
+		loggedMu.Lock()
+		defer loggedMu.Unlock()
+		logged = append(logged, msg.Type()+": "+msg.Text())
+	})
+	// keys pressed on the host page itself, where the overlay's own listener hears them: the focus
+	// is taken off the frame it went to, back to the page
+	_, err := page.Evaluate(`() => document.activeElement && document.activeElement.blur()`)
+	require.NoError(t, err)
+	for _, key := range []string{"KeyA", "KeyB"} {
+		require.NoError(t, page.Keyboard().Press(key))
+	}
+	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`))
+
+	require.NoError(t, profile.Locator(".profile-id").Click())
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+	// a message logged during the presses reaches this process before the result of an evaluation
+	// that follows them
+	_, err = page.Evaluate("() => true")
+	require.NoError(t, err)
+	loggedMu.Lock()
+	defer loggedMu.Unlock()
+	assert.Empty(t, logged, "the host page's console printed something while keys were pressed")
+}
+
+// TestProfile_FailedDeletionRequestSaysSo covers a refused request to delete the reader's data,
+// which used to leave the button doing nothing at all. The profile has to say it failed and keep
+// the reader signed in: signing out is what follows a request that went through.
+//
+// Escape closes the profile through the same channel a sign-out would take, after it, so by the
+// time the profile is gone a sign-out sent with the failure would have reached the widget
+func TestProfile_FailedDeletionRequestSaysSo(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	var mu sync.Mutex
+	logouts := 0
+	page.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/auth/logout") {
+			mu.Lock()
+			logouts++
+			mu.Unlock()
+		}
+	})
+	require.NoError(t, page.Route("**/api/v1/deleteme**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
+	}))
+
+	overlay := profileFrame(t, page, frame)
+	removal := overlay.Locator(`button:has-text("Request deletion of my data")`)
+	waitVisible(t, removal)
+	require.NoError(t, removal.Click())
+
+	waitText(t, overlay.Locator(".profile-footer .profile-error"), "Something went wrong. Please try again a bit later.",
+		"the profile did not say the deletion request failed")
+
+	require.NoError(t, overlay.Locator(".profile-id").Click())
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+	waitVisible(t, frame.Locator(`[title="Sign out"]`))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Zero(t, logouts, "a failed deletion request signed the reader out")
+}
+
+// TestProfile_CloseButtonWaitsForTheSlide covers the close button, whose own transition used to
+// end inside the profile before the profile's slide did. The profile asks the page to close it
+// when the slide ends, and the page then fades the overlay out and removes the frame, so a message
+// sent early takes the frame away part way through the slide.
+//
+// The page reads where the sidebar is at the moment the message arrives, which is a state and not
+// a duration: it has to be out of the window. The times are logged for whoever reads a failure
+func TestProfile_CloseButtonWaitsForTheSlide(t *testing.T) {
+	t.Parallel()
+
+	page, frame, _ := quietReader(t, threadURL(t), "profileclose")
+	profile := profileFrame(t, page, frame)
+	sidebar := profile.Locator(".profile-sidebar")
+	waitVisible(t, profileSignout(page))
+
+	eventually(t, waitTimeout, "the sidebar did not slide into the window", func() bool {
+		box, err := sidebar.BoundingBox()
+		if err != nil || box == nil {
+			return false
+		}
+		size := page.ViewportSize()
+		return box.X >= 0 && box.X+box.Width <= float64(size.Width)+0.5
+	})
+
+	// the profile frame is on the page's own origin, so the page can read it and listen on it
+	_, err := page.Evaluate(`() => {
+		const frame = document.querySelector('iframe[src*="page=profile"]');
+		window.e2eClose = {};
+		frame.contentWindow.addEventListener('click', () => { window.e2eClose.clickedAt = performance.now(); }, true);
+		window.addEventListener('message', (e) => {
+			if (!e.data || typeof e.data !== 'object' || e.data.profile !== null || window.e2eClose.box) return;
+			const box = frame.contentDocument.querySelector('.profile-sidebar').getBoundingClientRect();
+			window.e2eClose.box = { left: box.left, width: frame.contentWindow.innerWidth };
+			window.e2eClose.messageAt = performance.now();
+		});
+		new MutationObserver((records, observer) => {
+			if (!frame.isConnected) {
+				window.e2eClose.removedAt = performance.now();
+				observer.disconnect();
+			}
+		}).observe(document.body, { childList: true, subtree: true });
+	}`)
+	require.NoError(t, err)
+
+	require.NoError(t, profile.Locator(`[title="Close profile"]`).Click())
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the close button did not close the profile")
+
+	got, err := page.Evaluate(`() => window.e2eClose`)
+	require.NoError(t, err)
+	closed, ok := got.(map[string]any)
+	require.True(t, ok, "the page recorded nothing of the close: %v", got)
+	t.Logf("from the click: message after %v ms, frame removed after %v ms",
+		elapsed(closed["clickedAt"], closed["messageAt"]), elapsed(closed["clickedAt"], closed["removedAt"]))
+	box, ok := closed["box"].(map[string]any)
+	require.True(t, ok, "the page never read the sidebar when the profile asked to close: %v", closed)
+	left, lok := number(box["left"])
+	width, wok := number(box["width"])
+	require.True(t, lok && wok, "the sidebar's position is not a number: %v", box)
+	assert.GreaterOrEqual(t, left, width-0.5,
+		"the profile asked to be closed while its sidebar was still sliding out")
+}
+
+// elapsed is the difference of two times read with performance.now() in the page, or NaN when
+// either is missing
+func elapsed(from, to any) float64 {
+	a, aok := number(from)
+	b, bok := number(to)
+	if !aok || !bok {
+		return math.NaN()
+	}
+	return b - a
+}
+
+// number reads a number handed back from the page, which arrives as an int when it is whole
+func number(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
+// TestProfile_CommentsOfferNoActionsThatDoNothing covers the comments listed in a profile, which
+// can be neither replied to nor have their author hidden from there: the profile has no thread to
+// reply in and no list of hidden users to add to, so Reply and Hide user did nothing. The same
+// comment in the thread keeps its actions
+func TestProfile_CommentsOfferNoActionsThatDoNothing(t *testing.T) {
+	t.Parallel()
+
+	page, frame, reader := quietReader(t, threadURL(t), "profileactions")
+	text := "profile quiet " + reader
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Reply")`))
+
+	profile := profileFrame(t, page, frame)
+	listed := profile.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: text})
+	waitVisible(t, listed)
+	for _, label := range []string{"Reply", "Hide user"} {
+		n, err := listed.Locator(`button:has-text("` + label + `")`).Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "a comment in the profile offers %s, which does nothing there", label)
+	}
+	n, err := listed.Locator(".comment-actions").Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "a comment in the profile has an actions row with nothing in it that works")
 }

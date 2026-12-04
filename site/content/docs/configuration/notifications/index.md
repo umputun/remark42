@@ -1,14 +1,20 @@
 ---
-title: Notification
+title: Notifications
 ---
 
 There are two types of notifications, "Admin" and "User" notifications. Admin notifications will forward every new comment on the site to your desired location, like email or Telegram channel. User notifications will allow users to subscribe to replies to their comments. Enabling user notifications doesn't enable them by default; for example, users need to click a button in the interface to subscribe to email notifications even if they are logged in by email.
+
+### Comments held for premoderation
+
+With `PREMODERATION` set to anything but `none`, a comment may be held for approval. Its text is then not visible on the site, so a notification about it says "comment is pending approval" in place of the comment, and in place of a held comment it replies to, in Telegram, Slack and the webhook; a webhook template sees that note as both `Text` and `Orig`, an empty `PostTitle`, as the commenter can set the title, and an empty summary for an edit that held the comment again. Telegram and Slack leave out the post title of such a comment too. Such a comment is announced to admin destinations only, and its author and the authors of the comments above it are not notified. An edit that holds a published comment again announces it to admin destinations in the same way. The admin email marks the subject as pending and carries the text, as it is the one destination an admin reads in full.
+
+When an admin approves a held comment, its readers, i.e. the authors of the comments above it, are notified, and admin destinations are left alone as they were already told when the comment was created. Approving a comment that is already approved sends nothing, and a comment approved, rejected and approved again is announced at its first approval only. Under `PREMODERATION=first`, approving a held comment releases the other held comments of the same author, and each released comment is announced to its readers.
 
 [Email](https://remark42.com/docs/configuration/email/) and [Telegram](https://remark42.com/docs/configuration/telegram/) notifications are described on separate pages.
 
 ## Slack admin notifications
 
-To integrate notifications from remark42 with [Slack](https://slack.com), you should create [a bot](https://slack.com/intl/en-cn/help/articles/115005265703-Create-a-bot-for-your-workspace) and obtain a token.
+To integrate notifications from remark42 with [Slack](https://slack.com), you need a Slack app with a bot token, created as described below.
 
 ### Create a Slack Bot
 
@@ -25,35 +31,39 @@ The Slack token which you obtained before should be used as `NOTIFY_SLACK_TOKEN`
 
 You also need to set `NOTIFY_ADMINS=slack` for the Slack notification to be active.
 
-By default, the notifications are sent to the `general` channel on Slack. If you need another channel, you can specify it with `NOTIFY_SLACK_CHAN=channel_name`.
+By default, the notifications are sent to the `general` channel on Slack. If you need another channel, you can specify it with `NOTIFY_SLACK_CHAN`, either as a channel name or as an ID. A value made of `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits only is taken as the ID of a channel, private channel, direct message or user and used as is; any other value is a channel name, which Remark42 looks up through the Slack API, and the lookup is what needs the `channels:read` scope.
 
 ```
-    - NOTIFY_ADMINS=slack
-    - NOTIFY_SLACK_CHAN=general
-    - NOTIFY_SLACK_TOKEN=xoxb-....
+- NOTIFY_ADMINS=slack
+- NOTIFY_SLACK_CHAN=general
+- NOTIFY_SLACK_TOKEN=xoxb-....
 ```
 
 ### Verify the notifications on Slack
 
 If all goes fine, you should be able to see the following message on your Slack notification channel:
 
-> New comment from _author_ -> _original author_
+> New comment from _author_ → _original author_
 >
-> > [Demo | Remark42](http://127.0.0.1:8080/web/#remark42__comment-11288987987)
-> > This is the comment written by the _author_
+>> [↦ Demo | Remark42](http://127.0.0.1:8080/web/#remark42__comment-11288987987)
+>> This is the comment written by the _author_
 
 ## WebHook admin notifications
 
-You need to set `NOTIFY_ADMINS=webhook` to enable WebHook notifications on all new comments and set at least `NOTIFY_WEBHOOK_URL` for them to start working.
+You need to set `NOTIFY_ADMINS=webhook` to enable WebHook notifications on all new comments and set at least `NOTIFY_WEBHOOK_URL` for them to start working. Without the URL, or with a template that does not parse, the webhook is not created and the server logs `notifications are not fully set up` at start; the other notification types keep working.
 
-Additionally, you might want to set `NOTIFY_WEBHOOK_TEMPLATE` (which is Go Template, `{"text": {{.Text | escapeJSONString}}}` by default) and `NOTIFY_WEBHOOK_HEADERS`, which is HTTP header(s) in format `Header1:Value1,Header2:Value2,...`.
+Additionally, you might want to set `NOTIFY_WEBHOOK_TEMPLATE` (which is Go Template, `{"text": {{.Text | escapeJSONString}}}` by default) and `NOTIFY_WEBHOOK_HEADERS`, which is HTTP header(s) in format `Header1:Value1,Header2:Value2,...`. `.Text` is the comment's rendered HTML with its links and images, so a receiver that displays it as HTML should filter it.
+
+Remark42 sends the rendered template as the body of a `POST` request to `NOTIFY_WEBHOOK_URL`. The request has no `Content-Type` header unless `NOTIFY_WEBHOOK_HEADERS` sets one, for example `Content-Type:application/json`. `NOTIFY_WEBHOOK_TIMEOUT` (`5s` by default) limits the whole request. A 307 or 308 redirect is followed, up to 10 times, with the same body and headers, when it points to the same host name, letter case included; the port may change, and so may the scheme from `http` to `https`, but not back. Any other redirect, a 301, 302 or 303 or one to another host, counts as a failure. A final status outside 2xx counts as a failure: Remark42 logs it and does not retry.
 
 Here are some additional common variables that you can use with your template:
 
+<!-- deno-fmt-ignore -->
 | Variable      | Type        | Description                                                                                           |
 |---------------|-------------|-------------------------------------------------------------------------------------------------------|
 | `ID`          | `string`    |                                                                                                       |
-| `Text`        | `string`    |                                                                                                       |
+| `Text`        | `string`    | Comment as rendered HTML, replaced with the pending-approval note for a comment held for premoderation |
+| `Orig`        | `string`    | Comment text as the user typed it, not sanitized; replaced with the pending-approval note for a comment held for premoderation |
 | `User.Name`   | `string`    | [Full struct defined here](https://github.com/umputun/remark42/blob/master/backend/app/store/user.go) |
 | `Locator.URL` | `string`    | Post URL                                                                                              |
 | `Score`       | `int`       |                                                                                                       |

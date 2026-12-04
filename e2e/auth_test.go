@@ -3,10 +3,15 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 	"github.com/stretchr/testify/assert"
@@ -82,12 +87,64 @@ func TestAuth_AnonymousSignsIn(t *testing.T) {
 	page := newPage(t)
 	frame := openThread(t, page)
 
-	signInAnon(t, page, frame, "anontester")
+	// a dot and a hyphen, which the form's pattern accepts only when the hyphen is escaped for
+	// the v flag browsers compile it with
+	signInAnon(t, page, frame, "anon.tester-1")
 	assertSignedIn(t, page, frame)
 
 	name, err := frame.Locator(`[title="Open your profile"]`).InnerText()
 	require.NoError(t, err)
-	assert.Contains(t, name, "anontester")
+	assert.Contains(t, name, "anon.tester-1")
+}
+
+// TestAuth_NameFieldAppliesItsPattern checks the browser compiles the name field's pattern. A
+// browser compiles it with the v flag, under which a bare hyphen in a class is a syntax error, and
+// a pattern that does not compile is ignored: every name is then valid, and the ones the server
+// refuses come back as a bare 403. jsdom compiles it differently, so only a browser can tell
+func TestAuth_NameFieldAppliesItsPattern(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-dropdown"))
+	tab := frame.Locator(`label[for="form-provider-anonymous"]`)
+	if n, err := tab.Count(); err == nil && n > 0 {
+		require.NoError(t, tab.Click())
+	}
+	input := frame.Locator(".auth-input-username")
+
+	cases := map[string]bool{
+		"Ann-Marie O. Smith":             false,
+		"abc\u00a0":                      false, // trimmed on submit
+		strings.Repeat("\U00020BB7", 33): false, // 66 UTF-16 code units, 33 characters as the server counts them
+		"Ева\u00a0Ли":                    true,
+		"a*b":                            true,
+		"ab ":                            true,
+		"\U00020BB7田":                    true,
+	}
+	// typed key by key, so a length cap on the field would cut the name and show here
+	for name, mismatch := range cases {
+		require.NoError(t, input.Clear())
+		require.NoError(t, input.PressSequentially(name))
+		value, err := input.InputValue()
+		require.NoError(t, err)
+		assert.Equal(t, name, value, "the field kept only part of %q", name)
+		got, err := input.Evaluate(`(el) => el.validity.patternMismatch`, nil)
+		require.NoError(t, err)
+		assert.Equal(t, mismatch, got, "patternMismatch for %q", name)
+	}
+
+	// the email tab takes no dot, since the name goes into a mail to an unconfirmed address
+	require.NoError(t, frame.Locator(`label[for="form-provider-email"]`).Click())
+	for name, mismatch := range map[string]bool{"Ann-Marie Smith": false, "evil-site.com": true} {
+		require.NoError(t, input.Clear())
+		require.NoError(t, input.PressSequentially(name))
+		got, err := input.Evaluate(`(el) => el.validity.patternMismatch`, nil)
+		require.NoError(t, err)
+		assert.Equal(t, mismatch, got, "patternMismatch on the email tab for %q", name)
+	}
 }
 
 // TestAuth_EmailSignsIn drives the full email flow: request a code, read it back out of the
@@ -101,12 +158,24 @@ func TestAuth_EmailSignsIn(t *testing.T) {
 
 	// the mailbox is per-run: mailpit keeps everything, and with the stack left up between
 	// runs a fixed address would let this test read a previous run's token
-	signInEmail(t, page, frame, "emailtester", fmt.Sprintf("email-tester-%s@example.com", runID))
+	signInEmail(t, page, frame, "email-tester-1", fmt.Sprintf("email-tester-%s@example.com", runID))
 }
 
-// signInEmail completes the email flow: ask for a code, read it out of the mail catcher, submit
-// it. The address decides the user id, sha1 of it, so a case needing a known id picks the address
+// signInEmail completes the email flow: ask for a code, read it out of the mail catcher, paste
+// it. The field signs in by itself once it holds a token, so nothing presses the submit button.
+// The address decides the user id, sha1 of it, so a case needing a known id picks the address
 func signInEmail(t *testing.T, page playwright.Page, frame playwright.FrameLocator, username, address string) {
+	t.Helper()
+
+	token := verificationToken(t, requestSignInEmail(t, frame, username, address))
+	require.NoError(t, frame.Locator(".auth-token-textarea").Fill(token))
+
+	assertSignedIn(t, page, frame)
+}
+
+// requestSignInEmail sends the email sign-in form, waits for the token step and returns the
+// message the reader gets
+func requestSignInEmail(t *testing.T, frame playwright.FrameLocator, username, address string) string {
 	t.Helper()
 
 	pauseForAuthLimit()
@@ -124,12 +193,7 @@ func signInEmail(t *testing.T, page playwright.Page, frame playwright.FrameLocat
 	require.NoError(t, frame.Locator(".auth-submit").Click())
 
 	waitVisible(t, frame.Locator(".auth-token-textarea"))
-
-	token := verificationToken(t, mailpitMessage(t, address))
-	require.NoError(t, frame.Locator(".auth-token-textarea").Fill(token))
-	require.NoError(t, frame.Locator(".auth-submit").Click())
-
-	assertSignedIn(t, page, frame)
+	return mailpitMessage(t, address)
 }
 
 // assertSignedIn checks the panel has swapped Sign in for the signed-in user's own controls.
@@ -159,12 +223,19 @@ func assertSignedIn(t *testing.T, page playwright.Page, frame playwright.FrameLo
 	waitHidden(t, frame.Locator(".auth-button"), "the panel still offers sign-in after a sign-in")
 }
 
-// verificationToken pulls the JWT out of the confirmation mail
+// verificationToken pulls the token to paste out of the confirmation mail. The mail carries the
+// link's own token too, inside the link, and that one is skipped: the login endpoint takes either,
+// so pasting the link's token would pass while the token meant for pasting went untested
 func verificationToken(t *testing.T, body string) string {
 	t.Helper()
-	m := regexp.MustCompile(`[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}`).FindString(body)
-	require.NotEmpty(t, m, "no token in message body:\n%s", body)
-	return m
+	re := regexp.MustCompile(`(tkn=)?([A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})`)
+	for _, m := range re.FindAllStringSubmatch(body, -1) {
+		if m[1] == "" {
+			return m[2]
+		}
+	}
+	require.FailNow(t, "no token to paste in message body", body)
+	return ""
 }
 
 // TestAuth_SignOutEndsTheSession covers the one half of authentication nothing tested at any
@@ -188,6 +259,107 @@ func TestAuth_SignOutEndsTheSession(t *testing.T) {
 	waitVisible(t, frame.Locator(".auth-button"))
 	waitHidden(t, frame.Locator(`[title="Sign out"]`),
 		"the panel signed out but the session survived the reload, so the cookie was never cleared")
+}
+
+// TestAuth_SignOutTakesTheEditControlsAway covers the reader changing under a mounted thread.
+// Signing out loads the comments again in place, so the comment the reader has just posted is the
+// same component before and after, and it has to stop offering an edit it would be refused. No
+// reload in between: a reload renders the comment anew and shows nothing of this
+func TestAuth_SignOutTakesTheEditControlsAway(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, "editthensignout")
+
+	text := "mine until I sign out " + runID
+	postComment(t, frame, text)
+	edit := actions(frame, text).Locator(`button:has-text("Edit")`)
+	waitVisible(t, edit)
+
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitVisible(t, frame.Locator(".auth-button"))
+
+	waitHidden(t, edit, "the comment still offers Edit to a reader who has signed out")
+	waitHidden(t, actions(frame, text).Locator(`[role="timer"]`),
+		"the comment still counts an edit window down for a reader who has signed out")
+	// the comment itself is still there, so the controls are gone and not the thread
+	waitVisible(t, comment(frame, text))
+}
+
+// TestAuth_CommentPostedRightAfterSigningInStays covers the reload the widget makes for a reader
+// who has just signed in. The thread stays usable while that request is out, so a comment can be
+// posted before its response arrives, and the response shows the thread as the server had it
+// before the post. The widget has to leave such a response out and ask again, or the comment goes
+// off the list until the page is reloaded.
+//
+// The response is fetched when the widget asks for it and handed over only after the post. Holding
+// the request itself would let it reach the server after the comment did, and then the response
+// would have the comment in it.
+func TestAuth_CommentPostedRightAfterSigningInStays(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+
+	// only the first load made after signing in is held: the one before it has to render the thread,
+	// and the one after it is the widget asking again
+	var armed atomic.Bool
+	var loads atomic.Int32
+	var fetchErr error
+	fetched := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHeld := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseHeld)
+	require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+		if !armed.Load() || loads.Add(1) > 1 {
+			// fails only once the page is gone, which the assertions report on their own
+			_ = route.Fallback()
+			return
+		}
+		// off the handler, so the held response does not hold up the other requests
+		go func() {
+			// the fetch is made outside the browser, which is the only place the stack's name resolves
+			resp, err := route.Fetch(playwright.RouteFetchOptions{
+				URL: new(strings.Replace(route.Request().URL(), baseURL, probeURL, 1)),
+			})
+			fetchErr = err
+			close(fetched)
+			<-release
+			if err != nil {
+				_ = route.Abort()
+				return
+			}
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+		}()
+	}))
+
+	armed.Store(true)
+	signInAnon(t, page, frame, "postsatonce")
+	select {
+	case <-fetched:
+	case <-time.After(waitTimeout):
+		t.Fatal("signing in did not load the comments again")
+	}
+	require.NoError(t, fetchErr, "the load made after signing in could not be fetched")
+
+	text := "posted while the thread loads again " + runID
+	postComment(t, frame, text)
+	releaseHeld()
+
+	// the held response has been dealt with once the widget either asks again or takes it, and
+	// taking it is what removes the comment
+	posted := comment(frame, text)
+	eventually(t, waitTimeout, "the widget neither asked for the comments again nor took the held response", func() bool {
+		n, err := posted.Count()
+		return loads.Load() > 1 || (err == nil && n == 0)
+	})
+	n, err := posted.Count()
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the comment posted while the thread was loading again went off the list "+
+		"when the older response arrived")
 }
 
 // TestAuth_HostPageMessageDoesNotCloseTheDropdown covers #2139. Every message reaching the widget
@@ -236,6 +408,91 @@ func TestAuth_HostPageMessageDoesNotCloseTheDropdown(t *testing.T) {
 	waitHidden(t, frame.Locator(".auth-dropdown"), "a genuine click outside the widget no longer closes the dropdown")
 }
 
+// TestAuth_OAuthIconsFollowTheTheme switches the theme while a guest's sign-in dropdown is open,
+// in the reply form under a comment and in the form for a new comment. GitHub has an icon for
+// each theme, and the open dropdown has to swap it: the reply form is drawn again only when the
+// comment above it is, and the comment leaves itself alone unless something it draws changed
+func TestAuth_OAuthIconsFollowTheTheme(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		// the fetch is made outside the browser, which is the only place the stack's name resolves
+		resp, err := route.Fetch(playwright.RouteFetchOptions{
+			URL: new(strings.Replace(route.Request().URL(), baseURL, probeURL, 1)),
+		})
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		var cfg map[string]any
+		body, err := resp.Body()
+		if err != nil || json.Unmarshal(body, &cfg) != nil {
+			_ = route.Abort()
+			return
+		}
+		cfg["auth_providers"] = []string{"dev", "github", "anonymous"}
+		patched, err := json.Marshal(cfg)
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		fulfillJSON(t, route, http.StatusOK, string(patched))
+	}))
+	thread := threadURL(t)
+	tree, err := json.Marshal(map[string]any{
+		"comments": []any{map[string]any{"comment": map[string]any{
+			"id": "icons-1", "pid": "", "text": "<p>the comment to reply to</p>", "orig": "the comment to reply to",
+			"user":    map[string]any{"name": "Someone", "id": "dev_someone", "picture": ""},
+			"locator": map[string]any{"site": "remark", "url": thread},
+			"score":   0, "vote": 0, "time": "2026-01-15T10:00:00Z",
+		}}},
+		"info": map[string]any{"url": thread, "count": 1, "read_only": false},
+	})
+	require.NoError(t, err)
+	require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusOK, string(tree))
+	}))
+	embedConfig(t, page, map[string]any{"theme": "light", "url": thread})
+	frame := widget(t, page)
+
+	icon := func(scope playwright.Locator) playwright.Locator {
+		return scope.Locator(`.auth-dropdown .oauth-button[data-provider-name="GitHub"] .oauth-icon`)
+	}
+	iconIs := func(scope playwright.Locator, file, msg string) {
+		t.Helper()
+		eventually(t, waitTimeout, msg, func() bool {
+			src, aerr := pollAttr(icon(scope), "src")
+			return aerr == nil && strings.HasSuffix(src, "/"+file)
+		})
+	}
+	switchTo := func(theme string) {
+		t.Helper()
+		_, serr := page.Evaluate(`(theme) => window.REMARK42.changeTheme(theme)`, theme)
+		require.NoError(t, serr)
+		eventually(t, waitTimeout, "the widget never took the "+theme+" theme", func() bool {
+			return widgetColorScheme(t, page) == theme
+		})
+	}
+
+	// a comment out of view is drawn as an empty placeholder until it is scrolled to
+	article := frame.Locator("#remark42__comment-icons-1")
+	require.NoError(t, article.ScrollIntoViewIfNeeded())
+	require.NoError(t, article.Locator(`button:text-is("Reply")`).Click())
+	reply := article.Locator(commentFormSel)
+	require.NoError(t, reply.Locator(".auth-button").Click())
+	iconIs(reply, "github-light.svg", "the reply form's dropdown did not show the light icon")
+	switchTo("dark")
+	iconIs(reply, "github-dark.svg", "the reply form's open dropdown kept the light icon")
+
+	top := frame.Locator(commentFormSel).First()
+	require.NoError(t, top.Locator(".auth-button").Click())
+	iconIs(top, "github-dark.svg", "the new comment's dropdown did not show the dark icon")
+	switchTo("light")
+	iconIs(top, "github-light.svg", "the new comment's open dropdown kept the dark icon")
+}
+
 // TestAuth_SessionSurvivesATransientStatusFailure covers the probe #1763 introduced. The widget
 // asks /auth/status on every load, and a single failed answer must not be taken for a signed-out
 // reader in any lasting way: the session lives in a cookie the server issued, and one bad
@@ -251,16 +508,9 @@ func TestAuth_SessionSurvivesATransientStatusFailure(t *testing.T) {
 	// one failure, then out of the way. Unroute and not a counter, so the restored state is the
 	// real endpoint and not a stub standing in for it
 	require.NoError(t, page.Route("**/auth/status**", func(route playwright.Route) {
-		if err := route.Fulfill(playwright.RouteFulfillOptions{
-			Status:      playwright.Int(http.StatusInternalServerError),
-			ContentType: new("application/json"),
-			Body:        new(`{"error":"failed"}`),
-		}); err != nil {
-			t.Errorf("fulfill transient auth failure: %v", err)
-		}
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
 	}))
 
-	snapshotJSCoverage(t, page)
 	pauseForAuthLimit()
 	_, err := page.Reload()
 	require.NoError(t, err)
@@ -272,4 +522,120 @@ func TestAuth_SessionSurvivesATransientStatusFailure(t *testing.T) {
 	// transient failure cost the reader nothing
 	frame = reload(t, page)
 	assertSignedIn(t, page, frame)
+}
+
+// TestAuth_TokenStepGoesBackAndCloses covers the two ways out of the token step, which no other
+// case takes. Back returns to the email form with what the reader typed still in it, and the step
+// it leads to again starts with an empty token field; the cross closes the dropdown, and the next
+// opening offers the email form as the reader left it. Each Confirm mails one code
+func TestAuth_TokenStepGoesBackAndCloses(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+
+	var mu sync.Mutex
+	mailed := 0
+	page.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/auth/email/login") && !strings.Contains(r.URL(), "token=") {
+			mu.Lock()
+			mailed++
+			mu.Unlock()
+		}
+	})
+	sent := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return mailed
+	}
+
+	address := fmt.Sprintf("token-steps-%s@example.com", runID)
+	requestSignInEmail(t, frame, "token-steps", address)
+	require.NoError(t, frame.Locator(".auth-token-textarea").Fill("not a token yet"))
+
+	require.NoError(t, frame.Locator(".auth-back-button").Click())
+	waitVisible(t, frame.Locator(".auth-input-email"))
+	waitHidden(t, frame.Locator(".auth-token-textarea"), "the token step is still shown after Back")
+	typed, err := frame.Locator(".auth-input-email").InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, address, typed, "the address typed before the token step")
+	name, err := frame.Locator(".auth-input-username").InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, "token-steps", name, "the name typed before the token step")
+
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(".auth-submit").Click())
+	waitVisible(t, frame.Locator(".auth-token-textarea"))
+	token, err := frame.Locator(".auth-token-textarea").InputValue()
+	require.NoError(t, err)
+	assert.Empty(t, token, "the token step came back with the text of the last visit")
+
+	require.NoError(t, frame.Locator(".auth-close-button").Click())
+	waitHidden(t, frame.Locator(".auth-dropdown"), "the cross did not close the dropdown")
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-input-email"))
+	typed, err = frame.Locator(".auth-input-email").InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, address, typed, "the address after closing and opening again")
+
+	assert.Equal(t, 2, sent(), "one code mailed for each Confirm")
+}
+
+// TestAuth_SignInErrorIsInTheReadersLanguage covers the message a failed sign-in shows. The
+// server answers with a status the catalog has a message for, and the reader has to get that
+// message in the widget's language, as the subscription forms give it, and not the English text
+// the error was raised with.
+//
+// The answer is a 500 and not the rate limit a reader meets more often: the suite fails any case
+// that receives a 429, and the two take the same path to the message
+func TestAuth_SignInErrorIsInTheReadersLanguage(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.Route("**/auth/anonymous/login**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
+	}))
+	frame := russianWidget(t, page)
+
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-dropdown"))
+	tab := frame.Locator(`label[for="form-provider-anonymous"]`)
+	if n, err := tab.Count(); err == nil && n > 0 {
+		require.NoError(t, tab.Click())
+	}
+	require.NoError(t, frame.Locator(".auth-input-username").Fill(anonName("ruerror")))
+	require.NoError(t, frame.Locator(".auth-submit").Click())
+
+	waitText(t, frame.Locator(".auth-dropdown .auth-error"), russianText(t, "errors.unexpected-error"),
+		"the failed sign-in was not explained in the reader's language")
+}
+
+// TestAuth_CloseButtonIsTitledInTheReadersLanguage covers the cross of the token step, an icon
+// button whose title is all a screen reader has to say about it. The email request is answered
+// here, since the step only needs the form to have been accepted and no message has to be sent
+func TestAuth_CloseButtonIsTitledInTheReadersLanguage(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.Route("**/auth/email/login**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusOK, `{}`)
+	}))
+	frame := russianWidget(t, page)
+
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-dropdown"))
+	tab := frame.Locator(`label[for="form-provider-email"]`)
+	if n, err := tab.Count(); err == nil && n > 0 {
+		require.NoError(t, tab.Click())
+	}
+	require.NoError(t, frame.Locator(".auth-input-username").Fill("close-title"))
+	require.NoError(t, frame.Locator(".auth-input-email").Fill("close-title@example.com"))
+	require.NoError(t, frame.Locator(".auth-submit").Click())
+	waitVisible(t, frame.Locator(".auth-token-textarea"))
+
+	want := russianText(t, "subscribeByEmail.close")
+	eventually(t, waitTimeout, "the cross of the token step is not titled in the reader's language", func() bool {
+		title, err := pollAttr(frame.Locator(".auth-close-button"), "title")
+		return err == nil && title == want
+	})
 }

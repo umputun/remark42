@@ -1,51 +1,46 @@
-FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-deps
+# everything run over the widget's sources ahead of the build: the type check, the linter, the
+# format check, the translation check and the unit tests. All of it is deno, set up as tasks in
+# deno.json; the image holds that one binary, and no packages are installed
+FROM --platform=$BUILDPLATFORM denoland/deno:alpine-2.9.8 AS test-frontend
 
 ARG SKIP_FRONTEND_TEST
-ARG SKIP_FRONTEND_BUILD
-# the manifest's prepare script installs husky hooks, which needs a git repository the build
-# context does not have. husky itself skips on CI, and this is the same flag the build stage sets
-ENV CI=true
-
-WORKDIR /srv/frontend/apps/remark42/
-
-COPY ./frontend/apps/remark42/package.json ./frontend/apps/remark42/pnpm-lock.yaml /srv/frontend/apps/remark42/
-
-RUN \
-  if [[ -z "$SKIP_FRONTEND_BUILD" || -z "$SKIP_FRONTEND_TEST" ]]; then \
-    apk add --no-cache --update git && \
-    npm i -g pnpm@10.10.0; \
-  fi
-
-RUN --mount=type=cache,id=pnpm,target=/root/.pnpm-store/v3 \
-  if [[ -z "$SKIP_FRONTEND_BUILD" || -z "$SKIP_FRONTEND_TEST" ]]; then \
-    pnpm i; \
-  fi
-
-
-FROM --platform=$BUILDPLATFORM frontend-deps AS build-frontend
-
-ARG SKIP_FRONTEND_TEST
-ARG SKIP_FRONTEND_BUILD
-# the same argument the backend stage reads, so one flag instruments both halves of the stack
-ARG COVERAGE
-ENV CI=true
+ENV DENO_NO_PROMPT=1 NO_COLOR=1
 
 WORKDIR /srv/frontend/apps/remark42/
 
 COPY ./frontend/apps/remark42/ /srv/frontend/apps/remark42/
+# the type check and lint settings, and the format settings outside the widget, which the widget's
+# deno.json takes as a workspace member
+COPY ./deno.json /srv/deno.json
+# what the checks read of the assets embedded in the backend: the message catalogs, for the
+# translation check and the unit tests, and counter.mjs, which is type checked and linted with
+# the widget's sources. The format check covers what is copied here, not the whole repository
+COPY ./backend/app/webassets/assets/*.json ./backend/app/webassets/assets/counter.mjs /srv/backend/app/webassets/assets/
 
 RUN \
   if [ -z "$SKIP_FRONTEND_TEST" ]; then \
-    pnpm lint type-check translation-check test; \
+    deno task check && deno task translation:check && deno task test; \
   else \
     echo 'Skip frontend test'; \
   fi
 
-RUN \
+# the widget is compiled by a go program, so this stage has go and nothing else. It takes the sources
+# from the stage that tested them, which also puts the tests ahead of the build. No entry imports a
+# package, and the build fails if one does
+FROM --platform=$BUILDPLATFORM umputun/baseimage:buildgo-v1.21.1 AS build-frontend
+
+ARG SKIP_FRONTEND_BUILD
+
+COPY --from=test-frontend /srv/frontend/apps/remark42/ /srv/frontend/apps/remark42/
+COPY ./frontend/build/ /srv/frontend/build/
+
+WORKDIR /srv/frontend/build/
+
+RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
   if [ -z "$SKIP_FRONTEND_BUILD" ]; then \
-    E2E_COVERAGE=$COVERAGE pnpm build; \
+    go run .; \
   else \
-    mkdir /srv/frontend/apps/remark42/public; \
+    mkdir -p /srv/frontend/apps/remark42/public; \
     echo 'Skip frontend build'; \
   fi
 
@@ -121,6 +116,6 @@ RUN chown -R app:app /srv
 RUN ln -s /srv/remark42 /usr/bin/remark42
 
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD curl --fail http://localhost:8080/ping || exit 1
+HEALTHCHECK --interval=30s --timeout=3s CMD curl --fail "http://localhost:${REMARK_PORT:-8080}/ping" || exit 1
 
 CMD ["/srv/remark42", "server"]

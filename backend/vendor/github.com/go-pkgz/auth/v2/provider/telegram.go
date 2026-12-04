@@ -13,6 +13,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,12 +38,16 @@ type TelegramHandler struct {
 	ProviderName         string
 	ErrorMsg, SuccessMsg string
 
+	// ChatIDAttribute, when set, makes a fresh login store the user's Telegram chat ID as a string
+	// attribute under this key, so the app can message the user through the bot. Empty leaves it out.
+	ChatIDAttribute string
+
 	TokenService TokenService
 	AvatarSaver  AvatarSaver
 	Telegram     TelegramAPI
 
-	run      int32  // non-zero if Run goroutine has started
-	username string // bot username
+	run      atomic.Int32 // non-zero if Run goroutine has started
+	username string       // bot username
 	requests struct {
 		sync.RWMutex
 		data map[string]tgAuthRequest
@@ -71,7 +76,7 @@ var expiredCleanupInterval = time.Minute * 5 // interval to check and clean up e
 // Blocks caller
 func (th *TelegramHandler) Run(ctx context.Context) error {
 	// initialization
-	atomic.AddInt32(&th.run, 1)
+	th.run.Add(1)
 	info, err := th.Telegram.BotInfo(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to fetch bot info: %w", err)
@@ -90,7 +95,7 @@ func (th *TelegramHandler) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			processUpdatedTicker.Stop()
 			cleanupTicker.Stop()
-			atomic.AddInt32(&th.run, -1)
+			th.run.Add(-1)
 			return ctx.Err()
 		case <-processUpdatedTicker.C:
 			updates, err := th.Telegram.GetUpdates(ctx)
@@ -130,7 +135,7 @@ type telegramUpdate struct {
 // ProcessUpdate is alternative to Run, it processes provided plain text update from Telegram
 // so that caller could get updates and send it not only there but to multiple sources
 func (th *TelegramHandler) ProcessUpdate(ctx context.Context, textUpdate string) error {
-	if atomic.LoadInt32(&th.run) != 0 {
+	if th.run.Load() != 0 {
 		return fmt.Errorf("Run goroutine should not be used with ProcessUpdate")
 	}
 	defer func() {
@@ -175,20 +180,21 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *telegram
 
 		th.requests.RLock()
 		authRequest, ok := th.requests.data[token]
-		if !ok { // no such token
-			th.requests.RUnlock()
+		th.requests.RUnlock()
+		// an expired request stays in the map until the next cleanup, and the site's check refuses it
+		if !ok || time.Now().After(authRequest.expires) {
 			err := th.Telegram.Send(ctx, update.Message.Chat.ID, th.ErrorMsg)
 			if err != nil {
 				th.Logf("failed to notify telegram peer: %v", err)
 			}
 			continue
 		}
-		th.requests.RUnlock()
 
+		// a missing picture does not block the login, the user gets an identicon instead
 		avatarURL, err := th.Telegram.Avatar(ctx, update.Message.Chat.ID)
 		if err != nil {
-			th.Logf("failed to get user avatar: %v", err)
-			continue
+			th.Logf("[WARN] failed to get user avatar, confirming the login without it: %v", err)
+			avatarURL = ""
 		}
 
 		id := th.ProviderName + "_" + authtoken.HashID(sha1.New(), fmt.Sprint(update.Message.Chat.ID))
@@ -200,12 +206,17 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *telegram
 		// Fetch the bytes here and hand them to the avatar store directly.
 		picture := th.saveTelegramAvatar(ctx, id, avatarURL)
 
-		authRequest.confirmed = true
-		authRequest.user = &authtoken.User{
+		user := &authtoken.User{
 			ID:      id,
 			Name:    update.Message.Chat.Name,
 			Picture: picture,
 		}
+		if th.ChatIDAttribute != "" {
+			user.SetStrAttr(th.ChatIDAttribute, strconv.Itoa(update.Message.Chat.ID))
+		}
+
+		authRequest.confirmed = true
+		authRequest.user = user
 
 		th.requests.Lock()
 		th.requests.data[token] = authRequest
@@ -488,7 +499,7 @@ func (tg *tgAPI) GetUpdates(ctx context.Context) (*telegramUpdate, error) {
 
 // Send sends a message to telegram peer
 func (tg *tgAPI) Send(ctx context.Context, id int, msg string) error {
-	url := fmt.Sprintf("sendMessage?chat_id=%d&text=%s", id, neturl.PathEscape(msg))
+	url := fmt.Sprintf("sendMessage?chat_id=%d&text=%s", id, neturl.QueryEscape(msg))
 	return tg.request(ctx, url, &struct{}{})
 }
 
@@ -625,7 +636,7 @@ func tokenRecoverable(msg, token string) bool {
 	// decode repeatedly, because one pass turns a double-encoded "%253A" into "%3A" and leaves the
 	// token just as recoverable as it was. The cap stops a pathological input looping
 	seen := msg
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if strings.Contains(strings.ToLower(seen), lowered) {
 			return true
 		}

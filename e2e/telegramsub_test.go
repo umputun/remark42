@@ -4,8 +4,10 @@ package e2e
 
 import (
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -36,10 +38,29 @@ func TestTelegramSub_NotOfferedToAReaderWithoutAnAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "Telegram subscription was offered to a reader with no account")
 
-	token := tgStartSignIn(t, frame)
-	tgSendToBot(t, "/start "+token, tgReaderID(t), "Control Reader")
-	tgConfirmSignIn(t, page, frame)
+	tgSignIn(t, page, frame, tgReaderID(t), "Control Reader")
 	waitVisible(t, control)
+}
+
+// TestTelegramSub_ButtonDrawsWhereTheFrameHasNoStorage covers a browser that refuses the widget
+// frame its storage, where reading sessionStorage throws. The Telegram subscription keeps its step
+// there, and the form has to draw with the button closed; reading the storage before the panel opens
+// would take the whole form down for those readers
+func TestTelegramSub_ButtonDrawsWhereTheFrameHasNoStorage(t *testing.T) {
+	page := newPage(t)
+	frame := openURL(t, page, threadURLOn(t, telegramURL))
+	tgSignIn(t, page, frame, tgReaderID(t), "No Storage Reader")
+
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		if (location.pathname.startsWith('/web/') && window !== window.top) {
+			Object.defineProperty(window, 'sessionStorage', {
+				get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+			});
+		}
+	`)}))
+	frame = reload(t, page)
+	waitVisible(t, frame.Locator(commentFormSel).First())
+	waitVisible(t, frame.Locator(`[title="Subscribe by Telegram"]`))
 }
 
 // TestTelegramSub_RoundTrip drives the complete subscription lifecycle: the backend mints a
@@ -51,17 +72,9 @@ func TestTelegramSub_RoundTrip(t *testing.T) {
 	frame := openURL(t, page, threadURLOn(t, telegramURL))
 	readerID := tgReaderID(t)
 
-	loginToken := tgStartSignIn(t, frame)
-	tgSendToBot(t, "/start "+loginToken, readerID, "Subscription Reader")
-	tgConfirmSignIn(t, page, frame)
+	tgSignIn(t, page, frame, readerID, "Subscription Reader")
 
-	// a unique reader keeps runs isolated, and clearing here also makes a rerun against a kept
-	// stack deterministic if the same E2E_RUN_ID and process id are reused
-	status, body := pageFetch(t, page, http.MethodDelete, telegramURL+"/api/v1/telegram?site=remark", nil)
-	require.Equal(t, http.StatusOK, status, "could not clear a telegram subscription left by an earlier run: %s", body)
-	clearTelegramSubscriptionSession(t, page)
-
-	frame = reload(t, page)
+	frame = clearTelegramSubscription(t, page)
 	// this instance runs NOTIFY_USERS=telegram, so the email control has to be absent. The telegram
 	// control opened just below is the positive control for it
 	waitHidden(t, frame.Locator(`[title="Subscribe by email"]`),
@@ -93,24 +106,60 @@ func TestTelegramSub_RoundTrip(t *testing.T) {
 	confirmTelegramSubscription(t, page, frame, secondToken, readerID)
 }
 
+// TestTelegramSub_CheckLeavesTheDraftUnsent covers the Check button, which sits inside the comment
+// form and was a submit button, so pressing it also posted whatever was in the comment field. The
+// bot has not been sent the token, so the check fails, which is when the stray post went unnoticed
+func TestTelegramSub_CheckLeavesTheDraftUnsent(t *testing.T) {
+	page := newPage(t)
+	frame := openURL(t, page, threadURLOn(t, telegramURL))
+
+	tgSignIn(t, page, frame, tgReaderID(t), "Draft Reader")
+
+	draft := "a draft not meant to be sent " + runID
+	require.NoError(t, frame.Locator(commentFieldSel).Fill(draft))
+	posts := countCommentPosts(page)
+
+	// the reload brings the draft back from the browser's storage
+	frame = clearTelegramSubscription(t, page)
+	openTelegramSubscription(t, frame)
+
+	resp, err := page.ExpectResponse("**/api/v1/telegram/subscribe**", func() error {
+		return frame.Locator(`button:text-is("Check")`).Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "clicking Check asked the server nothing")
+	require.Equal(t, http.StatusNotFound, resp.Status(), "a check before the bot got the token was not refused")
+	waitVisible(t, frame.Locator(".auth-error"))
+
+	assert.Zero(t, posts.Load(), "the comment field's draft was posted")
+	got, err := frame.Locator(commentFieldSel).InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, draft, got, "the comment field lost its draft")
+}
+
+// commentFieldSel is the text field of the top comment form
+const commentFieldSel = commentFormSel + ` >> nth=0 >> textarea`
+
+// countCommentPosts counts the requests that post a comment from the page from now on
+func countCommentPosts(page playwright.Page) *atomic.Int32 {
+	var posts atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if u, err := neturl.Parse(r.URL()); err == nil && r.Method() == http.MethodPost && u.Path == "/api/v1/comment" {
+			posts.Add(1)
+		}
+	})
+	return &posts
+}
+
 // TestTelegramSub_StartFailureIsShown covers the initial request, where no TelegramLink exists to
 // carry its error. The dropdown must leave a diagnosis instead of becoming an empty panel.
 func TestTelegramSub_StartFailureIsShown(t *testing.T) {
 	page := newPage(t)
 	frame := openURL(t, page, threadURLOn(t, telegramURL))
 
-	loginToken := tgStartSignIn(t, frame)
-	tgSendToBot(t, "/start "+loginToken, tgReaderID(t), "Error Reader")
-	tgConfirmSignIn(t, page, frame)
+	tgSignIn(t, page, frame, tgReaderID(t), "Error Reader")
 
 	require.NoError(t, page.Route("**/api/v1/telegram/subscribe**", func(route playwright.Route) {
-		if err := route.Fulfill(playwright.RouteFulfillOptions{
-			Status:      playwright.Int(http.StatusInternalServerError),
-			ContentType: new("application/json"),
-			Body:        new(`{"error":"failed"}`),
-		}); err != nil {
-			t.Errorf("fulfill Telegram subscription failure: %v", err)
-		}
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
 	}))
 
 	require.NoError(t, frame.Locator(`[title="Subscribe by Telegram"]`).Click())
@@ -121,11 +170,32 @@ func TestTelegramSub_StartFailureIsShown(t *testing.T) {
 	assert.Contains(t, strings.ToLower(text), "something went wrong")
 }
 
+// clearTelegramSubscription removes the reader's subscription and the panel state, then reloads.
+// A unique reader keeps runs isolated, and clearing also makes a rerun against a kept stack
+// deterministic if the same E2E_RUN_ID and process id are reused
+func clearTelegramSubscription(t *testing.T, page playwright.Page) playwright.FrameLocator {
+	t.Helper()
+	status, body := pageFetch(t, page, http.MethodDelete, telegramURL+"/api/v1/telegram?site=remark", nil)
+	require.Equal(t, http.StatusOK, status, "could not clear a telegram subscription left by an earlier run: %s", body)
+	clearTelegramSubscriptionSession(t, page)
+	return reload(t, page)
+}
+
+// tgSendSubscriptionToken sends the subscription token to the bot and waits for its confirmation
+func tgSendSubscriptionToken(t *testing.T, token, readerID, firstName string) {
+	t.Helper()
+	before := len(tgSentMessages(t))
+	tgSendToBot(t, "/start "+token, readerID, firstName)
+	tgWaitForMessage(t, before, "successfully subscribed")
+}
+
 func clearTelegramSubscriptionSession(t *testing.T, page playwright.Page) {
 	t.Helper()
+	// the panel keeps its state under a key per site and user, so the keys are matched by prefix
 	_, err := page.Evaluate(`() => {
-		sessionStorage.removeItem('telegram-subscription-step');
-		sessionStorage.removeItem('telegram-subscription-telegram');
+		Object.keys(sessionStorage)
+			.filter((key) => key.startsWith('telegram-subscription-'))
+			.forEach((key) => sessionStorage.removeItem(key));
 	}`)
 	require.NoError(t, err)
 }
@@ -149,9 +219,7 @@ func confirmTelegramSubscription(
 	t *testing.T, page playwright.Page, frame playwright.FrameLocator, token, readerID string,
 ) {
 	t.Helper()
-	before := len(tgSentMessages(t))
-	tgSendToBot(t, "/start "+token, readerID, "Subscription Reader")
-	tgWaitForMessage(t, before, "successfully subscribed")
+	tgSendSubscriptionToken(t, token, readerID, "Subscription Reader")
 
 	resp, err := page.ExpectResponse("**/api/v1/telegram/subscribe**", func() error {
 		return frame.Locator(`button:text-is("Check")`).Click()
@@ -174,15 +242,9 @@ func TestTelegramSub_AFailedUnsubscribeIsClearedByASuccessfulOne(t *testing.T) {
 	frame := openURL(t, page, threadURLOn(t, telegramURL))
 	readerID := tgReaderID(t)
 
-	loginToken := tgStartSignIn(t, frame)
-	tgSendToBot(t, "/start "+loginToken, readerID, "Recovery Reader")
-	tgConfirmSignIn(t, page, frame)
+	tgSignIn(t, page, frame, readerID, "Recovery Reader")
 
-	status, body := pageFetch(t, page, http.MethodDelete, telegramURL+"/api/v1/telegram?site=remark", nil)
-	require.Equal(t, http.StatusOK, status, "could not clear a telegram subscription left by an earlier run: %s", body)
-	clearTelegramSubscriptionSession(t, page)
-
-	frame = reload(t, page)
+	frame = clearTelegramSubscription(t, page)
 	token := openTelegramSubscription(t, frame)
 	confirmTelegramSubscription(t, page, frame, token, readerID)
 
@@ -203,13 +265,7 @@ func TestTelegramSub_AFailedUnsubscribeIsClearedByASuccessfulOne(t *testing.T) {
 			return
 		}
 		refuse = false
-		if err := route.Fulfill(playwright.RouteFulfillOptions{
-			Status:      playwright.Int(http.StatusInternalServerError),
-			ContentType: new("application/json"),
-			Body:        new(`{"error":"failed"}`),
-		}); err != nil {
-			t.Errorf("fulfill telegram unsubscribe failure: %v", err)
-		}
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
 	}))
 
 	require.NoError(t, unsubscribe.Click())
@@ -231,22 +287,14 @@ func TestTelegramSub_AFailedCheckIsClearedByASuccessfulOne(t *testing.T) {
 	frame := openURL(t, page, threadURLOn(t, telegramURL))
 	readerID := tgReaderID(t)
 
-	loginToken := tgStartSignIn(t, frame)
-	tgSendToBot(t, "/start "+loginToken, readerID, "Check Recovery Reader")
-	tgConfirmSignIn(t, page, frame)
+	tgSignIn(t, page, frame, readerID, "Check Recovery Reader")
 
-	status, body := pageFetch(t, page, http.MethodDelete, telegramURL+"/api/v1/telegram?site=remark", nil)
-	require.Equal(t, http.StatusOK, status, "could not clear a telegram subscription left by an earlier run: %s", body)
-	clearTelegramSubscriptionSession(t, page)
-
-	frame = reload(t, page)
+	frame = clearTelegramSubscription(t, page)
 	token := openTelegramSubscription(t, frame)
 
 	// the reader has messaged the bot and the bot has acknowledged it, so a check would now
 	// succeed. The first one is refused anyway, which is what leaves the message the second clears
-	before := len(tgSentMessages(t))
-	tgSendToBot(t, "/start "+token, readerID, "Check Recovery Reader")
-	tgWaitForMessage(t, before, "successfully subscribed")
+	tgSendSubscriptionToken(t, token, readerID, "Check Recovery Reader")
 
 	refuse := true
 	require.NoError(t, page.Route("**/api/v1/telegram/subscribe**", func(route playwright.Route) {
@@ -257,13 +305,7 @@ func TestTelegramSub_AFailedCheckIsClearedByASuccessfulOne(t *testing.T) {
 			return
 		}
 		refuse = false
-		if err := route.Fulfill(playwright.RouteFulfillOptions{
-			Status:      playwright.Int(http.StatusInternalServerError),
-			ContentType: new("application/json"),
-			Body:        new(`{"error":"failed"}`),
-		}); err != nil {
-			t.Errorf("fulfill telegram check failure: %v", err)
-		}
+		fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
 	}))
 
 	check := frame.Locator(`button:text-is("Check")`)
@@ -287,20 +329,12 @@ func TestTelegramSub_ThePanelSaysItIsWorking(t *testing.T) {
 	frame := openURL(t, page, threadURLOn(t, telegramURL))
 	readerID := tgReaderID(t)
 
-	loginToken := tgStartSignIn(t, frame)
-	tgSendToBot(t, "/start "+loginToken, readerID, "Loading Reader")
-	tgConfirmSignIn(t, page, frame)
+	tgSignIn(t, page, frame, readerID, "Loading Reader")
 
-	status, body := pageFetch(t, page, http.MethodDelete, telegramURL+"/api/v1/telegram?site=remark", nil)
-	require.Equal(t, http.StatusOK, status, "could not clear a telegram subscription left by an earlier run: %s", body)
-	clearTelegramSubscriptionSession(t, page)
-
-	frame = reload(t, page)
+	frame = clearTelegramSubscription(t, page)
 	token := openTelegramSubscription(t, frame)
 
-	before := len(tgSentMessages(t))
-	tgSendToBot(t, "/start "+token, readerID, "Loading Reader")
-	tgWaitForMessage(t, before, "successfully subscribed")
+	tgSendSubscriptionToken(t, token, readerID, "Loading Reader")
 
 	// held open, or the answer lands before anything can be read
 	release := make(chan struct{})

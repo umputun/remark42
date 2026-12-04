@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -35,6 +34,9 @@ type Handshake struct {
 	State string `json:"state,omitempty"`
 	From  string `json:"from,omitempty"`
 	ID    string `json:"id,omitempty"`
+
+	// CodeVerifier is the PKCE code verifier of an oauth2 login, sent to the token endpoint on the callback
+	CodeVerifier string `json:"code_verifier,omitempty"`
 }
 
 // AuthProvider stores attributes of provider which has created a JWT token
@@ -79,6 +81,7 @@ type Opts struct {
 	XSRFHeaderKey     string
 	XSRFIgnoreMethods []string
 	JWTQuery          string
+	DisableJWTQuery   bool          // never read a token from the query, JWTQuery is then unused
 	AudienceReader    Audience      // allowed aud values
 	Issuer            string        // optional value for iss claim, usually application name
 	AudSecrets        bool          // uses different secret for differed auds. important: adds pre-parsing of unverified token
@@ -105,11 +108,6 @@ type Opts struct {
 
 // NewService makes JWT service
 func NewService(opts Opts) *Service {
-	var once sync.Once
-	once.Do(func() {
-		jwt.MarshalSingleStringAsArray = false
-	})
-
 	res := Service{Opts: opts}
 
 	setDefault := func(fld *string, def string) {
@@ -143,6 +141,12 @@ func NewService(opts Opts) *Service {
 
 // Token makes token with claims
 func (j *Service) Token(claims Claims) (string, error) {
+	tokenString, _, err := j.token(claims)
+	return tokenString, err
+}
+
+// token makes token with claims and returns it with the claims it was signed with, after ClaimsUpd
+func (j *Service) token(claims Claims) (string, Claims, error) {
 
 	// make token for allowed aud values only, rejects others
 
@@ -151,26 +155,30 @@ func (j *Service) Token(claims Claims) (string, error) {
 		claims = j.ClaimsUpd.Update(claims)
 	}
 
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, wireClaims(claims))
 
 	if j.SecretReader == nil {
-		return "", fmt.Errorf("secret reader not defined")
+		return "", Claims{}, fmt.Errorf("secret reader not defined")
 	}
 
 	if err := j.checkAuds(&claims, j.AudienceReader); err != nil {
-		return "", fmt.Errorf("aud rejected: %w", err)
+		return "", Claims{}, fmt.Errorf("aud rejected: %w", err)
+	}
+
+	if len(claims.Audience) == 0 {
+		return "", Claims{}, fmt.Errorf("aud rejected: no audience provided")
 	}
 
 	secret, err := j.SecretReader.Get(claims.Audience[0]) // get secret via consumer defined SecretReader
 	if err != nil {
-		return "", fmt.Errorf("can't get secret: %w", err)
+		return "", Claims{}, fmt.Errorf("can't get secret: %w", err)
 	}
 
 	tokenString, err := token.SignedString([]byte(secret))
 	if err != nil {
-		return "", fmt.Errorf("can't sign token: %w", err)
+		return "", Claims{}, fmt.Errorf("can't sign token: %w", err)
 	}
-	return tokenString, nil
+	return tokenString, claims, nil
 }
 
 // Parse token string and verify. Not checking for expiration
@@ -262,7 +270,8 @@ func (j *Service) validate(claims *Claims) error {
 // response header when SendJWTHeader is enabled. Expiration is filled in from
 // j.TokenDuration if claims.ExpiresAt is zero. The cookie is session-only (MaxAge 0)
 // when claims.SessionOnly is true or claims contain a Handshake; otherwise it lasts
-// j.CookieDuration.
+// j.CookieDuration. The cookies and the returned claims are those the token was signed
+// with, after ClaimsUpd.
 func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 	nowUnix := time.Now().Unix()
 
@@ -278,7 +287,7 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 		claims.IssuedAt = jwt.NewNumericDate(time.Unix(nowUnix, 0))
 	}
 
-	tokenString, err := j.Token(claims)
+	tokenString, claims, err := j.token(claims)
 	if err != nil {
 		return Claims{}, fmt.Errorf("failed to make token token: %w", err)
 	}
@@ -315,18 +324,20 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 	return claims, nil
 }
 
-// Get token from url, header or cookie. When a user token is read from a cookie,
-// XSRF protection requires the request header to match the token claim ID (the
-// value Set also writes to the XSRF cookie), unless DisableXSRF is set, the request
-// method is in XSRFIgnoreMethods, or the claims carry no user.
+// Get token from url, header or cookie, in that order; the url is skipped with DisableJWTQuery.
+// When a user token is read from a cookie, XSRF protection requires the request header to match
+// the token claim ID (the value Set also writes to the XSRF cookie), unless DisableXSRF is set,
+// the request method is in XSRFIgnoreMethods, or the claims carry no user.
 func (j *Service) Get(r *http.Request) (Claims, string, error) {
 
 	fromCookie := false
 	tokenString := ""
 
 	// try to get from "token" query param
-	if tkQuery := r.URL.Query().Get(j.JWTQuery); tkQuery != "" {
-		tokenString = tkQuery
+	if !j.DisableJWTQuery {
+		if tkQuery := r.URL.Query().Get(j.JWTQuery); tkQuery != "" {
+			tokenString = tkQuery
+		}
 	}
 
 	// try to get from JWT header
@@ -443,8 +454,50 @@ func (j *Service) checkAuds(claims *Claims, audReader Audience) error {
 	return fmt.Errorf("aud %q not allowed", claimsAudience)
 }
 
+// wireClaims is the form Claims take in a token. Its MarshalJSON writes a single audience as a string,
+// the form v1 tokens use, and several audiences as an array, without setting the
+// jwt.MarshalSingleStringAsArray package variable, so other code using golang-jwt in the same process
+// keeps its own encoding. It is a separate type so that types embedding Claims keep their own encoding.
+type wireClaims Claims
+
+// MarshalJSON implements json.Marshaler
+func (c wireClaims) MarshalJSON() ([]byte, error) {
+	// registered repeats the fields of jwt.RegisteredClaims in their order, so the encoded claims keep
+	// their key order; its fields take precedence over the same names promoted from the embedded claims
+	type registered struct {
+		Issuer    string           `json:"iss,omitempty"`
+		Subject   string           `json:"sub,omitempty"`
+		Audience  audience         `json:"aud,omitempty"`
+		ExpiresAt *jwt.NumericDate `json:"exp,omitempty"`
+		NotBefore *jwt.NumericDate `json:"nbf,omitempty"`
+		IssuedAt  *jwt.NumericDate `json:"iat,omitempty"`
+		ID        string           `json:"jti,omitempty"`
+	}
+	type plain Claims // has no MarshalJSON, so the encoder does not call this one again
+	rc := c.RegisteredClaims
+	return json.Marshal(struct {
+		registered
+		plain
+	}{
+		registered: registered{Issuer: rc.Issuer, Subject: rc.Subject, Audience: audience(rc.Audience),
+			ExpiresAt: rc.ExpiresAt, NotBefore: rc.NotBefore, IssuedAt: rc.IssuedAt, ID: rc.ID},
+		plain: plain(c),
+	})
+}
+
+// audience encodes a single value as a string and several as an array
+type audience []string
+
+// MarshalJSON implements json.Marshaler
+func (a audience) MarshalJSON() ([]byte, error) {
+	if len(a) == 1 {
+		return json.Marshal(a[0])
+	}
+	return json.Marshal([]string(a))
+}
+
 func (c Claims) String() string {
-	b, err := json.Marshal(c)
+	b, err := json.Marshal(wireClaims(c))
 	if err != nil {
 		return fmt.Sprintf("%+v %+v", c.RegisteredClaims, c.User)
 	}
@@ -480,7 +533,9 @@ func (f ClaimsUpdFunc) Update(claims Claims) Claims {
 }
 
 // Validator defines interface to accept o reject claims with consumer defined logic
-// It works with valid token and allows to reject some, based on token match or user's fields
+// It works with valid token and allows to reject some, based on token match or user's fields.
+// When the middleware refreshes an expired token it calls Validate twice, on the claims as sent and on
+// the refreshed claims, which ClaimsUpd has seen; token is the token string as sent both times
 type Validator interface {
 	Validate(token string, claims Claims) bool
 }

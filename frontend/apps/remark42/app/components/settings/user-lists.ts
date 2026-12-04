@@ -1,0 +1,222 @@
+// The settings page of the widget, with the hidden and blocked users, in plain TypeScript.
+// mountSettings fills an element the caller owns; update() redraws it in place and destroy()
+// makes its buttons inert. Each button calls the handler of the latest props.
+//
+// The lists are the ones the page opened with. A user shown again or unblocked stays in the list,
+// dimmed, with the action that takes the change back, until the page is opened again.
+
+import { classes, element, placeChildren } from '../../common/dom.ts';
+import { defineMessages, intl } from '../../common/intl.ts';
+import { blockUser, hideUser, unblockUser, unhideUser } from '../../state/user.ts';
+import type { BlockedUser, User } from '../../common/types.ts';
+
+interface SettingsProps {
+  /** the reader */
+  user: User | null;
+  blockedUsers: readonly BlockedUser[];
+  hiddenUsers: Record<string, User>;
+  onUnblockSomeone: () => void;
+}
+
+/** @param root  an empty element; its attributes and children are this component's */
+export function mountSettings(root: HTMLElement, initial: SettingsProps) {
+  let props = initial;
+  let destroyed = false;
+  const unblocked: Set<string> = new Set();
+  const unhidden: Set<string> = new Set();
+
+  root.className = '';
+  root.setAttribute('data-nosnippet', 'true');
+
+  // a row for each user, a user named twice included, as a record written by something else may
+  const hiddenRows = Object.values({ ...initial.hiddenUsers }).map(hiddenRow);
+  const blockedRows = initial.blockedUsers.map(blockedRow);
+
+  const hiddenSection = section(say('hiddenUsers'), say('hiddenUsersHeader'));
+  const hiddenEmpty = dimmed(say('noHiddenUsers'));
+  const hiddenList = list(hiddenRows);
+
+  const blockedSection = section(say('blockedUsers'), say('blockedUsersHeader'));
+  const blockedEmpty = dimmed(say('noBlockedUsers'));
+  const blockedList = list(blockedRows);
+
+  render();
+
+  function say(name: keyof typeof messages, values?: Record<string, string>) {
+    return intl.formatMessage(messages[name], values) as string;
+  }
+
+  function toggleHidden(user: User) {
+    if (unhidden.has(user.id)) {
+      unhidden.delete(user.id);
+      hideUser(user);
+    } else {
+      unhidden.add(user.id);
+      unhideUser(user.id);
+      props.onUnblockSomeone();
+    }
+    render();
+  }
+
+  function toggleBlocked(user: BlockedUser) {
+    if (unblocked.has(user.id)) {
+      if (!window.confirm(say('blockUser', { userName: user.name }))) {
+        return;
+      }
+      unblocked.delete(user.id);
+      render();
+      blockUser(user.id, user.name, 'permanently');
+    } else {
+      if (!window.confirm(say('unblockUser', { userName: user.name }))) {
+        return;
+      }
+      unblocked.add(user.id);
+      render();
+      unblockUser(user.id);
+      props.onUnblockSomeone();
+    }
+  }
+
+  function hiddenRow(user: User) {
+    const row = userRow(user);
+    const action = actionButton(() => toggleHidden(user));
+    row.node.append(row.username, action, row.idLine);
+    return { user, node: row.node, username: row.username, action };
+  }
+
+  function blockedRow(user: BlockedUser) {
+    const row = userRow(user);
+    const periodText = document.createTextNode('');
+    const period = element('span', {}, [' ', periodText]);
+    const action = actionButton(() => toggleBlocked(user));
+    row.node.append(row.username, period, action, row.idLine);
+    return { user, node: row.node, username: row.username, action, periodText };
+  }
+
+  function blockPeriod(time: Date) {
+    // a block more than 50 years away is taken to be permanent
+    if (time.getFullYear() - new Date().getFullYear() >= 50) {
+      return say('permanently');
+    }
+    return say('blockTime', { day: intl.formatDate(time), time: intl.formatTime(time) });
+  }
+
+  /** A clickable span that works from the keyboard as well. */
+  function actionButton(onPress: () => void) {
+    const button = element('span', { class: 'settings-action', role: 'button', tabindex: 0 });
+    const press = () => {
+      if (!destroyed) {
+        onPress();
+      }
+    };
+    button.addEventListener('click', press);
+    button.addEventListener('keypress', (event) => {
+      if (event.key === ' ' || event.key === 'Enter') {
+        event.preventDefault();
+        press();
+      }
+    });
+    return button;
+  }
+
+  function render() {
+    const { user } = props;
+    root.className = 'settings';
+
+    for (const { user: hidden, username, action } of hiddenRows) {
+      const shown = unhidden.has(hidden.id);
+      username.className = classes('settings-username', shown && 'settings-username_invisible');
+      setText(username, hidden.name ? hidden.name : say('unknown'));
+      setText(action, say(shown ? 'hide' : 'show'));
+    }
+    placeChildren(hiddenSection.node, [hiddenSection.title, hiddenRows.length ? hiddenList : hiddenEmpty]);
+
+    const sections: Node[] = [hiddenSection.node];
+    if (user && user.admin) {
+      for (const { user: blocked, username, action, periodText } of blockedRows) {
+        const lifted = unblocked.has(blocked.id);
+        username.className = classes('settings-username', lifted && 'settings-username_invisible');
+        setText(username, blocked.name ? blocked.name : say('unknown'));
+        const text = blockPeriod(new Date(blocked.time));
+        if (periodText.data !== text) {
+          periodText.data = text;
+        }
+        setText(action, say(lifted ? 'block' : 'unblock'));
+      }
+      placeChildren(blockedSection.node, [blockedSection.title, blockedRows.length ? blockedList : blockedEmpty]);
+      sections.push(blockedSection.node);
+    }
+    placeChildren(root, sections);
+  }
+
+  return {
+    update(next: SettingsProps) {
+      props = next;
+      if (!destroyed) {
+        render();
+      }
+    },
+    destroy() {
+      destroyed = true;
+    },
+  };
+}
+
+/**
+ * Sets the text of an element only when it changes, so a selection inside it survives a render
+ * that leaves it as it was.
+ */
+function setText(element: HTMLElement, text: string) {
+  if (element.textContent !== text) {
+    element.textContent = text;
+  }
+}
+
+/** A list item with the user's name and id, the parts both lists share. */
+function userRow(user: { id: string }) {
+  const node = element('li', { class: 'settings-list-item' });
+  const username = element('span', { class: 'settings-username', title: user.id });
+  // a record written by something else may lack the id
+  const id = element('span', {}, [user.id ?? '']);
+  const idLine = element('div', {}, [element('span', { class: 'settings-user-id' }, ['id: ', id])]);
+  return { node, username, idLine };
+}
+
+/** @param label  what the region is called */
+function section(label: string, heading: string) {
+  const node = element('div', { class: 'settings-section', role: 'region', 'aria-label': label });
+  const title = element('h3', {}, [heading]);
+  return { node, title };
+}
+
+function dimmed(text: string) {
+  return element('h4', { class: 'settings-dimmed' }, [text]);
+}
+
+function list(rows: Array<{ node: HTMLElement }>) {
+  const ul = element('ul', { class: 'settings-list' });
+  // one at a time: a site's list of blocked users has no length limit, and spread into one call
+  // a long one would exceed the number of arguments a call can take
+  for (const row of rows) {
+    ul.append(row.node);
+  }
+  return ul;
+}
+
+const messages = defineMessages({
+  blockUser: { id: 'settings.block-user', defaultMessage: 'Do you want to block {userName}?' },
+  unblockUser: { id: 'settings.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
+  hiddenUsers: { id: 'settings.hidden-users-title', defaultMessage: 'Hidden users' },
+  blockedUsers: { id: 'settings.blocked-users-title', defaultMessage: 'Blocked users' },
+  hiddenUsersHeader: { id: 'settings.hidden-user-header', defaultMessage: 'Hidden users:' },
+  noHiddenUsers: { id: 'settings.no-hidden-users', defaultMessage: 'There are no hidden users.' },
+  unknown: { id: 'settings.unknown', defaultMessage: 'unknown' },
+  show: { id: 'settings.show', defaultMessage: 'show' },
+  hide: { id: 'settings.hide', defaultMessage: 'hide' },
+  blockedUsersHeader: { id: 'settings.blocked-users-header', defaultMessage: 'Blocked users:' },
+  noBlockedUsers: { id: 'settings.no-blocked-users', defaultMessage: 'There are no blocked users.' },
+  block: { id: 'settings.block', defaultMessage: 'block' },
+  unblock: { id: 'settings.unblock', defaultMessage: 'unblock' },
+  permanently: { id: 'settings.permanently', defaultMessage: 'permanently' },
+  blockTime: { id: 'settings.block-time', defaultMessage: 'until {day} at {time}' },
+});

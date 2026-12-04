@@ -1,0 +1,54 @@
+.text-expander {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  z-index: 30;
+  min-width: 180px;
+  padding: 0;
+  margin: 24px 0 0;
+  list-style: none;
+  cursor: pointer;
+  background: rgb(var(--primary-background-color));
+  border: 1px solid rgb(var(--line-color));
+  border-radius: 3px;
+  box-shadow: 0 1px 5px rgb(var(--shadow-color));
+}
+
+.dark .text-expander {
+  color: rgb(var(--secondary-text-color));
+}
+
+.text-expander-item {
+  display: block;
+  padding: 4px 8px;
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid rgb(var(--line-color));
+}
+
+.text-expander-item:hover,
+.text-expander-item[aria-selected='true'] {
+  color: rgb(var(--primary-background-color));
+  text-decoration: none;
+  background-color: rgb(var(--primary-text-color));
+}
+
+.text-expander-item:first-child {
+  border-start-start-radius: 3px;
+  border-start-end-radius: 3px;
+}
+
+.text-expander-item:last-child {
+  border-end-start-radius: 3px;
+  border-end-end-radius: 3px;
+  border-bottom: none;
+}
+
+.text-expander-emoji {
+  margin-inline-end: 0;
+  display: inline-block;
+  line-height: 20px;
+  font-size: 20px;
+  height: 20px;
+  vertical-align: middle;
+}

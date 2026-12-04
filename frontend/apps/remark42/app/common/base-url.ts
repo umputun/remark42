@@ -2,8 +2,8 @@
  * Validating the host an integrator configured the widget with.
  *
  * Kept apart from constants.config.ts so the rules can be tested against arbitrary input: that module
- * reads window.remark_config and window.location at import time, and the jest suite has to run in a
- * jsdom pinned to an https url just to reach one of the branches.
+ * reads window.remark_config and window.location at import time, so a test of it has to stand in for
+ * a page on an https url just to reach one of the branches.
  *
  * This value comes from the host page, so it is attacker-controlled wherever the page is. A host of
  * `javascript:...` would otherwise be loaded as the widget's own origin, which is why the protocol
@@ -30,7 +30,15 @@ export function resolveBaseUrl(host: string | undefined, pageProtocol: string): 
       console.error('Remark42: Wrong protocol in host URL.');
       throw new Error();
     }
-  } catch (e) {
+
+    // request paths are appended to the host as text, so a `?` or `#` in it would swallow them and
+    // send every request to whatever the host names. Tested on the text, because the parser drops
+    // an empty query or fragment (`new URL('https://h/a?').search` is '')
+    if (/[?#]/.test(host)) {
+      console.error('Remark42: Query or fragment in host URL.');
+      throw new Error();
+    }
+  } catch {
     throw new Error('Remark42: Invalid host URL.');
   }
 

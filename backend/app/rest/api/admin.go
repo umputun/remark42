@@ -1,10 +1,12 @@
 package api
 
 import (
+	"crypto/sha1" //nolint:gosec // the avatar store names an avatar by the sha1 of the user id
 	"errors"
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 
+	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/engine"
@@ -26,12 +29,15 @@ type admin struct {
 	authenticator *auth.Service
 	readOnlyAge   int
 	migrator      *Migrator
+	premoderator  Premoderator
+	notifyService *notify.Service
 }
 
 type adminStore interface {
 	Delete(locator store.Locator, commentID string, mode store.DeleteMode) error
 	DeleteUser(siteID, userID string, mode store.DeleteMode) error
 	DeleteUserDetail(siteID, userID string, detail engine.UserDetail) error
+	GetUserGithubAccount(siteID, userID string) (string, error)
 	User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error)
 	SetBlock(siteID, userID string, status bool, ttl time.Duration) error
 	BlockedUsers(siteID string) ([]store.BlockedUser, error)
@@ -40,6 +46,7 @@ type adminStore interface {
 	SetVerified(siteID, userID string, status bool) error
 	SetReadOnly(locator store.Locator, status bool) error
 	SetPin(locator store.Locator, commentID string, status bool) error
+	ApproveComments(locator store.Locator, commentID string, approveStatus bool, approvePreviousComments bool) (comment store.Comment, released []store.Comment, err error)
 }
 
 // DELETE /comment/{id}?site=siteID&url=post-url - removes comment
@@ -57,7 +64,10 @@ func (a *admin) deleteCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	R.RenderJSON(w, R.JSON{"id": id, "locator": locator})
 }
 
-// DELETE /user/{userid}?site=side-id - delete all user comments for requested userid
+// DELETE /user/{userid}?site=siteID - hard-deletes all the user's comments on the site and the pictures
+// they uploaded that no other user's comment on those pages uses, and drops their stored details. The
+// avatar stays: the avatar store is shared by every site of the server, and a site admin can't tell
+// whether the user's comments on another site still show it
 func (a *admin) deleteUserCtrl(w http.ResponseWriter, r *http.Request) {
 	userID := r.PathValue("userid")
 	siteID := r.URL.Query().Get("site")
@@ -71,7 +81,8 @@ func (a *admin) deleteUserCtrl(w http.ResponseWriter, r *http.Request) {
 	R.RenderJSON(w, R.JSON{"user_id": userID, "site_id": siteID})
 }
 
-// GET /user/{userid}?site=side-id - get user info for requested userid
+// GET /user/{userid}?site=siteID - returns the user from their latest comment that is not deleted, with the
+// blocked and verified flags as the data service sets them on a read, 400 if there is none
 func (a *admin) getUserInfoCtrl(w http.ResponseWriter, r *http.Request) {
 	userID := r.PathValue("userid")
 	siteID := r.URL.Query().Get("site")
@@ -102,6 +113,12 @@ func (a *admin) deleteMeRequestCtrl(w http.ResponseWriter, r *http.Request) {
 	// a token without a user, such as an email confirmation token, can't carry the delete_me attribute
 	if claims.User == nil {
 		rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("no user in token"), "can't use provided token", rest.ErrNoAccess)
+		return
+	}
+
+	// Parse accepts an expired token, so the link deleteMeCtrl issues for three months is checked here
+	if claims.ExpiresAt == nil || claims.ExpiresAt.Before(time.Now()) {
+		rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("token expired"), "can't use provided token", rest.ErrNoAccess)
 		return
 	}
 
@@ -138,22 +155,59 @@ func (a *admin) deleteMeRequestCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't delete user", rest.ErrNoAccess)
 		return
 	}
+	// flush before the avatar removal, which can fail after the comments are gone
+	a.cache.Flush(cache.Flusher(audience).Scopes(audience, claims.User.ID, lastCommentsScope))
 
-	if claims.User.Picture != "" && a.authenticator.AvatarProxy() != nil {
-		if avatarID := avatarIDFromPicture(claims.User.Picture); avatarID != "" {
-			// an already-removed avatar is fine (a repeated request stays idempotent), but a genuine
-			// store failure is surfaced now that avatar.ErrNotFound lets us tell the two apart
-			if err = a.authenticator.AvatarProxy().Store.Remove(avatarID); err != nil && !errors.Is(err, avatar.ErrNotFound) {
-				rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't delete user's avatar", rest.ErrInternal)
-				return
-			}
-		} else {
-			log.Printf("[WARN] unexpected avatar picture %q for user %s on site %s, skipping removal", claims.User.Picture, claims.User.ID, audience)
-		}
+	if err = a.removeAvatar(claims.User.Picture, claims.User.ID, audience); err != nil {
+		rest.SendErrorJSONAs(w, r, http.StatusInternalServerError, err, fmt.Errorf("avatar store error"),
+			"can't delete user's avatar", rest.ErrInternal)
+		return
 	}
 
-	a.cache.Flush(cache.Flusher(audience).Scopes(audience, claims.User.ID, lastCommentsScope))
 	R.RenderJSON(w, R.JSON{"user_id": claims.User.ID, "site_id": claims.Audience})
+}
+
+// removeAvatar removes the user's avatar from the avatar store: the one the picture names, the one stored
+// under the user ID, where the providers store it, and for a GitHub user with an account recorded, the
+// one stored under the account-based ID. The GitHub provider stores the picture under the account-based ID,
+// and a user who signed in before the account check also has an earlier picture under the login-based ID;
+// the picture of a comment or a session can name either. An already-removed avatar is fine (a repeated
+// request stays idempotent), but a genuine store failure is returned, which avatar.ErrNotFound lets us
+// tell apart
+func (a *admin) removeAvatar(picture, userID, siteID string) error {
+	if a.authenticator.AvatarProxy() == nil {
+		return nil
+	}
+	var avatarIDs []string
+	if picture != "" {
+		if avatarID := avatarIDFromPicture(picture); avatarID != "" {
+			avatarIDs = append(avatarIDs, avatarID)
+		} else {
+			log.Printf("[WARN] unexpected avatar picture %q for user %s on site %s, skipping its removal", picture, userID, siteID)
+		}
+	}
+	ownIDs := []string{userID}
+	if strings.HasPrefix(userID, "github_") {
+		account, err := a.dataService.GetUserGithubAccount(siteID, userID)
+		if err != nil {
+			log.Printf("[WARN] can't read the github account of %s on site %s to remove its avatar, %v", userID, siteID, err)
+		}
+		ownIDs = append(ownIDs, account)
+	}
+	for _, id := range ownIDs {
+		if id == "" {
+			continue
+		}
+		if avatarID := fmt.Sprintf("%x.image", sha1.Sum([]byte(id))); !slices.Contains(avatarIDs, avatarID) { //nolint:gosec // the avatar store's own naming
+			avatarIDs = append(avatarIDs, avatarID)
+		}
+	}
+	for _, avatarID := range avatarIDs {
+		if err := a.authenticator.AvatarProxy().Store.Remove(avatarID); err != nil && !errors.Is(err, avatar.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 // avatarIDFromPicture returns the avatar-store object id for a user picture, or "" if the picture
@@ -167,17 +221,20 @@ func avatarIDFromPicture(picture string) string {
 	return ""
 }
 
-// PUT /user/{userid}?site=side-id&block=1&ttl=7d - block or unblock user
+// PUT /user/{userid}?site=site-id&block=1&ttl=168h - block (block=1) or unblock user.
+// ttl is an optional Go duration with units up to hours, such as 30m or 168h. Without it, or with 0,
+// the block is permanent and the user's comments are deleted. A ttl that does not parse, or is
+// negative, is rejected with 400 and nothing is changed.
 func (a *admin) setBlockCtrl(w http.ResponseWriter, r *http.Request) {
 	userID := r.PathValue("userid")
 	siteID := r.URL.Query().Get("site")
 	blockStatus := r.URL.Query().Get("block") == "1"
 
-	ttl := time.Duration(0) // unlimited duration by default
-	if ttlParam := r.URL.Query().Get("ttl"); ttlParam != "" {
-		if d, err := time.ParseDuration(ttlParam); err == nil {
-			ttl = d
-		}
+	ttl, err := parseBlockTTL(r.URL.Query().Get("ttl"))
+	if err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err,
+			"invalid ttl, expected a duration such as 30m or 168h, or no ttl for a permanent block", rest.ErrDecode)
+		return
 	}
 
 	if err := a.dataService.SetBlock(siteID, userID, blockStatus, ttl); err != nil {
@@ -193,6 +250,26 @@ func (a *admin) setBlockCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 	a.cache.Flush(cache.Flusher(siteID).Scopes(userID, siteID, lastCommentsScope))
 	R.RenderJSON(w, R.JSON{"user_id": userID, "site_id": siteID, "block": blockStatus})
+}
+
+// parseBlockTTL returns the block duration for the ttl query parameter, 0 meaning permanent.
+// An empty value is permanent, and so is the literal "undefined", which the widget up to v1.16
+// sent for its "Permanently" choice. A value that does not parse, a day unit such as 7d included,
+// is an error and not a permanent block: a permanent block also deletes the user's comments, so a
+// mistyped ttl must not turn into one. A negative value is an error too, since the store would
+// keep it as a permanent block while the comments stay.
+func parseBlockTTL(ttlParam string) (time.Duration, error) {
+	if ttlParam == "" || ttlParam == "undefined" {
+		return 0, nil
+	}
+	ttl, err := time.ParseDuration(ttlParam)
+	if err != nil {
+		return 0, fmt.Errorf("can't parse ttl %q: %w", ttlParam, err)
+	}
+	if ttl < 0 {
+		return 0, fmt.Errorf("negative ttl %q", ttlParam)
+	}
+	return ttl, nil
 }
 
 // GET /blocked?site=siteID - list blocked users
@@ -274,6 +351,38 @@ func (a *admin) setPinCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't set pin status", rest.ErrActionRejected)
 		return
 	}
-	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.URL))
+	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.URL, lastCommentsScope))
 	R.RenderJSON(w, R.JSON{"id": commentID, "locator": locator, "pin": pinStatus})
+}
+
+// PUT /comment/{id}/approve?site=siteID&url=post-url - approves comment
+func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
+	approveStatus := r.URL.Query().Get("approved") == "1"
+
+	comment, released, err := a.premoderator.ApproveComment(locator, id, approveStatus)
+	if errors.Is(err, errPremoderationDisabled) {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "premoderation is disabled", rest.ErrActionRejected)
+		return
+	}
+
+	// admins were told when the comments were created, so a release from premoderation goes to the users
+	// the comments belong to, and only for the comments released for the first time. The comments released
+	// before an error stay released, so they are announced, and the cache flushed, whether the call failed or not.
+	// A release under first can be larger than the notification queue, so none of it is dropped for a full queue
+	if a.notifyService != nil {
+		reqs := make([]notify.Request, 0, len(released))
+		for _, c := range released {
+			reqs = append(reqs, notify.Request{Comment: c, Audience: notify.AudienceUsers})
+		}
+		a.notifyService.SubmitAll(reqs)
+	}
+	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
+	if err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
+		return
+	}
+
+	R.RenderJSON(w, R.JSON{"id": id, "locator": locator, "approved": !comment.PendingApproval})
 }

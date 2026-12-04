@@ -6,117 +6,54 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 
 	"github.com/didip/tollbooth/v8"
 	"github.com/didip/tollbooth/v8/limiter"
+	"github.com/go-pkgz/auth/v2/token"
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
+	"github.com/go-pkgz/rest/realip"
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
+	"golang.org/x/net/idna"
 )
 
-// ipForwardingHeaders are the request headers R.RealIP derives the client IP from.
-var ipForwardingHeaders = []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"}
-
-// realIPMiddleware derives the client IP from forwarding headers (X-Real-IP / X-Forwarded-For /
-// CF-Connecting-IP) via R.RealIP, but honors those headers only for requests whose direct peer
-// is one of the trusted proxies. For any other peer it drops those headers and pins RemoteAddr to
-// the real socket IP, so an untrusted client can't spoof the IP that per-IP controls (rate limiting,
-// vote dedup, comment IP, anonymous id) and the request log key on.
+// realIPMiddleware sets RemoteAddr to the client IP that per-IP controls (rate limiting, vote dedup,
+// comment IP, anonymous id) and the request log key on. With trusted proxies configured, the address
+// comes from the forwarding headers only when the direct peer is one of them, X-Real-IP ahead of
+// X-Forwarded-For, and the headers are dropped from the request, see R.RealIPWithTrustedProxies; any
+// other peer is known by its socket IP.
 //
 // With no trusted proxies configured it falls back to trusting the headers from any client (the
 // historical behavior). That is spoofable by design, so operators running behind a reverse proxy
-// should set --trusted-proxy to the proxy's network — see the "trusted proxy" docs.
+// should set --trusted-proxy to the proxy's address — see the "trusted proxy" docs.
 func realIPMiddleware(trustedProxies []*net.IPNet) func(http.Handler) http.Handler {
 	if len(trustedProxies) == 0 {
 		return R.RealIP
 	}
-	return func(next http.Handler) http.Handler {
-		fromTrusted := R.RealIP(next) // rewrites RemoteAddr from the forwarding headers
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			peer := directPeerIP(r.RemoteAddr)
-			if peer != nil && cidrsContain(trustedProxies, peer) {
-				fromTrusted.ServeHTTP(w, r) // trusted proxy: honor the forwarding headers
-				return
-			}
-			// untrusted peer: drop the forwarding headers and pin RemoteAddr to the real socket IP,
-			// so nothing downstream can be fooled by a spoofed header (R.RealIP normalizes
-			// RemoteAddr to a bare IP for trusted peers; do the same here for consistency)
-			for _, h := range ipForwardingHeaders {
-				r.Header.Del(h)
-			}
-			if peer != nil {
-				r.RemoteAddr = peer.String()
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
+	// X-Real-IP first: behind nginx in Docker the proxy's own peer, the network gateway, is inside the trusted
+	// range, and X-Forwarded-For alone would walk past it to whatever the client put in front
+	return R.RealIPWithTrustedProxies(trustedProxies, realip.PreferXRealIP())
 }
 
-// directPeerIP extracts the IP from a "host:port" (or bare host) RemoteAddr, or nil if unparseable.
-func directPeerIP(remoteAddr string) net.IP {
-	host, _, err := net.SplitHostPort(remoteAddr)
-	if err != nil {
-		host = remoteAddr // may already be a bare IP with no port
-	}
-	return net.ParseIP(host)
-}
-
-// TrustsAnyPeer reports whether the trusted-proxy list contains a catch-all (0.0.0.0/0 or ::/0),
-// which trusts forwarding headers from every client and re-opens the IP-spoofing bypass.
+// TrustsAnyPeer reports whether the trusted-proxy list contains a catch-all (0.0.0.0/0, ::/0 or a
+// v4-mapped one), which trusts forwarding headers from every client and re-opens the IP-spoofing bypass.
 func TrustsAnyPeer(cidrs []*net.IPNet) bool {
-	for _, c := range cidrs {
-		if ones, _ := c.Mask.Size(); ones == 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// cidrsContain reports whether ip falls within any of the CIDRs.
-func cidrsContain(cidrs []*net.IPNet, ip net.IP) bool {
-	for _, c := range cidrs {
-		if c.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return realip.TrustsAnyPeer(cidrs)
 }
 
 // ParseTrustedProxies parses a list of trusted-proxy entries into CIDRs. Each entry may be a CIDR
 // (e.g. 172.16.0.0/12) or a bare IP (treated as a single host). Blank entries are skipped; a
 // malformed entry is a hard error so a typo can't silently disable proxy trust.
 func ParseTrustedProxies(entries []string) ([]*net.IPNet, error) {
-	var out []*net.IPNet
-	for _, e := range entries {
-		e = strings.TrimSpace(e)
-		if e == "" {
-			continue
-		}
-		if !strings.Contains(e, "/") { // bare IP -> single-host CIDR
-			ip := net.ParseIP(e)
-			if ip == nil {
-				return nil, fmt.Errorf("invalid trusted proxy %q", e)
-			}
-			// build the network from the normalized IP so a v4-mapped IPv6 (e.g. ::ffff:10.0.0.1)
-			// yields the intended /32 host, not a huge ::/32 range
-			bits := 128
-			if v4 := ip.To4(); v4 != nil {
-				ip, bits = v4, 32
-			}
-			out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
-			continue
-		}
-		_, network, err := net.ParseCIDR(e)
-		if err != nil {
-			return nil, fmt.Errorf("invalid trusted proxy CIDR %q: %w", e, err)
-		}
-		out = append(out, network)
-	}
-	return out, nil
+	return realip.ParseTrustedProxies(entries)
 }
 
 // corsMiddleware builds the CORS middleware for the public API. With AllowedOrigins
@@ -128,7 +65,8 @@ func ParseTrustedProxies(entries []string) ([]*net.IPNet, error) {
 // CorsUnsafeAnyOriginWithCredentials. The wildcard stays because the comment widget is embedded on
 // arbitrary third-party sites, which makes the set of origins unknowable. The consequence it carries
 // is that any site a signed-in user visits can read authenticated responses, so state-changing
-// requests have to keep being protected by something other than the origin, X-XSRF-Token today.
+// requests have to keep being protected by something other than the origin: X-XSRF-Token for
+// cookie sessions, rejectCrossSiteBasicAuth for Basic auth.
 func corsMiddleware() func(http.Handler) http.Handler {
 	return R.CORS(
 		R.CorsAllowedOrigins("*"),
@@ -205,18 +143,64 @@ func matchSiteID(next http.Handler) http.Handler {
 	return http.HandlerFunc(fn)
 }
 
-// cacheControl is a middleware setting cache expiration. Using url+version as etag
-func cacheControl(expiration time.Duration, version string) func(http.Handler) http.Handler {
-	etag := func(r *http.Request, version string) string {
-		s := version + ":" + r.URL.String()
-		return store.EncodeID(s)
+// ownOrigin is remarkURL's origin as a browser writes it in an Origin header: an internationalised
+// host in its ASCII form and the default port left out. Compare it with strings.EqualFold, since
+// the host may be spelled in any case. Empty for a URL that names no host
+func ownOrigin(remarkURL string) string {
+	u, err := url.Parse(remarkURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
 	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String() // an IP address the way a browser writes it, as ::1 for 0:0:0:0:0:0:0:1
+	} else if ascii, aerr := idna.Lookup.ToASCII(host); aerr == nil {
+		host = ascii
+	}
+	defaultPort := (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80")
+	if port := u.Port(); port != "" && !defaultPort {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") { // an IPv6 literal keeps its brackets
+		host = "[" + host + "]"
+	}
+	return u.Scheme + "://" + host
+}
 
+// rejectCrossSiteBasicAuth refuses Basic-auth requests a browser marks as cross-site or sends
+// from another origin. Basic auth skips the XSRF check, and the reflected CORS policy would let
+// any page drive the API with credentials a browser has cached. CLI tools send neither header.
+func (s *Rest) rejectCrossSiteBasicAuth(next http.Handler) http.Handler {
+	own := ownOrigin(s.RemarkURL)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		origin := r.Header.Get("Origin")
+		if r.Header.Get("Sec-Fetch-Site") == "cross-site" || (origin != "" && !strings.EqualFold(origin, own)) {
+			log.Printf("[WARN] cross-site basic auth request rejected, origin %q, %s %s", origin, r.Method, r.URL.Path)
+			http.Error(w, "Access denied", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// cacheControl is a middleware setting cache expiration and a validator. The etag is built from the
+// version, the url and the fingerprint of what the request is answered with, and a request whose
+// fingerprint is empty gets no etag, since there is nothing to validate it against
+func cacheControl(expiration time.Duration, version string, fingerprint func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
-			e := `"` + etag(r, version) + `"`
-			w.Header().Set("Etag", e)
 			w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d, no-cache", int(expiration.Seconds())))
+
+			content := fingerprint(r)
+			if content == "" {
+				h.ServeHTTP(w, r)
+				return
+			}
+			e := `"` + store.EncodeID(version+":"+r.URL.String()+":"+content) + `"`
+			w.Header().Set("Etag", e)
 
 			if match := r.Header.Get("If-None-Match"); match != "" {
 				if strings.Contains(match, e) {
@@ -279,17 +263,17 @@ func securityHeadersMiddleware(imageProxyEnabled bool, allowedAncestors []string
 	}
 }
 
-// subscribersOnly is a middleware rejecting non-paid_sub users
+// subscribersOnly is a middleware rejecting users without a paid status that is still running
 func subscribersOnly(enable bool) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			if enable {
-				user, err := rest.GetUserInfo(r)
+				user, err := token.GetUserInfo(r)
 				if err != nil {
 					http.Error(w, "Unauthorized", http.StatusUnauthorized)
 					return
 				}
-				if !user.PaidSub {
+				if !rest.PaidSubActive(user, time.Now()) {
 					http.Error(w, "Access denied", http.StatusForbidden)
 					return
 				}
@@ -300,25 +284,64 @@ func subscribersOnly(enable bool) func(http.Handler) http.Handler {
 	}
 }
 
+// QueryTokenParam is the query parameter the auth library is told to read a token from. It has to
+// be given a name, because left empty it falls back to "token", which carries the delete-me token.
+// The library is also told not to read a token from the query at all (auth.Opts.DisableJWTQuery), so a
+// token in a URL, where somebody else can put one, authenticates nothing.
+const QueryTokenParam = "jwt"
+
+// rejectEmbedded refuses a request the browser makes for an embedded resource: an image, a script,
+// a stylesheet, a frame. Browsers name what a request is for in Sec-Fetch-Dest, "empty" for a call
+// made from script and "document" for a page or a window, and those two are how the widget and the
+// sign-in windows reach the auth routes. The routes answer a plain GET by setting or expiring the
+// session cookies, so one of their URLs must not work as the source of an image in a comment.
+// A client that does not send the header, as command-line tools do not, is let through.
+func rejectEmbedded(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Sec-Fetch-Dest") {
+		case "", "empty", "document":
+			next.ServeHTTP(w, r)
+		default:
+			http.Error(w, "Access denied", http.StatusForbidden)
+		}
+	})
+}
+
+// authRoutePrefix is where the auth handler is mounted
+const authRoutePrefix = "/auth/"
+
+// isPlainEmail reports whether s is an email address and nothing else. net/mail parses a mailbox
+// the way a mail header writes it, so it also takes a display name, a comment, a group and a
+// quoted local part, and the free text of those would end up in the mail sent to the address
+func isPlainEmail(s string) bool {
+	addr, err := mail.ParseAddress(s)
+	if err != nil || addr.Address != s {
+		return false
+	}
+	// net/mail lets any non-ASCII rune into an address, spaces and invisible ones included
+	return !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
 // validEmailAuth is a middleware for auth endpoints for email method.
 // it rejects login request if user, site or email are suspicious
 func validEmailAuth() func(http.Handler) http.Handler {
 
-	reUser := regexp.MustCompile(`^[\p{L}\d\s_]{4,64}$`) // matches ui side validation, adding min/max limitation
 	reSite := regexp.MustCompile(`^[a-zA-Z\d\s_.-]{1,64}$`)
 
 	return func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 
-			if r.URL.Path != "/auth/email/login" {
+			if r.URL.Path != authRoutePrefix+"email/login" {
 				// not email login, skip the check
 				h.ServeHTTP(w, r)
 				return
 			}
 
 			if u := r.URL.Query().Get("user"); u != "" {
-				if !reUser.MatchString(u) {
-					log.Printf("[WARN] suspicious user rejected: %s", u)
+				// the rule of anonymous login, without dots: the name goes into the confirmation mail to an
+				// address nobody has confirmed yet, where a dotted name can be a domain a mail client links
+				if store.CheckUserName(u) != nil || strings.Contains(u, ".") {
+					log.Printf("[WARN] suspicious user rejected: %s", store.MaskForLog(u))
 					http.Error(w, "Access denied", http.StatusForbidden)
 					return
 				}
@@ -326,7 +349,12 @@ func validEmailAuth() func(http.Handler) http.Handler {
 
 			if a := r.URL.Query().Get("address"); a != "" {
 				if _, err := mail.ParseAddress(a); err != nil {
-					log.Printf("[WARN] suspicious address rejected: %s", a)
+					log.Printf("[WARN] suspicious address rejected: %s", store.MaskForLog(err.Error())) // it can quote the input
+					http.Error(w, "Access denied", http.StatusForbidden)
+					return
+				}
+				if !isPlainEmail(a) {
+					log.Print("[WARN] suspicious address rejected: more than an address")
 					http.Error(w, "Access denied", http.StatusForbidden)
 					return
 				}
@@ -334,7 +362,7 @@ func validEmailAuth() func(http.Handler) http.Handler {
 
 			if s := r.URL.Query().Get("site"); s != "" {
 				if !reSite.MatchString(s) {
-					log.Printf("[WARN] suspicious site rejected: %s", s)
+					log.Printf("[WARN] suspicious site rejected: %s", store.MaskForLog(s))
 					http.Error(w, "Access denied", http.StatusForbidden)
 					return
 				}
@@ -350,11 +378,302 @@ func validEmailAuth() func(http.Handler) http.Handler {
 // tollbooth v8 requires explicit IP lookup method to be set.
 // keys on RemoteAddr, which realIPMiddleware sets to the client IP (from the forwarding
 // headers for trusted proxies, otherwise the real socket IP).
+//
+// tollbooth echoes the client's address and X-Forwarded-For in X-Rate-Limit-Request-* headers on every
+// response. The picture, avatar and image proxy responses are cacheable by shared caches, which would then
+// hand one visitor's address to the next, so the two headers are removed: on a refused request before
+// tollbooth writes the 429, on a passed one before the next handler runs.
 func rateLimiter(maxReq float64) func(http.Handler) http.Handler {
 	lmt := tollbooth.NewLimiter(maxReq, nil)
 	lmt.SetIPLookup(limiter.IPLookup{
 		Name:           "RemoteAddr",
 		IndexFromRight: 0,
 	})
-	return tollbooth.HTTPMiddleware(lmt)
+	dropClientAddr := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Del("X-Rate-Limit-Request-Remote-Addr")
+		w.Header().Del("X-Rate-Limit-Request-Forwarded-For")
+	}
+	lmt.SetOnLimitReached(dropClientAddr)
+	limit := tollbooth.HTTPMiddleware(lmt)
+	return func(next http.Handler) http.Handler {
+		return limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			dropClientAddr(w, r)
+			next.ServeHTTP(w, r)
+		}))
+	}
 }
+
+// widgetLoadLimit is how many requests a second one client may make to each route a comment widget
+// calls as it loads. A page can hold several widgets, and each makes these requests at once
+const widgetLoadLimit = 20
+
+// widgetLoadLimiter throttles a route group at limit requests a second per client and path, and
+// GET requests to the given paths at widgetLoadLimit, or limit where that is higher. A refused
+// request on those paths leaves a widget blank or shows a signed-in reader as signed out
+func widgetLoadLimiter(limit float64, paths ...string) func(http.Handler) http.Handler {
+	group, load := rateLimiter(limit), rateLimiter(max(limit, widgetLoadLimit))
+	return func(next http.Handler) http.Handler {
+		groupNext, loadNext := group(next), load(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && slices.Contains(paths, r.URL.Path) {
+				loadNext.ServeHTTP(w, r)
+				return
+			}
+			groupNext.ServeHTTP(w, r)
+		})
+	}
+}
+
+// authRateLimiter throttles the auth routes: sign-in, sign-out and the providers to 2 requests a
+// second per client and path, and the session probe at /auth/status, which every widget makes as
+// it loads, to widgetLoadLimit
+func authRateLimiter() func(http.Handler) http.Handler {
+	return widgetLoadLimiter(2, authRoutePrefix+"status")
+}
+
+// recoverer is the panic recovery middleware. Its first line carries the request URL, which holds the address
+// during email sign-in, so that line is masked
+func recoverer(l log.L) func(http.Handler) http.Handler {
+	return R.Recoverer(panicLog{l: l})
+}
+
+// panicLog masks the recovery line and leaves the stack trace, logged as a bare string, as it is:
+// operators paste it into bug reports, and module paths in it can look like addresses
+type panicLog struct {
+	l log.L
+}
+
+// Logf writes the line to l, masked when it is formatted from arguments
+func (p panicLog) Logf(format string, args ...any) {
+	if len(args) == 0 {
+		p.l.Logf("%s", format)
+		return
+	}
+	rest.MaskedLog{L: p.l}.Logf(format, args...)
+}
+
+// partitionedCookieHeader is what a client sends, with the value "1", to be given the cookies of a
+// framed widget, see handoffs.sessions. The widget sends it when the page framing it is on another host
+const partitionedCookieHeader = "X-Remark42-Partitioned-Cookie"
+
+// partitionedAuthCookies repeats every expiry of one of the named cookies in its partitioned form:
+// Partitioned, Secure and SameSite=None. A widget framed by another host used to keep its session
+// in partitioned cookies of the ordinary names, written by the widget itself in header mode. Their
+// JWT is HttpOnly, so only the server can clear it, and left behind by a sign-out it is sent ahead
+// of the cookie of the next session, which is then refused for as long as the stale one lasts. A
+// partitioned cookie is also sent to a top-level page of the site it is keyed to, so the expiry goes
+// out whoever asks. Nothing else in a response changes
+func partitionedAuthCookies(names ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(&headerHook{ResponseWriter: w, before: func(int) { addPartitionedCopies(w.Header(), names) }}, r)
+		})
+	}
+}
+
+// headerHook runs before once, just before the headers of a response are sent, with the status they go out with
+type headerHook struct {
+	http.ResponseWriter
+	before func(code int)
+	done   bool
+}
+
+func (h *headerHook) run(code int) {
+	if !h.done {
+		h.done = true
+		h.before(code)
+	}
+}
+
+func (h *headerHook) WriteHeader(code int) {
+	h.run(code)
+	h.ResponseWriter.WriteHeader(code)
+}
+
+func (h *headerHook) Write(b []byte) (int, error) {
+	h.run(http.StatusOK)
+	return h.ResponseWriter.Write(b)
+}
+
+// Flush sends the headers when nothing was written before it, so before has to have run by then
+func (h *headerHook) Flush() {
+	h.run(http.StatusOK)
+	_ = http.NewResponseController(h.ResponseWriter).Flush()
+}
+
+// Unwrap lets http.ResponseController reach the writer below
+func (h *headerHook) Unwrap() http.ResponseWriter { return h.ResponseWriter }
+
+// addPartitionedCopies adds the partitioned form of every expiry of one of the named cookies
+func addPartitionedCopies(hdr http.Header, names []string) {
+	lines := hdr.Values("Set-Cookie")
+	out := make([]string, 0, len(lines)*2)
+	for _, line := range lines {
+		c, err := http.ParseSetCookie(line)
+		if err == nil && slices.Contains(names, c.Name) && !c.Partitioned && c.MaxAge < 0 {
+			c.Partitioned, c.Secure, c.SameSite = true, true, http.SameSiteNoneMode
+			out = append(out, c.String())
+		}
+		out = append(out, line)
+	}
+	if len(out) > len(lines) {
+		hdr["Set-Cookie"] = out
+	}
+}
+
+// writeStallTimeout is how long one chunk of a response may take to leave: a client that reads nothing for that
+// long loses the connection, while a response the client keeps reading is written for as long as it takes, as an
+// export is. On Linux, unsentLimit lets a blocked write return as the client reads: over loopback, at 8 KB a second,
+// a write blocked for about 16 seconds, one per 128 KiB
+const writeStallTimeout = 30 * time.Second
+
+// writeStallChunk is the most a single write sends under one deadline, so a large write is timed by its progress
+const writeStallChunk = 16 * 1024
+
+// http2StreamWait is how many times writeStallTimeout a chunk of an HTTP/2 stream may take to leave. The streams of a
+// connection share it, so a chunk of one waits behind those of the others: streams of equal urgency, which covers
+// every client that sends no priority, take turns a frame at a time, and higher-urgency streams go first. Five minutes
+// is about six times what 24 streams at 8 KiB a second need, while the connection itself must still make progress
+// within writeStallTimeout; a client that withholds a stream's flow control credit holds its R.Throttle slot that long
+const http2StreamWait = 10
+
+// stalledWriteLimit cuts a response the client stops reading. Every request holds a slot of R.Throttle until its
+// response is written, and the server has no write timeout, as an export can take minutes, so clients that never
+// read their responses could otherwise hold all the slots. Each chunk of a response has timeout to leave, streamTimeout
+// on HTTP/2, and the clock is stopped between writes, so a handler may take as long as it needs between them. The rest
+// of the response, buffered when the handler returns, gets the same time: over HTTP/1.1 under the connection's write
+// deadline, over HTTP/2 flushed here
+func stalledWriteLimit(timeout, streamTimeout time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			if r.ProtoMajor == 2 {
+				sw := &stallWriter{ResponseWriter: w, d: &streamWatch{rc: rc, timeout: streamTimeout}}
+				next.ServeHTTP(sw, r)
+				if sw.err == nil {
+					sw.Flush() // the stream must not be touched once the handler is done
+				}
+				return
+			}
+			d := &connDeadline{rc: rc, timeout: timeout, body: r.ContentLength != 0}
+			d.disarm() // a deadline left by the previous request on this connection must not cut this one
+			defer d.armWrite()
+			next.ServeHTTP(&stallWriter{ResponseWriter: w, d: d}, r)
+		})
+	}
+}
+
+// writeClock times a chunk of a response, from arm to disarm
+type writeClock interface {
+	arm()
+	disarm()
+}
+
+// connDeadline times a chunk with the connection's write deadline, which over HTTP/1.1 also covers what the server
+// writes after the handler returns.
+//
+// For a request that declares a body, each chunk also gets the same time to read. Before the first chunk leaves with
+// the headers, the server reads what the handler left of the body, and a client that never sends it would block that
+// write on a read with no deadline. Both deadlines are cleared together, so the handler's own reads of the body stay
+// untimed. After the handler returns only the write deadline is set, as the request no longer holds an R.Throttle slot
+type connDeadline struct {
+	rc      *http.ResponseController
+	timeout time.Duration
+	body    bool // the request declares a body, of a length or chunked
+}
+
+func (c *connDeadline) arm() {
+	deadline := time.Now().Add(c.timeout)
+	if c.body {
+		_ = c.rc.SetReadDeadline(deadline)
+	}
+	_ = c.rc.SetWriteDeadline(deadline)
+}
+
+// armWrite sets the write deadline alone, for what the server writes after the handler returns
+func (c *connDeadline) armWrite() { _ = c.rc.SetWriteDeadline(time.Now().Add(c.timeout)) }
+
+func (c *connDeadline) disarm() {
+	if c.body {
+		_ = c.rc.SetReadDeadline(time.Time{})
+	}
+	_ = c.rc.SetWriteDeadline(time.Time{})
+}
+
+// streamWatch times a chunk of an HTTP/2 stream on a clock of its own and, when it runs out, resets the stream with
+// a deadline already passed, which resets it at once. A deadline set ahead would start a timer of Go's server, and one
+// set on a stream that has just closed is never stopped and holds the connection until it fires
+type streamWatch struct {
+	rc      *http.ResponseController
+	timeout time.Duration
+	mu      sync.Mutex
+	gen     int // moves on with every arm and disarm, so a timer that fires after its chunk does nothing
+	timer   *time.Timer
+}
+
+func (s *streamWatch) arm() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	gen := s.gen
+	s.timer = time.AfterFunc(s.timeout, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.gen == gen {
+			_ = s.rc.SetWriteDeadline(time.Now().Add(-time.Second))
+		}
+	})
+}
+
+func (s *streamWatch) disarm() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+// stallWriter times each chunk of a response
+type stallWriter struct {
+	http.ResponseWriter
+	d   writeClock
+	err error // the first failed write; the connection or the stream is gone after it
+}
+
+func (s *stallWriter) WriteHeader(code int) {
+	s.d.arm()
+	s.ResponseWriter.WriteHeader(code)
+	s.d.disarm()
+}
+
+func (s *stallWriter) Write(b []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	written := 0
+	for len(b) > 0 {
+		chunk := b[:min(len(b), writeStallChunk)]
+		s.d.arm()
+		n, err := s.ResponseWriter.Write(chunk)
+		s.d.disarm()
+		written += n
+		if err != nil {
+			s.err = err
+			return written, err
+		}
+		b = b[len(chunk):]
+	}
+	return written, nil
+}
+
+// Flush sends what is buffered, timed as a chunk
+func (s *stallWriter) Flush() {
+	s.d.arm()
+	_ = http.NewResponseController(s.ResponseWriter).Flush()
+	s.d.disarm()
+}
+
+// Unwrap lets http.ResponseController reach the writer below
+func (s *stallWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }

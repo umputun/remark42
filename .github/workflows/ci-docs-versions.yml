@@ -9,16 +9,18 @@ on:
       - "scripts/check-documented-versions.sh"
       - "site/content/docs/getting-started/installation/index.md"
       - "backend/go.mod"
-      - "frontend/apps/remark42/package.json"
-      - "frontend/.nvmrc"
+      - "frontend/apps/remark42/Dockerfile.checks"
+      - "Dockerfile"
+      - ".oss-scanner/Dockerfile"
   pull_request:
     paths:
       - ".github/workflows/ci-docs-versions.yml"
       - "scripts/check-documented-versions.sh"
       - "site/content/docs/getting-started/installation/index.md"
       - "backend/go.mod"
-      - "frontend/apps/remark42/package.json"
-      - "frontend/.nvmrc"
+      - "frontend/apps/remark42/Dockerfile.checks"
+      - "Dockerfile"
+      - ".oss-scanner/Dockerfile"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -38,7 +38,7 @@ if isMatch, _ := re.MatchString(`Something to match`); isMatch {
 }
 ```
 
-The `*Match*` methods can return a timeout error if you set the `re.MatchTimeout` field, or `ErrBacktrackingStackLimit` if a match exceeds its configured backtracking stack size. Any other error is a bug in the `regexp2` package. If you need more details about capture groups in a match then use the `FindStringMatch` method, like so:
+The `*Match*` methods can return an error wrapping `ErrMatchTimeout` if you set the `re.MatchTimeout` field, or `ErrBacktrackingStackLimit` if a match exceeds its configured backtracking stack size. Any other error is a bug in the `regexp2` package. If you need more details about capture groups in a match then use the `FindStringMatch` method, like so:
 
 ```go
 if m, _ := re.FindStringMatch(`Something to match`); m != nil {
@@ -304,8 +304,12 @@ all memory used by a match. Literal empty expressions repeated any number of
 times are optimized away and do not consume backtracking stack space.
 
 `Regexp.MatchTimeout` can be set to limit the impact of such behavior; the
-match will fail with an error after approximately MatchTimeout. No timeout
-checks are done by default.
+match will fail with an error wrapping `ErrMatchTimeout` after approximately
+`MatchTimeout`. Callers can identify it with
+`errors.Is(err, regexp2.ErrMatchTimeout)`, including when the error is wrapped
+again. The error message includes the configured timeout (for example,
+`match timeout after 10ms`) and omits the input text. No timeout checks are done
+by default.
 
 Timeout checking is not free. The current timeout checking implementation starts
 a background worker that updates a clock value approximately once every 100
@@ -365,7 +369,7 @@ In this mode the engine attempts to match the [regex engine](https://tc39.es/ecm
 
 This flag should not be treated as compatibility with C#'s `RegexOptions.ECMAScript`. regexp2's ECMAScript behavior prioritizes ECMAScript specification behavior over matching the C# regex engine's interpretation of that option.
 
-Without `Unicode`, escapes such as `\a`, `\e`, `\A`, `\G`, `\Z`, and `\z` match their literal letters. A control escape `\c` requires an ASCII letter; inside a character class, digits and `_` are also accepted, with character value modulo 32. Otherwise the backslash is literal and `c` and the following syntax are parsed normally: `\c*` matches a backslash followed by zero or more `c` characters, and `[\c]` matches either a backslash or `c`. With `Unicode`, Annex B is not applied, so `\c` must be followed by an ASCII letter and any other character is a compile error. A decimal escape such as `\1` or `\8` must refer to an existing capture group and cannot appear in a character class, so octal escapes, `\8` or `\9` with fewer groups, and `\0` followed by a digit are also compile errors. `Escape` emits `\x07` for BEL so that its output also preserves that character in ECMAScript mode.
+Without `Unicode`, escapes such as `\a`, `\e`, `\A`, `\G`, `\Z`, and `\z` match their literal letters. A control escape `\c` requires an ASCII letter; inside a character class, digits and `_` are also accepted, with character value modulo 32. Otherwise the backslash is literal and `c` and the following syntax are parsed normally: `\c*` matches a backslash followed by zero or more `c` characters, and `[\c]` matches either a backslash or `c`. With `Unicode`, Annex B is not applied, so `\c` must be followed by an ASCII letter and any other character is a compile error. A decimal escape such as `\1` or `\8` must refer to an existing capture group and cannot appear in a character class, so octal escapes, `\8` or `\9` with fewer groups, and `\0` followed by a digit are also compile errors. An identity escape must be a syntax character (one of ``^$\.*+?()[]{}|``) or `/`, or `-` inside a character class, so escapes such as `\-` outside a class, `\_`, `\!`, or `\y` are compile errors too, as are `\#`, `\ `, and the braced hex form `\x{...}`. `Escape` emits `\x20` for space, `\x23` for `#`, and `\x07` for BEL, so its output compiles and matches the original text with any combination of options, including `ECMAScript|Unicode` and `IgnorePatternWhitespace`.
 
 Additionally a Unicode mode is provided which allows parsing of `\u{CodePoint}` syntax only when both `ECMAScript` and `Unicode` are provided. In that mode, adjacent four-hex high/low surrogate escapes, such as `\uD83D\uDE00`, form one code point in atoms, character classes, and ranges. Braced surrogate escapes and isolated surrogates remain separate.
 
@@ -382,7 +386,7 @@ Categories, scripts, and binary properties provided by Go follow the consumer's 
 
 Properties Go doesn't expose use supplemental Unicode 17.0.0 data, reusing this package's existing tables where available. Script extensions combine Go's script tables with explicit Unicode 17.0.0 extension overrides. The package doesn't embed replacements for Go's categories, scripts, or built-in binary properties. Regenerate only the supplemental data and exact alias mappings with `go run ./internal/unicodegen -ucd /path/to/UCD.zip`, using the pinned [Unicode 17.0.0 archive](https://www.unicode.org/Public/17.0.0/ucd/UCD.zip). Consumers don't need to run the generator.
 
-Perl/PCRE extensions `\Q...\E`, `\R`, `\X`, and possessive quantifiers are intentionally not enabled in this mode. The letter escapes retain the engine's existing ECMAScript identity-escape behavior.
+Perl/PCRE extensions `\Q...\E`, `\R`, `\X`, and possessive quantifiers are intentionally not enabled in this mode. Without `Unicode` these letter escapes match their literal letters. With `Unicode` they are compile errors, as are `\a` and `\e`; `\A`, `\G`, `\Z`, and `\z` remain anchors outside a character class but are compile errors inside one.
 
 ## Potential bugs
 I've run a battery of tests against regexp2 from various sources and found the debug output matches the .NET engine, but .NET and Go handle strings very differently.  I've attempted to handle these differences, but most of my testing deals with basic ASCII with a little bit of multi-byte Unicode.  There's a chance that there are bugs in the string handling related to character sets with supplementary Unicode chars.  Right-to-Left support is coded, but not well tested either.

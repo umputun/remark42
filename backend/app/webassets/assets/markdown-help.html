@@ -1,286 +1,182 @@
 <!DOCTYPE html>
-<html class="no-js" lang="en">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
-    <title>How to use Markdown in Remark</title>
-    <meta name="description" content="" />
+    <title>How to use Markdown in Remark42</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
     <style>
+    html {
+      color: #222;
+      font-size: 1em;
+      line-height: 1.4;
+    }
+
+    a {
+      color: #4183c4;
+    }
+
+    /* neither the picture nor an example wider than the screen widens the page: the picture
+       shrinks to the column and the example scrolls by itself. On paper nothing scrolls, so
+       there an example keeps running past its box */
+    img {
+      vertical-align: middle;
+      max-width: 100%;
+      height: auto;
+    }
+
+    @media screen {
+      pre {
+        overflow-x: auto;
+      }
+    }
+
+    body {
+      font: 16px/26px Helvetica, 'Helvetica Neue', Arial, sans-serif;
+    }
+
+    .wrapper {
+      width: 90%;
+      margin: 0 5%;
+    }
+
+    .title {
+      color: #222;
+      margin: 40px 0 0 0;
+    }
+
+    .main {
+      padding: 30px 0;
+    }
+
+    .main aside {
+      color: #222;
+      padding: 20px 40px;
+    }
+
+    .main aside p {
+      margin: 0 0 20px 0;
+      padding: 0;
+      font-size: 1.2em;
+    }
+
+    .main aside p:last-child {
+      margin-bottom: 0;
+    }
+
+    /* the widget's dark theme: its background and text colors, and this page's link color made
+       lighter to stay readable on them. The page opens in a tab of its own and cannot see the
+       theme of the widget it was opened from, so it follows the reader's system setting */
+    @media (prefers-color-scheme: dark) {
       html {
-        color: #222;
-        font-size: 1em;
-        line-height: 1.4;
+        background: #262626;
       }
 
-      hr {
-        display: block;
-        height: 1px;
-        border: 0;
-        border-top: 1px solid #ccc;
-        margin: 1em 0;
-        padding: 0;
+      html,
+      .title,
+      .main aside {
+        color: #f1f5f9;
       }
 
       a {
-        color: #4183c4;
+        color: #6ea8dc;
       }
+    }
 
-      audio,
-      canvas,
-      iframe,
-      img,
-      svg,
-      video {
-        vertical-align: middle;
-      }
-
-      fieldset {
-        border: 0;
-        margin: 0;
-        padding: 0;
-      }
-
-      textarea {
-        resize: vertical;
-      }
-
-      .browserupgrade {
-        margin: 0.2em 0;
-        background: #eee;
-        color: #000;
-        padding: 0.2em 0;
-      }
-
-      body {
-        font: 16px/26px Helvetica, 'Helvetica Neue', Arial, sans-serif;
-      }
-
-      .wrapper {
-        width: 90%;
-        margin: 0 5%;
-      }
-
-      .title {
-        color: #222;
-        margin: 40px 0 0 0;
-      }
-
-      nav ul {
-        margin: 0;
-        padding: 0;
-        list-style-type: none;
-      }
-
-      nav a {
-        display: block;
-        margin-bottom: 10px;
-        padding: 15px 0;
-        font-weight: bold;
-        text-align: center;
-        text-decoration: none;
-        color: #222;
-      }
-
-      nav a:hover,
-      nav a:visited {
-        color: #222;
-      }
-
-      nav a:hover {
-        text-decoration: underline;
-      }
-
-      .main {
-        padding: 30px 0;
-      }
-
-      .main article h1 {
-        font-size: 2em;
+    @media only screen and (min-width: 768px) {
+      .main article {
+        float: left;
+        width: 57%;
       }
 
       .main aside {
-        color: #222;
-        padding: 20px 40px;
+        float: right;
+        width: 28%;
+      }
+    }
+
+    @media only screen and (min-width: 1140px) {
+      .wrapper {
+        /* 1140px - 10% for margins */
+        width: 1026px;
+        margin: 0 auto;
+      }
+    }
+
+    .clearfix::before,
+    .clearfix::after {
+      content: ' ';
+      display: table;
+    }
+
+    .clearfix::after {
+      clear: both;
+    }
+
+    @media print {
+      *,
+      *::before,
+      *::after {
+        background: transparent !important;
+        color: #000 !important;
+        box-shadow: none !important;
+        text-shadow: none !important;
       }
 
-      .main aside p {
-        margin: 0 0 20px 0;
-        padding: 0;
-        font-size: 1.2em;
+      aside {
+        display: none;
       }
 
-      .main aside p:last-child {
-        margin-bottom: 0;
+      a,
+      a:visited {
+        text-decoration: underline;
       }
 
-      .footer-container footer {
-        color: #222;
-        padding: 20px 0;
+      a[href]::after {
+        content: ' (' attr(href) ')';
       }
 
-      .ie7 .title {
-        padding-top: 20px;
+      abbr[title]::after {
+        content: ' (' attr(title) ')';
       }
 
-      @media only screen and (min-width: 480px) {
-        nav a {
-          float: left;
-          width: 27%;
-          margin: 0 1.7%;
-          padding: 25px 2%;
-          margin-bottom: 0;
-        }
-
-        .oldie nav a {
-          margin: 0 0.7%;
-        }
-
-        nav li:first-child a {
-          margin-left: 0;
-        }
-
-        nav li:last-child a {
-          margin-right: 0;
-        }
-
-        nav ul li {
-          display: inline;
-        }
+      a[href^='#']::after,
+      a[href^='javascript:']::after {
+        content: '';
       }
 
-      @media only screen and (min-width: 768px) {
-        nav {
-          float: right;
-          width: 38%;
-        }
-
-        .main article {
-          float: left;
-          width: 57%;
-        }
-
-        .main aside {
-          float: right;
-          width: 28%;
-        }
+      pre,
+      blockquote {
+        border: 1px solid #999;
+        break-inside: avoid;
       }
 
-      @media only screen and (min-width: 1140px) {
-        .wrapper {
-          /* 1140px - 10% for margins */
-          width: 1026px;
-          margin: 0 auto;
-        }
+      thead {
+        display: table-header-group;
       }
 
-      .hidden {
-        display: none !important;
-        visibility: hidden;
+      tr,
+      img {
+        break-inside: avoid;
       }
 
-      .visuallyhidden {
-        border: 0;
-        clip-path: inset(50%);
-        height: 1px;
-        margin: -1px;
-        overflow: hidden;
-        padding: 0;
-        position: absolute;
-        width: 1px;
+      img {
+        max-width: 100% !important;
       }
 
-      .visuallyhidden.focusable:active,
-      .visuallyhidden.focusable:focus {
-        clip-path: none;
-        height: auto;
-        margin: 0;
-        overflow: visible;
-        position: static;
-        width: auto;
+      p,
+      h2,
+      h3 {
+        orphans: 3;
+        widows: 3;
       }
 
-      .invisible {
-        visibility: hidden;
+      h2,
+      h3 {
+        break-after: avoid;
       }
-
-      .clearfix::before,
-      .clearfix::after {
-        content: ' ';
-        display: table;
-      }
-
-      .clearfix::after {
-        clear: both;
-      }
-
-      .clearfix {
-        *zoom: 1;
-      }
-
-      @media print {
-        *,
-        *::before,
-        *::after {
-          background: transparent !important;
-          color: #000 !important;
-          box-shadow: none !important;
-          text-shadow: none !important;
-        }
-
-        aside {
-          display: none;
-        }
-
-        a,
-        a:visited {
-          text-decoration: underline;
-        }
-
-        a[href]::after {
-          content: ' (' attr(href) ')';
-        }
-
-        abbr[title]::after {
-          content: ' (' attr(title) ')';
-        }
-
-        a[href^='#']::after,
-        a[href^='javascript:']::after {
-          content: '';
-        }
-
-        pre,
-        blockquote {
-          border: 1px solid #999;
-          break-inside: avoid;
-        }
-
-        thead {
-          display: table-header-group;
-        }
-
-        tr,
-        img {
-          break-inside: avoid;
-        }
-
-        img {
-          max-width: 100% !important;
-        }
-
-        p,
-        h2,
-        h3 {
-          orphans: 3;
-          widows: 3;
-        }
-
-        h2,
-        h3 {
-          break-after: avoid;
-        }
-      }
+    }
     </style>
   </head>
 
@@ -288,7 +184,7 @@
     <div class="header-container">
       <header class="wrapper clearfix">
         <a id="Introduction"></a>
-        <h1 class="title">How to use Markdown in Remark</h1>
+        <h1 class="title">How to use Markdown in Remark42</h1>
       </header>
     </div>
 
@@ -296,18 +192,18 @@
       <div class="main wrapper clearfix">
         <article>
           <p>
-            Markdown is a lightweight and easy-to-use syntax for styling Remark comments. You control the display of the
-            comment, formatting words as bold or italic, adding images, and creating lists are just a few of the things
-            we can do with Markdown.
+            Markdown is a lightweight and easy-to-use syntax for styling Remark42 comments. You control the display of
+            the comment, formatting words as bold or italic, adding images, and creating lists are just a few of the
+            things we can do with Markdown.
           </p>
 
           <h2 id="Headers-Quotes">Headers & Quotes</h2>
           <p>
-            Sometimes it's useful to have different levels of headings to structure your comments. Start lines with a
-            `#` to create headings.
+            Sometimes it's useful to have different levels of headings to structure your comments. Start a line with a
+            <code>#</code> and a space to create a heading, such as <code>## Details</code>.
           </p>
 
-          <p>You can use one `#` all the way up to `######` six for different heading sizes.</p>
+          <p>You can use one <code>#</code> all the way up to <code>######</code> six for different heading sizes.</p>
 
           <p>If you’d like to quote someone, use the > character before the line</p>
 
@@ -321,31 +217,32 @@
             You can even <a href="https://google.com" target="_blank">link to Google!</a> using this syntax:<br />
             [link to Google!](https://google.com)
           </p>
+          <p>A web address starting with https:// or http://, such as https://remark42.com, becomes a link by itself.</p>
+          <p>To strike words through, surround them with two tildes: ~~like this~~.</p>
+          <p>A line break within a paragraph stays a line break; an empty line starts a new paragraph.</p>
 
           <h2 id="Lists">Lists</h2>
 
           <p>If you want numbered lists:</p>
-          <p>
-            1. One<br />
-            2. Two<br />
-            3. Three<br />
-            3.1. Item 3.1<br />
-            3.2. Item 3.2<br />
-          </p>
+          <pre>
+1. One
+2. Two
+3. Three
+   1. Item 3.1
+   2. Item 3.2</pre>
 
           <p>If you want bullet point</p>
 
-          <p>
-            * Item 1<br />
-            * Item 2<br />
-            * Item 2a<br />
-            * Item 2b<br />
-          </p>
+          <pre>
+* Item 1
+* Item 2
+  * Item 2a
+  * Item 2b</pre>
 
           <h2 id="Images">Images</h2>
 
           <p>If you want to embed images, this is how you do it:</p>
-          <pre>![Image of my cat](https://placekitten.com/400/400)</pre>
+          <pre>![Image of my cat](https://example.com/cat.jpg)</pre>
           <p>
             <img src="400x400.jpeg" width="400" height="400" alt="" />
           </p>
@@ -353,6 +250,14 @@
           <h2 id="Code">Code</h2>
 
           <p>You can create code span by wrapping text in backtick quotes: <strong>`your code`</strong></p>
+          <p>
+            For a block of code, put it between two lines of three backticks. Name the language after the first three
+            to highlight its syntax:
+          </p>
+          <pre>
+```go
+func main() {}
+```</pre>
 
           <h2 id="Tables">Tables</h2>
 
@@ -367,6 +272,27 @@
 |Content from cell 1 | Content from cell 2|
 |Content in the first column | Content in the second column|
                 </pre>
+
+          <h2 id="Collapsed-sections">Collapsed sections</h2>
+
+          <p>
+            To keep a part of a comment folded until the reader opens it, such as a spoiler or a long log, put it
+            between <code>&lt;details&gt;</code> and <code>&lt;/details&gt;</code>, and give it a title in
+            <code>&lt;summary&gt;</code>. Leave an empty line after the title and before the closing tag, and the
+            text between them takes Markdown as the rest of the comment does:
+          </p>
+          <pre id="details-example">
+&lt;details&gt;&lt;summary&gt;Spoiler&lt;/summary&gt;
+
+The folded text, with **Markdown** in it.
+
+&lt;/details&gt;</pre>
+
+          <p>This is how it looks:</p>
+          <details>
+            <summary>Spoiler</summary>
+            <p>The folded text, with <strong>Markdown</strong> in it.</p>
+          </details>
         </article>
 
         <aside>
@@ -390,6 +316,9 @@
           </p>
           <p>
             <a href="#Tables">Tables</a>
+          </p>
+          <p>
+            <a href="#Collapsed-sections">Collapsed sections</a>
           </p>
         </aside>
       </div>

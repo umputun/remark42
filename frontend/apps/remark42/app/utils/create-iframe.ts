@@ -1,13 +1,14 @@
-import { BASE_URL } from 'common/constants.config';
-import { parseMessage } from 'utils/post-message';
-import type { StylesDeclaration } from 'utils/set-dom-props';
-import { setStyles, setAttributes } from 'utils/set-dom-props';
+import { BASE_URL } from '../common/constants.config.ts';
+import { parseMessage } from './post-message.ts';
+import type { StylesDeclaration } from './set-dom-props.ts';
+import { setAttributes, setStyles } from './set-dom-props.ts';
 
 type Params = {
   [key: string]: unknown;
   /** @deprecated use `custom_properties` instead - merged with it if both are set */
   __colors__?: Record<string, string>;
   custom_properties?: Record<string, string>;
+  custom_properties_dark?: Record<string, string>;
   styles?: StylesDeclaration;
   onReveal?: () => void;
 };
@@ -31,15 +32,26 @@ const REVEAL_TIMEOUT = 5000;
  * `styles` is applied last, so a caller passing `visibility` overrides the hiding
  * and brings the white flash back.
  */
-export function createIframe({ __colors__, custom_properties, styles, onReveal, ...params }: Params) {
+export function createIframe({
+  __colors__,
+  custom_properties,
+  custom_properties_dark,
+  styles,
+  onReveal,
+  ...params
+}: Params) {
   const iframe = document.createElement('iframe');
   const query = new URLSearchParams(params as Record<string, string>).toString();
 
   setAttributes(iframe, {
     src: `${BASE_URL}/web/iframe.html?${query}`,
-    // wire format stays __colors__ - only iframe.ejs reads this, and it never sees the
-    // public config names above. custom_properties wins on a key both set.
-    name: JSON.stringify({ __colors__: { ...__colors__, ...custom_properties } }),
+    // wire format stays __colors__ - only iframe.html reads this, and it never sees the
+    // public config names above. custom_properties wins on a key both set. The dark theme's
+    // own values go apart, as __dark_colors__, only when a site sets them
+    name: JSON.stringify({
+      __colors__: { ...__colors__, ...custom_properties },
+      ...(custom_properties_dark && { __dark_colors__: custom_properties_dark }),
+    }),
     tabindex: '0',
     title: 'Comments | Remark42',
   });
@@ -74,7 +86,9 @@ function hideUntilInited(iframe: HTMLIFrameElement, onReveal?: () => void) {
   }
 
   function handleMessage(event: MessageEvent) {
-    if (event.source === iframe.contentWindow && parseMessage(event).inited === true) {
+    // a message whose sender is gone has no source, and an iframe outside the page has no
+    // contentWindow. No source on both sides is not a match
+    if (event.source !== null && event.source === iframe.contentWindow && parseMessage(event).inited === true) {
       reveal();
     }
   }

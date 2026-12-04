@@ -1,0 +1,39 @@
+.tooltip-root {
+  position: relative;
+}
+
+.tooltip {
+  position: absolute;
+  visibility: hidden;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background-color: rgb(var(--primary-text-color));
+  color: rgb(var(--primary-background-color));
+}
+
+.tooltip::after {
+  position: absolute;
+  content: '';
+  border: 6px solid transparent;
+}
+
+.tooltip-root:hover .tooltip {
+  visibility: visible;
+}
+
+.tooltip_permanent {
+  visibility: visible;
+}
+
+.tooltip_top-left {
+  margin-bottom: 10px;
+  bottom: 100%;
+  inset-inline-end: 0;
+
+  &::after {
+    top: 100%;
+    inset-inline-end: 10px;
+    border-top-color: rgb(var(--primary-text-color));
+    border-bottom-width: 0;
+  }
+}

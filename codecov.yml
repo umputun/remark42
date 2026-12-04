@@ -1,9 +1,24 @@
-# The project gate fails on any drop by default. The frontend suite is shedding jest cases whose
-# behaviour the browser suite asserts instead, and codecov measures only the jest half, so every
-# such removal reads as a drop. Half a percent is enough to pass a deliberate removal and still
-# fail a change that stops covering something.
+# The project gate fails on any drop by default. Half a percent is enough to pass a deliberate
+# move of a check into the browser suite, which codecov does not measure, and still fail a change
+# that stops covering something.
 coverage:
   status:
     project:
       default:
         threshold: 0.5%
+
+# Post the first comment only when project coverage drops or changed lines are left uncovered;
+# anything else is on the codecov/project and codecov/patch checks, and a comment already posted
+# keeps being updated. coverage_drop is documented to apply the threshold above, but codecov looks
+# for it directly under project, where its validator rejects it, so any drop of more than 0.01%
+# posts. Every commit gets one upload, the dependency-free unit run.
+comment:
+  require_changes: "coverage_drop OR uncovered_patch"
+  after_n_builds: 1
+
+# codecov reads its settings from this file only, so paths here are as the frontend uploads
+# report them, relative to frontend/apps/remark42: the stand-ins the unit tests load are not code
+# under test
+ignore:
+  - app/__stubs__
+  - app/tests

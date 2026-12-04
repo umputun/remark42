@@ -1,4 +1,4 @@
-import { defineMessages } from 'common/intl';
+import { defineMessages } from '../../common/intl.ts';
 
 export const messages = defineMessages<string>({
   signin: {
@@ -15,15 +15,21 @@ export const messages = defineMessages<string>({
   },
   usernameRestriction: {
     id: 'auth.symbols-restriction',
-    defaultMessage: 'Name may only contain letters, numbers, underscores and spaces',
+    defaultMessage:
+      'Name must be 3 to 64 characters long and may only contain letters, numbers, underscores, dots, hyphens and spaces',
+  },
+  emailUsernameRestriction: {
+    id: 'auth.email-symbols-restriction',
+    defaultMessage:
+      'Name must be 3 to 64 characters long and may only contain letters, numbers, underscores, hyphens and spaces',
   },
   emailAddress: {
     id: 'auth.email-address',
     defaultMessage: 'Email address',
   },
   token: {
-    id: 'token',
-    defaultMessage: 'Paste the token from the email',
+    id: 'token.pasteOrLink',
+    defaultMessage: 'Paste the token from the email, or click the link in it',
   },
   expiredToken: {
     id: 'token.expired',
@@ -44,6 +50,11 @@ export const messages = defineMessages<string>({
   back: {
     id: 'auth.back',
     defaultMessage: 'Back',
+  },
+  // the email subscription's own word for its close button, which says what this one does too
+  close: {
+    id: 'subscribeByEmail.close',
+    defaultMessage: 'Close',
   },
   loading: {
     id: 'auth.loading',

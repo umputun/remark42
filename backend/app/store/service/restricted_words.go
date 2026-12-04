@@ -1,12 +1,20 @@
 package service
 
 import (
+	"fmt"
+	"html"
+	"net/url"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	log "github.com/go-pkgz/lgr"
+	"github.com/microcosm-cc/bluemonday"
 )
 
 // RestrictedWordsLister provides restricted words in comments per site
@@ -24,6 +32,55 @@ func (l StaticRestrictedWordsLister) List(_ string) (restricted []string, err er
 	return l.Words, nil
 }
 
+// FileRestrictedWordsLister provides restricted words for every site from a file, one pattern per line,
+// added to Words. Empty lines and lines starting with # are skipped. The file is read again when its
+// modification time or size changes; if it can't be read, the last successfully read patterns stay in use.
+type FileRestrictedWordsLister struct {
+	Path  string
+	Words []string
+
+	mu    sync.Mutex
+	mtime time.Time
+	size  int64
+	file  []string
+}
+
+// List provides restricted words from the file and Words (ignores siteID)
+func (l *FileRestrictedWordsLister) List(_ string) (restricted []string, err error) {
+	if err := l.Load(); err != nil {
+		log.Printf("[WARN] restricted words file %s: %v", l.Path, err)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Concat(l.Words, l.file), nil
+}
+
+// Load reads the file if its modification time or size changed since the last read
+func (l *FileRestrictedWordsLister) Load() error {
+	fi, err := os.Stat(l.Path)
+	if err != nil {
+		return fmt.Errorf("failed to stat: %w", err)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if fi.ModTime().Equal(l.mtime) && fi.Size() == l.size {
+		return nil
+	}
+	data, err := os.ReadFile(l.Path)
+	if err != nil {
+		return fmt.Errorf("failed to read: %w", err)
+	}
+	var words []string
+	// editors that save "UTF-8 with BOM" put U+FEFF before the first line, which TrimSpace keeps
+	for line := range strings.Lines(strings.TrimPrefix(string(data), "\ufeff")) {
+		if w := strings.TrimSpace(line); w != "" && !strings.HasPrefix(w, "#") {
+			words = append(words, w)
+		}
+	}
+	l.mtime, l.size, l.file = fi.ModTime(), fi.Size(), words
+	return nil
+}
+
 // RestrictedWordsMatcher matches comment text against restricted words
 type RestrictedWordsMatcher struct {
 	lister RestrictedWordsLister
@@ -34,7 +91,9 @@ func NewRestrictedWordsMatcher(lister RestrictedWordsLister) *RestrictedWordsMat
 	return &RestrictedWordsMatcher{lister: lister}
 }
 
-// Match matches comment text against restricted words for specified site
+// Match matches rendered comment text against restricted words for specified site.
+// The html is checked as it is and with percent-escapes decoded (for words in link and image addresses, which
+// the sanitizer stores percent-encoded when they are not ASCII), and so is the text with the tags removed.
 func (m *RestrictedWordsMatcher) Match(siteID, text string) bool {
 	restrictedWords, err := m.lister.List(siteID)
 	if err != nil {
@@ -46,42 +105,53 @@ func (m *RestrictedWordsMatcher) Match(siteID, text string) bool {
 	}
 
 	tokens := m.tokenize(text)
+	tokens = append(tokens, m.tokenize(visibleText(text))...)
+	tokens = append(tokens, m.tokenize(percentDecoded(text))...)
 	trie := newWildcardTrie(restrictedWords...)
 
 	return slices.ContainsFunc(tokens, trie.check)
 }
 
+// rePercentEscapes matches a run of percent-escaped bytes
+var rePercentEscapes = regexp.MustCompile(`(?:%[0-9A-Fa-f]{2})+`)
+
+// percentDecoded returns text with every run of percent-escaped bytes decoded. A "%" that starts no escape stays
+// as it is, and an escape cut in the middle of a character decodes to bytes that are no letter, so they end a word.
+func percentDecoded(text string) string {
+	return rePercentEscapes.ReplaceAllStringFunc(text, func(run string) string {
+		decoded, err := url.PathUnescape(run)
+		if err != nil { // can't happen, a run of well-formed escapes always decodes
+			return run
+		}
+		return decoded
+	})
+}
+
+// tagStripper removes every tag; built once, a built policy is safe for concurrent use
+var tagStripper = bluemonday.StrictPolicy()
+
+// visibleText returns what a reader sees of rendered comment html: tags removed, entities decoded and
+// characters which are not displayed (soft hyphen, zero-width space and joiners, variation selectors) dropped.
+// Without it any markup or invisible character inside a word splits it in two tokens.
+func visibleText(commentHTML string) string {
+	text := html.UnescapeString(tagStripper.Sanitize(commentHTML))
+	return strings.Map(func(r rune) rune {
+		// a format character is not displayed, except the few that are signs put before a number
+		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) &&
+			!unicode.Is(unicode.Prepended_Concatenation_Mark, r) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
 func (m *RestrictedWordsMatcher) tokenize(text string) []string {
-	tokens := make([]string, 0, 10) // accumulator for tokens
-	word := false                   // flag shows if current range is word
-	start := 0                      // beginning of the current range
-
-	for pos, r := range text {
-		if unicode.IsLetter(r) || unicode.IsNumber(r) {
-			if !word {
-				// everything from start to pos - 1 is not a word, so reset start and start word tracking
-				start = pos
-				word = true
-			}
-			continue
-		}
-
-		if word && start < pos {
-			// everything from start to pos - 1 is a word, so add it as a token and reset start
-			tokens = append(tokens, strings.ToLower(text[start:pos]))
-			start = pos
-		}
-
-		// exited the word
-		word = false
+	tokens := strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+	})
+	for i := range tokens {
+		tokens[i] = strings.ToLower(tokens[i])
 	}
-
-	// since we append tokens when we already left the word (on next iteration),
-	// we need to do it manually for the last iteration
-	if word {
-		tokens = append(tokens, strings.ToLower(text[start:]))
-	}
-
 	return tokens
 }
 

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { authHeaders, clockSkewMs, jwtPayload, requestBody, requestURL } from './fetcher-core.ts';
+import { invalidToken, validToken } from '../__stubs__/jwt.ts';
+import {
+  authHeaders,
+  clockSkewMs,
+  frameHeaders,
+  isJwtExpired,
+  jwtLifetimeMs,
+  jwtPayload,
+  requestBody,
+  requestURL,
+  sameOrigin,
+} from './fetcher-core.ts';
 
 /**
  * base64url is not base64: `-` stands in for `+` and `_` for `/`. The payload below is chosen to
@@ -16,6 +27,12 @@ describe('jwtPayload', () => {
 
   it('substitutes the base64url alphabet', () => {
     assert.deepEqual(jwtPayload(B64URL_TOKEN), { jti: '603~1e?6t' });
+  });
+
+  // atob gives one character per byte, so without decoding the bytes as UTF-8 a name outside ASCII
+  // would read as two characters per letter
+  it('decodes the payload as UTF-8', () => {
+    assert.deepEqual(jwtPayload('h.eyJuYW1lIjoiWm_DqyDDmGxzZW4ifQ.s'), { name: 'Zoë Ølsen' });
   });
 
   // returning null instead of throwing is what lets a request whose token this widget cannot read
@@ -47,6 +64,39 @@ describe('jwtPayload', () => {
 
     assert.equal(jwtPayload('h.!!!!.s'), null);
     assert.equal(errors.mock.callCount(), 1);
+  });
+});
+
+/**
+ * The token in __stubs__ expired in January 2020, so `isJwtExpired` answers true against a real
+ * clock whatever it does with the claim. The expiry cases below pin `Date.now` on either side of
+ * the token's own `exp` instead, which is the only way the comparison itself is under test.
+ */
+describe('isJwtExpired', () => {
+  // exp is in seconds, Date.now in milliseconds, and getting that conversion wrong is the mistake
+  // worth catching: a token would then read as valid for a thousand times its lifetime
+  it('is not expired a second before exp', (t) => {
+    t.mock.method(Date, 'now', () => 1579986981 * 1000);
+    assert.equal(isJwtExpired(validToken), false);
+  });
+
+  it('is not expired exactly at exp', (t) => {
+    t.mock.method(Date, 'now', () => 1579986982 * 1000);
+    assert.equal(isJwtExpired(validToken), false);
+  });
+
+  it('is expired a second after exp', (t) => {
+    t.mock.method(Date, 'now', () => 1579986983 * 1000);
+    assert.equal(isJwtExpired(validToken), true);
+  });
+
+  // the sign-in and the email subscription tell a token that is no token at all by the throw
+  it('throws on a truncated token', () => {
+    assert.throws(() => isJwtExpired(invalidToken));
+  });
+
+  it('throws when there is no payload segment at all', () => {
+    assert.throws(() => isJwtExpired('not-a-token'));
   });
 });
 
@@ -111,7 +161,7 @@ describe('requestURL', () => {
   it('keeps the caller query beside it', () => {
     assert.equal(
       requestURL('http://x/api', '/find', { url: 'http://p/', sort: '-active' }, 'remark'),
-      'http://x/api/find?site=remark&url=http%3A%2F%2Fp%2F&sort=-active'
+      'http://x/api/find?site=remark&url=http%3A%2F%2Fp%2F&sort=-active',
     );
   });
 
@@ -122,7 +172,7 @@ describe('requestURL', () => {
   it('renders a numeric value', () => {
     assert.equal(
       requestURL('http://x/api', '/vote/1', { vote: 1 }, 'remark'),
-      'http://x/api/vote/1?site=remark&vote=1'
+      'http://x/api/vote/1?site=remark&vote=1',
     );
   });
 
@@ -211,5 +261,77 @@ describe('authHeaders', () => {
 
   it('omits both for empty values', () => {
     assert.deepEqual(authHeaders('', ''), {});
+  });
+});
+
+describe('jwtLifetimeMs', () => {
+  it('is the distance between the two claims, in milliseconds', () => {
+    assert.equal(jwtLifetimeMs({ iat: 1000, exp: 1300 }), 300000);
+  });
+
+  // null means "this token does not say", and the fetcher then keeps sending it as it always did
+  it('is null without an issue time', () => {
+    assert.equal(jwtLifetimeMs({ exp: 1300 }), null);
+  });
+
+  it('is null without an expiry', () => {
+    assert.equal(jwtLifetimeMs({ iat: 1000 }), null);
+  });
+
+  // the backend writes such a token when it sets new claims on one that has expired. null would
+  // read as "never expires" and the token would be sent for the rest of the page's life
+  it('is negative, not null, for a token that had expired when it was issued', () => {
+    assert.equal(jwtLifetimeMs({ iat: 1300, exp: 1000 }), -300000);
+  });
+
+  it('is zero for a token that expires as it is issued', () => {
+    assert.equal(jwtLifetimeMs({ iat: 1300, exp: 1300 }), 0);
+  });
+
+  it('is null for claims that are not numbers', () => {
+    assert.equal(jwtLifetimeMs({ iat: '1000', exp: '1300' }), null);
+  });
+
+  it('is null for a payload that could not be decoded', () => {
+    assert.equal(jwtLifetimeMs(null), null);
+  });
+});
+
+describe('frameHeaders', () => {
+  it('asks for partitioned cookies from a third-party frame over https', () => {
+    assert.deepEqual(frameHeaders(true, true, true), { 'X-Remark42-Partitioned-Cookie': '1' });
+  });
+
+  // a partitioned cookie has to be Secure, so over http the backend has nothing to add
+  it('sends nothing from a third-party frame over http', () => {
+    assert.deepEqual(frameHeaders(true, false, true), {});
+  });
+
+  it('sends nothing when the widget and the page share a host', () => {
+    assert.deepEqual(frameHeaders(false, true, true), {});
+    assert.deepEqual(frameHeaders(false, false, true), {});
+  });
+
+  // the last-comments widget runs on a host page and calls the api across origins. when that page
+  // is itself framed by another host, the header would turn its request into a preflighted one,
+  // and the backend's CORS list does not carry it
+  it('sends nothing from a document that is not on the api origin', () => {
+    assert.deepEqual(frameHeaders(true, true, false), {});
+  });
+});
+
+describe('sameOrigin', () => {
+  it('holds for a url under the origin', () => {
+    assert.equal(sameOrigin('https://remark42.example.com/sub', 'https://remark42.example.com'), true);
+  });
+
+  it('tells hosts, ports and schemes apart', () => {
+    assert.equal(sameOrigin('https://remark42.example.com', 'https://blog.example.com'), false);
+    assert.equal(sameOrigin('https://remark42.example.com:8443', 'https://remark42.example.com'), false);
+    assert.equal(sameOrigin('http://remark42.example.com', 'https://remark42.example.com'), false);
+  });
+
+  it('is false for a url that cannot be parsed', () => {
+    assert.equal(sameOrigin('not a url', 'https://remark42.example.com'), false);
   });
 });

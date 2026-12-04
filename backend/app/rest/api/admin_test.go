@@ -1,16 +1,20 @@
 package api
 
 import (
-	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,60 +26,41 @@ import (
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 
+	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/store"
 	adminstore "github.com/umputun/remark42/backend/app/store/admin"
 	"github.com/umputun/remark42/backend/app/store/engine"
+	"github.com/umputun/remark42/backend/app/store/image"
 	"github.com/umputun/remark42/backend/app/store/service"
 )
 
 func TestAdmin_Delete(t *testing.T) {
-	ts, _, teardown := startupT(t)
-	defer teardown()
+	ts, _ := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", User: store.User{ID: "id", Name: "name"},
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
-	c2 := store.Comment{Text: "test test #2", User: store.User{ID: "id", Name: "name"}, ParentID: "p1",
+	c2 := store.Comment{Text: "test test #2", User: store.User{ID: "id", Name: "name"},
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
 
 	id1 := addComment(t, c1, ts)
 	addComment(t, c2, ts)
 
 	// check last comments
-	res, code := get(t, ts.URL+"/api/v1/last/2?site=remark42")
-	assert.Equal(t, http.StatusOK, code)
-	comments := []store.Comment{}
-	err := json.Unmarshal([]byte(res), &comments)
-	assert.NoError(t, err)
+	comments := callJSON[[]store.Comment](t, http.MethodGet, ts.URL+"/api/v1/last/2?site=remark42", "", "")
 	assert.Equal(t, 2, len(comments), "should have 2 comments")
 
 	// check multi count
-	resp, err := post(t, ts.URL+"/api/v1/counts?site=remark42", `["https://radio-t.com/blah","https://radio-t.com/blah2"]`)
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	bb, err := io.ReadAll(resp.Body)
-	assert.NoError(t, resp.Body.Close())
-	assert.NoError(t, err)
-	j := []store.PostInfo{}
-	err = json.Unmarshal(bb, &j)
-	assert.NoError(t, err)
+	j := callJSON[[]store.PostInfo](t, http.MethodPost, ts.URL+"/api/v1/counts?site=remark42", `["https://radio-t.com/blah","https://radio-t.com/blah2"]`, adminPasswd)
 	assert.Equal(t, []store.PostInfo{{URL: "https://radio-t.com/blah", Count: 2},
 		{URL: "https://radio-t.com/blah2", Count: 0}}, j)
 
 	// delete a comment
-	req, err := http.NewRequest(http.MethodDelete,
-		fmt.Sprintf("%s/api/v1/admin/comment/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1), http.NoBody)
-	require.NoError(t, err)
-	requireAdminOnly(t, req)
-	resp, err = sendReq(req, adminUmputunToken)
-	assert.NoError(t, err)
-	assert.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	body, code := getWithDevAuth(t, fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1))
+	_, code := callAdminOnly(t, http.MethodDelete, fmt.Sprintf("%s/api/v1/admin/comment/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1),
+		adminUmputunToken)
 	assert.Equal(t, http.StatusOK, code)
-	cr := store.Comment{}
-	err = json.Unmarshal([]byte(body), &cr)
-	assert.NoError(t, err)
+
+	cr := callJSON[store.Comment](t, http.MethodGet,
+		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1), "", devToken)
 	assert.Equal(t, "", cr.Text)
 	assert.True(t, cr.Deleted)
 
@@ -97,31 +82,18 @@ func TestAdmin_Delete(t *testing.T) {
 	}, waitTimeout, httpPoll)
 
 	// check count updated
-	res, code = get(t, ts.URL+"/api/v1/count?site=remark42&url=https://radio-t.com/blah")
-	assert.Equal(t, http.StatusOK, code)
-	b := map[string]any{}
-	err = json.Unmarshal([]byte(res), &b)
-	assert.NoError(t, err)
+	b := callJSON[map[string]any](t, http.MethodGet, ts.URL+"/api/v1/count?site=remark42&url=https://radio-t.com/blah", "", "")
 	t.Logf("%#v", b)
 	assert.Equal(t, 1.0, b["count"], "should report 1 comments")
 
 	// check multi count updated
-	resp, err = post(t, ts.URL+"/api/v1/counts?site=remark42", `["https://radio-t.com/blah","https://radio-t.com/blah2"]`)
-	assert.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	bb, err = io.ReadAll(resp.Body)
-	assert.NoError(t, resp.Body.Close())
-	assert.NoError(t, err)
-	j = []store.PostInfo{}
-	err = json.Unmarshal(bb, &j)
-	assert.NoError(t, err)
+	j = callJSON[[]store.PostInfo](t, http.MethodPost, ts.URL+"/api/v1/counts?site=remark42", `["https://radio-t.com/blah","https://radio-t.com/blah2"]`, adminPasswd)
 	assert.Equal(t, []store.PostInfo{{URL: "https://radio-t.com/blah", Count: 1},
 		{URL: "https://radio-t.com/blah2", Count: 0}}, j)
 }
 
 func TestAdmin_Title(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	srv.DataService.TitleExtractor = service.NewTitleExtractor(http.Client{Timeout: time.Second}, []string{"127.0.0.1"})
 	tss := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,32 +113,64 @@ func TestAdmin_Title(t *testing.T) {
 
 	c1 := store.Comment{Text: "test test #1", User: store.User{ID: "id", Name: "name"},
 		Locator: store.Locator{SiteID: "remark42", URL: tss.URL + "/post1"}}
-	c2 := store.Comment{Text: "test test #2", User: store.User{ID: "id", Name: "name"}, ParentID: "p1",
+	c2 := store.Comment{Text: "test test #2", User: store.User{ID: "id", Name: "name"},
 		Locator: store.Locator{SiteID: "remark42", URL: tss.URL + "/post2"}}
 
 	id1 := addComment(t, c1, ts)
 	addComment(t, c2, ts)
 
-	req, err := http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/title/%s?site=remark42&url=%s/post1", ts.URL, id1, tss.URL), http.NoBody)
-	assert.NoError(t, err)
-	requireAdminOnly(t, req)
-	resp, err := sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	_, code := callAdminOnly(t, http.MethodPut, fmt.Sprintf("%s/api/v1/admin/title/%s?site=remark42&url=%s/post1", ts.URL, id1, tss.URL),
+		adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 
-	body, code := get(t, fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=%s/post1", ts.URL, id1, tss.URL))
-	require.Equal(t, http.StatusOK, code)
-	cr := store.Comment{}
-	err = json.Unmarshal([]byte(body), &cr)
-	assert.NoError(t, err)
+	cr := callJSON[store.Comment](t, http.MethodGet,
+		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=%s/post1", ts.URL, id1, tss.URL), "", "")
 	assert.Equal(t, "post1 blah 123", cr.PostTitle)
 }
 
+// TestAdmin_TitleKeptWhenPageFails runs the title update the way cleanup --title does, one request per
+// comment of a post, against a page that can no longer be read: every comment keeps the title it has
+func TestAdmin_TitleKeptWhenPageFails(t *testing.T) {
+	ts, srv := startupT(t)
+
+	var pageDown atomic.Bool
+	tss := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if pageDown.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, err := w.Write([]byte("<html><title>post1 blah 123</title><body> 2222</body></html>"))
+		assert.NoError(t, err)
+	}))
+	defer tss.Close()
+
+	srv.DataService.TitleExtractor = service.NewTitleExtractor(http.Client{Timeout: time.Second}, []string{"127.0.0.1"})
+	ids := make([]string, 3)
+	for i := range ids {
+		ids[i] = addComment(t, store.Comment{Text: fmt.Sprintf("test test #%d", i), User: store.User{ID: "id", Name: "name"},
+			Locator: store.Locator{SiteID: "remark42", URL: tss.URL + "/post1"}}, ts)
+	}
+
+	// the page stops answering, and the title cache no longer holds its title
+	pageDown.Store(true)
+	require.NoError(t, srv.DataService.TitleExtractor.Close())
+	srv.DataService.TitleExtractor = service.NewTitleExtractor(http.Client{Timeout: time.Second}, []string{"127.0.0.1"})
+
+	for _, id := range ids {
+		_, code := call(t, http.MethodPut,
+			fmt.Sprintf("%s/api/v1/admin/title/%s?site=remark42&url=%s/post1", ts.URL, id, tss.URL), "", adminUmputunToken)
+		assert.Equal(t, http.StatusInternalServerError, code, "title of comment %s not updated", id)
+	}
+
+	for _, id := range ids {
+		cr := callJSON[store.Comment](t, http.MethodGet,
+			fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=%s/post1", ts.URL, id, tss.URL), "", "")
+		assert.Equal(t, "post1 blah 123", cr.PostTitle, "title of comment %s kept", id)
+	}
+}
+
 func TestAdmin_DeleteUser(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Orig: "o test test #1", User: store.User{ID: "id1", Name: "name"},
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
@@ -183,20 +187,13 @@ func TestAdmin_DeleteUser(t *testing.T) {
 	_, err = srv.DataService.Create(c3)
 	assert.NoError(t, err)
 
-	req, err := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42", ts.URL, "id2"), http.NoBody)
-	assert.NoError(t, err)
-	requireAdminOnly(t, req)
-	resp, err := sendReq(req, adminUmputunToken)
-	assert.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	_, code := callAdminOnly(t, http.MethodDelete, fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42", ts.URL, "id2"),
+		adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 
 	// all 3 comments here, but for id2 they deleted
-	res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time")
-	assert.Equal(t, http.StatusOK, code)
-	cmntWithInfo := commentsWithInfo{}
-	err = json.Unmarshal([]byte(res), &cmntWithInfo)
-	assert.NoError(t, err)
+	cmntWithInfo := callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time", "", "")
 	require.Equal(t, 3, len(cmntWithInfo.Comments), "should have 3 comment")
 
 	// id1 comment untouched
@@ -213,59 +210,243 @@ func TestAdmin_DeleteUser(t *testing.T) {
 
 	assert.Equal(t, "", cmntWithInfo.Comments[2].Text)
 	assert.Equal(t, "", cmntWithInfo.Comments[2].Orig)
-	assert.Equal(t, store.User{Name: "deleted", ID: "deleted", Picture: "", Admin: false, Blocked: false, IP: ""}, cmntWithInfo.Comments[1].User)
+	assert.Equal(t, store.User{Name: "deleted", ID: "deleted", Picture: "", Admin: false, Blocked: false, IP: ""}, cmntWithInfo.Comments[2].User)
 	assert.True(t, cmntWithInfo.Comments[2].Deleted)
 }
 
+// an admin deleting a comment removes the author's own upload and keeps another user's upload the comment showed
+func TestAdmin_DeleteCommentPictures(t *testing.T) {
+	ts, srv := startupT(t)
+
+	fs := &image.FileSystem{Location: t.TempDir(), Staging: t.TempDir()}
+	imgSvc := image.NewService(fs, image.ServiceParams{ImageAPI: srv.RemarkURL + "/api/v1/picture/"})
+	defer imgSvc.Close(context.Background())
+	srv.DataService.ImageService = imgSvc
+
+	for _, id := range []string{"user1/own.png", "user2/other.png"} {
+		require.NoError(t, fs.Save(id, []byte("image data")))
+		require.NoError(t, fs.Commit(id))
+	}
+	now := time.Now()
+	for _, c := range []store.Comment{
+		{ID: "c1", Text: `<img src="` + srv.RemarkURL + `/api/v1/picture/user1/own.png"/> <img src="` + srv.RemarkURL +
+			`/api/v1/picture/user2/other.png"/>`, Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
+			User: store.User{ID: "user1", Name: "user1"}, Timestamp: now},
+		{ID: "c2", Text: `<img src="` + srv.RemarkURL + `/api/v1/picture/user2/other.png"/>`,
+			Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah2"},
+			User:    store.User{ID: "user2", Name: "user2"}, Timestamp: now.Add(time.Second)},
+	} {
+		_, err := srv.DataService.Engine.Create(c) // directly to the engine, the pictures are already committed
+		require.NoError(t, err)
+	}
+
+	_, code := call(t, http.MethodDelete,
+		ts.URL+"/api/v1/admin/comment/c1?site=remark42&url=https://radio-t.com/blah", "", adminPasswd)
+	require.Equal(t, http.StatusOK, code)
+
+	_, err := fs.Load("user1/own.png")
+	assert.Error(t, err, "the author's own upload removed")
+	data, err := fs.Load("user2/other.png")
+	require.NoError(t, err, "another user's upload kept, though the deleted comment showed it")
+	assert.Equal(t, "image data", string(data))
+}
+
+// every route that deletes a user's comments removes the pictures used in them and keeps those of other users
+func TestAdmin_DeleteUserPictures(t *testing.T) {
+	deleteMeReq := func(t *testing.T, srv *Rest, tsURL string) (method, url string) {
+		return http.MethodGet, tsURL + "/api/v1/admin/deleteme?token=" + deleteMeToken(t, srv, "remark42", "user1", "")
+	}
+	tbl := []struct {
+		name  string
+		reqFn func(t *testing.T, srv *Rest, tsURL string) (method, url string)
+	}{
+		{name: "admin delete user", reqFn: func(_ *testing.T, _ *Rest, tsURL string) (method, url string) {
+			return http.MethodDelete, tsURL + "/api/v1/admin/user/user1?site=remark42"
+		}},
+		{name: "delete me", reqFn: deleteMeReq},
+		{name: "permanent block", reqFn: func(_ *testing.T, _ *Rest, tsURL string) (method, url string) {
+			return http.MethodPut, tsURL + "/api/v1/admin/user/user1?site=remark42&block=1"
+		}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts, srv := startupT(t)
+
+			fs := &image.FileSystem{Location: t.TempDir(), Staging: t.TempDir()}
+			imgSvc := image.NewService(fs, image.ServiceParams{ImageAPI: srv.RemarkURL + "/api/v1/picture/"})
+			defer imgSvc.Close(context.Background())
+			srv.DataService.ImageService = imgSvc
+
+			for _, id := range []string{"user1/own.png", "user2/other.png"} {
+				require.NoError(t, fs.Save(id, []byte("image data")))
+				require.NoError(t, fs.Commit(id))
+			}
+			// distinct timestamps: bolt keys a user's comment references by timestamp alone
+			now := time.Now()
+			locator := func(page string) store.Locator {
+				return store.Locator{SiteID: "remark42", URL: "https://radio-t.com/" + page}
+			}
+			for _, c := range []store.Comment{
+				{ID: "c1", Text: `<img src="` + srv.RemarkURL + `/api/v1/picture/user1/own.png"/>`, Locator: locator("blah"),
+					User: store.User{ID: "user1", Name: "user1"}, Timestamp: now},
+				{ID: "c2", Text: `<img src="` + srv.RemarkURL + `/api/v1/picture/user2/other.png"/>`, Locator: locator("blah2"),
+					User: store.User{ID: "user2", Name: "user2"}, Timestamp: now.Add(time.Second)},
+				// user1 shows user2's upload on a page user2 has not commented on
+				{ID: "c3", Text: `<img src="` + srv.RemarkURL + `/api/v1/picture/user2/other.png"/>`, Locator: locator("blah3"),
+					User: store.User{ID: "user1", Name: "user1"}, Timestamp: now.Add(2 * time.Second)},
+			} {
+				_, err := srv.DataService.Engine.Create(c) // directly to the engine, the picture is already committed
+				require.NoError(t, err)
+			}
+
+			method, url := tt.reqFn(t, srv, ts.URL)
+			_, code := call(t, method, url, "", adminPasswd)
+			require.Equal(t, http.StatusOK, code)
+
+			_, err := fs.Load("user1/own.png")
+			assert.Error(t, err, "picture from the deleted user's comment removed")
+			data, err := fs.Load("user2/other.png")
+			require.NoError(t, err, "another user's upload kept, though the deleted user's comment showed it")
+			assert.Equal(t, "image data", string(data))
+		})
+	}
+}
+
+// a site admin's deletion removed the avatar every site of the server shares
+func TestAdmin_DeleteUserKeepsAvatar(t *testing.T) {
+	for _, commented := range []bool{true, false} {
+		t.Run(fmt.Sprintf("commented on this site %v", commented), func(t *testing.T) {
+			ts, srv := startupT(t)
+			avatars := srv.Authenticator.AvatarProxy().Store
+
+			avatarID, err := avatars.Put("user1", strings.NewReader("picture"))
+			require.NoError(t, err)
+			if commented {
+				_, err = srv.DataService.Create(store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
+					URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1", ID: "user1",
+					Picture: "https://demo.remark42.com/api/v1/avatar/" + avatarID}})
+				require.NoError(t, err)
+			}
+
+			body, code := call(t, http.MethodDelete, ts.URL+"/api/v1/admin/user/user1?site=remark42", "", adminPasswd)
+			require.Equal(t, http.StatusOK, code, body)
+			_, _, err = avatars.Get(avatarID)
+			require.NoError(t, err, "avatar kept")
+		})
+	}
+}
+
+func TestAdmin_DeleteUserFlushesCache(t *testing.T) {
+	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+	require.NoError(t, err)
+	ts, srv := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
+
+	c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
+		User: store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/pic.image"}}
+	_, err = srv.DataService.Create(c)
+	require.NoError(t, err)
+
+	findText := func() string {
+		cmnts := callJSON[commentsWithInfo](t, http.MethodGet,
+			ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah", "", "")
+		require.Len(t, cmnts.Comments, 1)
+		return cmnts.Comments[0].Text
+	}
+	deleteUser := func() int {
+		_, code := call(t, http.MethodDelete, ts.URL+"/api/v1/admin/user/user1?site=remark42", "", adminPasswd)
+		return code
+	}
+	require.Contains(t, findText(), "test test #1") // cached from here on
+
+	assert.Equal(t, http.StatusOK, deleteUser())
+	assert.Empty(t, findText(), "cached comments flushed after the deletion")
+}
+
+// the comments are deleted before the avatar, so a failed avatar removal must not leave them in the cache
+func TestAdmin_DeleteMeRequestAvatarRemoveErrorFlushesCache(t *testing.T) {
+	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+	require.NoError(t, err)
+	ts, srv := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
+
+	c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
+		User: store.User{Name: "user1", ID: "user1"}}
+	_, err = srv.DataService.Create(c)
+	require.NoError(t, err)
+
+	findText := func() string {
+		cmnts := callJSON[commentsWithInfo](t, http.MethodGet,
+			ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah", "", "")
+		require.Len(t, cmnts.Comments, 1)
+		return cmnts.Comments[0].Text
+	}
+	require.Contains(t, findText(), "test test #1") // cached from here on
+
+	// a non-empty directory where the avatar file is expected makes Store.Remove fail with a real error
+	avatarFile := testAvatarDir(srv) + "/42/pic.image"
+	require.NoError(t, os.MkdirAll(avatarFile, 0o700))
+	require.NoError(t, os.WriteFile(avatarFile+"/child", []byte("x"), 0o600))
+
+	tkn := deleteMeToken(t, srv, "remark42", "user1", "https://demo.remark42.com/api/v1/avatar/pic.image")
+	_, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/deleteme?token="+tkn, "", adminPasswd)
+	assert.Equal(t, http.StatusInternalServerError, code, "avatar-store failure surfaces")
+	assert.Empty(t, findText(), "cached comments flushed after the deletion")
+}
+
 func TestAdmin_Pin(t *testing.T) {
-	ts, _, teardown := startupT(t)
-	defer teardown()
+	ts, _ := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1",
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
-	c2 := store.Comment{Text: "test test #2", ParentID: "p1",
+	c2 := store.Comment{Text: "test test #2",
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
 
 	id1 := addComment(t, c1, ts)
 	addComment(t, c2, ts)
 
 	pin := func(val int) int {
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err := http.NewRequest(http.MethodPut,
-			fmt.Sprintf("%s/api/v1/admin/pin/%s?site=remark42&url=https://radio-t.com/blah&pin=%d", ts.URL, id1, val), http.NoBody)
-		assert.NoError(t, err)
-		requireAdminOnly(t, req)
-		req.SetBasicAuth("admin", "password")
-		resp, err := client.Do(req)
-		assert.NoError(t, err)
-		assert.NoError(t, resp.Body.Close())
-		return resp.StatusCode
+		_, code := callAdminOnly(t, http.MethodPut, fmt.Sprintf("%s/api/v1/admin/pin/%s?site=remark42&url=https://radio-t.com/blah&pin=%d", ts.URL, id1, val),
+			adminPasswd)
+		return code
 	}
 
 	code := pin(1)
 	assert.Equal(t, http.StatusOK, code)
 
-	body, code := get(t, fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1))
-	assert.Equal(t, http.StatusOK, code)
-	cr := store.Comment{}
-	err := json.Unmarshal([]byte(body), &cr)
-	assert.NoError(t, err)
+	cr := callJSON[store.Comment](t, http.MethodGet,
+		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1), "", "")
 	assert.True(t, cr.Pin)
 
 	code = pin(-1)
 	assert.Equal(t, http.StatusOK, code)
-	body, code = get(t, fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1))
-	assert.Equal(t, http.StatusOK, code)
-	cr = store.Comment{}
-	err = json.Unmarshal([]byte(body), &cr)
-	assert.NoError(t, err)
+	cr = callJSON[store.Comment](t, http.MethodGet,
+		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1), "", "")
 	assert.False(t, cr.Pin)
 }
 
+func TestAdmin_PinFlushesLastComments(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
+		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+		require.NoError(t, err)
+		srv.Cache = cache.NewScache(lru)
+	})
+
+	id := addComment(t, store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}, ts)
+	res, code := get(t, ts.URL+"/api/v1/last/10?site=remark42")
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, res, "test test #1", "the comment is in the last comments, and they are cached")
+	require.NotContains(t, res, `"pin":true`)
+
+	_, code = call(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/pin/"+id+"?site=remark42&url=https://radio-t.com/blah&pin=1", "", adminUmputunToken)
+	require.Equal(t, http.StatusOK, code)
+
+	res, code = get(t, ts.URL+"/api/v1/last/10?site=remark42")
+	require.Equal(t, http.StatusOK, code)
+	assert.Contains(t, res, `"pin":true`, "the cached last comments are dropped when a comment is pinned")
+}
+
 func TestAdmin_Block(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	makeTwoComments := func() {
 		c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
@@ -279,20 +460,13 @@ func TestAdmin_Block(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	block := func(val int, ttl string) (code int, body []byte) {
+	block := func(val int, ttl string) (code int, body string) {
 		url := fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42&block=%d", ts.URL, "user1", val)
 		if ttl != "" {
 			url = url + "&ttl=" + ttl
 		}
-		req, err := http.NewRequest(http.MethodPut, url, http.NoBody)
-		assert.NoError(t, err)
-		requireAdminOnly(t, req)
-		resp, err := sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		body, err = io.ReadAll(resp.Body)
-		assert.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		return resp.StatusCode, body
+		body, code = callAdminOnly(t, http.MethodPut, url, adminUmputunToken)
+		return code, body
 	}
 
 	makeTwoComments()
@@ -301,7 +475,7 @@ func TestAdmin_Block(t *testing.T) {
 	code, body := block(1, "")
 	require.Equal(t, http.StatusOK, code)
 	j := R.JSON{}
-	err := json.Unmarshal(body, &j)
+	err := json.Unmarshal([]byte(body), &j)
 	assert.NoError(t, err)
 	assert.Equal(t, "user1", j["user_id"])
 	assert.Equal(t, true, j["block"])
@@ -311,29 +485,15 @@ func TestAdmin_Block(t *testing.T) {
 	assert.False(t, srv.DataService.IsBlocked("remark42", "user2"))
 
 	// get last to confirm one comment deleted
-	bodyStr, code := get(t, ts.URL+"/api/v1/last/10?site=remark42")
-	assert.Equal(t, http.StatusOK, code)
-	pi := []store.PostInfo{}
-	assert.NoError(t, json.Unmarshal([]byte(bodyStr), &pi))
+	pi := callJSON[[]store.PostInfo](t, http.MethodGet, ts.URL+"/api/v1/last/10?site=remark42", "", "")
 	assert.Equal(t, 1, len(pi), "last status updated, one comment left")
 
 	// check if count call has one comment left
-	resp, err := post(t, ts.URL+"/api/v1/counts?site=remark42", `["https://radio-t.com/blah"]`)
-	assert.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	body, err = io.ReadAll(resp.Body)
-	assert.NoError(t, err)
-	assert.NoError(t, resp.Body.Close())
-	pi = []store.PostInfo{}
-	err = json.Unmarshal(body, &pi)
-	assert.NoError(t, err)
+	pi = callJSON[[]store.PostInfo](t, http.MethodPost, ts.URL+"/api/v1/counts?site=remark42", `["https://radio-t.com/blah"]`, adminPasswd)
 	assert.Equal(t, []store.PostInfo{{URL: "https://radio-t.com/blah", Count: 1}}, pi)
 
-	res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time")
-	assert.Equal(t, http.StatusOK, code)
-	comments := commentsWithInfo{}
-	err = json.Unmarshal([]byte(res), &comments)
-	assert.NoError(t, err)
+	comments := callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time", "", "")
 	require.Equal(t, 2, len(comments.Comments), "should have 2 comments")
 	assert.Equal(t, "", comments.Comments[0].Text, "permanent block clear comment")
 	assert.True(t, comments.Comments[0].Deleted, "permanent block set deleted comment's status")
@@ -341,7 +501,7 @@ func TestAdmin_Block(t *testing.T) {
 	// unblock
 	code, body = block(-1, "")
 	require.Equal(t, http.StatusOK, code)
-	err = json.Unmarshal(body, &j)
+	err = json.Unmarshal([]byte(body), &j)
 	assert.NoError(t, err)
 	assert.Equal(t, false, j["block"])
 
@@ -353,11 +513,8 @@ func TestAdmin_Block(t *testing.T) {
 	require.True(t, srv.DataService.IsBlocked("remark42", "user1"), "user1 blocked with ttl")
 
 	// get as regular user
-	res, code = get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time")
-	assert.Equal(t, http.StatusOK, code)
-	comments = commentsWithInfo{}
-	err = json.Unmarshal([]byte(res), &comments)
-	assert.NoError(t, err)
+	comments = callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time", "", "")
 	require.Equal(t, 4, len(comments.Comments), "should have 4 comments")
 	assert.Equal(t, "test test #1", comments.Comments[2].Text, "comment not removed and not cleared")
 	assert.False(t, comments.Comments[2].Deleted, "not deleted")
@@ -371,11 +528,8 @@ func TestAdmin_Block(t *testing.T) {
 		return !srv.DataService.IsBlocked("remark42", "user1")
 	}, waitTimeout, pollInterval, "block with ttl did not expire")
 
-	res, code = get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time")
-	assert.Equal(t, http.StatusOK, code)
-	comments = commentsWithInfo{}
-	err = json.Unmarshal([]byte(res), &comments)
-	assert.NoError(t, err)
+	comments = callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time", "", "")
 	require.Equal(t, 4, len(comments.Comments), "should have 4 comments")
 	assert.Equal(t, "test test #1", comments.Comments[2].Text, "restored")
 	assert.False(t, comments.Comments[2].Deleted)
@@ -384,9 +538,103 @@ func TestAdmin_Block(t *testing.T) {
 	assert.False(t, srv.DataService.IsBlocked("remark42", "user2"))
 }
 
+// putBlockUser sends PUT /admin/user/{userID} with the given query and returns the status and body.
+// Each case below blocks a user of its own, so every request has its own path and its own bucket
+// in the 10 req/s limiter of the admin routes.
+func putBlockUser(t *testing.T, tsURL, userID, query string) (code int, body string) {
+	t.Helper()
+	body, code = call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42&%s", tsURL, userID, query), "", adminUmputunToken)
+	return code, body
+}
+
+func TestAdmin_BlockRejectsBadTTL(t *testing.T) {
+	ts, srv := startupT(t)
+
+	tbl := []struct {
+		name, userID, query string
+		blockedBefore       bool
+	}{
+		{"day unit", "bad-day", "block=1&ttl=7d", false},
+		{"not a duration", "bad-word", "block=1&ttl=week", false},
+		{"negative", "bad-negative", "block=1&ttl=-1h", false},
+		{"unblock with bad ttl", "bad-unblock", "block=0&ttl=7d", true},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
+			id, err := srv.DataService.Create(store.Comment{Text: "kept text", Locator: locator,
+				User: store.User{Name: tt.userID, ID: tt.userID}})
+			require.NoError(t, err)
+			if tt.blockedBefore {
+				require.NoError(t, srv.DataService.SetBlock("remark42", tt.userID, true, time.Hour))
+			}
+
+			code, body := putBlockUser(t, ts.URL, tt.userID, tt.query)
+			assert.Equal(t, http.StatusBadRequest, code, "a bad ttl is rejected, %s", body)
+			assert.Contains(t, body, "invalid ttl")
+			assert.Equal(t, tt.blockedBefore, srv.DataService.IsBlocked("remark42", tt.userID), "block status unchanged")
+			c, err := srv.DataService.Get(locator, id, store.User{})
+			require.NoError(t, err)
+			assert.Equal(t, "kept text", c.Text, "comment text kept")
+			assert.False(t, c.Deleted, "comment not deleted")
+		})
+	}
+}
+
+func TestAdmin_BlockAcceptedTTL(t *testing.T) {
+	ts, srv := startupT(t)
+
+	tbl := []struct {
+		name, userID, query string
+		ttl                 time.Duration // 0 for a permanent block
+	}{
+		{"widget, a month", "ttl-month", "block=1&ttl=43200m", 30 * 24 * time.Hour},
+		{"widget, a week", "ttl-week", "block=1&ttl=10080m", 7 * 24 * time.Hour},
+		{"widget, a day", "ttl-day", "block=1&ttl=1440m", 24 * time.Hour},
+		{"hours", "ttl-hours", "block=1&ttl=168h", 7 * 24 * time.Hour},
+		{"widget, permanently", "ttl-absent", "block=1", 0},
+		{"widget before v1.17, permanently", "ttl-undefined", "block=1&ttl=undefined", 0},
+		{"zero", "ttl-zero", "block=1&ttl=0", 0},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
+			id, err := srv.DataService.Create(store.Comment{Text: "some text", Locator: locator,
+				User: store.User{Name: tt.userID, ID: tt.userID}})
+			require.NoError(t, err)
+
+			before := time.Now()
+			code, body := putBlockUser(t, ts.URL, tt.userID, tt.query)
+			after := time.Now()
+			require.Equal(t, http.StatusOK, code, body)
+			assert.True(t, srv.DataService.IsBlocked("remark42", tt.userID))
+
+			blocked, err := srv.DataService.BlockedUsers("remark42")
+			require.NoError(t, err)
+			var until time.Time
+			for _, u := range blocked {
+				if u.ID == tt.userID {
+					until = u.Until
+				}
+			}
+			c, err := srv.DataService.Get(locator, id, store.User{})
+			require.NoError(t, err)
+			if tt.ttl == 0 {
+				assert.True(t, until.After(after.AddDate(99, 0, 0)), "permanent block, until %v", until)
+				assert.True(t, c.Deleted, "a permanent block deletes the user's comments")
+				return
+			}
+			assert.False(t, until.Before(before.Add(tt.ttl)), "block until %v, not before %v", until, before.Add(tt.ttl))
+			assert.False(t, until.After(after.Add(tt.ttl)), "block until %v, not after %v", until, after.Add(tt.ttl))
+			assert.Equal(t, "some text", c.Text, "a block with ttl keeps the user's comments")
+			assert.False(t, c.Deleted)
+		})
+	}
+}
+
 func TestAdmin_BlockedList(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
@@ -400,32 +648,16 @@ func TestAdmin_BlockedList(t *testing.T) {
 	assert.NoError(t, err)
 
 	// block user1
-	req, err := http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42&block=%d", ts.URL, "user1", 1), http.NoBody)
-	assert.NoError(t, err)
-	res, err := sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, res.Body.Close())
-	assert.Equal(t, http.StatusOK, res.StatusCode)
+	_, code := call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42&block=%d", ts.URL, "user1", 1), "", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 
 	// block user2 for long enough that the "two users blocked" check below cannot race the ttl
-	req, err = http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42&block=%d&ttl=1h", ts.URL, "user2", 1), http.NoBody)
-	assert.NoError(t, err)
-	res, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, res.Body.Close())
-	assert.Equal(t, http.StatusOK, res.StatusCode)
+	_, code = call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42&block=%d&ttl=1h", ts.URL, "user2", 1), "", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 
-	req, err = http.NewRequest("GET", ts.URL+"/api/v1/admin/blocked?site=remark42", http.NoBody)
-	require.NoError(t, err)
-	res, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, res.StatusCode)
-	users := []store.BlockedUser{}
-	err = json.NewDecoder(res.Body).Decode(&users)
-	assert.NoError(t, err)
-	require.NoError(t, res.Body.Close())
+	users := callJSON[[]store.BlockedUser](t, http.MethodGet, ts.URL+"/api/v1/admin/blocked?site=remark42", "", adminUmputunToken)
 	require.Equal(t, 2, len(users), "two users blocked")
 	assert.Equal(t, "user1", users[0].ID)
 	assert.Equal(t, "user1 name", users[0].Name)
@@ -435,13 +667,9 @@ func TestAdmin_BlockedList(t *testing.T) {
 
 	// re-block user2 with a short ttl and wait for it to lapse, so the lapse is observed
 	// independently of the check above
-	req, err = http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42&block=%d&ttl=150ms", ts.URL, "user2", 1), http.NoBody)
-	require.NoError(t, err)
-	res, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, res.Body.Close())
-	require.Equal(t, http.StatusOK, res.StatusCode)
+	_, code = call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/admin/user/%s?site=remark42&block=%d&ttl=150ms", ts.URL, "user2", 1), "", adminUmputunToken)
+	require.Equal(t, http.StatusOK, code)
 
 	// the closure runs off the test goroutine and asserts on the CollectT it is handed, never on t
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
@@ -462,8 +690,7 @@ func TestAdmin_BlockedList(t *testing.T) {
 }
 
 func TestAdmin_ReadOnly(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
@@ -480,17 +707,11 @@ func TestAdmin_ReadOnly(t *testing.T) {
 	assert.False(t, info.ReadOnly)
 
 	// set post to read-only
-	req, err := http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=1", ts.URL), http.NoBody)
-	assert.NoError(t, err)
-	resp, err := sendReq(req, "") // non-admin user
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	resp, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	roURL := fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=1", ts.URL)
+	_, code := call(t, http.MethodPut, roURL, "", "") // anonymous user
+	assert.Equal(t, http.StatusUnauthorized, code)
+	_, code = call(t, http.MethodPut, roURL, "", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 	info, err = srv.DataService.Info(store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}, 0)
 	assert.NoError(t, err)
 	assert.True(t, info.ReadOnly)
@@ -500,78 +721,53 @@ func TestAdmin_ReadOnly(t *testing.T) {
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
 	b, err := json.Marshal(c)
 	assert.NoError(t, err, "can't marshal comment %+v", c)
-	req, err = http.NewRequest("POST", ts.URL+"/api/v1/comment?site=remark42", bytes.NewBuffer(b))
-	require.NoError(t, err)
-	resp, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	_, code = call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", string(b), adminUmputunToken)
+	assert.Equal(t, http.StatusForbidden, code)
 
 	// reset post's read-only
-	req, err = http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=0", ts.URL), http.NoBody)
-	assert.NoError(t, err)
-	resp, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	_, code = call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=0", ts.URL), "", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 	info, err = srv.DataService.Info(store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}, 0)
 	assert.NoError(t, err)
 	assert.False(t, info.ReadOnly)
 
 	// try to write comment
-	c = store.Comment{Text: "test test #2", ParentID: "p1",
+	c = store.Comment{Text: "test test #2",
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}
 	b, err = json.Marshal(c)
 	assert.NoError(t, err, "can't marshal comment %+v", c)
-	req, err = http.NewRequest("POST", ts.URL+"/api/v1/comment?site="+c.Locator.SiteID, bytes.NewBuffer(b))
-	require.NoError(t, err)
-	resp, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusCreated, resp.StatusCode)
+	_, code = call(t, http.MethodPost, ts.URL+"/api/v1/comment?site="+c.Locator.SiteID, string(b), adminUmputunToken)
+	assert.Equal(t, http.StatusCreated, code)
 }
 
 func TestAdmin_ReadOnlyNoComments(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	// set post to read-only
-	req, err := http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=1", ts.URL), http.NoBody)
-	assert.NoError(t, err)
-	requireAdminOnly(t, req)
-	resp, err := sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	_, err = srv.DataService.Info(store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}, 0)
+	_, code := callAdminOnly(t, http.MethodPut, fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=1", ts.URL),
+		adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
+	_, err := srv.DataService.Info(store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}, 0)
 	assert.Error(t, err)
 
 	// test format "tree"
-	res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&format=tree")
-	assert.Equal(t, http.StatusOK, code)
-	comments := commentsWithInfo{}
-	err = json.Unmarshal([]byte(res), &comments)
-	assert.NoError(t, err)
+	comments := callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&format=tree", "", "")
 	assert.Equal(t, 0, len(comments.Comments), "should have 0 comments")
 	assert.True(t, comments.Info.ReadOnly)
 	t.Logf("%+v", comments)
 
 	// test format "plain"
-	res, code = get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah")
-	assert.Equal(t, http.StatusOK, code)
-	comments = commentsWithInfo{}
-	err = json.Unmarshal([]byte(res), &comments)
-	assert.NoError(t, err)
+	comments = callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah", "", "")
 	assert.Equal(t, 0, len(comments.Comments), "should have 0 comments")
 	assert.True(t, comments.Info.ReadOnly)
 	t.Logf("%+v", comments)
 }
 
 func TestAdmin_ReadOnlyWithAge(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"},
@@ -584,33 +780,23 @@ func TestAdmin_ReadOnlyWithAge(t *testing.T) {
 	assert.True(t, info.ReadOnly, "ro by age")
 
 	// set post to read-only
-	req, err := http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=1", ts.URL), http.NoBody)
-	assert.NoError(t, err)
-	requireAdminOnly(t, req)
-	resp, err := sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	_, code := callAdminOnly(t, http.MethodPut, fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=1", ts.URL),
+		adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 	info, err = srv.DataService.Info(store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}, 0)
 	assert.NoError(t, err)
 	assert.True(t, info.ReadOnly)
 
 	// reset post's read-only
-	req, err = http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=0", ts.URL), http.NoBody)
-	assert.NoError(t, err)
-	resp, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	_, code = call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/admin/readonly?site=remark42&url=https://radio-t.com/blah&ro=0", ts.URL), "", adminUmputunToken)
+	assert.Equal(t, http.StatusForbidden, code)
 	info, err = srv.DataService.Info(store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}, 0)
 	assert.NoError(t, err)
 	assert.True(t, info.ReadOnly)
 }
 func TestAdmin_Verify(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
@@ -625,59 +811,67 @@ func TestAdmin_Verify(t *testing.T) {
 	verified := srv.DataService.IsVerified("remark42", "user1")
 	assert.False(t, verified)
 
-	req, err := http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/verify/user1?site=remark42&verified=1", ts.URL), http.NoBody)
-	assert.NoError(t, err)
-	requireAdminOnly(t, req)
-	resp, err := sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	_, code := callAdminOnly(t, http.MethodPut, fmt.Sprintf("%s/api/v1/admin/verify/user1?site=remark42&verified=1", ts.URL),
+		adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 	verified = srv.DataService.IsVerified("remark42", "user1")
 	assert.True(t, verified)
 
-	res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time")
-	assert.Equal(t, http.StatusOK, code)
-	comments := commentsWithInfo{}
-	err = json.Unmarshal([]byte(res), &comments)
-	assert.NoError(t, err)
+	comments := callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time", "", "")
 	require.Equal(t, 2, len(comments.Comments), "should have 2 comments")
 	assert.Equal(t, "test test #1", comments.Comments[0].Text)
 	assert.True(t, comments.Comments[0].User.Verified)
 
-	req, err = http.NewRequest(http.MethodPut,
-		fmt.Sprintf("%s/api/v1/admin/verify/user1?site=remark42&verified=0", ts.URL), http.NoBody)
-	assert.NoError(t, err)
-	resp, err = sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	_, code = call(t, http.MethodPut,
+		fmt.Sprintf("%s/api/v1/admin/verify/user1?site=remark42&verified=0", ts.URL), "", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code)
 	verified = srv.DataService.IsVerified("remark42", "user1")
 	assert.False(t, verified)
 
-	res, code = get(t, ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time")
-	assert.Equal(t, http.StatusOK, code)
-	comments = commentsWithInfo{}
-	err = json.Unmarshal([]byte(res), &comments)
-	assert.NoError(t, err)
+	comments = callJSON[commentsWithInfo](t, http.MethodGet,
+		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah&sort=+time", "", "")
 	require.Equal(t, 2, len(comments.Comments), "should have 2 comments")
 	assert.Equal(t, "test test #1", comments.Comments[0].Text)
 	assert.False(t, comments.Comments[0].User.Verified)
 }
 
+func TestAdmin_VerifyFlushesLastComments(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
+		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+		require.NoError(t, err)
+		srv.Cache = cache.NewScache(lru)
+	})
+
+	_, err := srv.DataService.Create(store.Comment{Text: "test test #1", User: store.User{Name: "user1 name", ID: "user1"},
+		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}})
+	require.NoError(t, err)
+	require.NoError(t, srv.DataService.SetVerified("remark42", "user1", true))
+
+	res, code := get(t, ts.URL+"/api/v1/last/10?site=remark42")
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, res, `"verified":true`, "the user is verified in the last comments, and they are cached")
+
+	_, code = call(t, http.MethodPut, ts.URL+"/api/v1/admin/verify/user1?site=remark42&verified=0", "", adminUmputunToken)
+	require.Equal(t, http.StatusOK, code)
+
+	res, code = get(t, ts.URL+"/api/v1/last/10?site=remark42")
+	require.Equal(t, http.StatusOK, code)
+	assert.NotContains(t, res, `"verified":true`, "the cached last comments are dropped when the status changes")
+}
+
 func TestAdmin_ExportStream(t *testing.T) {
-	ts, _, teardown := startupT(t)
-	defer teardown()
+	ts, _ := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1",
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}}
-	c2 := store.Comment{Text: "test test #2", ParentID: "p1",
+	c2 := store.Comment{Text: "test test #2",
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah2"}}
 
 	addComment(t, c1, ts)
 	addComment(t, c2, ts)
 
-	body, code := getWithAdminAuth(t, ts.URL+"/api/v1/admin/export?site=remark42&mode=stream")
+	body, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/export?site=remark42&mode=stream", "", adminPasswd)
 	assert.Equal(t, http.StatusOK, code)
 	assert.Equal(t, 3, strings.Count(body, "\n"))
 	assert.Equal(t, 2, strings.Count(body, "\"text\""))
@@ -685,20 +879,24 @@ func TestAdmin_ExportStream(t *testing.T) {
 }
 
 func TestAdmin_ExportFile(t *testing.T) {
-	ts, _, teardown := startupT(t)
-	defer teardown()
+	ts, _ := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1",
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}}
-	c2 := store.Comment{Text: "test test #2", ParentID: "p1",
+	c2 := store.Comment{Text: "test test #2",
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah2"}}
 
 	addComment(t, c1, ts)
 	addComment(t, c2, ts)
 
-	req, err := http.NewRequest("GET", ts.URL+"/api/v1/admin/export?site=remark42&mode=file", http.NoBody)
+	// the admin answer is read here for its headers, so the refusals are checked one by one
+	exportURL := ts.URL + "/api/v1/admin/export?site=remark42&mode=file"
+	_, code := call(t, http.MethodGet, exportURL, "", "")
+	assert.Equal(t, http.StatusUnauthorized, code, "anonymous user refused")
+	_, code = call(t, http.MethodGet, exportURL, "", devToken)
+	assert.Equal(t, http.StatusForbidden, code, "regular user refused")
+	req, err := http.NewRequest(http.MethodGet, exportURL, http.NoBody)
 	require.NoError(t, err)
-	requireAdminOnly(t, req)
 	resp, err := sendReq(req, adminUmputunToken)
 	require.NoError(t, err)
 
@@ -716,8 +914,7 @@ func TestAdmin_ExportFile(t *testing.T) {
 }
 
 func TestAdmin_DeleteMeRequest(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
@@ -741,153 +938,112 @@ func TestAdmin_DeleteMeRequest(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "test@example.org", email, "new email for user1 is readable")
 
-	claims := token.Claims{
-		SessionOnly: true,
-		Audience:    jwt.ClaimStrings{"remark42"},
-		ID:          "1234567",
-		Issuer:      "remark42",
-		NotBefore:   jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-		ExpiresAt:   jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
-		User: &token.User{
-			ID:      "user1",
-			Picture: "https://demo.remark42.com/api/v1/avatar/pic.image", // production-shaped URL: removal must path.Base it to the avatar id
-			Attributes: map[string]any{
-				"delete_me": true,
-			},
-		},
-	}
+	require.NoError(t, os.MkdirAll(testAvatarDir(srv)+"/42", 0o700))
+	require.NoError(t, os.WriteFile(testAvatarDir(srv)+"/42/pic.image", []byte("some image data"), 0o600))
 
-	require.NoError(t, os.MkdirAll(os.TempDir()+"/ava-remark42/42", 0o700))
-	require.NoError(t, os.WriteFile(os.TempDir()+"/ava-remark42/42/pic.image", []byte("some image data"), 0o600))
+	// production-shaped picture URL: removal must path.Base it to the avatar id
+	tkn := deleteMeToken(t, srv, "remark42", "user1", "https://demo.remark42.com/api/v1/avatar/pic.image")
 
-	tkn, err := srv.Authenticator.TokenService().Token(claims)
-	assert.NoError(t, err)
+	_, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
+	assert.Equal(t, http.StatusOK, code)
 
-	client := http.Client{}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), http.NoBody)
-	assert.NoError(t, err)
-
-	req.SetBasicAuth("admin", "password")
-	resp, err := client.Do(req)
+	comments, err = srv.DataService.User("remark42", "user1", 0, 0, store.User{})
 	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	_, err = srv.DataService.User("remark42", "user1", 0, 0, store.User{})
-	assert.EqualError(t, err, "no comments for user user1 in store")
+	assert.Empty(t, comments, "user1 comments were deleted")
 
 	email, err = srv.DataService.GetUserEmail("remark42", "user1")
 	assert.NoError(t, err)
 	assert.Empty(t, email, "user1 email was deleted")
 
-	assert.NoFileExists(t, os.TempDir()+"/ava-remark42/42/pic.image", "user's avatar should be removed on deleteme")
+	assert.NoFileExists(t, testAvatarDir(srv)+"/42/pic.image", "user's avatar should be removed on deleteme")
+}
+
+func TestAdmin_DeleteMeRequestRejectsExpiredToken(t *testing.T) {
+	ts, srv := startupT(t)
+
+	c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
+		User: store.User{Name: "user1 name", ID: "user1"}}
+	_, err := srv.DataService.Create(c)
+	require.NoError(t, err)
+
+	tkn, err := srv.Authenticator.TokenService().Token(token.Claims{
+		Audience:  jwt.ClaimStrings{"remark42"},
+		ID:        "4567890",
+		Issuer:    "remark42",
+		NotBefore: jwt.NewNumericDate(time.Now().AddDate(0, -4, 0)),
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
+		User:      &token.User{ID: "user1", Attributes: map[string]any{"delete_me": true}},
+	})
+	require.NoError(t, err)
+
+	_, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
+	assert.Equal(t, http.StatusForbidden, code)
+
+	comments, err := srv.DataService.User("remark42", "user1", 0, 0, store.User{})
+	require.NoError(t, err)
+	assert.Len(t, comments, 1, "an expired link deletes nothing")
 }
 
 // an admin is an admin of the site the session belongs to, so a deletion token for another site
 // served by the same instance must not be processed under that session
 func TestAdmin_DeleteMeRequestRejectsOtherSite(t *testing.T) {
-	ts, srv, teardown := startupT(t, func(srv *Rest) {
+	ts, srv := startupT(t, func(srv *Rest) {
 		require.NoError(t, srv.DataService.Engine.Close())
-		b, err := engine.NewBoltDB(bolt.Options{},
+		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
 			engine.BoltSite{FileName: filepath.Join(t.TempDir(), "remark42.db"), SiteID: "remark42"},
 			engine.BoltSite{FileName: filepath.Join(t.TempDir(), "other.db"), SiteID: "other"})
 		require.NoError(t, err)
 		srv.DataService.Engine = b
 		srv.DataService.AdminStore = adminstore.NewStaticStore("123456", []string{"remark42", "other"}, []string{"a1", "a2"}, "admin@remark-42.com")
 	})
-	defer teardown()
 
 	c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "other", URL: "https://radio-t.com/blah"},
 		User: store.User{Name: "user1 name", ID: "user1"}}
 	_, err := srv.DataService.Create(c)
 	require.NoError(t, err)
 
-	tkn, err := srv.Authenticator.TokenService().Token(token.Claims{
-		SessionOnly: true,
-		Audience:    jwt.ClaimStrings{"other"},
-		ID:          "3456789",
-		Issuer:      "remark42",
-		NotBefore:   jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-		ExpiresAt:   jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
-		User:        &token.User{ID: "user1", Attributes: map[string]any{"delete_me": true}},
-	})
-	require.NoError(t, err)
+	tkn := deleteMeToken(t, srv, "other", "user1", "")
 
 	// adminUmputunToken is a session for remark42
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?site=remark42&token=%s", ts.URL, tkn), http.NoBody)
-	require.NoError(t, err)
-	resp, err := sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	_, code := call(t, http.MethodGet,
+		fmt.Sprintf("%s/api/v1/admin/deleteme?site=remark42&token=%s", ts.URL, tkn), "", adminUmputunToken)
+	assert.Equal(t, http.StatusForbidden, code)
 	comments, err := srv.DataService.User("other", "user1", 0, 0, store.User{})
 	require.NoError(t, err)
 	assert.Len(t, comments, 1, "the other site's data is untouched")
 
 	// the basic-auth admin administers every site and processes it when naming that site
-	client := http.Client{}
-	defer client.CloseIdleConnections()
-	req, err = http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?site=other&token=%s", ts.URL, tkn), http.NoBody)
+	_, code = call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?site=other&token=%s", ts.URL, tkn), "", adminPasswd)
+	assert.Equal(t, http.StatusOK, code)
+	comments, err = srv.DataService.User("other", "user1", 0, 0, store.User{})
 	require.NoError(t, err)
-	req.SetBasicAuth("admin", "password")
-	resp, err = client.Do(req)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	_, err = srv.DataService.User("other", "user1", 0, 0, store.User{})
-	assert.EqualError(t, err, "no comments for user user1 in store")
+	assert.Empty(t, comments, "the named site's comments are deleted")
 }
 
 // a delete_me request whose token carries a picture must still succeed when the avatar is
 // already gone from the store: the user data is deleted and a missing avatar is tolerated
 func TestAdmin_DeleteMeRequestMissingAvatar(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user3 name", ID: "user3"}}
 	_, err := srv.DataService.Create(c1)
 	require.NoError(t, err)
 
-	claims := token.Claims{
-		SessionOnly: true,
-		Audience:    jwt.ClaimStrings{"remark42"},
-		ID:          "2345678",
-		Issuer:      "remark42",
-		NotBefore:   jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-		ExpiresAt:   jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
-		User: &token.User{
-			ID:      "user3",
-			Picture: "missing.image", // no avatar file exists for this picture in the store
-			Attributes: map[string]any{
-				"delete_me": true,
-			},
-		},
-	}
+	tkn := deleteMeToken(t, srv, "remark42", "user3", "missing.image") // no avatar file exists for this picture in the store
 
-	tkn, err := srv.Authenticator.TokenService().Token(claims)
-	require.NoError(t, err)
+	_, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
+	assert.Equal(t, http.StatusOK, code, "a missing avatar must not fail the deletion")
 
-	client := http.Client{}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), http.NoBody)
+	comments, err := srv.DataService.User("remark42", "user3", 0, 0, store.User{})
 	require.NoError(t, err)
-	req.SetBasicAuth("admin", "password")
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode, "a missing avatar must not fail the deletion")
-
-	_, err = srv.DataService.User("remark42", "user3", 0, 0, store.User{})
-	assert.EqualError(t, err, "no comments for user user3 in store", "user3 comments should be deleted")
+	assert.Empty(t, comments, "user3 comments should be deleted")
 }
 
 // a genuine (non not-found) avatar-store failure must now surface, not be silently swallowed:
 // avatar.ErrNotFound lets deleteMeRequestCtrl tell an already-gone avatar from a real error
 func TestAdmin_DeleteMeRequestAvatarRemoveError(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user5 name", ID: "user5"}}
@@ -896,37 +1052,27 @@ func TestAdmin_DeleteMeRequestAvatarRemoveError(t *testing.T) {
 
 	// put a non-empty directory where the avatar file is expected, so Store.Remove fails with a real
 	// error (directory not empty), not os.ErrNotExist - "pic" hashes to partition 42
-	require.NoError(t, os.MkdirAll(os.TempDir()+"/ava-remark42/42/pic.image", 0o700))
-	require.NoError(t, os.WriteFile(os.TempDir()+"/ava-remark42/42/pic.image/child", []byte("x"), 0o600))
+	require.NoError(t, os.MkdirAll(testAvatarDir(srv)+"/42/pic.image", 0o700))
+	require.NoError(t, os.WriteFile(testAvatarDir(srv)+"/42/pic.image/child", []byte("x"), 0o600))
 
-	claims := token.Claims{
-		SessionOnly: true,
-		Audience:    jwt.ClaimStrings{"remark42"},
-		ID:          "4567890",
-		Issuer:      "remark42",
-		NotBefore:   jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-		ExpiresAt:   jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
-		User: &token.User{
-			ID:      "user5",
-			Picture: "https://demo.remark42.com/api/v1/avatar/pic.image",
-			Attributes: map[string]any{
-				"delete_me": true,
-			},
-		},
-	}
+	tkn := deleteMeToken(t, srv, "remark42", "user5", "https://demo.remark42.com/api/v1/avatar/pic.image")
 
-	tkn, err := srv.Authenticator.TokenService().Token(claims)
-	require.NoError(t, err)
+	_, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
+	assert.Equal(t, http.StatusInternalServerError, code, "a real avatar-store failure must surface, not be swallowed")
+}
 
-	client := http.Client{}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), http.NoBody)
+// deleteMeToken signs the token of the link deleteMeCtrl sends to delete the data of userID on site
+func deleteMeToken(t *testing.T, srv *Rest, site, userID, picture string) string {
+	t.Helper()
+	tkn, err := srv.Authenticator.TokenService().Token(token.Claims{
+		Audience:  jwt.ClaimStrings{site},
+		Issuer:    "remark42",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
+		NotBefore: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
+		User:      &token.User{ID: userID, Picture: picture, Attributes: map[string]any{"delete_me": true}},
+	})
 	require.NoError(t, err)
-	req.SetBasicAuth("admin", "password")
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode, "a real avatar-store failure must surface, not be swallowed")
+	return tkn
 }
 
 func TestAvatarIDFromPicture(t *testing.T) {
@@ -952,8 +1098,7 @@ func TestAvatarIDFromPicture(t *testing.T) {
 }
 
 func TestAdmin_DeleteMeRequestFailed(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "provider1_user1"}}
@@ -966,15 +1111,8 @@ func TestAdmin_DeleteMeRequestFailed(t *testing.T) {
 	assert.NoError(t, err)
 
 	// try with bad token
-	client := http.Client{}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, "bad token"), http.NoBody)
-	assert.NoError(t, err)
-	req.SetBasicAuth("admin", "password")
-	resp, err := client.Do(req)
-	assert.NoError(t, err)
-	assert.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	_, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, "bad token"), "", adminPasswd)
+	assert.Equal(t, http.StatusBadRequest, code)
 
 	// try with bad auth
 	claims := token.Claims{
@@ -994,13 +1132,8 @@ func TestAdmin_DeleteMeRequestFailed(t *testing.T) {
 
 	tkn, err := srv.Authenticator.TokenService().Token(claims)
 	assert.NoError(t, err)
-	req, err = http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), http.NoBody)
-	assert.NoError(t, err)
-	req.SetBasicAuth("admin", "bad-password")
-	resp, err = client.Do(req)
-	assert.NoError(t, err)
-	assert.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "the delete-me token in the query is not a session")
+	_, code = call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", "basic:bad-password")
+	assert.Equal(t, http.StatusUnauthorized, code, "the delete-me token in the query is not a session")
 
 	// unknown user: deletion is idempotent, so a valid (signed) delete_me token for a user with
 	// no stored data is a no-op success rather than an error
@@ -1008,13 +1141,8 @@ func TestAdmin_DeleteMeRequestFailed(t *testing.T) {
 	badClaimsUser.User.ID = "no-such-id"
 	tkn, err = srv.Authenticator.TokenService().Token(badClaimsUser)
 	assert.NoError(t, err)
-	req, err = http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), http.NoBody)
-	assert.NoError(t, err)
-	req.SetBasicAuth("admin", "password")
-	resp, err = client.Do(req)
-	assert.NoError(t, err)
-	assert.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode, resp.Status)
+	b, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
+	assert.Equal(t, http.StatusOK, code, b)
 	badClaimsUser.User.ID = "provider1_user1"
 
 	// try without deleteme flag
@@ -1022,16 +1150,9 @@ func TestAdmin_DeleteMeRequestFailed(t *testing.T) {
 	badClaimsWithoutDeleteMe.User.SetBoolAttr("delete_me", false)
 	tkn, err = srv.Authenticator.TokenService().Token(badClaimsWithoutDeleteMe)
 	assert.NoError(t, err)
-	req, err = http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), http.NoBody)
-	assert.NoError(t, err)
-	req.SetBasicAuth("admin", "password")
-	resp, err = client.Do(req)
-	assert.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-	b, err := io.ReadAll(resp.Body)
-	assert.NoError(t, err)
-	assert.NoError(t, resp.Body.Close())
-	assert.Contains(t, string(b), "can't use provided token")
+	b, code = call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
+	assert.Equal(t, http.StatusForbidden, code)
+	assert.Contains(t, b, "can't use provided token")
 	badClaimsWithoutDeleteMe.User.SetBoolAttr("delete_me", true)
 
 	// try with wrong audience
@@ -1039,22 +1160,14 @@ func TestAdmin_DeleteMeRequestFailed(t *testing.T) {
 	badClaimsMultipleAudience.Audience = jwt.ClaimStrings{"remark42", "something else"}
 	tkn, err = srv.Authenticator.TokenService().Token(badClaimsMultipleAudience)
 	assert.NoError(t, err)
-	req, err = http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), http.NoBody)
-	assert.NoError(t, err)
-	req.SetBasicAuth("admin", "password")
-	resp, err = client.Do(req)
-	assert.NoError(t, err)
-	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	b, err = io.ReadAll(resp.Body)
-	assert.NoError(t, err)
-	assert.NoError(t, resp.Body.Close())
-	assert.Contains(t, string(b), "can't process token, claims.Audience expected to be a single element but it's not")
+	b, code = call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, b, "can't process token, claims.Audience expected to be a single element but it's not")
 	badClaimsMultipleAudience.Audience = jwt.ClaimStrings{"remark42"}
 }
 
 func TestAdmin_GetUserInfo(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
@@ -1066,59 +1179,455 @@ func TestAdmin_GetUserInfo(t *testing.T) {
 	_, err = srv.DataService.Create(c2)
 	assert.NoError(t, err)
 
-	body, code := getWithAdminAuth(t, fmt.Sprintf("%s/api/v1/admin/user/user1?site=remark42&url=https://radio-t.com/blah",
-		ts.URL))
-	assert.Equal(t, http.StatusOK, code)
-	u := store.User{}
-	err = json.Unmarshal([]byte(body), &u)
-	assert.NoError(t, err)
+	u := callJSON[store.User](t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/user/user1?site=remark42&url=https://radio-t.com/blah",
+		ts.URL), "", adminPasswd)
 	assert.Equal(t, store.User{Name: "user1 name", ID: "user1", Picture: "", IP: "823688dafca7393d24c871a2da98a84d8732e927",
 		Admin: false, Blocked: false, Verified: false}, u)
 
-	_, code = get(t, fmt.Sprintf("%s/api/v1/admin/user/user1?site=remark42&url=https://radio-t.com/blah", ts.URL))
+	_, code := get(t, fmt.Sprintf("%s/api/v1/admin/user/user1?site=remark42&url=https://radio-t.com/blah", ts.URL))
 	assert.Equal(t, http.StatusUnauthorized, code, "no auth")
 
-	_, code = getWithAdminAuth(t, fmt.Sprintf("%s/api/v1/admin/user/userX?site=remark42&url=https://radio-t.com/blah", ts.URL))
+	_, code = call(t, http.MethodGet,
+		fmt.Sprintf("%s/api/v1/admin/user/userX?site=remark42&url=https://radio-t.com/blah", ts.URL), "", adminPasswd)
 	assert.Equal(t, http.StatusBadRequest, code, "no info about user")
 }
 
 // a token without a user, such as an email confirmation token, is refused, not dereferenced
 func TestAdmin_DeleteMeRequestTokenWithoutUser(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
-	tkn, err := srv.Authenticator.TokenService().Token(token.Claims{
-		Handshake: &token.Handshake{ID: "provider1_dev::me@example.com"},
-		Audience:  jwt.ClaimStrings{"remark42"},
-		Issuer:    "remark42",
-		NotBefore: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
-	})
-	require.NoError(t, err)
+	tkn := handshakeToken(t, srv, "provider1_dev::me@example.com", "")
 
-	body, code := getWithAdminAuth(t, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn))
+	body, code := call(t, http.MethodGet, fmt.Sprintf("%s/api/v1/admin/deleteme?token=%s", ts.URL, tkn), "", adminPasswd)
 	assert.Equal(t, http.StatusForbidden, code, body)
 }
 
-// emptyUserFinder answers a user's comments with an empty list and no error, as a remote engine such as
-// the memory_store example does for a user it has never seen
-type emptyUserFinder struct{ engine.Interface }
+func TestAdmin_ApproveComments(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
+		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
 
-func (e emptyUserFinder) Find(req engine.FindRequest) ([]store.Comment, error) {
-	if req.UserID != "" {
-		return []store.Comment{}, nil
+	id1, err := srv.DataService.Create(c1)
+	assert.NoError(t, err)
+	assert.Equal(t, false, c1.PendingApproval)
+
+	// the comment is stored as pending, as the "all" strategy leaves it
+	_, _, err = srv.DataService.ApproveComments(c1.Locator, id1, false, false)
+	require.NoError(t, err)
+
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+id1+"/approve?site=remark42&url=https://radio-t.com/blah&approved=1", adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+
+	var res struct {
+		ID       string `json:"id"`
+		Approved bool   `json:"approved"`
 	}
-	return e.Interface.Find(req)
+	require.NoError(t, json.Unmarshal([]byte(body), &res))
+	assert.Equal(t, id1, res.ID)
+	assert.True(t, res.Approved)
 }
 
-// an empty user list without an error is reported as a client error, not passed on as a nil error
-func TestAdmin_GetUserInfoEmptyWithoutError(t *testing.T) {
-	ts, _, teardown := startupT(t, func(srv *Rest) {
-		srv.DataService.Engine = emptyUserFinder{Interface: srv.DataService.Engine}
-	})
-	defer teardown()
+// with premoderation off nothing can be held, so approving or disapproving is rejected and leaves
+// the comment as it is
+// with premoderation off a comment can't be held, so a rejection is refused, while an approval is accepted for
+// a comment held before premoderation was turned off
+func TestAdmin_ApproveCommentsDisabled(t *testing.T) {
+	ts, srv := startupT(t)
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
+	id := addComment(t, store.Comment{Text: "not held", Locator: locator}, ts)
 
-	body, code := getWithAdminAuth(t, ts.URL+"/api/v1/admin/user/nobody?site=remark42")
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+locator.URL+"&approved=0", adminUmputunToken)
 	assert.Equal(t, http.StatusBadRequest, code, body)
-	assert.Contains(t, body, "no comments for user nobody")
+	comment, err := srv.DataService.Get(locator, id, store.User{})
+	require.NoError(t, err)
+	assert.False(t, comment.PendingApproval, "the rejected request changed nothing")
+
+	body, code = callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+locator.URL+"&approved=1", adminUmputunToken)
+	assert.Equal(t, http.StatusOK, code, body)
+	comment, err = srv.DataService.Get(locator, id, store.User{})
+	require.NoError(t, err)
+	assert.False(t, comment.PendingApproval, "the approval of an approved comment changed nothing")
+}
+
+func TestAdmin_ApprovePreviousComments(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("first", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
+
+	// under "first" the comments of a user with none approved yet start held
+	ids := []string{
+		addComment(t, store.Comment{Text: "test test #1", Locator: locator}, ts),
+		addComment(t, store.Comment{Text: "test test #2", Locator: locator}, ts),
+		addComment(t, store.Comment{Text: "test test #3", Locator: locator}, ts),
+	}
+	for _, id := range ids {
+		c, err := srv.DataService.Get(locator, id, store.User{})
+		require.NoError(t, err)
+		require.True(t, c.PendingApproval, "the comment starts held")
+	}
+
+	// approve the first comment
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+ids[0]+"/approve?site=remark42&url="+locator.URL+"&approved=1", adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+
+	// "first" releases the other held comments of the same author too
+	for _, id := range ids {
+		c, err := srv.DataService.Get(locator, id, store.User{})
+		require.NoError(t, err)
+		assert.False(t, c.PendingApproval, "the approved comment and the released ones are not held")
+	}
+}
+
+// a user's avatar can be stored twice: under the user ID, where the providers store it, and in another
+// file the current picture names, as for a GitHub user signed in before the account check. A deletion
+// removes both
+func TestAdmin_DeleteMeAvatarUnderUserID(t *testing.T) {
+	ts, srv := startupT(t)
+	avatars := srv.Authenticator.AvatarProxy().Store
+
+	earlier, err := avatars.Put("user1", strings.NewReader("earlier picture"))
+	require.NoError(t, err)
+	current, err := avatars.Put("user1-account", strings.NewReader("current picture"))
+	require.NoError(t, err)
+	require.NotEqual(t, earlier, current)
+	user := store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/" + current}
+	_, err = srv.DataService.Create(store.Comment{Text: "test", Locator: store.Locator{SiteID: "remark42",
+		URL: "https://radio-t.com/blah"}, User: user})
+	require.NoError(t, err)
+
+	body, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/deleteme?token="+deleteMeToken(t, srv, "remark42", "user1", user.Picture),
+		"", adminPasswd)
+	require.Equal(t, http.StatusOK, code, body)
+
+	for name, avatarID := range map[string]string{"the picture's avatar": current, "the avatar under the user id": earlier} {
+		_, _, err = avatars.Get(avatarID)
+		assert.Error(t, err, "%s is removed", name)
+	}
+}
+
+// a GitHub user who signed in before the account check has the earlier picture under the login-based ID and
+// the current one under the account-based ID; a deletion that knows only the earlier one removes both
+func TestAdmin_DeleteMeAvatarOfGithubAccount(t *testing.T) {
+	ts, srv := startupT(t)
+	avatars := srv.Authenticator.AvatarProxy().Store
+
+	earlier, err := avatars.Put("github_login", strings.NewReader("earlier picture"))
+	require.NoError(t, err)
+	current, err := avatars.Put("github_account", strings.NewReader("current picture"))
+	require.NoError(t, err)
+	_, err = srv.DataService.SetUserGithubAccount("remark42", "github_login", "github_account")
+	require.NoError(t, err)
+	user := store.User{Name: "user1", ID: "github_login", Picture: "https://demo.remark42.com/api/v1/avatar/" + earlier}
+	_, err = srv.DataService.Create(store.Comment{Text: "test", Locator: store.Locator{SiteID: "remark42",
+		URL: "https://radio-t.com/blah"}, User: user})
+	require.NoError(t, err)
+
+	body, code := call(t, http.MethodGet,
+		ts.URL+"/api/v1/admin/deleteme?token="+deleteMeToken(t, srv, "remark42", "github_login", user.Picture), "", adminPasswd)
+	require.Equal(t, http.StatusOK, code, body)
+
+	for name, avatarID := range map[string]string{"the earlier picture": earlier, "the current picture": current} {
+		_, _, err = avatars.Get(avatarID)
+		assert.Error(t, err, "%s is removed", name)
+	}
+}
+
+// a comment held at creation is announced to admins only, and its release from premoderation is announced to
+// the users who replied to it, without repeating the admin alert. A repeated approval sends nothing.
+func TestAdmin_ApproveCommentsNotifications(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+	})
+	defer srv.NotifyService.Close()
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	parentID := addComment(t, store.Comment{Text: "parent comment", Locator: locator}, ts)
+	waitForCount(t, 1, func() int { return len(mockDestination.Get()) })
+	assert.Equal(t, notify.AudienceAdmins, mockDestination.Get()[0].Audience, "a held comment goes to admins only")
+	assert.True(t, mockDestination.Get()[0].Comment.PendingApproval)
+
+	_, err := srv.DataService.SetUserEmail("remark42", "provider1_dev", "reader@example.com")
+	require.NoError(t, err)
+
+	replyID, err := srv.DataService.Create(store.Comment{Text: "a reply to the held comment", ParentID: parentID,
+		Locator: locator, PendingApproval: true, User: store.User{ID: "anonymous_test_user", Name: "anonymous test user"}})
+	require.NoError(t, err)
+
+	// approving the held comment releases it to its readers
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+parentID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	waitForCount(t, 2, func() int { return len(mockDestination.Get()) })
+	assert.Equal(t, notify.AudienceUsers, mockDestination.Get()[1].Audience, "admins were told when it was held")
+	assert.Equal(t, parentID, mockDestination.Get()[1].Comment.ID)
+
+	// a repeated approval changes nothing and sends nothing
+	body, code = callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+parentID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	waitForCountSettled(t, 2, func() int { return len(mockDestination.Get()) })
+
+	// approving the reply releases it too, and the admin is not told again
+	body, code = callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+replyID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	waitForCount(t, 3, func() int { return len(mockDestination.Get()) })
+	assert.Equal(t, notify.AudienceUsers, mockDestination.Get()[2].Audience)
+	assert.Equal(t, replyID, mockDestination.Get()[2].Comment.ID)
+	assert.Equal(t, []string{"reader@example.com"}, mockDestination.Get()[2].Emails,
+		"the author of the comment replied to is told, and the admins are not")
+}
+
+// under PREMODERATION=first, approving one comment releases the other held comments of its author, and each
+// released comment is announced to its readers alone
+// a release in "first" mode that fails part-way answers with an error, and still announces the comments it
+// released before the failure, as they stay released
+func TestAdmin_ApproveCommentsNotificationsFirstFailed(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	var eng *failUpdateEngine
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("first", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
+		srv.DataService.Engine = eng
+	})
+	defer srv.NotifyService.Close()
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	failingID := addComment(t, store.Comment{Text: "held, its release fails", Locator: locator}, ts)
+	targetID := addComment(t, store.Comment{Text: "held, approved", Locator: locator}, ts)
+	waitForCount(t, 2, func() int { return len(mockDestination.Get()) })
+	eng.fail(failingID)
+
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+targetID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusBadRequest, code, body)
+	waitForCount(t, 3, func() int { return len(mockDestination.Get()) })
+	r := mockDestination.Get()[2]
+	assert.Equal(t, targetID, r.Comment.ID, "the comment released before the failure is announced")
+	assert.Equal(t, notify.AudienceUsers, r.Audience)
+}
+
+// an approval that fails part-way flushes the cache also when it changed only comments released before, which it
+// does not announce, so readers see the comment it released again
+func TestAdmin_ApproveCommentsFailedReleaseFlushesCache(t *testing.T) {
+	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+	require.NoError(t, err)
+	var eng *failUpdateEngine
+	ts, _ := startupT(t, func(srv *Rest) {
+		p, e := NewPremoderator("first", srv.DataService)
+		require.NoError(t, e)
+		srv.Premoderator = p
+		srv.Cache = cache.NewScache[[]byte](lru)
+		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
+		srv.DataService.Engine = eng
+	})
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	aID := addComment(t, store.Comment{Text: "held a", Locator: locator}, ts)
+	bID := addComment(t, store.Comment{Text: "held b", Locator: locator}, ts)
+	approve := func(id, status string) int {
+		_, code := callAdminOnly(t, http.MethodPut,
+			ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url=https://radio-t.com/blah1&approved="+status,
+			adminUmputunToken)
+		return code
+	}
+	require.Equal(t, http.StatusOK, approve(aID, "1"), "releases both")
+	require.Equal(t, http.StatusOK, approve(aID, "0"))
+	require.Equal(t, http.StatusOK, approve(bID, "0"))
+	guestIDs := func() (ids []string) {
+		res := callJSON[commentsWithInfo](t, http.MethodGet, ts.URL+"/api/v1/find?site=remark42&url="+locator.URL, "", "")
+		for _, c := range res.Comments {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+	require.Empty(t, guestIDs(), "both held again, and the answer cached")
+
+	// the approval releases a again, which was announced at its first release, and fails on b
+	eng.fail(bID)
+	require.Equal(t, http.StatusBadRequest, approve(aID, "1"))
+	assert.Equal(t, []string{aID}, guestIDs(), "the cache is flushed, so a guest sees the comment released again")
+}
+
+// failUpdateEngine fails every Update of the comment set with fail
+type failUpdateEngine struct {
+	engine.Interface
+	mu     sync.Mutex
+	failID string
+}
+
+func (e *failUpdateEngine) fail(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.failID = id
+}
+
+func (e *failUpdateEngine) Update(c store.Comment) error {
+	e.mu.Lock()
+	failID := e.failID
+	e.mu.Unlock()
+	if c.ID == failID {
+		return errors.New("update failed")
+	}
+	return e.Interface.Update(c)
+}
+
+// an approval announces a comment to its readers once: approved again after a rejection, it is not announced again
+func TestAdmin_ApproveCommentsAnnouncedOnce(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("all", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+	})
+	defer srv.NotifyService.Close()
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	id := addComment(t, store.Comment{Text: "held", Locator: locator}, ts)
+	approve := func(status string) {
+		body, code := callAdminOnly(t, http.MethodPut,
+			ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url=https://radio-t.com/blah1&approved="+status,
+			adminUmputunToken)
+		require.Equal(t, http.StatusOK, code, body)
+	}
+	approve("1")
+	approve("0")
+	approve("1")
+
+	// a comment on another post goes through the ordinary queue, while a release is delivered separately, so the
+	// order between the two is not fixed: wait for all expected announcements, then check that no more arrive
+	otherID := addComment(t, store.Comment{Text: "another", Locator: store.Locator{SiteID: "remark42",
+		URL: "https://radio-t.com/blah2"}}, ts)
+	announced := func() (res []string) {
+		for _, r := range mockDestination.Get() {
+			res = append(res, fmt.Sprintf("%s:%d", r.Comment.ID, r.Audience))
+		}
+		return res
+	}
+	expected := []string{
+		fmt.Sprintf("%s:%d", id, notify.AudienceAdmins),      // held when created
+		fmt.Sprintf("%s:%d", id, notify.AudienceUsers),       // the first release
+		fmt.Sprintf("%s:%d", otherID, notify.AudienceAdmins), // the comment on another post
+	}
+	require.Eventually(t, func() bool {
+		got := announced()
+		for _, e := range expected {
+			if !slices.Contains(got, e) {
+				return false
+			}
+		}
+		return true
+	}, waitTimeout, pollInterval)
+	assert.Never(t, func() bool { return len(announced()) > len(expected) }, 300*time.Millisecond, pollInterval,
+		"the second release is not announced")
+	assert.ElementsMatch(t, expected, announced())
+}
+
+// gatedDestination records requests as fakeDestination does, each only once the gate is open
+type gatedDestination struct {
+	fakeDestination
+	gate chan struct{}
+}
+
+func (g *gatedDestination) Send(ctx context.Context, r notify.Request) error {
+	<-g.gate
+	return g.fakeDestination.Send(ctx, r)
+}
+
+// a release under first that is larger than the notification queue announces every released comment: none is
+// dropped for a full queue while the destinations are busy, and the approval answers without waiting for them
+func TestAdmin_ApproveCommentsNotificationsFirstBeyondQueue(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("first", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	})
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	ids := make([]string, 0, 6)
+	for i := range 6 {
+		ids = append(ids, addComment(t, store.Comment{Text: fmt.Sprintf("held %d", i), Locator: locator}, ts))
+	}
+
+	// a queue of one and a destination that delivers nothing until the gate opens
+	dest := &gatedDestination{gate: make(chan struct{})}
+	srv.adminRest.notifyService = notify.NewService(srv.DataService, 1, dest)
+	defer srv.adminRest.notifyService.Close()
+
+	body, code := callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+ids[0]+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	close(dest.gate)
+
+	waitForCount(t, len(ids), func() int { return len(dest.Get()) }, "every released comment is announced")
+	delivered := dest.Get()
+	announced := make([]string, 0, len(delivered))
+	for _, r := range delivered {
+		assert.Equal(t, notify.AudienceUsers, r.Audience)
+		announced = append(announced, r.Comment.ID)
+	}
+	assert.ElementsMatch(t, ids, announced)
+}
+
+func TestAdmin_ApproveCommentsNotificationsFirst(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	ts, srv := startupT(t, func(srv *Rest) {
+		p, err := NewPremoderator("first", srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
+	})
+	defer srv.NotifyService.Close()
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	firstID := addComment(t, store.Comment{Text: "first held", Locator: locator}, ts)
+	secondID := addComment(t, store.Comment{Text: "second held", Locator: locator}, ts)
+
+	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42",
+		`{"text": "a comment by someone else", "locator":{"url": "https://radio-t.com/blah1", "site": "remark42"}}`,
+		anonToken)
+	require.Equal(t, http.StatusCreated, code, body)
+	var other store.Comment
+	require.NoError(t, json.Unmarshal([]byte(body), &other))
+	require.True(t, other.PendingApproval, "the other author's comment is held as well")
+	waitForCount(t, 3, func() int { return len(mockDestination.Get()) })
+
+	// approving the first comment releases the second one, held under the same author
+	body, code = callAdminOnly(t, http.MethodPut,
+		ts.URL+"/api/v1/admin/comment/"+firstID+"/approve?site=remark42&url=https://radio-t.com/blah1&approved=1",
+		adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	waitForCount(t, 5, func() int { return len(mockDestination.Get()) })
+
+	released := map[string]notify.Audience{}
+	for _, r := range mockDestination.Get()[3:] {
+		require.False(t, r.Comment.PendingApproval, "only released comments are announced")
+		released[r.Comment.ID] = r.Audience
+	}
+	assert.Equal(t, map[string]notify.Audience{firstID: notify.AudienceUsers, secondID: notify.AudienceUsers},
+		released, "each released comment is announced to its readers, and the other author's comment stays held")
 }

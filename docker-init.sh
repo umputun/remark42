@@ -1,7 +1,7 @@
 #!/bin/sh
 echo "prepare environment"
-# replace {% REMARK_URL %} by content of REMARK_URL variable
-find . -regex '.*\.\(html\|js\|mjs\)$' -print -exec sed -i "s|{% REMARK_URL %}|${REMARK_URL}|g" {} \;
+# replace {% REMARK_URL %} by content of REMARK_URL variable in the web root the image ships
+find /srv/web -regex '.*\.\(html\|js\|mjs\)$' -print -exec sed -i "s|{% REMARK_URL %}|${REMARK_URL}|g" {} \;
 
 # replace 'site_id: "remark"' by the first SITE from the comma-separated list of IDs, if present
 if [ -n "${SITE}" ]; then
@@ -17,7 +17,11 @@ if [ -n "${SITE}" ]; then
 		;;
 	esac
 	echo "single_site_id: ${single_site_id}"
-	sed -i "s|site_id:\"[^\"]*\"|site_id:\"${single_site_id}\"|g" /srv/web/*.html
+	# the image ships no html of its own since the server embeds the pages; an operator may add some
+	for page in /srv/web/*.html; do
+		[ -e "$page" ] || continue
+		sed -i "s|site_id:\"[^\"]*\"|site_id:\"${single_site_id}\"|g" "$page"
+	done
 fi
 
 if [ -d "/srv/var" ]; then

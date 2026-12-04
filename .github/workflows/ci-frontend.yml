@@ -6,122 +6,77 @@ on:
       - master
     paths:
       - ".github/workflows/ci-frontend.yml"
+      - ".github/actions/setup-go/**"
       - "frontend/**"
+      # the type check and lint settings, at the repository root
+      - "deno.json"
+      # what the checks read of the backend's assets: the message catalogs, for the translation
+      # check and the tests, and counter.mjs, which is type checked and linted with the widget
+      - "backend/app/webassets/assets/*.json"
+      - "backend/app/webassets/assets/counter.mjs"
       - "!**.md"
+      # the unit tests check this page lists the class names and colour variables the widget has
+      - "site/content/docs/configuration/frontend/custom-styles.md"
+      # and that the widget's document keeps the classes of its own markup
+      - "backend/app/webassets/assets/iframe.html"
   pull_request:
     paths:
       - ".github/workflows/ci-frontend.yml"
+      - ".github/actions/setup-go/**"
       - "frontend/**"
+      # the type check and lint settings, at the repository root
+      - "deno.json"
+      # what the checks read of the backend's assets: the message catalogs, for the translation
+      # check and the tests, and counter.mjs, which is type checked and linted with the widget
+      - "backend/app/webassets/assets/*.json"
+      - "backend/app/webassets/assets/counter.mjs"
       - "!**.md"
+      # the unit tests check this page lists the class names and colour variables the widget has
+      - "site/content/docs/configuration/frontend/custom-styles.md"
+      # and that the widget's document keeps the classes of its own markup
+      - "backend/app/webassets/assets/iframe.html"
 
 jobs:
+  # every job below but the builder's runs deno in the image `make frontend-checks` runs on a
+  # developer's machine, with the repository mounted read-only. The image holds the deno binary
+  # and installs no packages; a task is one of those in frontend/apps/remark42/deno.json
   translations-check:
     name: Translations check
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      matrix:
-        node: [24]
-
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.0
-        with:
-          version: 10.10.0
-          run_install: false
-
-      - name: Install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: ./frontend/apps/remark42
+      - name: Build the checks image
+        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
 
       - name: Translations check
-        run: pnpm translation-check
-        working-directory: ./frontend/apps/remark42
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks translation:check
 
-  type-check:
-    name: Type check
+  # the format check covers the whole repository and runs in ci-checks.yml, on every change
+  source-checks:
+    name: Type check and lint
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      matrix:
-        node: [24]
-
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.0
-        with:
-          version: 10.10.0
-          run_install: false
+      - name: Build the checks image
+        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
 
-      - name: Install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
+      - name: Type check
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks types
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: ./frontend/apps/remark42
-
-      - name: Run type check
-        run: pnpm type-check
-        working-directory: ./frontend/apps/remark42
-
-  lint:
-    name: Eslint & Stylelint
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        node: [24]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.0
-        with:
-          version: 10.10.0
-          run_install: false
-
-      - name: Install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: ./frontend/apps/remark42
-
-      - name: Run linters
-        run: pnpm lint
-        working-directory: ./frontend/apps/remark42
+      - name: Lint
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks lint
 
   size-limit:
     name: Size limit
@@ -129,36 +84,65 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-      pull-requests: write
-    env:
-      CI_JOB_NUMBER: 1
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.0
+      # the widget is compiled by the go program in frontend/build
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
         with:
-          version: 10.10.0
-          run_install: false
+          go-mod: frontend/build/go.mod
+          cache-dependency-path: frontend/build/go.sum
+
+      # the budgets live in tasks/check-size.ts; the check prints each file's gzipped size against
+      # its budget and fails when one is over or missing
+      - name: Build the widget
+        run: go -C ../../build run .
+        working-directory: ./frontend/apps/remark42
+
+      - name: Build the checks image
+        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
 
       - name: Check bundle size
-        uses: andresz1/size-limit-action@94bc357df29c36c8f8d50ea497c3e225c3c95d1d
+        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks size
+
+  builder:
+    name: Builder tests & lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          directory: ./frontend/apps/remark42
-          package_manager: pnpm
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          go-mod: frontend/build/go.mod
+          cache-dependency-path: frontend/build/go.sum
+
+      # the tests build a fixture app of their own, so nothing has to be installed for them
+      - name: Test
+        run: go test -race -count 1 ./...
+        working-directory: ./frontend/build
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: frontend/build
+          args: --config ../../backend/.golangci.yml
 
   unit:
     name: Dependency-free unit tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      matrix:
-        node: [24]
 
     steps:
       - name: Checkout
@@ -166,84 +150,34 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
+      - name: Build the checks image
+        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
 
-      # deliberately no pnpm install: these tests import nothing but the module under test and
-      # node:test, and the runtime strips the types itself. a run that needs node_modules to pass
-      # has picked up a dependency, and the missing install step is what says so.
+      # deliberately no package install: these tests import nothing but the module under test and
+      # node:test, which deno provides, and the runtime strips the types itself. A test that
+      # imports a package fails, as nothing here would fetch it: the tests are given no network.
+      # deno fails on its own when no test file is found, so a renamed suffix cannot pass as a
+      # green run.
       #
-      # the file count is checked first because node --test exits 0 on a glob that matches
-      # nothing, so on its own it cannot tell a renamed suffix from a passing run
+      # the coverage is written to a directory of its own, the one thing mounted writable, with
+      # the paths made relative to frontend/apps/remark42, as codecov.yml has them
       - name: Run unit tests
         run: |
-          count=$(find app -name '*.unit.test.ts' | wc -l)
-          if [ "$count" -eq 0 ]; then
-            echo "no *.unit.test.ts files matched; the suffix or the layout has moved"
-            exit 1
-          fi
-          mkdir -p coverage
-          node --test --experimental-test-coverage \
-            --test-reporter=lcov --test-reporter-destination=./coverage/lcov.info \
-            --test-reporter=spec --test-reporter-destination=stdout \
-            "app/**/*.unit.test.ts"
-        working-directory: ./frontend/apps/remark42
+          mkdir -p frontend/apps/remark42/coverage
+          docker run --rm -v "$PWD:/repo:ro" -v "$PWD/frontend/apps/remark42/coverage:/coverage" \
+            --entrypoint sh remark42-frontend-checks -c '
+              deno task test --coverage=/coverage/raw &&
+              deno coverage /coverage/raw --lcov --output=/coverage/lcov.info &&
+              sed -i "s|^SF:/repo/frontend/apps/remark42/|SF:|" /coverage/lcov.info'
 
-      # the modules this layer covers are reached by jest only indirectly, and some not at all,
-      # so without this upload moving code into them reads as a coverage regression
+      # the frontend's only coverage report since the widget's tests are this layer and the e2e suite
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           working-directory: ./frontend/apps/remark42
-          # both paths are resolved from working-directory above, so they must be relative to it:
+          # the path is resolved from working-directory above, so it must be relative to it:
           # repeating the prefix doubles it, the file is never found, and the upload survives only
           # on codecov's own search
-          codecov_yml_path: ./codecov.yml
           files: ./coverage/lcov.info
           flags: unit
-
-  test:
-    name: Tests & Coverage
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        node: [24]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.0
-        with:
-          version: 10.10.0
-          run_install: false
-
-      - name: Install node
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/apps/remark42/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: ./frontend/apps/remark42
-
-      - name: Test & Coverage
-        run: pnpm coverage
-        working-directory: ./frontend/apps/remark42
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          working-directory: ./frontend/apps/remark42
-          codecov_yml_path: ./codecov.yml
