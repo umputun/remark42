@@ -1,9 +1,9 @@
 #!/bin/sh
-# Statement coverage of the backend as the browser suite exercises it.
+# What the browser suite reaches in the backend.
 #
-# The code under test runs in a container instead of in the test process, so `go test -cover`
-# cannot see it. The image is built with `go build -cover` instead, each instance writes a profile
-# to a mounted directory as it exits, and the profiles are merged here.
+# The backend runs in a container instead of in the test process, so `go test -cover` sees
+# nothing. It is therefore instrumented at build time with `go build -cover`, which writes a
+# profile as each instance exits.
 #
 # The instrumented services are read out of the coverage overlay, so that file is the only place
 # the list is written down.
@@ -28,6 +28,11 @@ rm -rf e2e/coverage
 for i in $instances; do
 	install -d -m 0777 "e2e/coverage/$i"
 done
+
+# the stack comes down however this ends. Everything below can exit under `set -e`, and a running
+# or half-stopped stack is what the next plain run would then find
+# shellcheck disable=SC2064 # $compose is meant to expand now, while it is still in scope
+trap "docker compose $compose down -v >/dev/null 2>&1 || true" EXIT
 
 # shellcheck disable=SC2086 # the compose file list is deliberately split into arguments
 E2E_COVERAGE=1 E2E_STAMP=$(E2E_COVERAGE=1 ./e2e/stamp.sh) \
@@ -66,10 +71,5 @@ else
 	rm e2e/coverage/e2e.cov_tmp
 	(cd backend && go tool cover -func=../e2e/coverage/e2e.cov | tail -1)
 fi
-
-# the profiles are on the host, so the stack has nothing left to hold, and leaving it half stopped
-# is what the next plain run would find
-# shellcheck disable=SC2086
-docker compose $compose down -v >/dev/null 2>&1
 
 exit $status

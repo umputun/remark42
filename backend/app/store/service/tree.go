@@ -2,10 +2,10 @@ package service
 
 import (
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/umputun/remark42/backend/app/store"
+	"github.com/umputun/remark42/backend/app/store/engine"
 )
 
 // Tree is formatter making tree from the list of comments
@@ -21,34 +21,49 @@ type Node struct {
 	Comment    store.Comment `json:"comment"`
 	Replies    []*Node       `json:"replies,omitempty"`
 	tsModified time.Time
-	tsCreated  time.Time
 }
 
 // recurData wraps all fields used in recursive processing as intermediate results
 type recurData struct {
 	tsModified time.Time
-	tsCreated  time.Time
 	visible    bool
 }
 
-// MakeTree gets unsorted list of comments and produces Tree
-func MakeTree(comments []store.Comment, sortType string, limit int, offsetID string) *Tree {
+// MakeTree gets unsorted list of comments and produces Tree. isAdmin tells whether the viewer is an admin
+// of the site the comments belong to, which the caller resolves, as admin status is per site. A held comment
+// is shown to its author and the admins only, whatever the premoderation mode is, as one held before the mode
+// changed to none stays held until an admin approves it
+func MakeTree(comments []store.Comment, sortType string, limit int, offsetID string, user store.User, isAdmin bool) *Tree {
 	if len(comments) == 0 {
 		return &Tree{}
 	}
 
 	res := Tree{}
 
-	topComments := res.filter(comments, func(c store.Comment) bool { return c.ParentID == "" })
+	// index replies by parent once, keeping input order within each parent
+	byParent := make(map[string][]*store.Comment)
+	for i := range comments {
+		byParent[comments[i].ParentID] = append(byParent[comments[i].ParentID], &comments[i])
+	}
 
 	res.Nodes = []*Node{}
-	for _, rootComment := range topComments {
+	for _, rootPtr := range byParent[""] {
+		rootComment := *rootPtr // a copy, so masking below leaves the caller's slice intact
+
+		authorOrAdmin := isAdmin || rootComment.User.ID == user.ID
+		if rootComment.PendingApproval && !authorOrAdmin {
+			rootComment = maskHeld(rootComment)
+		}
+
 		node := Node{Comment: rootComment}
 
-		rd := recurData{}
-		commentsTree := res.proc(comments, &node, &rd, rootComment.ID)
-		// skip deleted with no sub-comments and all sub-comments deleted
-		if rootComment.Deleted && (len(commentsTree.Replies) == 0 || !rd.visible) {
+		rd := recurData{visible: true}
+		commentsTree := res.proc(byParent, &node, &rd, user, isAdmin)
+
+		// skip deleted with no sub-comments and all sub-comments deleted, and held ones the viewer may not see
+		hide := rootComment.Deleted || (!authorOrAdmin && rootComment.PendingApproval)
+
+		if (hide && len(commentsTree.Replies) == 0) || !rd.visible {
 			continue
 		}
 
@@ -70,93 +85,73 @@ func (t *Tree) LastComment() string {
 	return t.lastLimitedComment
 }
 
+// maskHeld clears what the author of a held comment wrote, for a reader who sees the comment only as the parent
+// of a reply: its text, the summary of its edit and the post title it carries
+func maskHeld(c store.Comment) store.Comment {
+	c.Text, c.Orig, c.PostTitle = "", "", ""
+	if c.Edit != nil {
+		c.Edit = &store.Edit{Timestamp: c.Edit.Timestamp} // a copy, as the comment shares the edit with the caller's
+	}
+	return c
+}
+
 // proc makes tree for one top-level comment recursively
-func (t *Tree) proc(comments []store.Comment, node *Node, rd *recurData, parentID string) (result *Node) {
-	if rd.tsModified.IsZero() || rd.tsCreated.IsZero() {
-		rd.tsModified, rd.tsCreated = node.Comment.Timestamp, node.Comment.Timestamp
+func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurData, user store.User,
+	isAdmin bool) (result *Node) {
+	if rd.tsModified.IsZero() {
+		rd.tsModified = node.Comment.Timestamp
 	}
 
-	repComments := t.filter(comments, func(comment store.Comment) bool { return comment.ParentID == parentID })
-	for _, rc := range repComments {
-		if !rc.Timestamp.IsZero() && rc.Timestamp.After(rd.tsModified) && !rc.Deleted {
-			rd.tsModified = rc.Timestamp
+	for _, rcPtr := range byParent[node.Comment.ID] {
+		rc := *rcPtr // a copy, so masking below leaves the caller's slice intact
+
+		authorOrAdmin := isAdmin || rc.User.ID == user.ID
+		if rc.PendingApproval && !authorOrAdmin {
+			rc = maskHeld(rc)
 		}
-		if !rc.Timestamp.IsZero() && rc.Timestamp.Before(rd.tsCreated) && !rc.Deleted {
-			rd.tsCreated = rc.Timestamp
-		}
+
 		if !rc.Deleted {
 			rd.visible = true // indicates top-level should be visible
 		}
 		rnode := &Node{Comment: rc, Replies: []*Node{}}
+
 		node.Replies = append(node.Replies, rnode)
-		t.proc(comments, rnode, rd, rc.ID)
-		if !rd.visible || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
+
+		t.proc(byParent, rnode, rd, user, isAdmin)
+
+		// if the comment is not approved AND the user is not admin AND it's a leaf, hide it
+		shouldHide := !authorOrAdmin && len(rnode.Replies) == 0 && rc.PendingApproval
+
+		if shouldHide || !rd.visible || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
 			node.Replies = node.Replies[:len(node.Replies)-1]
+			continue
+		}
+		// only a reply the reader is shown is activity of the thread
+		if !rc.Timestamp.IsZero() && rc.Timestamp.After(rd.tsModified) && !rc.Deleted {
+			rd.tsModified = rc.Timestamp
 		}
 	}
 	// replies always sorted by time
 	sort.Slice(node.Replies, func(i, j int) bool {
 		return node.Replies[i].Comment.Timestamp.Before(node.Replies[j].Comment.Timestamp)
 	})
-	node.tsModified, node.tsCreated = rd.tsModified, rd.tsCreated
+	node.tsModified = rd.tsModified
 	return node
 }
 
-// filter returns comments for parentID
-func (t *Tree) filter(comments []store.Comment, fn func(comment store.Comment) bool) []store.Comment {
-	f := []store.Comment{}
-	for _, c := range comments {
-		if fn(c) {
-			f = append(f, c)
-		}
-	}
-	return f
-}
-
 // sort list of nodes, i.e. top-level comments
-// time sort uses tsModified from latest reply
+// active sort uses tsModified from latest reply
 func (t *Tree) sortNodes(sortType string) {
+	active := sortType == "+active" || sortType == "-active" || sortType == "active"
 	sort.Slice(t.Nodes, func(i, j int) bool {
-		switch sortType {
-		case "+time", "-time", "time":
-			if strings.HasPrefix(sortType, "-") {
-				return t.Nodes[i].Comment.Timestamp.After(t.Nodes[j].Comment.Timestamp)
-			}
-			return t.Nodes[i].Comment.Timestamp.Before(t.Nodes[j].Comment.Timestamp)
-
-		case "+active", "-active", "active":
-			if strings.HasPrefix(sortType, "-") {
-				return t.Nodes[i].tsModified.After(t.Nodes[j].tsModified)
-			}
-			return t.Nodes[i].tsModified.Before(t.Nodes[j].tsModified)
-
-		case "+score", "-score", "score":
-			if strings.HasPrefix(sortType, "-") {
-				if t.Nodes[i].Comment.Score == t.Nodes[j].Comment.Score {
-					return t.Nodes[i].Comment.Timestamp.Before(t.Nodes[j].Comment.Timestamp)
-				}
-				return t.Nodes[i].Comment.Score > t.Nodes[j].Comment.Score
-			}
-			if t.Nodes[i].Comment.Score == t.Nodes[j].Comment.Score {
-				return t.Nodes[i].Comment.Timestamp.Before(t.Nodes[j].Comment.Timestamp)
-			}
-			return t.Nodes[i].Comment.Score < t.Nodes[j].Comment.Score
-
-		case "+controversy", "-controversy", "controversy":
-			if strings.HasPrefix(sortType, "-") {
-				if t.Nodes[i].Comment.Controversy == t.Nodes[j].Comment.Controversy {
-					return t.Nodes[i].Comment.Timestamp.Before(t.Nodes[j].Comment.Timestamp)
-				}
-				return t.Nodes[i].Comment.Controversy > t.Nodes[j].Comment.Controversy
-			}
-			if t.Nodes[i].Comment.Controversy == t.Nodes[j].Comment.Controversy {
-				return t.Nodes[i].Comment.Timestamp.Before(t.Nodes[j].Comment.Timestamp)
-			}
-			return t.Nodes[i].Comment.Controversy < t.Nodes[j].Comment.Controversy
-
-		default:
-			return t.Nodes[i].Comment.Timestamp.Before(t.Nodes[j].Comment.Timestamp)
+		a, b := t.Nodes[i], t.Nodes[j]
+		if !active {
+			return engine.LessComments(&a.Comment, &b.Comment, sortType)
 		}
+		if sortType == "-active" {
+			return a.tsModified.After(b.tsModified)
+		}
+		return a.tsModified.Before(b.tsModified)
 	})
 }
 
@@ -198,34 +193,21 @@ func (t *Tree) limit(limit int, offsetID string) {
 		return
 	}
 
-	// traverse and limit the number of top-level nodes, including their replies
-	limitedNodes := []*Node{}
-	commentsCount := 0
-
-	for _, node := range t.Nodes {
-		repliesCount := countReplies(node) + 1 // count this node and its replies
-
-		// if the limit is already reached or exceeded, calculate countLeft and move to the next node
-		if commentsCount >= limit {
-			t.countLeft += repliesCount
+	// keep the longest prefix of top-level nodes whose subtrees fit the limit, counting each node with its replies;
+	// a subtree that fits exactly is still included, and the first node is always returned in full.
+	// everything after the first node that does not fit counts as left.
+	keep, used := 0, 0
+	for i, node := range t.Nodes {
+		size := countReplies(node) + 1
+		if i == 0 || (i == keep && used+size <= limit) {
+			keep++
+			used += size
 			continue
 		}
-
-		// stop once adding this subtree would exceed the limit, as long as we already have a node;
-		// a subtree that fits exactly is still included, and the first node is always returned in full.
-		if commentsCount+repliesCount > limit && len(limitedNodes) > 0 {
-			t.countLeft += repliesCount
-			commentsCount = limit // adjust commentsCount to stop checking limit for the next nodes
-			continue
-		}
-
-		// add the node and its replies to the list
-		limitedNodes = append(limitedNodes, node)
-		commentsCount += repliesCount
+		t.countLeft += size
 	}
-
-	t.lastLimitedComment = limitedNodes[len(limitedNodes)-1].Comment.ID
-	t.Nodes = limitedNodes
+	t.Nodes = t.Nodes[:keep]
+	t.lastLimitedComment = t.Nodes[keep-1].Comment.ID
 }
 
 // countReplies counts the total number of replies recursively for a given node.

@@ -1,0 +1,137 @@
+<lexer>
+  <config>
+    <name>SSH config</name>
+    <alias>sshconfig</alias>
+    <alias>ssh-config</alias>
+    <alias>ssh_config</alias>
+    <filename>ssh_config</filename>
+    <mime_type>text/x-ssh-config</mime_type>
+    <case_insensitive>true</case_insensitive>
+  </config>
+  <rules>
+    <state name="root">
+      <rule pattern="(^|\n)(\s*)(#.*)">
+        <bygroups>
+          <token type="Text"/>
+          <token type="Text"/>
+          <token type="CommentSingle"/>
+        </bygroups>
+      </rule>
+      <rule pattern="(^|\n)(\s*)(Host)(?=[\s=])(\s*)(=)?([^\S\n]*)">
+        <bygroups>
+          <token type="Text"/>
+          <token type="Text"/>
+          <token type="Keyword"/>
+          <token type="Text"/>
+          <token type="Operator"/>
+          <token type="Text"/>
+        </bygroups>
+        <push state="host_patterns" state="argument_start"/>
+      </rule>
+      <rule pattern="(^|\n)(\s*)(Match)(?=[\s=])(\s*)(=)?([^\S\n]*)">
+        <bygroups>
+          <token type="Text"/>
+          <token type="Text"/>
+          <token type="Keyword"/>
+          <token type="Text"/>
+          <token type="Operator"/>
+          <token type="Text"/>
+        </bygroups>
+        <push state="match_criteria" state="argument_start"/>
+      </rule>
+      <rule pattern="(^|\n)(\s*)([A-Za-z][A-Za-z0-9-]*)(\s*)(=)?([^\S\n]*)">
+        <bygroups>
+          <token type="Text"/>
+          <token type="Text"/>
+          <token type="NameBuiltin"/>
+          <token type="Text"/>
+          <token type="Operator"/>
+          <token type="Text"/>
+        </bygroups>
+        <push state="value" state="argument_start"/>
+      </rule>
+      <rule pattern=".">
+        <token type="Text"/>
+      </rule>
+    </state>
+    <state name="argument_start">
+      <rule pattern="#.*">
+        <token type="CommentSingle"/>
+        <pop depth="1"/>
+      </rule>
+      <rule>
+        <pop depth="1"/>
+      </rule>
+    </state>
+    <state name="argument_boundaries">
+      <rule pattern="\n">
+        <token type="Text"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="[^\S\n]+">
+        <token type="Text"/>
+        <push state="argument_start"/>
+      </rule>
+      <rule pattern="&#34;([^&#34;\\\n]|\\.)*&#34;">
+        <token type="LiteralStringDouble"/>
+      </rule>
+      <rule pattern="'([^'\\\n]|\\.)*'">
+        <token type="LiteralStringSingle"/>
+      </rule>
+    </state>
+    <state name="host_patterns">
+      <rule>
+        <include state="argument_boundaries"/>
+      </rule>
+      <rule pattern="%%|%[A-Za-z]|\$\{[A-Za-z_][A-Za-z0-9_]*\}">
+        <token type="NameVariable"/>
+      </rule>
+      <rule pattern="!">
+        <token type="Operator"/>
+      </rule>
+      <rule pattern="[*?]+">
+        <token type="LiteralStringRegex"/>
+      </rule>
+      <rule pattern="(?:\\[ &#34;'\\]|[^\s&#34;'\\]|\\)+">
+        <token type="LiteralStringRegex"/>
+      </rule>
+    </state>
+    <state name="match_criteria">
+      <rule>
+        <include state="argument_boundaries"/>
+      </rule>
+      <rule pattern="!?(all|canonical|final|exec|localnetwork|host|originalhost|tagged|user|localuser)\b">
+        <token type="Keyword"/>
+      </rule>
+      <rule pattern="%%|%[A-Za-z]|\$\{[A-Za-z_][A-Za-z0-9_]*\}">
+        <token type="NameVariable"/>
+      </rule>
+      <rule pattern=",">
+        <token type="Punctuation"/>
+      </rule>
+      <rule pattern="!">
+        <token type="Operator"/>
+      </rule>
+      <rule pattern="[=*?:\[\]()/]+">
+        <token type="Operator"/>
+      </rule>
+      <rule pattern="(?:\\[ &#34;'\\]|[^\s,&#34;'\\]|\\)+">
+        <token type="LiteralString"/>
+      </rule>
+    </state>
+    <state name="value">
+      <rule>
+        <include state="argument_boundaries"/>
+      </rule>
+      <rule pattern="%%|%[A-Za-z]|\$\{[A-Za-z_][A-Za-z0-9_]*\}">
+        <token type="NameVariable"/>
+      </rule>
+      <rule pattern="[=,]">
+        <token type="Punctuation"/>
+      </rule>
+      <rule pattern="(?:\\[ &#34;'\\]|[^\s,=&#34;'\\]|\\)+">
+        <token type="LiteralString"/>
+      </rule>
+    </state>
+  </rules>
+</lexer>

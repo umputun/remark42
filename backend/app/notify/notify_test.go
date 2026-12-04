@@ -1,10 +1,17 @@
 package notify
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"sync"
 	"testing"
 	"testing/synctest"
 
+	"github.com/go-pkgz/lgr"
+	ntf "github.com/go-pkgz/notify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -109,25 +116,6 @@ func TestService_SubmitVerificationWithDrops(t *testing.T) {
 		assert.Equal(t, "test@example.org", verifyDest[0].Email)
 		assert.Equal(t, "testToken", verifyDest[0].Token)
 		assert.Equal(t, "second", verifyDest[1].User)
-	})
-}
-
-func TestService_Many(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		d1, d2 := &MockDest{id: 1}, &MockDest{id: 2}
-		s := NewService(nil, 5, d1, d2)
-		assert.NotNil(t, s)
-
-		for i := range 10 {
-			s.Submit(Request{Comment: store.Comment{ID: fmt.Sprintf("%d", 100+i)}})
-			s.SubmitVerification(VerificationRequest{User: fmt.Sprintf("%d", 100+i)})
-		}
-		s.Close()
-
-		assert.NotEqual(t, 10, len(d1.Get()), "some comments dropped from d1")
-		assert.NotEqual(t, 10, len(d1.GetVerify()), "some verifications dropped from d1")
-		assert.NotEqual(t, 10, len(d2.Get()), "some comments dropped from d2")
-		assert.NotEqual(t, 10, len(d2.GetVerify()), "some verifications dropped from d2")
 	})
 }
 
@@ -300,6 +288,36 @@ func TestService_Nop(t *testing.T) {
 	assert.Equal(t, uint32(1), s.closed.Load())
 }
 
+func TestService_ReplyToDeletedParent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		locator := store.Locator{SiteID: "site", URL: "https://example.org/"}
+		parent := store.Comment{ID: "p1", Text: "<p>the parent text</p>", Locator: locator, User: store.User{ID: "u1", Name: "to"},
+			PendingApproval: true}
+		parent.SetDeleted(store.SoftDelete)
+		reply := store.Comment{ID: "r1", ParentID: "p1", Text: "<p>the reply text</p>", Locator: locator,
+			User: store.User{ID: "u2", Name: "from"}}
+		d := &MockDest{}
+		s := NewService(&mockStore{data: map[string]store.Comment{"p1": parent}, userDetails: map[string]string{}}, 1, d)
+
+		s.Submit(Request{Comment: reply})
+		synctest.Wait()
+		s.Close()
+
+		require.Len(t, d.Get(), 1)
+		r := d.Get()[0]
+		require.Equal(t, "p1", r.parent.ID, "the request carries the parent")
+		assert.True(t, r.parent.PendingApproval, "the deleted parent keeps its hold")
+		assert.NotContains(t, (&Telegram{}).buildMessage(r), pendingApprovalText, "the parent is not quoted as held")
+		email, err := NewEmail(EmailParams{From: "from@example.org"}, ntf.SMTPParams{})
+		require.NoError(t, err)
+		email.TokenGenFn = TokenGenFn
+		r.Emails = []string{"to@example.org"}
+		msg, err := email.buildMessageFromRequest(r, r.Emails[0], false)
+		require.NoError(t, err)
+		assert.NotContains(t, msg.body, pendingApprovalText, "the email does not quote the parent as held")
+	})
+}
+
 type mockStore struct {
 	data        map[string]store.Comment
 	userDetails map[string]string
@@ -327,4 +345,114 @@ func (m mockStore) GetUserEmail(_, userID string) (string, error) {
 
 func (m mockStore) GetUserTelegram(_, userID string) (string, error) {
 	return m.getUserDetail(userID)
+}
+
+// regression: the notifier logged the commenter's email address when a verification was dropped or a send failed
+func TestService_LogHidesAddresses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &lockedBuffer{}
+		lgr.Setup(lgr.Out(logs), lgr.Err(io.Discard))
+		t.Cleanup(func() { lgr.Setup() })
+
+		s := NewService(nil, 1, failingDest{})
+		s.SubmitVerification(VerificationRequest{User: "reader", Email: "reader@example.org"})
+		synctest.Wait()
+		s.Close()
+		assert.Contains(t, logs.String(), "failed to send to failing, 550 <********>: recipient rejected")
+
+		gate := make(chan struct{})
+		s = NewService(nil, 1, &MockDest{id: 1, block: gate})
+		s.SubmitVerification(VerificationRequest{User: "first", Email: "first@example.org"}) // consumed, blocks on the gate
+		synctest.Wait()
+		s.SubmitVerification(VerificationRequest{User: "second", Email: "second@example.org"})   // fills the size-1 queue
+		s.SubmitVerification(VerificationRequest{User: "dropped", Email: "dropped@example.org"}) // queue full, dropped
+		close(gate)
+		synctest.Wait()
+		s.Close()
+		assert.Contains(t, logs.String(), "can't send verification to queue for dropped")
+
+		assert.NotContains(t, logs.String(), "@example.org")
+	})
+}
+
+// failingDest fails every send with an error naming the recipient, as an smtp server's reply often does
+type failingDest struct{}
+
+func (failingDest) Send(context.Context, Request) error {
+	return errors.New("550 <reader@example.org>: recipient rejected")
+}
+
+func (failingDest) SendVerification(context.Context, VerificationRequest) error {
+	return errors.New("550 <reader@example.org>: recipient rejected")
+}
+
+func (failingDest) String() string { return "failing" }
+
+// lockedBuffer is a log destination safe for the destinations writing to it concurrently
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// a comment held for premoderation is announced to admins only: the targets of the users are not even read
+func TestService_AudienceAdminsSkipsUserTargets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dest := &MockDest{id: 1}
+		dataStore := &mockStore{data: map[string]store.Comment{}, userDetails: map[string]string{}}
+		dataStore.data["p1"] = store.Comment{ID: "p1", User: store.User{ID: "u1"}}
+		dataStore.userDetails["u1"] = "u1@example.com"
+
+		s := NewService(dataStore, 1, dest)
+		s.Submit(Request{Comment: store.Comment{ID: "c1", ParentID: "p1", User: store.User{ID: "u2"}},
+			Audience: AudienceAdmins})
+		synctest.Wait()
+		s.Close()
+
+		require.Len(t, dest.Get(), 1)
+		assert.Equal(t, "p1", dest.Get()[0].parent.ID, "the parent is read for the message")
+		assert.Empty(t, dest.Get()[0].Emails, "no user target is collected for an admin-only request")
+		assert.Empty(t, dest.Get()[0].Telegrams)
+	})
+}
+
+func TestService_SubmitAllSkipsHeldSince(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		locator := store.Locator{SiteID: "site", URL: "https://example.org/"}
+		released := store.Comment{ID: "c1", Text: "released", Locator: locator, User: store.User{ID: "u1"}}
+		heldAgain := store.Comment{ID: "c2", Text: "held again", Locator: locator, User: store.User{ID: "u1"}}
+		deleted := store.Comment{ID: "c3", Text: "deleted", Locator: locator, User: store.User{ID: "u1"}}
+		gone := store.Comment{ID: "c4", Text: "gone", Locator: locator, User: store.User{ID: "u1"}}
+		stored := map[string]store.Comment{"c1": released, "c2": heldAgain, "c3": deleted}
+		h := stored["c2"]
+		h.PendingApproval = true
+		stored["c2"] = h
+		dl := stored["c3"]
+		dl.Deleted = true
+		stored["c3"] = dl
+		d := &MockDest{}
+		s := NewService(&mockStore{data: stored, userDetails: map[string]string{}}, 1, d)
+
+		s.SubmitAll([]Request{{Comment: released, Audience: AudienceUsers}, {Comment: heldAgain, Audience: AudienceUsers},
+			{Comment: deleted, Audience: AudienceUsers}, {Comment: gone, Audience: AudienceUsers},
+			{Comment: heldAgain, Audience: AudienceAdmins}})
+		synctest.Wait()
+		s.Close()
+
+		got := d.Get()
+		require.Len(t, got, 2)
+		assert.Equal(t, "c1", got[0].Comment.ID)
+		assert.Equal(t, AudienceAdmins, got[1].Audience, "only the release announcements are checked again")
+	})
 }

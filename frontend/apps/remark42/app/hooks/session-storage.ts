@@ -1,13 +1,14 @@
 /**
- * The reading and writing behind useSessionStorage, with no preact in it.
+ * Reading and writing a JSON value in sessionStorage, which the Telegram subscription uses to keep
+ * its state across reloads.
  *
- * Kept apart from the hook so the part that can be wrong is testable as what it is: a decoder over
- * whatever sessionStorage happens to hold. The interesting cases are the ones a browser test cannot
- * produce on purpose -- a value that is not JSON, a stored `null`, a key that was never written --
- * and each of them decides whether a caller gets its initial value or something it cannot use.
+ * Kept as a decoder over whatever sessionStorage happens to hold, testable as what it is. The
+ * interesting cases are the ones a browser test cannot produce on purpose -- a value that is not
+ * JSON, a stored `null`, a key that was never written -- and each of them decides whether a caller
+ * gets its initial value or something it cannot use.
  *
- * `storage` is passed in instead of being read from the global, so a test needs no browser and the hook
- * stays the only place that knows about `sessionStorage`.
+ * `storage` is passed in instead of being read from the global, so a test needs no browser; the
+ * Telegram subscription hands in `sessionStorage`.
  */
 
 /** The part of the Storage interface used here, so a plain object satisfies it in a test. */
@@ -37,9 +38,4 @@ export function readStored<T>(storage: SessionStore, key: string, initial?: T): 
 /** Writes a value under key, in the form readStored expects to find. */
 export function writeStored<T>(storage: SessionStore, key: string, value: T): void {
   storage.setItem(key, JSON.stringify(value));
-}
-
-/** Resolves a state update, which callers may pass either as a value or as a function of the current one. */
-export function resolveUpdate<T>(update: T | ((current: T) => T), current: T): T {
-  return update instanceof Function ? update(current) : update;
 }

@@ -1,0 +1,62 @@
+{
+  // the whole repository is formatted from here; the widget is the one workspace member and keeps its tasks
+  // and its own format settings, which differ from these in single quotes
+  "workspace": ["./frontend/apps/remark42"],
+  "compilerOptions": {
+    "lib": ["es2021", "dom"],
+    "strict": true,
+    "erasableSyntaxOnly": true,
+    "checkJs": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false
+  },
+  "lint": {
+    "rules": {
+      "tags": ["recommended"],
+      "include": [
+        "guard-for-in",
+        "no-eval",
+        "no-non-null-asserted-optional-chain",
+        "no-self-compare",
+        "no-sparse-arrays",
+        "no-throw-literal",
+        "no-useless-rename",
+        "verbatim-module-syntax"
+      ],
+      "exclude": ["no-empty", "no-window", "no-window-prefix", "require-await"]
+    }
+  },
+  "fmt": {
+    "lineWidth": 120,
+    "indentWidth": 2,
+    "useTabs": false,
+    "semiColons": true,
+    "singleQuote": false,
+    "proseWrap": "preserve",
+    "exclude": [
+      // third-party code
+      "backend/vendor/",
+      // Hugo templates: the formatter writes {{- end }} as {{ -end }}, which Hugo cannot parse
+      "site/layouts/",
+      // minified, and served as it is
+      "backend/app/webassets/assets/emoji.json",
+      // fixtures the Go tests read as they are
+      "**/testdata/",
+      // icons, served as they are; wrapping their tags gains nothing. The second pattern reaches the
+      // directories whose names start with a dot, which ** does not enter
+      "**/*.svg",
+      "**/.*/**/*.svg",
+      // plan documents, a record of what was planned, kept as written
+      "docs/plans/",
+      // the site's stylesheet, whose generated highlighting rules are kept one rule per line
+      "site/assets/styles.css",
+      // a link to the frontend contributing page, which is formatted at its own path; the image's test
+      // stage copies the link without the page
+      "frontend/apps/remark42/README.md"
+    ]
+  }
+}

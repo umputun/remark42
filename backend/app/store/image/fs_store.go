@@ -2,14 +2,14 @@ package image
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/crc64"
-	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,24 +24,37 @@ type FileSystem struct {
 	Partitions int
 
 	moveLock sync.Mutex // needed only for deleting images or moving them from staging to permanent storage
-	crc      struct {
-		*crc64.Table
-		sync.Once
-		mask    string
-		divider uint64
-	}
 }
+
+var crcTable = crc64.MakeTable(crc64.ECMA)
 
 // Save saves image with given id to local FS, staging directory.
 // Files partitioned across multiple subdirectories, and the final path includes part, i.e. /location/user1/03/123-4567
 func (f *FileSystem) Save(id string, img []byte) error {
+	if err := f.checkID(id); err != nil {
+		return err
+	}
 	dst := f.location(f.Staging, id)
 
 	if err := os.MkdirAll(path.Dir(dst), 0o700); err != nil { //nolint:gosec // id is server-generated hash via image.Service (Save / SaveWithID); dst computed via f.location
 		return fmt.Errorf("can't make image directory: %w", err)
 	}
 
-	if err := os.WriteFile(dst, img, 0o600); err != nil { //nolint:gosec // same as MkdirAll above
+	// the image is written to a temporary file and renamed into place, so a Load running at the same time reads
+	// the whole image or none of it. A temporary file left by a crash is removed by Cleanup after the ttl.
+	tmp, err := os.CreateTemp(path.Dir(dst), ".save-*")
+	if err != nil {
+		return fmt.Errorf("can't create image file with id %s: %w", id, err)
+	}
+	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after a successful rename
+	_, err = tmp.Write(img)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), dst) //nolint:gosec // same as MkdirAll above
+	}
+	if err != nil {
 		return fmt.Errorf("can't write image file with id %s: %w", id, err)
 	}
 
@@ -49,8 +62,12 @@ func (f *FileSystem) Save(id string, img []byte) error {
 	return nil
 }
 
-// Commit file stored in staging location by moving it to permanent location
+// Commit file stored in staging location by moving it to permanent location. An image already committed and
+// no longer in staging is left as it is, as a comment's images are submitted again after a restart.
 func (f *FileSystem) Commit(id string) error {
+	if err := f.checkID(id); err != nil {
+		return err
+	}
 	f.moveLock.Lock()
 	defer f.moveLock.Unlock()
 	log.Printf("[DEBUG] Commit image %s", id)
@@ -61,16 +78,28 @@ func (f *FileSystem) Commit(id string) error {
 	}
 
 	if err := os.Rename(stagingImage, permImage); err != nil {
+		if _, stagingErr := os.Stat(stagingImage); errors.Is(stagingErr, fs.ErrNotExist) {
+			if _, permErr := os.Stat(permImage); permErr == nil {
+				return nil
+			}
+		}
 		return fmt.Errorf("failed to commit image %s: %w", id, err)
 	}
 	return nil
 }
 
-// ResetCleanupTimer resets cleanup timer for the image
+// ResetCleanupTimer resets cleanup timer for the image. An image already committed has no timer, so it is
+// left as it is: a graceful stop commits the images of comments that can still be edited after the restart.
 func (f *FileSystem) ResetCleanupTimer(id string) error {
+	if err := f.checkID(id); err != nil {
+		return err
+	}
 	file := f.location(f.Staging, id)
 	_, err := os.Stat(file)
 	if err != nil {
+		if _, permErr := os.Stat(f.location(f.Location, id)); errors.Is(err, fs.ErrNotExist) && permErr == nil {
+			return nil
+		}
 		return fmt.Errorf("can't get image stats for %s: %w", id, err)
 	}
 	// we don't need to update access time (second arg),
@@ -84,47 +113,44 @@ func (f *FileSystem) ResetCleanupTimer(id string) error {
 
 // Load image from FS. Uses id to get partition subdirectory.
 func (f *FileSystem) Load(id string) ([]byte, error) {
-	// get image file by id. first try permanent location and if not found - staging
-	img := func(id string) (file string, err error) {
-		file = f.location(f.Location, id)
-		_, err = os.Stat(file)
-		if err != nil {
-			file = f.location(f.Staging, id)
-			_, err = os.Stat(file)
-		}
-		if err != nil {
-			return file, fmt.Errorf("can't get image stats for %s: %w", id, err)
-		}
-		return file, nil
+	if err := f.checkID(id); err != nil {
+		return nil, err
 	}
-
-	imgFile, err := img(id)
-	if err != nil {
-		return nil, fmt.Errorf("can't get image file for %s: %w", id, err)
+	// the permanent location is read first, then staging. Commit moves the file from staging to the permanent
+	// location and can do it between the two reads, so the permanent location is read once more.
+	permanent, staging := f.location(f.Location, id), f.location(f.Staging, id)
+	data, err := os.ReadFile(permanent) //nolint:gosec // we open file from known location
+	if err == nil {
+		return data, nil
 	}
-
-	fh, err := os.Open(imgFile) //nolint:gosec // we open file from known location
-	if err != nil {
-		return nil, fmt.Errorf("can't load image %s: %w", id, err)
+	data, stagingErr := os.ReadFile(staging) //nolint:gosec // we open file from known location
+	if stagingErr == nil {
+		return data, nil
 	}
-	return io.ReadAll(fh)
+	if data, err = os.ReadFile(permanent); err == nil { //nolint:gosec // we open file from known location
+		return data, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("can't load image %s: %w", id, err) // the permanent file is there and can't be read
+	}
+	return nil, fmt.Errorf("can't load image %s: %w", id, stagingErr)
 }
 
 // Delete image from storage
 func (f *FileSystem) Delete(id string) error {
+	if err := f.checkID(id); err != nil {
+		return err
+	}
 	f.moveLock.Lock()
 	defer f.moveLock.Unlock()
-	staging := f.location(f.Staging, id)
-	// file doesn't exist on staging, delete from permanent location
-	if _, err := os.Stat(staging); os.IsNotExist(err) {
-		file := f.location(f.Location, id)
-		e := os.Remove(file)
-		_ = os.Remove(path.Dir(file)) // try to remove directory
-		return e
+	// delete from staging, or from permanent location if it is not on staging
+	file := f.location(f.Staging, id)
+	err := os.Remove(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		file = f.location(f.Location, id)
+		err = os.Remove(file)
 	}
-	// delete file from staging
-	err := os.Remove(staging)
-	_ = os.Remove(path.Dir(staging)) // try to remove directory
+	_ = os.Remove(path.Dir(file)) // try to remove directory
 	return err
 }
 
@@ -138,6 +164,9 @@ func (f *FileSystem) Cleanup(_ context.Context, ttl time.Duration) error {
 
 	// we can ignore context as on local FS remove is relatively fast operation
 	err := filepath.Walk(f.Staging, func(fpath string, info os.FileInfo, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // renamed or removed after the directory was read, as Save does with its temporary file
+		}
 		if err != nil {
 			return err
 		}
@@ -167,6 +196,9 @@ func (f *FileSystem) Info() (StoreInfo, error) {
 
 	var ts time.Time
 	err := filepath.Walk(f.Staging, func(_ string, info os.FileInfo, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // renamed or removed after the directory was read
+		}
 		if err != nil {
 			return err
 		}
@@ -186,23 +218,21 @@ func (f *FileSystem) Info() (StoreInfo, error) {
 	return StoreInfo{FirstStagingImageTS: ts}, nil
 }
 
+// checkID rejects an id that location could resolve outside base: it must be one or two
+// segments, each passing SafeIDSegment.
+func (f *FileSystem) checkID(id string) error {
+	elems := strings.Split(id, "/")
+	if len(elems) > 2 || !SafeIDSegment(elems[0]) || !SafeIDSegment(elems[len(elems)-1]) {
+		return fmt.Errorf("invalid image id %q", id)
+	}
+	return nil
+}
+
 // location gets full path for id by adding partition to the final path in order to keep files in different subdirectories
 // and avoid too many files in a single place.
 // the end result is a full path like this - /tmp/images/user1/92/xxx-yyy.png.
 // Number of partitions defined by FileSystem.Partitions
 func (f *FileSystem) location(base, id string) string {
-	partition := func(id string) string {
-		f.crc.Do(func() {
-			f.crc.Table = crc64.MakeTable(crc64.ECMA)
-			p := int(math.Round(math.Log10(float64(f.Partitions))))
-			f.crc.mask = "%0" + strconv.Itoa(p) + "d"
-			f.crc.divider = uint64(math.Pow(10, float64(p)))
-		})
-		checksum64 := crc64.Checksum([]byte(id), f.crc.Table)
-		partition := checksum64 % f.crc.divider
-		return fmt.Sprintf(f.crc.mask, partition)
-	}
-
 	user, file := "unknown", id // default if no user in id
 	if elems := strings.Split(id, "/"); len(elems) == 2 {
 		user, file = elems[0], elems[1] // user in id
@@ -212,5 +242,8 @@ func (f *FileSystem) location(base, id string) string {
 		return path.Join(base, user, file) // avoid partition directory if 0 Partitions
 	}
 
-	return path.Join(base, user, partition(id), file)
+	// the number of digits rounds, so 5 partitions are 10 directories, 0 to 9
+	digits := int(math.Round(math.Log10(float64(f.Partitions))))
+	partition := crc64.Checksum([]byte(id), crcTable) % uint64(math.Pow10(digits))
+	return path.Join(base, user, fmt.Sprintf("%0*d", digits, partition), file)
 }

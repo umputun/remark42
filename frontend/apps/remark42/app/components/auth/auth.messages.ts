@@ -1,9 +1,9 @@
-import { defineMessages } from 'common/intl';
+import { defineMessages } from '../../common/intl.ts';
 
 export const messages = defineMessages<string>({
   signin: {
     id: 'auth.signin',
-    defaultMessage: 'Sign In',
+    defaultMessage: 'Sign in',
   },
   or: {
     id: 'auth.or',
@@ -11,19 +11,25 @@ export const messages = defineMessages<string>({
   },
   username: {
     id: 'auth.username',
-    defaultMessage: 'Username',
+    defaultMessage: 'Name',
   },
   usernameRestriction: {
     id: 'auth.symbols-restriction',
-    defaultMessage: 'Username must contain only letters, numbers, underscores or spaces',
+    defaultMessage:
+      'Name must be 3 to 64 characters long and may only contain letters, numbers, underscores, dots, hyphens and spaces',
+  },
+  emailUsernameRestriction: {
+    id: 'auth.email-symbols-restriction',
+    defaultMessage:
+      'Name must be 3 to 64 characters long and may only contain letters, numbers, underscores, hyphens and spaces',
   },
   emailAddress: {
     id: 'auth.email-address',
-    defaultMessage: 'Email Address',
+    defaultMessage: 'Email address',
   },
   token: {
-    id: 'token',
-    defaultMessage: 'Copy and paste the token from the email',
+    id: 'token.pasteOrLink',
+    defaultMessage: 'Paste the token from the email, or click the link in it',
   },
   expiredToken: {
     id: 'token.expired',
@@ -35,15 +41,20 @@ export const messages = defineMessages<string>({
   },
   oauthSource: {
     id: 'auth.oauth-source',
-    defaultMessage: 'Use Social Network',
+    defaultMessage: 'Sign in with a social network',
   },
   oauthTitle: {
     id: 'auth.oauth-button',
-    defaultMessage: 'Sign In with {provider}',
+    defaultMessage: 'Sign in with {provider}',
   },
   back: {
     id: 'auth.back',
     defaultMessage: 'Back',
+  },
+  // the email subscription's own word for its close button, which says what this one does too
+  close: {
+    id: 'subscribeByEmail.close',
+    defaultMessage: 'Close',
   },
   loading: {
     id: 'auth.loading',
@@ -51,18 +62,18 @@ export const messages = defineMessages<string>({
   },
   submit: {
     id: 'auth.submit',
-    defaultMessage: 'Submit',
+    defaultMessage: 'Confirm',
   },
   openProfile: {
     id: 'auth.open-profile',
-    defaultMessage: 'Open My Profile',
+    defaultMessage: 'Open your profile',
   },
   signout: {
     id: 'auth.signout',
-    defaultMessage: 'Sign Out',
+    defaultMessage: 'Sign out',
   },
   noProviders: {
     id: 'auth.no-providers',
-    defaultMessage: 'No providers available. Maybe you forgot to enable them?',
+    defaultMessage: 'No sign-in method available. Perhaps the site owner forgot to enable it?',
   },
 });

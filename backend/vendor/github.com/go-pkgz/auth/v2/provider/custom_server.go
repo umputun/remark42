@@ -22,11 +22,23 @@ import (
 
 // CustomHandlerOpt are options to initialize a handler for oauth2 server
 type CustomHandlerOpt struct {
-	Endpoint          oauth2.Endpoint
-	InfoURL           string
+	Endpoint oauth2.Endpoint
+	InfoURL  string
+	// MapUserFn converts the response from InfoURL to a user. It has to return an empty ID when the response
+	// has no user id, such a login is refused. Check the id before hashing it: a prefix plus a hash of
+	// an empty value is not an empty ID and maps every such login to the same user. An empty ID is also
+	// the way to refuse a user the app does not accept; the callback answers 503 and issues no session.
 	MapUserFn         func(UserData, []byte) token.User
 	BearerTokenHookFn BearerTokenHook
 	Scopes            []string
+	// AvatarSaver, when set, saves the user's picture in place of Params.AvatarSaver, which for
+	// Service.AddCustomProvider is the service's avatar proxy. The saver gets a client that sends the user's
+	// access token only with requests to the scheme, host and port of InfoURL, and the proxy fetches the
+	// picture URL of the user info with it. A picture on any other host is fetched without the token. When
+	// users can set that URL, pass a saver that fetches with a client of its own. A host with non-ASCII
+	// characters never gets the token, so when the picture needs it, write InfoURL and the picture URL
+	// with the host in its xn-- form.
+	AvatarSaver AvatarSaver
 }
 
 // CustomServerOpt are options to initialize a custom go-oauth2/oauth2 server
@@ -217,6 +229,9 @@ func (c *CustomServer) Shutdown() {
 
 // NewCustom creates a handler for go-oauth2/oauth2 server
 func NewCustom(name string, p Params, copts CustomHandlerOpt) Oauth2Handler {
+	if copts.AvatarSaver != nil {
+		p.AvatarSaver = copts.AvatarSaver
+	}
 	return initOauth2Handler(p, Oauth2Handler{
 		name:            name,
 		endpoint:        copts.Endpoint,
@@ -236,10 +251,12 @@ func defaultMapUserFn(data UserData, _ []byte) token.User {
 	return userInfo
 }
 
-var defaultLoginTmpl = `
-<html>
+var defaultLoginTmpl = `<!DOCTYPE html>
+<html lang="en">
 	<head>
-		<title>Dev OAuth</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Sign in</title>
 		<style>
 			body {
 				text-align: center;
@@ -291,11 +308,12 @@ var defaultLoginTmpl = `
 				margin: 0;
 				width: 100%;
 				text-align: inherit;
+				box-sizing: border-box;
 			}
 
 			.form-submit {
 				border: none;
-				background: hsl(200, 50%, 50%);
+				background: hsl(200, 50%, 40%);
 				color: white;
 				font: inherit;
 				padding: 0.4em 0.8em 0.3em 0.8em;
@@ -305,11 +323,11 @@ var defaultLoginTmpl = `
 
 			.form-submit:hover,
 			.form-submit:focus {
-				background-color: hsl(200, 50%, 70%);
+				background-color: hsl(200, 50%, 32%);
 			}
 
 			.form-submit:active {
-				background-color: hsl(200, 80%, 70%);
+				background-color: hsl(200, 80%, 25%);
 			}
 
 			.username-label,
@@ -340,6 +358,7 @@ var defaultLoginTmpl = `
 					type="text"
 					name="username"
 					value=""
+					autocomplete="username"
 					autofocus
 				/>
 			</label>
@@ -351,18 +370,18 @@ var defaultLoginTmpl = `
 				type="password"
 				name="password"
 				value=""
-				autofocus
+				autocomplete="current-password"
 			/>
 			</label>
 
 			<input type="submit" class="form-submit" value="Authorize" />
 			<p class="notice"></p>
 		</form>
+		<script>
+			var input = document.querySelector(".username-input");
+			input.focus();
+			input.setSelectionRange(0, input.value.length)
+		</script>
 	</body>
-	<script>
-		var input = document.querySelector(".username-input");
-		input.focus();
-		input.setSelectionRange(0, input.value.length)
-	</script>
 </html>
 `

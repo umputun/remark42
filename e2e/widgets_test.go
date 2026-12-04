@@ -5,12 +5,13 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -39,13 +40,191 @@ func TestWidgets_LastCommentsRendersIntoTheHostPage(t *testing.T) {
 	css, err := page.ExpectResponse("**/last-comments.css", func() error {
 		_, gerr := page.Goto(baseURL + "/web/last-comments.html")
 		return gerr
-	}, playwright.PageExpectResponseOptions{Timeout: playwright.Float(float64(waitTimeout.Milliseconds()))})
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
 	require.NoError(t, err, "the page never asked for its stylesheet")
 	assert.Equal(t, 200, css.Status(), "the last-comments stylesheet did not load")
+
+	// the stylesheet lands in the host page, so it declares its palette on the widget's node and
+	// nothing on the page's root, and every variable it reads is one it declares there
+	sheet, err := css.Text()
+	require.NoError(t, err)
+	assert.NotContains(t, sheet, ":root", "last-comments.css sets variables on the host page's root")
+	palette := regexp.MustCompile(`^\.remark42__last-comments\{([^}]*)\}`).FindStringSubmatch(sheet)
+	require.Len(t, palette, 2, "last-comments.css does not start with the widget's palette")
+	for _, m := range regexp.MustCompile(`var\((--[\w-]+)`).FindAllStringSubmatch(sheet, -1) {
+		assert.Contains(t, palette[1], m[1]+":", "last-comments.css reads %s, which its palette does not declare", m[1])
+	}
 
 	list := page.Locator(".remark42__last-comments")
 	waitVisible(t, list)
 	waitVisible(t, list.Locator("text="+text))
+
+	// the stylesheet carries the list's own rules and none of the widget's global ones: the rich
+	// comment rules are global, so on a host page they would restyle the page's own .raw-content
+	assert.NotContains(t, sheet, ".raw-content", "last-comments.css carries the rich-comment rules into the host page")
+
+	// with the stylesheet applied, an image of the host page's own under a .raw-content keeps its
+	// height, and the snippet still breaks a word longer than its column
+	// fn returns null until the stylesheet is in, so each reading is taken once it applies
+	const sheetIn = `document.querySelector('link[href$="/web/last-comments.css"]')?.sheet`
+	applied := func(fn string) any {
+		var res any
+		eventually(t, waitTimeout, "the last-comments stylesheet never applied", func() bool {
+			v, verr := page.Evaluate(fn)
+			res = v
+			return verr == nil && v != nil
+		})
+		return res
+	}
+	_, err = page.Evaluate(`() => {
+		const host = document.createElement('div');
+		host.className = 'raw-content';
+		// a picture the server has, 400 pixels high, since the page's policy admits no data: image
+		host.innerHTML = '<img id="host-image" src="400x400.jpeg">';
+		document.body.append(host);
+	}`)
+	require.NoError(t, err)
+	height := applied(`() => { const img = document.getElementById('host-image'); return ` + sheetIn + ` && img.complete && img.naturalHeight ? img.getBoundingClientRect().height : null }`)
+	assert.EqualValues(t, 400, height, "an image of the host page under .raw-content lost its height to the widget's stylesheet")
+	wrap := applied(`() => ` + sheetIn + ` ? getComputedStyle(document.querySelector('.remark42__last-comments .raw-content')).overflowWrap : null`)
+	assert.Equal(t, "break-word", wrap, "the snippet does not break a word longer than its column")
+
+	// the same feed on a page of another origin, in Russian. The list shows no message of its own,
+	// so it asks the server for the feed and for no message catalog
+	catalogPath := regexp.MustCompile(`/web/[a-z]{2}(-[A-Za-z]{2})?\.json$`)
+	var mu sync.Mutex
+	var catalogs []string
+	ru := newPage(t)
+	ru.OnRequest(func(r playwright.Request) {
+		if catalogPath.MatchString(r.URL()) {
+			mu.Lock()
+			catalogs = append(catalogs, r.URL())
+			mu.Unlock()
+		}
+	})
+	_, err = ru.Goto(hostSiteURL + "/last-comments.html?locale=ru")
+	require.NoError(t, err)
+	waitVisible(t, ru.Locator(".remark42__last-comments").Locator("text="+text))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, catalogs, "last-comments asked for a message catalog it never reads")
+}
+
+// TestWidgets_LastCommentsShowsACommentAsItsText covers what the list makes of a comment: the start
+// of its text and nothing else of it. Whatever a commenter wrote stays text.
+func TestWidgets_LastCommentsShowsACommentAsItsText(t *testing.T) {
+	// serial for the reason the case above is: the feed is site-wide
+	const commenter = "lastsnippets"
+
+	poster := newPage(t)
+	frame := openThread(t, poster)
+	signInAnon(t, poster, frame, commenter)
+
+	long := "long " + runID + " " + strings.Repeat("a", 150)
+	postComment(t, frame, long)
+	markup := "markup " + runID
+	posted := postCommentMatching(t, frame, markup+" `<img src=x onerror=alert(1)>` `&lt;b&gt;`", markup)
+	postedID, err := posted.GetAttribute("id")
+	require.NoError(t, err)
+	require.NotEmpty(t, postedID, "the posted comment has no id in the thread")
+
+	page := newPage(t)
+
+	// a page of another origin, in a language written right to left
+	_, err = page.Goto(hostSiteURL + "/last-comments.html?locale=he")
+	require.NoError(t, err)
+
+	list := page.Locator(".remark42__last-comments")
+	item := func(marker string) playwright.Locator {
+		return list.Locator("article", playwright.LocatorLocatorOptions{HasText: marker})
+	}
+	snippet := func(marker string) string {
+		text, terr := item(marker).Locator(".raw-content").TextContent()
+		require.NoError(t, terr)
+		return strings.TrimSpace(text)
+	}
+	waitVisible(t, item(markup))
+
+	dir, err := list.Locator("> div").GetAttribute("dir")
+	require.NoError(t, err)
+	assert.Equal(t, "rtl", dir, "the list does not follow the direction of the locale")
+
+	// the entities the server escaped are decoded and shown, so markup written as text reads as
+	// it was typed and makes no element
+	assert.Equal(t, markup+" <img src=x onerror=alert(1)> &lt;b&gt;", snippet(markup))
+	elements, err := item(markup).Locator(".raw-content *").Count()
+	require.NoError(t, err)
+	assert.Zero(t, elements, "the snippet is text, with no element in it")
+
+	assert.Equal(t, long[:100]+"...", snippet(long[:40]), "a long comment is cut to its first hundred characters")
+
+	// the name is kept out of search snippets and the text is not
+	named, err := item(markup).Locator("[data-nosnippet]", playwright.LocatorLocatorOptions{HasText: commenter}).Count()
+	require.NoError(t, err)
+	assert.Equal(t, 1, named, "the commenter's name is not marked as not for search snippets")
+	hidden, err := item(markup).Locator(".raw-content").Evaluate(`el => el.closest('[data-nosnippet]') !== null`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, false, hidden, "the comment text is marked as not for search snippets")
+
+	href, err := item(markup).Locator("a").First().GetAttribute("href")
+	require.NoError(t, err)
+	assert.Equal(t, threadURL(t)+"#"+postedID, href, "the comment is not linked to its place in the thread")
+
+	// and left to right for any other language
+	en := newPage(t)
+	_, err = en.Goto(hostSiteURL + "/last-comments.html")
+	require.NoError(t, err)
+	enList := en.Locator(".remark42__last-comments")
+	waitVisible(t, enList.Locator("article", playwright.LocatorLocatorOptions{HasText: markup}))
+	dir, err = enList.Locator("> div").GetAttribute("dir")
+	require.NoError(t, err)
+	assert.Equal(t, "ltr", dir)
+}
+
+// TestWidgets_LastCommentsLeavesTheHostPageItsVariables covers a host page that declares variables
+// under the names the widget reads, as blog themes do with --link-color. The widget's stylesheet
+// lands in that page, so the page keeps its own values and the widget keeps its own colors.
+func TestWidgets_LastCommentsLeavesTheHostPageItsVariables(t *testing.T) {
+	// serial for the reason the cases above are: the feed is site-wide
+	marker := "palette " + runID
+	poster := newPage(t)
+	frame := openThread(t, poster)
+	signInAnon(t, poster, frame, "lastpalette")
+	postComment(t, frame, marker)
+
+	for _, tt := range []struct{ theme, host, name string }{
+		{theme: "light", host: "rgb(1, 2, 3)", name: "rgb(100, 116, 139)"},
+		{theme: "dark", host: "rgb(4, 5, 6)", name: "rgb(209, 213, 219)"},
+	} {
+		t.Run(tt.theme, func(t *testing.T) {
+			page := newPage(t)
+			_, err := page.ExpectResponse("**/last-comments.css", func() error {
+				_, gerr := page.Goto(hostSiteURL + "/last-comments-palette.html?theme=" + tt.theme)
+				return gerr
+			}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err, "the page never asked for the last-comments stylesheet")
+
+			item := page.Locator(".remark42__last-comments").Locator("article", playwright.LocatorLocatorOptions{HasText: marker})
+			waitVisible(t, item)
+			// a response is not yet an applied stylesheet, so read the color once the sheet is in
+			color := func(loc playwright.Locator) string {
+				var res string
+				eventually(t, waitTimeout, "the last-comments stylesheet never applied", func() bool {
+					v, verr := loc.Evaluate(`(el) => document.querySelector('link[href$="/web/last-comments.css"]')?.sheet ? getComputedStyle(el).color : ''`, nil,
+						playwright.LocatorEvaluateOptions{Timeout: new(float64(pollTimeout.Milliseconds()))})
+					res, _ = v.(string)
+					return verr == nil && res != ""
+				})
+				return res
+			}
+
+			assert.Equal(t, tt.host, color(page.Locator(".host-link")), "the site's own link lost the site's color")
+			assert.Equal(t, "rgb(0, 170, 170)", color(item.Locator("a").First()), "the comment's link lost the widget's color")
+			// the commenter's name, which a titled entry shows as plain text, is gray enough to read
+			// on the page's own background: the widget's light-theme darkening never reaches it
+			assert.Equal(t, tt.name, color(item.Locator("[data-nosnippet]")), "the commenter's name is not in the secondary text color")
+		})
+	}
 }
 
 // TestWidgets_DeleteMePageServesAndRuns covers the GDPR delete page, which nothing else opens. It
@@ -95,7 +274,7 @@ func TestWidgets_CounterFillsInTheCommentCount(t *testing.T) {
 	// node carrying this test's own thread, which only the data-url branch can resolve
 	thread := threadURL(t)
 	err := page.AddInitScript(playwright.Script{
-		Content: playwright.String(`document.addEventListener('DOMContentLoaded', () => {
+		Content: new(`document.addEventListener('DOMContentLoaded', () => {
 			const node = document.createElement('span');
 			node.className = 'remark42__counter';
 			node.id = 'own-thread-counter';
@@ -121,18 +300,12 @@ func TestWidgets_CounterFillsInTheCommentCount(t *testing.T) {
 		if id == "own-thread-counter" {
 			continue // asserted separately below, it counts a different url
 		}
-		eventually(t, waitTimeout, "counter never reported the seeded comments", func() bool {
-			txt, ierr := pollText(node)
-			return ierr == nil && txt == want
-		})
+		waitText(t, node, want, "counter never reported the seeded comments")
 	}
 
 	// and the data-url branch resolves to its own thread and not the page's
 	own := strconv.Itoa(commentCount(t, poster, thread))
-	eventually(t, waitTimeout, "the data-url counter did not report its own thread", func() bool {
-		txt, ierr := pollText(page.Locator("#own-thread-counter"))
-		return ierr == nil && txt == own
-	})
+	waitText(t, page.Locator("#own-thread-counter"), own, "the data-url counter did not report its own thread")
 }
 
 func TestWidgets_LegacyJSURLLoadsAsAClassicScript(t *testing.T) {
@@ -165,13 +338,10 @@ func TestWidgets_LegacyJSURLLoadsAsAClassicScript(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, blank, "the counter must start blank or the assertion below is vacuous")
 
-	_, err = page.AddScriptTag(playwright.PageAddScriptTagOptions{URL: playwright.String(baseURL + "/web/counter.js")})
+	_, err = page.AddScriptTag(playwright.PageAddScriptTagOptions{URL: new(baseURL + "/web/counter.js")})
 	require.NoError(t, err)
 
-	eventually(t, waitTimeout, "the legacy counter.js url never filled the counter", func() bool {
-		txt, ierr := pollText(counter)
-		return ierr == nil && txt == want
-	})
+	waitText(t, counter, want, "the legacy counter.js url never filled the counter")
 }
 
 // commentCount asks the API what the counter should be showing
@@ -204,12 +374,17 @@ func TestWidgets_ProfileOpensInItsOwnIframe(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, before, "no profile iframe should exist before it is asked for")
 
-	require.NoError(t, frame.Locator(`[title="Open My Profile"]`).Click())
+	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
 
 	waitVisible(t, profile.First())
 	src, err := profile.First().GetAttribute("src")
 	require.NoError(t, err)
-	assert.Contains(t, src, "current=1", "the profile should open on the signed-in user")
+	// the page learns nothing of the reader from it: the profile frame asks the widget frame who
+	// that is, and dev_user inside the frame below is the answer
+	assert.Contains(t, src, "token=", "the profile frame has no token to ask the widget frame with")
+	for _, param := range []string{"id=", "name=", "current="} {
+		assert.NotContains(t, src, "&"+param, "the page was told the reader's %s", param)
+	}
 
 	// the frame reveals itself after five seconds whether or not its bundle ran, so a 404 or a
 	// dead script would satisfy a visibility check on its own. look inside it
@@ -222,66 +397,54 @@ func TestWidgets_ProfileOpensInItsOwnIframe(t *testing.T) {
 	assert.Zero(t, inWidget)
 }
 
-// TestWidgets_EveryLocaleLoadsAndRenders drives the dynamic import behind every translation, once
-// per catalog. The catalogs are separate chunks the bundle fetches at runtime, so a change to
-// how chunks are named or emitted breaks them without touching a line of widget code, and the
-// failure is silent: loadLocale falls back to english instead of throwing, which is also what an
+// TestWidgets_EveryLocaleLoadsAndRenders drives the fetch behind every translation, once per
+// catalog. The catalogs are plain files the widget fetches from /web at runtime, so a change to
+// where they are served breaks them without touching a line of widget code, and the failure is
+// silent: loadLocale falls back to english instead of throwing, which is also what an
 // unrecognized name does. Each case therefore compares against the catalog on disk, so english
 // coming back is a failure and not a pass.
 //
-// The catalog set comes from the locales directory and not a list here, so a language added to
+// The catalog set comes from the list the loader reads and not one here, so a language added to
 // the app is covered without an edit, and injected into a plain page and not the demo one,
-// which is the only way to hand the widget a remark_config of this test's choosing
+// which is the only way to hand the widget a remark_config of this test's choosing.
+//
+// en.json is the exception among the catalogs: it is the reference translators work from,
+// written from the english text in the code by translation:generate, and the widget never
+// fetches it. The english case shows both halves: the text on screen, which comes from the
+// code, equals the one in en.json, and no catalog was requested at all. Every other locale
+// requests its own catalog and nothing else
 func TestWidgets_EveryLocaleLoadsAndRenders(t *testing.T) {
 	t.Parallel()
 
-	const localesDir = "../frontend/apps/remark42/app/locales"
+	catalogPath := regexp.MustCompile(`^/web/[a-z]{2}(-[A-Za-z]{2})?\.json$`)
 
-	entries, err := os.ReadDir(localesDir)
-	require.NoError(t, err, "reading %s", localesDir)
-	require.NotEmpty(t, entries, "no catalogs in %s, so this test would assert nothing", localesDir)
-
-	for _, entry := range entries {
-		locale, found := strings.CutSuffix(entry.Name(), ".json")
-		if !found {
-			continue
-		}
-
+	for _, locale := range supportedLocales(t) {
 		t.Run(locale, func(t *testing.T) {
-			raw, rerr := os.ReadFile(filepath.Join(localesDir, entry.Name())) //nolint:gosec // name from the walk
+			raw, rerr := os.ReadFile(filepath.Join(catalogDir, locale+".json")) //nolint:gosec // name from the list
 			require.NoError(t, rerr)
 
 			var catalog map[string]string
 			require.NoError(t, json.Unmarshal(raw, &catalog))
 			want := catalog["commentForm.input-placeholder"]
-			require.NotEmpty(t, want, "%s carries no placeholder message to compare against", entry.Name())
+			require.NotEmpty(t, want, "%s.json carries no placeholder message to compare against", locale)
 
 			page := newPage(t)
-			// auth state is outside this translation case. keeping its status response local means
-			// a translation failure cannot be caused by an auth deployment beside it.
-			require.NoError(t, page.Route("**/auth/status**", func(route playwright.Route) {
-				if err := route.Fulfill(playwright.RouteFulfillOptions{
-					Status:      playwright.Int(http.StatusOK),
-					ContentType: playwright.String("application/json"),
-					Body:        playwright.String(`{"status":"not logged in"}`),
-				}); err != nil {
-					t.Errorf("fulfill signed-out status for locale %s: %v", locale, err)
+
+			// a page's request event covers its iframes too, which is where the widget runs
+			var mu sync.Mutex
+			var requested []string
+			page.OnRequest(func(r playwright.Request) {
+				u, perr := neturl.Parse(r.URL())
+				if perr != nil || !catalogPath.MatchString(u.Path) {
+					return
 				}
-			}))
-
-			_, gerr := page.Goto(baseURL + "/web/privacy.html")
-			require.NoError(t, gerr)
-
-			_, eerr := page.Evaluate(`([host, url, locale]) => {
-				window.remark_config = { host, site_id: 'remark', url, locale };
-				const node = document.createElement('div');
-				node.id = 'remark42';
-				document.body.appendChild(node);
-			}`, []any{baseURL, threadURL(t), locale})
-			require.NoError(t, eerr)
-
-			_, aerr := page.AddScriptTag(playwright.PageAddScriptTagOptions{URL: playwright.String(baseURL + "/web/embed.mjs")})
-			require.NoError(t, aerr)
+				mu.Lock()
+				defer mu.Unlock()
+				requested = append(requested, u.Path)
+			})
+			// auth state is outside this translation case
+			stubSignedOut(t, page)
+			embedConfig(t, page, map[string]any{"locale": locale})
 
 			// not widget(): commentFormSel matches the form's aria-label, which is itself
 			// translated, so the shared helper only ever finds an english widget
@@ -292,6 +455,17 @@ func TestWidgets_EveryLocaleLoadsAndRenders(t *testing.T) {
 			got, perr := textarea.GetAttribute("placeholder")
 			require.NoError(t, perr)
 			assert.Equal(t, want, got, "the %s catalog did not render, so the widget fell back to english", locale)
+
+			// the widget renders only once loadLocale has settled, so every catalog request it
+			// makes has been issued by the time the placeholder is there to read
+			mu.Lock()
+			defer mu.Unlock()
+			if locale == "en" {
+				assert.Empty(t, requested, "the english widget requested a catalog; en.json is the "+
+					"translators' reference and the english text comes from the code")
+				return
+			}
+			assert.Equal(t, []string{"/web/" + locale + ".json"}, requested)
 		})
 	}
 }
@@ -323,9 +497,9 @@ func TestWidgets_SimpleViewHidesTheEditingFurniture(t *testing.T) {
 			// signed in, since the preview button is only offered to somebody who could post
 			signInAnon(t, page, frame, anonName("simpleview"))
 
-			// by element name and not by test id, which the production bundle strips, or by
-			// class, which it hashes
-			toolbar := frame.Locator(`md-bold`).First()
+			// by role and name, which is what makes it the bold button whatever its class
+			toolbar := frame.GetByRole(*playwright.AriaRoleButton,
+				playwright.FrameLocatorGetByRoleOptions{Name: "Bold", Exact: new(true)}).First()
 			preview := frame.Locator(`button:has-text("Preview")`).First()
 
 			if tc.simple {
@@ -335,6 +509,13 @@ func TestWidgets_SimpleViewHidesTheEditingFurniture(t *testing.T) {
 			}
 			waitVisible(t, toolbar)
 			waitVisible(t, preview)
+
+			// the preview is the server's rendering of what was typed, shown in place of the field
+			form := frame.Locator(commentFormSel).First()
+			require.NoError(t, form.Locator("textarea").Fill("**previewed "+runID+"**"))
+			require.NoError(t, preview.Click())
+			waitText(t, form.Locator(".raw-content strong"), "previewed "+runID,
+				"the preview did not show the rendered markdown")
 		})
 	}
 }
@@ -343,9 +524,9 @@ func TestWidgets_SimpleViewHidesTheEditingFurniture(t *testing.T) {
 // widget sends a reader whose browser blocks third-party storage: the auth panel links it, and the
 // page mounts the widget on the instance's own origin, where the storage is first-party.
 //
-// The page is built from templates/comments.ejs by HtmlWebpackPlugin, and the build stopped
-// emitting it while the link went on pointing at it, so readers who followed it reached a 404.
-// Nothing noticed, because it is the one page no other test opens.
+// The page is a plain file among the embedded assets. While the bundler still built it from a
+// template, the build stopped emitting it and the link went on pointing at it, so readers who
+// followed it reached a 404. Nothing noticed, because it is the one page no other test opens.
 func TestWidgets_CommentsPageOpensAThreadOnItsOwnOrigin(t *testing.T) {
 	t.Parallel()
 

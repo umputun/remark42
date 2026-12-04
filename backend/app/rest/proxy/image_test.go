@@ -1,19 +1,29 @@
 package proxy
 
 import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/safehttp"
 	"github.com/umputun/remark42/backend/app/store/image"
 )
 
@@ -44,73 +54,20 @@ func gopherPNGBytes() []byte {
 	return img
 }
 
-func TestImage_Extract(t *testing.T) {
-	tbl := []struct {
-		inp string
-		res []string
-	}{
-		{
-			`<p> blah <img src="http://radio-t.com/img.png"/> test</p>`,
-			[]string{"http://radio-t.com/img.png"},
-		},
-		{
-			`<p> blah <img src="https://radio-t.com/img.png"/> test</p>`,
-			[]string{},
-		},
-		{
-			`<img src="http://radio-t.com/img2.png"/>`,
-			[]string{"http://radio-t.com/img2.png"},
-		},
-		{
-			`<img src="http://radio-t.com/img3.png"/> <div>xyz <img src="http://images.pexels.com/67636/img4.jpeg"> </div>`,
-			[]string{"http://radio-t.com/img3.png", "http://images.pexels.com/67636/img4.jpeg"},
-		},
-		{
-			`<img src="https://radio-t.com/img3.png"/> <div>xyz <img src="http://images.pexels.com/67636/img4.jpeg"> </div>`,
-			[]string{"http://images.pexels.com/67636/img4.jpeg"},
-		},
-		{
-			`abcd <b>blah</b> <h1>xxx</h1>`,
-			[]string{},
-		},
-	}
-	img := Image{HTTP2HTTPS: true}
-
-	for i, tt := range tbl {
-		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			res, err := img.extract(tt.inp, func(src string) bool { return strings.HasPrefix(src, "http://") })
-			assert.NoError(t, err)
-			assert.Equal(t, tt.res, res)
-		})
-	}
-}
-
-func TestImage_Replace(t *testing.T) {
-	img := Image{HTTP2HTTPS: true, RoutePath: "/img"}
-	r := img.replace(`<img src="http://radio-t.com/img3.png"/> xyz <img src="http://images.pexels.com/67636/img4.jpeg">`,
-		[]string{"http://radio-t.com/img3.png", "http://images.pexels.com/67636/img4.jpeg"})
-	assert.Equal(t, `<img src="/img?src=aHR0cDovL3JhZGlvLXQuY29tL2ltZzMucG5n"/> xyz <img src="/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw==">`, r)
-}
-
 func TestImage_Routes(t *testing.T) {
 	// no image supposed to be cached
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-	img := Image{
+	ts := startProxy(t, Image{
 		HTTP2HTTPS:   true,
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		Transport:    http.DefaultTransport,
-	}
-
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 	httpSrv := imgHTTPTestsServer(t)
 	defer httpSrv.Close()
 
 	t.Run("valid image", func(t *testing.T) {
 		encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/image/img1.png"))
-		resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+		resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 		require.NoError(t, err)
 		assert.NoError(t, resp.Body.Close())
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -120,7 +77,7 @@ func TestImage_Routes(t *testing.T) {
 
 	t.Run("no image", func(t *testing.T) {
 		encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/image/no-such-image.png"))
-		resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+		resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 		require.NoError(t, err)
 		assert.NoError(t, resp.Body.Close())
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -128,7 +85,7 @@ func TestImage_Routes(t *testing.T) {
 
 	t.Run("bad encoding", func(t *testing.T) {
 		encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "bad encoding"))
-		resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+		resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 		require.NoError(t, err)
 		assert.NoError(t, resp.Body.Close())
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -136,8 +93,8 @@ func TestImage_Routes(t *testing.T) {
 	})
 
 	t.Run("non-image reference", func(t *testing.T) {
-		encodedImgURL := base64.URLEncoding.EncodeToString([]byte("https://google.com"))
-		resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+		encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/page.html"))
+		resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 		require.NoError(t, err)
 		assert.NoError(t, resp.Body.Close())
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -147,21 +104,16 @@ func TestImage_Routes(t *testing.T) {
 
 func TestImage_DisabledCachingAndHTTP2HTTPS(t *testing.T) {
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-	img := Image{
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
+	ts := startProxy(t, Image{
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		Transport:    http.DefaultTransport,
-	}
-
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 	httpSrv := imgHTTPTestsServer(t)
 	defer httpSrv.Close()
 
 	encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/image/img1.png"))
 
-	resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+	resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 	require.NoError(t, err)
 	assert.NoError(t, resp.Body.Close())
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -171,7 +123,10 @@ func TestImage_DisabledCachingAndHTTP2HTTPS(t *testing.T) {
 	assert.Equal(t, 1, len(imageStore.LoadCalls()))
 }
 
-func TestImage_RoutesCachingImage(t *testing.T) {
+// TestImage_RoutesDontStoreImage requests an image no stored copy exists for with CacheExternal on: a request alone,
+// signed or not, stores nothing, so the image is proxied and not stored. Posted comments have theirs stored by the
+// image service
+func TestImage_RoutesDontStoreImage(t *testing.T) {
 	imageStore := image.StoreMock{
 		LoadFunc: func(string) ([]byte, error) {
 			return nil, nil
@@ -180,23 +135,18 @@ func TestImage_RoutesCachingImage(t *testing.T) {
 			return nil
 		},
 	}
-	img := Image{
+	ts := startProxy(t, Image{
 		CacheExternal: true,
-		RemarkURL:     "https://demo.remark42.com",
-		RoutePath:     "/api/v1/proxy",
 		ImageService:  image.NewService(&imageStore, image.ServiceParams{MaxSize: 1500}),
 		Transport:     http.DefaultTransport,
-	}
-
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 	httpSrv := imgHTTPTestsServer(t)
 	defer httpSrv.Close()
 
 	imgURL := httpSrv.URL + "/image/img1.png"
 	encodedImgURL := base64.URLEncoding.EncodeToString([]byte(imgURL))
 
-	resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+	resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 	require.NoError(t, err)
 	assert.NoError(t, resp.Body.Close())
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -204,9 +154,26 @@ func TestImage_RoutesCachingImage(t *testing.T) {
 	assert.Equal(t, "image/png", resp.Header["Content-Type"][0])
 
 	assert.Equal(t, 1, len(imageStore.LoadCalls()))
-	assert.Equal(t, 1, len(imageStore.SaveCalls()))
-	assert.Equal(t, "cached_images/4b84b15bff6ee5796152495a230e45e3d7e947d9-"+image.Sha1Str(imgURL), imageStore.SaveCalls()[0].ID)
-	assert.Equal(t, gopherPNGBytes(), imageStore.SaveCalls()[0].Img)
+	assert.Empty(t, imageStore.SaveCalls(), "a request alone stores nothing")
+}
+
+// TestImage_Download fetches an image the way the image service does for a posted comment, and checks that the
+// transport the proxy builds for itself doesn't ask for compressed answers
+func TestImage_Download(t *testing.T) {
+	httpSrv := imgHTTPTestsServer(t)
+	defer httpSrv.Close()
+	img := Image{Transport: http.DefaultTransport}
+
+	data, err := img.Download(t.Context(), httpSrv.URL+"/image/img1.png")
+	require.NoError(t, err)
+	assert.Equal(t, gopherPNGBytes(), data)
+	_, err = img.Download(t.Context(), httpSrv.URL+"/page.html")
+	require.ErrorIs(t, err, errInvalidUpstreamContentType)
+
+	assert.Same(t, http.DefaultTransport, img.transport(), "a given transport is used as it is")
+	own, ok := Image{}.transport().(*http.Transport)
+	require.True(t, ok)
+	assert.True(t, own.DisableCompression, "the proxy's own transport asks for images as they are")
 }
 
 func TestImage_RoutesUsingCachedImage(t *testing.T) {
@@ -214,20 +181,15 @@ func TestImage_RoutesUsingCachedImage(t *testing.T) {
 		imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) {
 			return gopherPNGBytes(), nil
 		}}
-		img := Image{
+		ts := startProxy(t, Image{
 			CacheExternal: true,
-			RemarkURL:     "https://demo.remark42.com",
-			RoutePath:     "/api/v1/proxy",
 			ImageService:  image.NewService(&imageStore, image.ServiceParams{}),
-		}
-
-		ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-		defer ts.Close()
+		})
 		httpSrv := imgHTTPTestsServer(t)
 		defer httpSrv.Close()
 
 		encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/image/img1.png"))
-		resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+		resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 		require.NoError(t, err)
 		assert.NoError(t, resp.Body.Close())
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -240,20 +202,15 @@ func TestImage_RoutesUsingCachedImage(t *testing.T) {
 		imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) {
 			return nonImage, nil
 		}}
-		img := Image{
+		ts := startProxy(t, Image{
 			CacheExternal: true,
-			RemarkURL:     "https://demo.remark42.com",
-			RoutePath:     "/api/v1/proxy",
 			ImageService:  image.NewService(&imageStore, image.ServiceParams{}),
-		}
-
-		ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-		defer ts.Close()
+		})
 		httpSrv := imgHTTPTestsServer(t)
 		defer httpSrv.Close()
 
 		encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/image/img1.png"))
-		resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+		resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 		require.NoError(t, err)
 		body, _ := io.ReadAll(resp.Body)
 		assert.NoError(t, resp.Body.Close())
@@ -268,23 +225,18 @@ func TestImage_RoutesUsingCachedImage(t *testing.T) {
 func TestImage_RoutesTimedOut(t *testing.T) {
 	// no image supposed to be cached
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-	img := Image{
+	ts := startProxy(t, Image{
 		HTTP2HTTPS:   true,
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
 		Timeout:      50 * time.Millisecond,
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		Transport:    http.DefaultTransport,
-	}
-
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 	httpSrv := imgHTTPTestsServer(t)
 	defer httpSrv.Close()
 
 	encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/image/img-slow.png"))
 
-	resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+	resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	b, err := io.ReadAll(resp.Body)
@@ -299,10 +251,10 @@ func TestImage_RoutesTimedOut(t *testing.T) {
 func TestImage_ConvertProxyMode(t *testing.T) {
 	img := Image{HTTP2HTTPS: true, RoutePath: "/img"}
 	r := img.Convert(`<img src="http://radio-t.com/img3.png"/> xyz <img src="http://images.pexels.com/67636/img4.jpeg">`)
-	assert.Equal(t, `<img src="/img?src=aHR0cDovL3JhZGlvLXQuY29tL2ltZzMucG5n"/> xyz <img src="/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw==">`, r)
+	assert.Equal(t, `<img src="/img?src=aHR0cDovL3JhZGlvLXQuY29tL2ltZzMucG5n"/> xyz <img src="/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw=="/>`, r)
 
 	r = img.Convert(`<img src="https://radio-t.com/img3.png"/> xyz <img src="http://images.pexels.com/67636/img4.jpeg">`)
-	assert.Equal(t, `<img src="https://radio-t.com/img3.png"/> xyz <img src="/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw==">`, r)
+	assert.Equal(t, `<img src="https://radio-t.com/img3.png"/> xyz <img src="/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw=="/>`, r)
 
 	img = Image{HTTP2HTTPS: true, RoutePath: "/img", RemarkURL: "http://example.com"}
 	r = img.Convert(`<img src="http://radio-t.com/img3.png"/> xyz`)
@@ -316,10 +268,10 @@ func TestImage_ConvertProxyMode(t *testing.T) {
 func TestImage_ConvertCachingMode(t *testing.T) {
 	img := Image{CacheExternal: true, RoutePath: "/img", RemarkURL: "https://remark42.com"}
 	r := img.Convert(`<img src="http://radio-t.com/img3.png"/> xyz <img src="http://images.pexels.com/67636/img4.jpeg">`)
-	assert.Equal(t, `<img src="https://remark42.com/img?src=aHR0cDovL3JhZGlvLXQuY29tL2ltZzMucG5n"/> xyz <img src="https://remark42.com/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw==">`, r)
+	assert.Equal(t, `<img src="https://remark42.com/img?src=aHR0cDovL3JhZGlvLXQuY29tL2ltZzMucG5n"/> xyz <img src="https://remark42.com/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw=="/>`, r)
 
 	r = img.Convert(`<img src="https://radio-t.com/img3.png"/> xyz <img src="https://images.pexels.com/67636/img4.jpeg">`)
-	assert.Equal(t, `<img src="https://remark42.com/img?src=aHR0cHM6Ly9yYWRpby10LmNvbS9pbWczLnBuZw=="/> xyz <img src="https://remark42.com/img?src=aHR0cHM6Ly9pbWFnZXMucGV4ZWxzLmNvbS82NzYzNi9pbWc0LmpwZWc=">`, r)
+	assert.Equal(t, `<img src="https://remark42.com/img?src=aHR0cHM6Ly9yYWRpby10LmNvbS9pbWczLnBuZw=="/> xyz <img src="https://remark42.com/img?src=aHR0cHM6Ly9pbWFnZXMucGV4ZWxzLmNvbS82NzYzNi9pbWc0LmpwZWc="/>`, r)
 
 	r = img.Convert(`<img src="https://remark42.com/pictures/1.png"/>`)
 	assert.Equal(t, `<img src="https://remark42.com/pictures/1.png"/>`, r)
@@ -331,22 +283,70 @@ func TestImage_ConvertCachingMode(t *testing.T) {
 	// both Caching and Proxy enabled
 	img = Image{CacheExternal: true, HTTP2HTTPS: true, RoutePath: "/img", RemarkURL: "https://remark42.com"}
 	r = img.Convert(`<img src="http://radio-t.com/img3.png"/> xyz <img src="http://images.pexels.com/67636/img4.jpeg">`)
-	assert.Equal(t, `<img src="https://remark42.com/img?src=aHR0cDovL3JhZGlvLXQuY29tL2ltZzMucG5n"/> xyz <img src="https://remark42.com/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw==">`, r)
+	assert.Equal(t, `<img src="https://remark42.com/img?src=aHR0cDovL3JhZGlvLXQuY29tL2ltZzMucG5n"/> xyz <img src="https://remark42.com/img?src=aHR0cDovL2ltYWdlcy5wZXhlbHMuY29tLzY3NjM2L2ltZzQuanBlZw=="/>`, r)
+}
+
+// TestImage_ConvertSrcForms covers image sources a search of the html text for the src got wrong: one that is
+// escaped in the html, one that occurs in the text outside src, one that occurs inside the proxy URL itself
+// (an empty src or "/"), and one that only starts with the remark42 URL
+func TestImage_ConvertSrcForms(t *testing.T) {
+	img := Image{CacheExternal: true, RoutePath: "/img", RemarkURL: "https://remark42.com"}
+	proxied := func(src string) string {
+		return "https://remark42.com/img?src=" + base64.URLEncoding.EncodeToString([]byte(src))
+	}
+
+	t.Run("escaped src", func(t *testing.T) {
+		r := img.Convert(`<img src="http://a.test/p.gif?a=1&amp;b=2"/>`)
+		assert.Equal(t, `<img src="`+proxied("http://a.test/p.gif?a=1&b=2")+`"/>`, r)
+	})
+
+	t.Run("link to the image's URL is kept", func(t *testing.T) {
+		r := img.Convert(`<a href="http://a.test/c.gif">http://a.test/c.gif</a> <img src="http://a.test/c.gif"/>`)
+		assert.Equal(t, `<a href="http://a.test/c.gif">http://a.test/c.gif</a> <img src="`+proxied("http://a.test/c.gif")+`"/>`, r)
+	})
+
+	t.Run("empty src", func(t *testing.T) {
+		in := strings.Repeat(`<img src=""/>`, 8) + strings.Repeat("A", 400)
+		assert.Equal(t, in, img.Convert(in), "an empty src is left as it is")
+	})
+
+	t.Run("src inside the proxy URL", func(t *testing.T) {
+		for _, src := range []string{"/", "t", "h"} {
+			r := img.Convert(strings.Repeat(`<img src="`+src+`"/>`, 40))
+			assert.Equal(t, strings.Repeat(`<img src="`+proxied(src)+`"/>`, 40), r, "src %q", src)
+		}
+	})
+
+	t.Run("URL that only starts with remark42's", func(t *testing.T) {
+		for _, src := range []string{"https://remark42.com.attacker.example/a.png", "https://remark42.com@attacker.example/a.png",
+			"https://remark42.comattacker.example/a.png"} {
+			assert.Equal(t, `<img src="`+proxied(src)+`"/>`, img.Convert(`<img src="`+src+`"/>`), src)
+		}
+		own := `<img src="https://remark42.com/api/v1/picture/dev/1.png"/>`
+		assert.Equal(t, own, img.Convert(own), "remark42's own image")
+	})
+
+	t.Run("html nested too deep to parse", func(t *testing.T) {
+		in := strings.Repeat("<b>", 520) + `<img src="http://a.test/nested.gif"/>`
+		r := img.Convert(in)
+		assert.NotContains(t, r, "<img", "no image is left in a comment whose images can't be found")
+		assert.Contains(t, r, "nested.gif", "the text is kept, escaped")
+	})
+
+	t.Run("upper case http in https mode", func(t *testing.T) {
+		https := Image{HTTP2HTTPS: true, RoutePath: "/img", RemarkURL: "https://remark42.com"}
+		assert.Equal(t, `<img src="`+proxied("HTTP://a.test/c.gif")+`"/>`, https.Convert(`<img src="HTTP://a.test/c.gif"/>`))
+	})
 }
 
 func TestImage_PrivateIPBlocking(t *testing.T) {
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-	img := Image{
+	ts := startProxy(t, Image{
 		HTTP2HTTPS:   true,
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
 		Timeout:      100 * time.Millisecond,
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		// no Transport override — uses SSRF-safe transport
-	}
-
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 
 	tbl := []struct {
 		name string
@@ -363,7 +363,7 @@ func TestImage_PrivateIPBlocking(t *testing.T) {
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
 			encodedImgURL := base64.URLEncoding.EncodeToString([]byte(tt.url))
-			resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+			resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 			require.NoError(t, err)
 			b, err := io.ReadAll(resp.Body)
 			assert.NoError(t, resp.Body.Close())
@@ -389,19 +389,14 @@ func TestImage_ErrorSanitization(t *testing.T) {
 	defer httpSrv.Close()
 
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-	img := Image{
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
-		Timeout:      2 * time.Second,
+	ts := startProxy(t, Image{
+		Timeout:      100 * time.Millisecond,
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		Transport:    http.DefaultTransport,
-	}
-
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 
 	encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/image.png"))
-	resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+	resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 	require.NoError(t, err)
 	b, err := io.ReadAll(resp.Body)
 	assert.NoError(t, resp.Body.Close())
@@ -410,6 +405,7 @@ func TestImage_ErrorSanitization(t *testing.T) {
 	assert.Contains(t, string(b), "failed to fetch")
 	assert.NotContains(t, string(b), "EOF", "should not leak transport details")
 	assert.NotContains(t, string(b), "connection", "should not leak transport details")
+	assert.NotContains(t, string(b), httpSrv.Listener.Addr().String(), "should not leak the upstream address")
 }
 
 func TestImage_ResponseSizeLimit(t *testing.T) {
@@ -425,18 +421,13 @@ func TestImage_ResponseSizeLimit(t *testing.T) {
 	defer httpSrv.Close()
 
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-	img := Image{
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
+	ts := startProxy(t, Image{
 		ImageService: image.NewService(&imageStore, image.ServiceParams{MaxSize: 1000}),
 		Transport:    http.DefaultTransport,
-	}
-
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 
 	encodedImgURL := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/big-image.png"))
-	resp, err := http.Get(ts.URL + "/?src=" + encodedImgURL)
+	resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedImgURL))
 	require.NoError(t, err)
 	b, err := io.ReadAll(resp.Body)
 	assert.NoError(t, resp.Body.Close())
@@ -510,18 +501,13 @@ func TestImage_ContentTypeHandling(t *testing.T) {
 			defer upstream.Close()
 
 			imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-			img := Image{
-				RemarkURL:    "https://demo.remark42.com",
-				RoutePath:    "/api/v1/proxy",
+			ts := startProxy(t, Image{
 				ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 				Transport:    http.DefaultTransport,
-			}
-
-			ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-			defer ts.Close()
+			})
 
 			encodedURL := base64.URLEncoding.EncodeToString([]byte(upstream.URL + "/logo.png"))
-			resp, err := http.Get(ts.URL + "/?src=" + encodedURL)
+			resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedURL))
 			require.NoError(t, err)
 			body, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
@@ -592,18 +578,14 @@ func TestImage_ContentTypeHandling_CacheHit(t *testing.T) {
 			imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) {
 				return tt.cached, nil
 			}}
-			img := Image{
+			ts := startProxy(t, Image{
 				CacheExternal: true,
-				RemarkURL:     "https://demo.remark42.com",
-				RoutePath:     "/api/v1/proxy",
 				ImageService:  image.NewService(&imageStore, image.ServiceParams{}),
 				// no Transport — cache hit must not reach upstream
-			}
-			ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-			defer ts.Close()
+			})
 
 			encodedURL := base64.URLEncoding.EncodeToString([]byte("https://attacker.example.com/logo.png"))
-			resp, err := http.Get(ts.URL + "/?src=" + encodedURL)
+			resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedURL))
 			require.NoError(t, err)
 			body, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
@@ -639,14 +621,10 @@ func TestImage_ContentTypeHandling_CacheHit(t *testing.T) {
 // godoc for the tradeoff.
 func TestImage_EtagVersioned(t *testing.T) {
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-	img := Image{
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
+	ts := startProxy(t, Image{
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		Transport:    http.DefaultTransport,
-	}
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 	httpSrv := imgHTTPTestsServer(t)
 	defer httpSrv.Close()
 
@@ -654,7 +632,7 @@ func TestImage_EtagVersioned(t *testing.T) {
 	encodedSrc := base64.URLEncoding.EncodeToString([]byte(srcRaw))
 	preFixEtag := `"` + encodedSrc + `"` // what a pre-fix browser would have cached
 
-	req, err := http.NewRequest("GET", ts.URL+"/?src="+encodedSrc, http.NoBody)
+	req, err := http.NewRequest("GET", ts.URL+"/?"+signedQuery(encodedSrc), http.NoBody)
 	require.NoError(t, err)
 	req.Header.Set("If-None-Match", preFixEtag)
 
@@ -672,7 +650,7 @@ func TestImage_EtagVersioned(t *testing.T) {
 
 	// sanity: the NEW etag round-trips as 304 when sent back
 	loadsBefore := len(imageStore.LoadCalls())
-	req2, err := http.NewRequest("GET", ts.URL+"/?src="+encodedSrc, http.NoBody)
+	req2, err := http.NewRequest("GET", ts.URL+"/?"+signedQuery(encodedSrc), http.NoBody)
 	require.NoError(t, err)
 	req2.Header.Set("If-None-Match", resp.Header.Get("Etag"))
 	resp2, err := http.DefaultClient.Do(req2)
@@ -702,19 +680,15 @@ func TestImage_RevalidationSkipsIO(t *testing.T) {
 		t.Fatal("Load must not be called on the revalidation short-circuit path")
 		return nil, nil
 	}}
-	img := Image{
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
+	ts := startProxy(t, Image{
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		// no Transport — any downloadImage attempt would also fail
-	}
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 
 	encodedSrc := base64.URLEncoding.EncodeToString([]byte("https://example.com/whatever.png"))
 	currentEtag := `"v2:` + encodedSrc + `"`
 
-	req, err := http.NewRequest("GET", ts.URL+"/?src="+encodedSrc, http.NoBody)
+	req, err := http.NewRequest("GET", ts.URL+"/?"+signedQuery(encodedSrc), http.NoBody)
 	require.NoError(t, err)
 	req.Header.Set("If-None-Match", currentEtag)
 
@@ -757,14 +731,10 @@ func TestImage_PerRequestRevalidation(t *testing.T) {
 	defer upstream.Close()
 
 	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
-	img := Image{
-		RemarkURL:    "https://demo.remark42.com",
-		RoutePath:    "/api/v1/proxy",
+	ts := startProxy(t, Image{
 		ImageService: image.NewService(&imageStore, image.ServiceParams{}),
 		Transport:    http.DefaultTransport,
-	}
-	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
-	defer ts.Close()
+	})
 
 	// alternate calls: PNG, HTML, PNG, HTML — each must be judged on its own bytes.
 	type step struct {
@@ -781,7 +751,7 @@ func TestImage_PerRequestRevalidation(t *testing.T) {
 	for i, s := range steps {
 		t.Run(fmt.Sprintf("step_%d_%s", i, s.path), func(t *testing.T) {
 			encodedURL := base64.URLEncoding.EncodeToString([]byte(upstream.URL + s.path))
-			resp, err := http.Get(ts.URL + "/?src=" + encodedURL)
+			resp, err := http.Get(ts.URL + "/?" + signedQuery(encodedURL))
 			require.NoError(t, err)
 			body, _ := io.ReadAll(resp.Body)
 			require.NoError(t, resp.Body.Close())
@@ -812,6 +782,12 @@ func imgHTTPTestsServer(t *testing.T) *httptest.Server {
 			assert.NoError(t, err)
 			return
 		}
+		if r.URL.Path == "/page.html" {
+			w.Header().Add("Content-Type", "text/html; charset=utf-8")
+			_, err := w.Write([]byte("<html><body>not an image</body></html>"))
+			assert.NoError(t, err)
+			return
+		}
 		if r.URL.Path == "/image/img-slow.png" {
 			// hold the response until the proxy gives up on its own timeout
 			<-r.Context().Done()
@@ -822,4 +798,280 @@ func imgHTTPTestsServer(t *testing.T) *httptest.Server {
 	}))
 
 	return ts
+}
+
+// failingTransport fails every request with err, the way safehttp.Transport fails a refused or unknown host
+type failingTransport struct {
+	err   error
+	calls atomic.Int32
+}
+
+func (rt *failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	rt.calls.Add(1)
+	return nil, rt.err
+}
+
+// TestImage_DownloadRetries checks that a refused address and a name that doesn't resolve fail after one
+// attempt, so both answer equally fast, while other network errors are retried
+func TestImage_DownloadRetries(t *testing.T) {
+	tbl := []struct {
+		name  string
+		err   error
+		calls int32
+	}{
+		{"private address", fmt.Errorf("dial: %w", safehttp.ErrPrivateAddress), 1},
+		{"unknown name", fmt.Errorf("can't resolve host x.internal: %w",
+			&net.DNSError{Err: "no such host", Name: "x.internal", IsNotFound: true}), 1},
+		{"resolver failure", fmt.Errorf("can't resolve host x.internal: %w",
+			&net.DNSError{Err: "server misbehaving", Name: "x.internal", IsTemporary: true}), 1},
+		{"connection refused", errors.New("dial tcp 203.0.113.1:80: connect: connection refused"), 5},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rt := &failingTransport{err: tt.err}
+				img := Image{Timeout: 10 * time.Second, Transport: rt}
+				_, err := img.downloadImage(context.Background(), "http://x.internal/image.png")
+				require.Error(t, err)
+				assert.Equal(t, tt.calls, rt.calls.Load())
+			})
+		})
+	}
+}
+
+// testSecret is the Secret startProxy gives a proxy without one
+const testSecret = "test secret"
+
+// signedQuery is the query of a request to a proxy started by startProxy, signed for the base64 src encoded
+func signedQuery(encoded string) string {
+	return "src=" + encoded + "&" + sigParam + "=" + Image{Secret: testSecret}.signature(encoded, 0)
+}
+
+// startProxy serves img's handler from a test server closed when the test ends
+func startProxy(t *testing.T, img Image) *httptest.Server {
+	t.Helper()
+	if img.Secret == "" {
+		img.Secret = testSecret
+	}
+	ts := httptest.NewServer(http.HandlerFunc(img.Handler))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func TestImage_SignURLs(t *testing.T) {
+	p := Image{RemarkURL: "https://remark42.example.com", RoutePath: "/api/v1/img", Secret: testSecret}
+	src := base64.URLEncoding.EncodeToString([]byte("https://images.example.com/pic.png"))
+	sig := p.signature(src, 0)
+	other := base64.URLEncoding.EncodeToString([]byte("https://images.example.com/other.png"))
+	signed := `<img src="https://remark42.example.com/api/v1/img?src=` + src + `&amp;sig=` + sig + `"/>`
+
+	for _, tt := range []struct {
+		name, in, want string
+	}{
+		{"own proxied image", `<img src="https://remark42.example.com/api/v1/img?src=` + src + `"/>`, signed},
+		{"own proxied image under http", `<p><img src="http://remark42.example.com/api/v1/img?src=` + src + `" alt="x"></p>`,
+			`<p><img src="http://remark42.example.com/api/v1/img?src=` + src + `&amp;sig=` + sig + `" alt="x"></p>`},
+		{"host in another case", `<img src="https://REMARK42.example.com/api/v1/img?src=` + src + `"/>`,
+			`<img src="https://REMARK42.example.com/api/v1/img?src=` + src + `&amp;sig=` + sig + `"/>`},
+		{"signature already there is replaced", `<img src="https://remark42.example.com/api/v1/img?src=` + src +
+			`&amp;sig=forged&amp;exp=1&amp;x=1#frag"/>`, signed},
+		{"signing twice changes nothing", signed, signed},
+		{"two images", `<img src="https://remark42.example.com/api/v1/img?src=` + src + `"/> and ` +
+			`<img src="https://remark42.example.com/api/v1/img?src=` + src + `"/>`, signed + ` and ` + signed},
+		{"escaped src parameter", `<img src="https://remark42.example.com/api/v1/img?src=` + strings.ReplaceAll(src, "=", "%3D") + `"/>`, signed},
+		{"another host", `<img src="https://attacker.example/api/v1/img?src=` + src + `"/>`, ""},
+		{"own host as user info", `<img src="https://remark42.example.com@attacker.example/api/v1/img?src=` + src + `"/>`, ""},
+		{"own host as a prefix", `<img src="https://remark42.example.com.attacker.example/api/v1/img?src=` + src + `"/>`, ""},
+		{"user info before own host", `<img src="https://u@remark42.example.com/api/v1/img?src=` + src + `"/>`, ""},
+		{"another scheme", `<img src="ftp://remark42.example.com/api/v1/img?src=` + src + `"/>`, ""},
+		{"relative", `<img src="/api/v1/img?src=` + src + `"/>`, ""},
+		{"another path", `<img src="https://remark42.example.com/api/v1/img2?src=` + src + `"/>`, ""},
+		{"no src parameter", `<img src="https://remark42.example.com/api/v1/img?x=1"/>`, ""},
+		{"link to the proxy", `<a href="https://remark42.example.com/api/v1/img?src=` + src + `">pic</a>`, ""},
+		{"linked image", `<a href="https://remark42.example.com/api/v1/img?src=` + src + `" rel="nofollow ugc">` +
+			`<img src="https://remark42.example.com/api/v1/img?src=` + src + `"/></a>`,
+			`<a href="https://remark42.example.com/api/v1/img?src=` + src + `&amp;sig=` + sig + `" rel="nofollow ugc">` + signed + `</a>`},
+		{"link to another image than the one shown", `<a href="https://remark42.example.com/api/v1/img?src=` + other + `">x</a>` +
+			`<img src="https://remark42.example.com/api/v1/img?src=` + src + `"/>`,
+			`<a href="https://remark42.example.com/api/v1/img?src=` + other + `">x</a>` + signed},
+		{"linked image map", `<img src="https://remark42.example.com/api/v1/img?src=` + src + `" usemap="#m"/><map name="m">` +
+			`<area href="https://remark42.example.com/api/v1/img?src=` + src + `" shape="rect" coords="0,0,1,1"/></map>`,
+			`<img src="https://remark42.example.com/api/v1/img?src=` + src + `&amp;sig=` + sig + `" usemap="#m"/><map name="m">` +
+				`<area href="https://remark42.example.com/api/v1/img?src=` + src + `&amp;sig=` + sig + `" shape="rect" coords="0,0,1,1"/></map>`},
+		{"default port named", `<img src="https://remark42.example.com:443/api/v1/img?src=` + src + `"/>`,
+			`<img src="https://remark42.example.com:443/api/v1/img?src=` + src + `&amp;sig=` + sig + `"/>`},
+		{"default port of http named", `<img src="http://remark42.example.com:80/api/v1/img?src=` + src + `"/>`,
+			`<img src="http://remark42.example.com:80/api/v1/img?src=` + src + `&amp;sig=` + sig + `"/>`},
+		{"another port", `<img src="https://remark42.example.com:8443/api/v1/img?src=` + src + `"/>`, ""},
+		{"http with the https port", `<img src="http://remark42.example.com:443/api/v1/img?src=` + src + `"/>`, ""},
+		{"proxy url as text", `<p>https://remark42.example.com/api/v1/img?src=` + src + `</p>`, ""},
+		{"no image", `<p>text</p>`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := tt.want
+			if want == "" {
+				want = tt.in
+			}
+			assert.Equal(t, want, p.SignURLs(tt.in))
+		})
+	}
+
+	t.Run("no secret, no signature", func(t *testing.T) {
+		in := `<img src="https://remark42.example.com/api/v1/img?src=` + src + `"/>`
+		assert.Equal(t, in, Image{RemarkURL: p.RemarkURL, RoutePath: p.RoutePath}.SignURLs(in))
+	})
+
+	t.Run("the signature depends on src and secret", func(t *testing.T) {
+		assert.NotEqual(t, sig, p.signature(other, 0))
+		assert.NotEqual(t, sig, Image{Secret: "another secret"}.signature(src, 0))
+		assert.NotEqual(t, sig, p.signature(src, 1), "an expiring signature differs from one that does not expire")
+		mac := hmac.New(sha256.New, []byte(testSecret))
+		mac.Write([]byte(src))
+		assert.NotEqual(t, base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16]), sig, "the secret is not the key")
+		mac = hmac.New(sha256.New, []byte(testSecret))
+		mac.Write([]byte("p:" + src))
+		assert.NotEqual(t, base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16]), sig, "the secret is not the key")
+	})
+
+	t.Run("host names in Unicode and Punycode", func(t *testing.T) {
+		for _, tt := range []struct{ remarkURL, stored string }{
+			{"https://xn--bcher-kva.example", "https://b%C3%BCcher.example"},
+			{"https://bücher.example", "https://xn--bcher-kva.example"},
+			{"https://XN--BCHER-KVA.example", "https://bücher.example"},
+		} {
+			pp := Image{RemarkURL: tt.remarkURL, RoutePath: "/api/v1/img", Secret: testSecret}
+			in := `<img src="` + tt.stored + `/api/v1/img?src=` + src + `"/>`
+			assert.Contains(t, pp.SignURLs(in), `&amp;sig=`+sig, "%s read under %s", tt.stored, tt.remarkURL)
+		}
+		pp := Image{RemarkURL: "https://bücher.example", RoutePath: "/api/v1/img", Secret: testSecret}
+		in := `<img src="https://bucher.example/api/v1/img?src=` + src + `"/>`
+		assert.Equal(t, in, pp.SignURLs(in), "a different name")
+	})
+
+	t.Run("ip addresses in other spellings", func(t *testing.T) {
+		for _, tt := range []struct{ remarkURL, stored string }{
+			{"https://[2001:db8::1]", "https://[2001:db8:0:0:0:0:0:1]"},
+			{"https://[2001:DB8::1]:8443", "https://[2001:db8::1]:8443"},
+			{"https://192.0.2.1", "https://192.0.2.1:443"},
+		} {
+			pp := Image{RemarkURL: tt.remarkURL, RoutePath: "/api/v1/img", Secret: testSecret}
+			in := `<img src="` + tt.stored + `/api/v1/img?src=` + src + `"/>`
+			assert.Contains(t, pp.SignURLs(in), `&amp;sig=`+sig, "%s read under %s", tt.stored, tt.remarkURL)
+		}
+		pp := Image{RemarkURL: "https://[2001:db8::1]", RoutePath: "/api/v1/img", Secret: testSecret}
+		in := `<img src="https://[2001:db8::2]/api/v1/img?src=` + src + `"/>`
+		assert.Equal(t, in, pp.SignURLs(in), "another address")
+	})
+
+	t.Run("remark url with its default port", func(t *testing.T) {
+		withPort := Image{RemarkURL: "https://remark42.example.com:443", RoutePath: "/api/v1/img", Secret: testSecret}
+		in := `<img src="https://remark42.example.com/api/v1/img?src=` + src + `"/>`
+		assert.Equal(t, signed, withPort.SignURLs(in))
+	})
+
+	t.Run("until", func(t *testing.T) {
+		until := time.Unix(2000000000, 0)
+		in := `<img src="https://remark42.example.com/api/v1/img?src=` + src + `"/>`
+		assert.Equal(t, `<img src="https://remark42.example.com/api/v1/img?src=`+src+`&amp;exp=2000000000&amp;sig=`+
+			p.signature(src, 2000000000)+`"/>`, p.SignURLsUntil(in, until))
+	})
+}
+
+func TestImage_HandlerRefusesUnsigned(t *testing.T) {
+	var upstream atomic.Int32
+	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstream.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(gopherPNGBytes())
+	}))
+	defer httpSrv.Close()
+	imageStore := image.StoreMock{LoadFunc: func(string) ([]byte, error) { return nil, nil }}
+	p := Image{ImageService: image.NewService(&imageStore, image.ServiceParams{}), Transport: http.DefaultTransport, Secret: testSecret}
+	ts := startProxy(t, p)
+	src := base64.URLEncoding.EncodeToString([]byte(httpSrv.URL + "/pic.png"))
+	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	past := strconv.FormatInt(time.Now().Add(-time.Second).Unix(), 10)
+
+	for _, tt := range []struct {
+		name, query string
+		header      http.Header
+	}{
+		{"no signature", "src=" + src, nil},
+		{"empty signature", "src=" + src + "&sig=", nil},
+		{"forged signature", "src=" + src + "&sig=AAAAAAAAAAAAAAAAAAAAAA", nil},
+		{"signature of another secret", "src=" + src + "&sig=" + Image{Secret: "another secret"}.signature(src, 0), nil},
+		{"signature of another src", "src=" + src + "&sig=" + p.signature(src+"x", 0), nil},
+		{"signature that never expires given an expiry", "src=" + src + "&exp=" + future + "&sig=" + p.signature(src, 0), nil},
+		{"expiring signature without its expiry", "src=" + src + "&sig=" + p.signature(src, 2000000000), nil},
+		{"expiring signature with another expiry", "src=" + src + "&exp=" + future + "&sig=" + p.signature(src, 2000000000), nil},
+		{"expired signature", "src=" + src + "&exp=" + past + "&sig=" + p.signature(src, mustInt(t, past)), nil},
+		{"bad expiry", "src=" + src + "&exp=soon&sig=" + p.signature(src, 0), nil},
+		{"no signature, matching etag", "src=" + src, http.Header{"If-None-Match": []string{`"` + etagVersionPrefix + src + `"`}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, ts.URL+"/?"+tt.query, http.NoBody)
+			require.NoError(t, err)
+			maps.Copy(req.Header, tt.header)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			assert.NoError(t, resp.Body.Close())
+			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+			assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+			assert.Empty(t, resp.Header.Get("Etag"))
+		})
+	}
+	assert.Zero(t, upstream.Load(), "no refused request reached the image's site")
+	assert.Empty(t, imageStore.LoadCalls(), "or the image store")
+
+	t.Run("signed", func(t *testing.T) {
+		resp, err := http.Get(ts.URL + "/?src=" + src + "&sig=" + p.signature(src, 0))
+		require.NoError(t, err)
+		assert.NoError(t, resp.Body.Close())
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "max-age=2592000", resp.Header.Get("Cache-Control"))
+	})
+
+	t.Run("signed until a time", func(t *testing.T) {
+		exp := time.Now().Add(10 * time.Minute).Unix()
+		resp, err := http.Get(ts.URL + "/?src=" + src + "&exp=" + strconv.FormatInt(exp, 10) + "&sig=" + p.signature(src, exp))
+		require.NoError(t, err)
+		assert.NoError(t, resp.Body.Close())
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		maxAge := mustInt(t, strings.TrimPrefix(resp.Header.Get("Cache-Control"), "max-age="))
+		assert.True(t, maxAge > 0 && maxAge <= 600, "cached no longer than the signature is valid, %d", maxAge)
+	})
+
+	t.Run("no secret serves nothing", func(t *testing.T) {
+		noSecret := Image{ImageService: p.ImageService, Transport: http.DefaultTransport}
+		w := httptest.NewRecorder()
+		noSecret.Handler(w, httptest.NewRequest(http.MethodGet, "/?src="+src+"&sig="+Image{}.signature(src, 0), http.NoBody))
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+	assert.Equal(t, int32(2), upstream.Load())
+}
+
+func TestImage_checkSignatureExpires(t *testing.T) {
+	p := Image{Secret: testSecret}
+	src := base64.URLEncoding.EncodeToString([]byte("https://images.example.com/pic.png"))
+	synctest.Test(t, func(t *testing.T) {
+		exp := time.Now().Add(30 * time.Minute)
+		q := url.Values{"src": {src}, expParam: {strconv.FormatInt(exp.Unix(), 10)}, sigParam: {p.signature(src, exp.Unix())}}
+		valid, ttl := p.checkSignature(q, time.Now())
+		assert.True(t, valid)
+		assert.Equal(t, 30*time.Minute, ttl)
+		time.Sleep(30*time.Minute - time.Second)
+		valid, ttl = p.checkSignature(q, time.Now())
+		assert.True(t, valid, "valid until it expires")
+		assert.Equal(t, time.Second, ttl)
+		time.Sleep(time.Second)
+		valid, _ = p.checkSignature(q, time.Now())
+		assert.False(t, valid, "invalid once it expired")
+	})
+}
+
+func mustInt(t *testing.T, s string) int64 {
+	t.Helper()
+	n, err := strconv.ParseInt(s, 10, 64)
+	require.NoError(t, err)
+	return n
 }

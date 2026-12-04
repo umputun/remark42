@@ -2,9 +2,14 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"net/http"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -63,6 +68,62 @@ func (w webFiles) open(name string) (fs.File, error) {
 	return w.embedded.Open(name)
 }
 
+// webFingerprint returns the digest of the file a /web request is answered with, read from the
+// sources before substitution, so the validator changes whenever the bytes do: a file edited in the
+// web root, or a frontend embedded by another build under the same version. Neither has anything
+// else to tell it by, since embedded files carry no modification time and two builds of one commit
+// have equal sizes. A request no file answers gets an empty fingerprint.
+func webFingerprint(files fs.FS) func(*http.Request) string {
+	return func(r *http.Request) string {
+		if strings.HasSuffix(r.URL.Path, "/") && r.URL.Path != "/web/" {
+			// the handler answers these with 404, and cleaning the path would find a file for them
+			return ""
+		}
+		name := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(r.URL.Path, "/web")), "/")
+		if name == "" {
+			// the file server answers the directory itself with its index page
+			name = "index.html"
+		}
+		f, err := files.Open(name)
+		if err != nil {
+			return ""
+		}
+		defer f.Close()
+		if info, err := f.Stat(); err != nil || info.IsDir() {
+			return ""
+		}
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return ""
+		}
+		return hex.EncodeToString(h.Sum(nil))
+	}
+}
+
+// webContentTypes fixes the type of the files under /web that a browser refuses or mishandles when
+// the type is wrong. Without it the file server asks mime.TypeByExtension, which takes the operating
+// system's table over Go's own: a Windows registry entry or a line in /etc/mime.types mapping .mjs to
+// text/plain stops the widget from loading, since browsers run a module script only with a
+// JavaScript type, and /web is served with nosniff, which blocks scripts and stylesheets of any
+// other type. Images other than SVG are left to mime, as browsers render them whatever the type.
+var webContentTypes = map[string]string{
+	".html": "text/html; charset=utf-8",
+	".js":   "text/javascript; charset=utf-8",
+	".mjs":  "text/javascript; charset=utf-8",
+	".css":  "text/css; charset=utf-8",
+	".svg":  "image/svg+xml",
+}
+
+// webContentType returns the type to serve the /web path with, or an empty string to leave it to
+// the file server. A path ending in a slash is answered with the directory's index.html, or with a
+// listing, which is HTML too.
+func webContentType(urlPath string) string {
+	if strings.HasSuffix(urlPath, "/") {
+		return webContentTypes[".html"]
+	}
+	return webContentTypes[strings.ToLower(path.Ext(urlPath))]
+}
+
 // emptyFS stands in for a frontend source that could not be opened, so a misconfigured one serves
 // nothing instead of panicking or serving the build at paths it does not belong at
 type emptyFS struct{}
@@ -77,12 +138,20 @@ func (emptyFS) Open(name string) (fs.File, error) {
 // serves the build embedded in itself and has nothing to rewrite, does it here.
 const remarkURLPlaceholder = "{% REMARK_URL %}"
 
+// demoSiteLiteral is how the demo, counter and last-comments pages name their site. They are plain
+// files among the embedded assets and are written with this exact text, which is also what a page
+// built by an earlier release carries in a web root on disk. It is replaced with the first
+// configured site here, since a site the instance does not serve makes those pages fail and,
+// signed in or not, ask the API about a site the reader's session does not belong to.
+const demoSiteLiteral = `site_id:"remark"`
+
 // templatedFS fills the instance URL into the files carrying the placeholder. Without it the
 // binary serves whatever the build baked in, which is a host no visitor can reach, and the widget
 // falls back to it whenever a page omits remark_config.host.
 type templatedFS struct {
 	fs        fs.FS
 	remarkURL string
+	siteID    string // first configured site, filled into the demo pages; empty leaves them as built
 }
 
 // Open substitutes in the file types the frontend templates, and hands everything else through
@@ -107,7 +176,20 @@ func (t templatedFS) Open(name string) (fs.File, error) {
 	}
 
 	body = bytes.ReplaceAll(body, []byte(remarkURLPlaceholder), []byte(t.remarkURL))
+	if t.siteID != "" && filepath.Ext(name) == ".html" {
+		body = bytes.ReplaceAll(body, []byte(demoSiteLiteral), demoSiteValue(t.siteID))
+	}
 	return &memFile{Reader: bytes.NewReader(body), info: sizedInfo{FileInfo: info, size: int64(len(body))}}, nil
+}
+
+// demoSiteValue renders the site as the demo pages' literal does. json.Marshal quotes it as a
+// script string and escapes <, > and &, so no site id can end the string or the script block
+func demoSiteValue(siteID string) []byte {
+	quoted, err := json.Marshal(siteID)
+	if err != nil { // a string always marshals; keep the build's own literal if that ever changes
+		return []byte(demoSiteLiteral)
+	}
+	return append([]byte("site_id:"), quoted...)
 }
 
 // templatedName reports whether the frontend templates this file type. It mirrors the set the

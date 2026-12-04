@@ -1,0 +1,64 @@
+.markdown-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.markdown-toolbar-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.markdown-toolbar-item {
+  background: none;
+  border: 0;
+  color: rgb(var(--secondary-text-color));
+  display: flex;
+  height: 24px;
+  width: 24px;
+  justify-content: center;
+  align-items: center;
+  cursor: pointer;
+
+  /* what the browser and the widget's button rule give a button and the toolbar's buttons were
+     drawn without: their own line height and centred text, a border-box, a page break avoided
+     inside them and a colour transition */
+  box-sizing: content-box;
+  line-height: inherit;
+  text-align: inherit;
+  break-inside: auto;
+  transition: initial;
+
+  &:hover {
+    color: rgb(var(--link-color));
+  }
+}
+
+.markdown-toolbar-icon {
+  display: inline-block;
+  fill: currentColor;
+
+  /* a press lands on the button and not on its icon: WebKit focuses a button pressed through its
+     icon in a way that Shift+Tab does not move on from */
+  pointer-events: none;
+}
+
+.markdown-toolbar-group {
+  display: flex;
+  align-items: flex-start;
+  margin-inline-start: 20px;
+
+  &:first-child {
+    margin-inline-start: 0;
+  }
+}
+
+.dark .markdown-toolbar-item {
+  color: rgb(var(--secondary-text-color));
+
+  &:hover {
+    color: rgb(var(--link-color));
+  }
+}

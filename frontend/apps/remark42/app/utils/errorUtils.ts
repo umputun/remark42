@@ -1,11 +1,15 @@
-import type { IntlShape } from '../common/intl-message.ts';
-import { defineMessages } from '../common/intl-message.ts';
-import type { ApiError } from '../common/types';
+import type { IntlShape } from '../common/intl.ts';
+import { defineMessages } from '../common/intl.ts';
+import type { ApiError } from '../common/types.ts';
 
 export const errorMessages = defineMessages<string | number>({
   'fetch-error': {
     id: 'errors.failed-fetch',
     defaultMessage: 'Failed to fetch. Please check your internet connection or try again a bit later',
+  },
+  'popup-blocked': {
+    id: 'errors.popup-blocked',
+    defaultMessage: 'Your browser blocked the sign-in window. Allow pop-ups for this site and try again.',
   },
   0: {
     id: 'errors.0',
@@ -17,7 +21,7 @@ export const errorMessages = defineMessages<string | number>({
   },
   2: {
     id: 'errors.2',
-    defaultMessage: 'Failed to unmarshal incoming request.',
+    defaultMessage: 'The request could not be read. Please refresh the page and try again.',
   },
   3: {
     id: 'errors.3',
@@ -29,7 +33,7 @@ export const errorMessages = defineMessages<string | number>({
   },
   5: {
     id: 'errors.5',
-    defaultMessage: 'Comment cannot be found. Please refresh the page and try again.',
+    defaultMessage: 'Comments for this page could not be loaded. Please refresh the page and try again.',
   },
   6: {
     id: 'errors.6',
@@ -41,7 +45,7 @@ export const errorMessages = defineMessages<string | number>({
   },
   8: {
     id: 'errors.8',
-    defaultMessage: `Can't post comments on this page. Comments are read only.`,
+    defaultMessage: 'Comments on this page are read-only.',
   },
   9: {
     id: 'errors.9',
@@ -53,11 +57,11 @@ export const errorMessages = defineMessages<string | number>({
   },
   11: {
     id: 'errors.11',
-    defaultMessage: 'Comment already has reply, editing is not possible.',
+    defaultMessage: 'The comment already has a reply, so it can no longer be edited.',
   },
   12: {
     id: 'errors.12',
-    defaultMessage: 'Cannot save voting result. Please try again a bit later.',
+    defaultMessage: 'Voting failed. Please try again in a little while.',
   },
   13: {
     id: 'errors.13',
@@ -69,11 +73,11 @@ export const errorMessages = defineMessages<string | number>({
   },
   15: {
     id: 'errors.15',
-    defaultMessage: 'Too many votes for the comment.',
+    defaultMessage: 'This comment has reached the maximum number of votes.',
   },
   16: {
     id: 'errors.16',
-    defaultMessage: 'Min score reached for the comment.',
+    defaultMessage: 'This comment has reached the minimum score.',
   },
   17: {
     id: 'errors.17',
@@ -89,23 +93,23 @@ export const errorMessages = defineMessages<string | number>({
   },
   20: {
     id: 'errors.20',
-    defaultMessage: 'Posted image not found. Please try to upload it again.',
+    defaultMessage: 'Uploaded image not found. Please try to upload it again.',
   },
   401: {
     id: 'errors.not-authorized',
-    defaultMessage: 'Not authorized.',
+    defaultMessage: 'Please sign in to do this.',
   },
   403: {
     id: 'errors.forbidden',
-    defaultMessage: 'Forbidden.',
+    defaultMessage: "You don't have permission to do this.",
   },
   409: {
     id: 'errors.conflict',
-    defaultMessage: 'Conflict.',
+    defaultMessage: 'This action cannot be completed right now. Please refresh the page and try again.',
   },
   429: {
     id: 'errors.to-many-request',
-    defaultMessage: 'You have reached maximum request limit.',
+    defaultMessage: 'Too many requests. Please wait a moment and try again.',
   },
   500: {
     id: 'errors.unexpected-error',
@@ -114,6 +118,29 @@ export const errorMessages = defineMessages<string | number>({
 });
 
 export type FetcherError = string | ApiError | RequestError | unknown;
+
+/**
+ * Returns the backend's error code from a JSON error body, when the catalogue has a message of its
+ * own for it, and undefined otherwise.
+ *
+ * Code 0 is `ErrInternal`, which the backend sends for many unrelated failures, so it is left out:
+ * letting it win would replace a specific message picked by the HTTP status with the generic one.
+ * The catalogue also has entries keyed by HTTP status, so a code only counts when its entry is one
+ * of the backend's own `errors.<code>` messages.
+ */
+export function backendErrorCode(body: unknown): number | undefined {
+  if (typeof body !== 'object' || body === null) {
+    return undefined;
+  }
+
+  const { code } = body as { code?: unknown };
+
+  if (typeof code !== 'number' || code === 0 || errorMessages[code]?.id !== `errors.${code}`) {
+    return undefined;
+  }
+
+  return code;
+}
 
 export function extractErrorMessageFromResponse(response: FetcherError, intl: IntlShape): string {
   if (typeof response === 'string') {
@@ -126,17 +153,33 @@ export function extractErrorMessageFromResponse(response: FetcherError, intl: In
     return intl.formatMessage(errorMessages[response.code] ?? errorMessages[0]);
   }
 
-  return intl.formatMessage(errorMessages[0]);
+  return intl.formatMessage(errorMessages[backendErrorCode(response) ?? 0]);
+}
+
+/** returns the body if it has the shape of the backend's error response, undefined otherwise */
+export function asApiError(body: unknown): ApiError | undefined {
+  if (typeof body !== 'object' || body === null || typeof (body as { error?: unknown }).error !== 'string') {
+    return undefined;
+  }
+
+  return body as ApiError;
 }
 
 export class RequestError extends Error {
+  /** the catalogue key the message is looked up by: a backend error code, an HTTP status or `fetch-error` */
   code: number | string;
   error: string;
+  /** the HTTP status of the response, absent when there was no response */
+  status?: number;
+  /** the error body the backend sent, absent when it sent none */
+  body?: ApiError;
 
-  constructor(message: string, code: number | string) {
+  constructor(message: string, code: number | string, status?: number, body?: ApiError) {
     super(message);
 
     this.code = code;
     this.error = message;
+    this.status = status;
+    this.body = body;
   }
 }

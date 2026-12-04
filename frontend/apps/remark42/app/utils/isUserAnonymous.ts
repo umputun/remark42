@@ -1,4 +1,4 @@
-import type { User } from 'common/types';
+import type { User } from '../common/types.ts';
 
 /**
  * Defines whether current client is logged in via `Anonymous provider`

@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
 	ntf "github.com/go-pkgz/notify"
 )
 
-const commentTextLengthLimit = 100
+const (
+	commentTextLengthLimit   = 100  // bytes of visible text kept from the comment and from the comment it replies to
+	commentMarkupLengthLimit = 4096 // bytes of tags kept with each of them, so a tag-heavy comment can't push the message over Telegram's size limit
+	postTitleLengthLimit     = 255  // characters kept from the post title
+)
 
 // TelegramParams contain settings for telegram notifications
 type TelegramParams struct {
@@ -19,11 +24,13 @@ type TelegramParams struct {
 	Timeout              time.Duration // http client timeout
 	UserNotifications    bool          // flag which enables user notifications
 	ErrorMsg, SuccessMsg string        // messages for successful and unsuccessful subscription requests to bot
+	APIURL               string        // bot API base url, for a proxy or a test double; the public API when empty
 }
 
 // Telegram implements notify.Destination for telegram
 type Telegram struct {
 	*ntf.Telegram
+	noVerification
 
 	AdminChannelID    string // unique identifier for the target chat or username of the target channel (in the format @channelusername)
 	UserNotifications bool   // flag which enables user notifications
@@ -36,6 +43,7 @@ func NewTelegram(params TelegramParams) (*Telegram, error) {
 		Timeout:    params.Timeout,
 		ErrorMsg:   params.ErrorMsg,
 		SuccessMsg: params.SuccessMsg,
+		APIURL:     params.APIURL,
 	})
 	if err != nil {
 		return nil, err
@@ -51,7 +59,7 @@ func (t *Telegram) Send(ctx context.Context, req Request) error {
 
 	msg := t.buildMessage(req)
 
-	if t.AdminChannelID != "" {
+	if t.AdminChannelID != "" && req.Audience.includesAdmins() {
 		err := t.Telegram.Send(ctx, fmt.Sprintf("telegram:%s?parseMode=HTML", t.AdminChannelID), msg)
 		if err != nil {
 			errs = append(errs,
@@ -60,6 +68,11 @@ func (t *Telegram) Send(ctx context.Context, req Request) error {
 				),
 			)
 		}
+	}
+
+	// a comment held for premoderation, and a request made for admins only, reaches no user
+	if req.Comment.PendingApproval || !req.Audience.includesUsers() {
+		return errors.Join(errs...)
 	}
 
 	if t.UserNotifications {
@@ -81,28 +94,41 @@ func (t *Telegram) Send(ctx context.Context, req Request) error {
 func (t *Telegram) buildMessage(req Request) string {
 	commentURLPrefix := req.Comment.Locator.URL + uiNav
 
-	msg := fmt.Sprintf(`<a href=%q>%s</a>`, commentURLPrefix+req.Comment.ID, ntf.EscapeTelegramText(req.Comment.User.Name))
+	msg := fmt.Sprintf(`<a href=%q>%s</a>`, html.EscapeString(commentURLPrefix+req.Comment.ID), ntf.EscapeTelegramText(req.Comment.User.Name))
 
 	if req.Comment.ParentID != "" {
-		msg += fmt.Sprintf(" -> <a href=%q>%s</a>", commentURLPrefix+req.parent.ID, ntf.EscapeTelegramText(req.parent.User.Name))
+		msg += fmt.Sprintf(` -> <a href=%q>%s</a>`, html.EscapeString(commentURLPrefix+req.parent.ID), ntf.EscapeTelegramText(req.parent.User.Name))
 	}
 
-	msg += fmt.Sprintf("\n\n%s", pruneHTML(ntf.TelegramSupportedHTML(req.Comment.Text), commentTextLengthLimit))
+	if req.Comment.PendingApproval {
+		msg += fmt.Sprintf("\n\n%s", pruneHTML(ntf.TelegramSupportedHTML(pendingApprovalText), commentTextLengthLimit, commentMarkupLengthLimit))
+	} else {
+		msg += fmt.Sprintf("\n\n%s", pruneHTML(telegramCommentHTML(req.Comment.Text), commentTextLengthLimit, commentMarkupLengthLimit))
+	}
 
 	if req.Comment.ParentID != "" {
-		msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(ntf.TelegramSupportedHTML(req.parent.Text), commentTextLengthLimit))
+		// a parent held for premoderation is not shown, only the comment being notified about is; a deleted one
+		// stays held but has no text left to hide
+		if req.parent.PendingApproval && !req.parent.Deleted {
+			msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(ntf.TelegramSupportedHTML(pendingApprovalText), commentTextLengthLimit, commentMarkupLengthLimit))
+		} else {
+			msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(telegramCommentHTML(req.parent.Text), commentTextLengthLimit, commentMarkupLengthLimit))
+		}
 	}
 
-	if req.Comment.PostTitle != "" {
-		msg += fmt.Sprintf("\n\n↦  <a href=%q>%s</a>", req.Comment.Locator.URL, ntf.EscapeTelegramText(req.Comment.PostTitle))
+	// a held comment's title is not shown, as the commenter can set it and it is held with the text
+	if req.Comment.PostTitle != "" && !req.Comment.PendingApproval {
+		msg += fmt.Sprintf("\n\n↦  <a href=%q>%s</a>", html.EscapeString(req.Comment.Locator.URL), ntf.EscapeTelegramText(shortenTitle(req.Comment.PostTitle)))
 	}
 
 	return msg
 }
 
-// SendVerification is not needed for telegram
-func (t *Telegram) SendVerification(_ context.Context, _ VerificationRequest) error {
-	return nil
+// telegramCommentHTML reduces comment HTML to the tags Telegram supports, without links and images. The
+// message comes from the site's bot, often to a reader's private chat, so a link a commenter labeled
+// with any text would look like one the site sent; the text of a link stays. Email drops them the same way.
+func telegramCommentHTML(commentHTML string) string {
+	return ntf.TelegramSupportedHTML(emailCommentPolicy.Sanitize(commentHTML))
 }
 
 func (t *Telegram) String() string {
@@ -114,4 +140,14 @@ func (t *Telegram) String() string {
 		result += " with user notifications enabled"
 	}
 	return result
+}
+
+// shortenTitle cuts a post title longer than postTitleLengthLimit characters, ending it in "...". The title
+// comes with the comment and nothing else limits its length, while Telegram refuses a message over 4096 characters
+func shortenTitle(title string) string {
+	runes := []rune(title)
+	if len(runes) <= postTitleLengthLimit {
+		return title
+	}
+	return string(runes[:postTitleLengthLimit-3]) + "..."
 }

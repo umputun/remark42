@@ -8,8 +8,12 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/go-pkgz/jrpc"
+
+	"github.com/umputun/remark42/backend/app/store"
+	"github.com/umputun/remark42/backend/app/store/internal/rpccall"
 )
 
 // RPC implements remote engine and delegates all Calls to remote http server
@@ -17,15 +21,22 @@ type RPC struct {
 	jrpc.Client
 }
 
+// Call makes the remote call, see store.HideRemoteAddress about its errors
+func (r *RPC) Call(method string, args ...any) (*jrpc.Response, error) {
+	resp, err := r.Client.Call(method, args...)
+	return resp, store.HideRemoteAddress(method, err)
+}
+
 // Key returns the key, same for all sites
 func (r *RPC) Key(siteID string) (key string, err error) {
-	resp, err := r.Call("admin.key", siteID)
-	if err != nil {
+	if key, err = rpccall.Value[string](r, "admin.key", siteID); err != nil {
 		return "", err
 	}
-
-	err = json.Unmarshal(*resp.Result, &key)
-	return key, err
+	// the key signs tokens, and an empty one would let anyone forge them
+	if key == "" {
+		return "", errors.New("remote admin store returned an empty key")
+	}
+	return key, nil
 }
 
 // Admins returns list of admin's ids for given site
@@ -35,6 +46,10 @@ func (r *RPC) Admins(siteID string) (ids []string, err error) {
 		return []string{}, err
 	}
 
+	// a remote written in Go answers with null for a nil slice, which is no admins
+	if resp.Result == nil {
+		return []string{}, nil
+	}
 	if err := json.Unmarshal(*resp.Result, &ids); err != nil {
 		return []string{}, err
 	}
@@ -43,28 +58,12 @@ func (r *RPC) Admins(siteID string) (ids []string, err error) {
 
 // Email gets email address for given site
 func (r *RPC) Email(siteID string) (email string, err error) {
-	resp, err := r.Call("admin.email", siteID)
-	if err != nil {
-		return "", err
-	}
-
-	if err := json.Unmarshal(*resp.Result, &email); err != nil {
-		return "", err
-	}
-	return email, nil
+	return rpccall.Value[string](r, "admin.email", siteID)
 }
 
 // Enabled returns true if allowed
 func (r *RPC) Enabled(siteID string) (ok bool, err error) {
-	resp, err := r.Call("admin.enabled", siteID)
-	if err != nil {
-		return false, err
-	}
-
-	if err := json.Unmarshal(*resp.Result, &ok); err != nil {
-		return false, err
-	}
-	return ok, nil
+	return rpccall.Value[bool](r, "admin.enabled", siteID)
 }
 
 // OnEvent reacts (register) events about data modification

@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"net/url"
 	"testing"
 	"time"
 
@@ -57,6 +58,44 @@ func TestCrossOrigin_WidgetRendersOnAnotherOrigin(t *testing.T) {
 	waitVisible(t, comment(frame, text))
 }
 
+// TestCrossOrigin_BlockedStorageOffersTheCommentsPage covers the reader whose browser refuses the
+// widget frame on another site its storage, so the frame can keep no session. Signing in cannot
+// work there, and the auth panel says so and offers the comments on a page of their own, where the
+// widget is first-party and its storage is allowed. Storage is refused through an init script that
+// makes localStorage throw in the frame, as such a browser does
+func TestCrossOrigin_BlockedStorageOffersTheCommentsPage(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		if (location.pathname.startsWith('/web/') && window !== window.top) {
+			Object.defineProperty(window, 'localStorage', {
+				get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+			});
+		}
+	`)}))
+	_, err := page.Goto(fmt.Sprintf("%s/post.html?e2e=%s-%s", hostSiteURL, "blockedstorage", runID))
+	require.NoError(t, err)
+	frame := widget(t, page)
+
+	waitVisible(t, frame.Locator(`text=Enable third-party cookies to log in, or open comments in`))
+	link := frame.Locator(`a:has-text("a new page")`)
+	waitVisible(t, link)
+	href, err := link.GetAttribute("href")
+	require.NoError(t, err)
+	src, err := page.Locator("#remark42 iframe").GetAttribute("src")
+	require.NoError(t, err)
+	own, err := url.Parse(src)
+	require.NoError(t, err, "parse the frame address %q", src)
+
+	// the comments page of this thread on the widget's own origin, where its storage is allowed,
+	// with the frame's own query: the site, the thread and the rest of the configuration
+	require.NotEmpty(t, own.Query().Get("url"), "the frame address names no thread: %s", src)
+	assert.Equal(t, own.Scheme+"://"+own.Host+"/web/comments.html?"+own.RawQuery, href,
+		"the panel offered a page other than this thread's comments page")
+}
+
 // TestCrossOrigin_DisallowedHostNeverReportsInited is the other half of ALLOWED_HOSTS. An
 // operator sets it so their comments cannot be framed by anyone else, and what the reader on such
 // a page gets is decided entirely by the widget's own fallback: the browser refuses to load the
@@ -76,7 +115,7 @@ func TestCrossOrigin_DisallowedHostNeverReportsInited(t *testing.T) {
 
 	require.NoError(t, page.Locator("#remark42 iframe").WaitFor(playwright.LocatorWaitForOptions{
 		State:   playwright.WaitForSelectorStateAttached,
-		Timeout: playwright.Float(float64(waitTimeout.Milliseconds())),
+		Timeout: new(float64(waitTimeout.Milliseconds())),
 	}))
 
 	// hidden for as long as the fallback runs, since the document the browser refused cannot

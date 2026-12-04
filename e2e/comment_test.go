@@ -4,12 +4,18 @@ package e2e
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,7 +66,7 @@ func TestComment_ReplyNestsUnderItsParent(t *testing.T) {
 	submitForm(t, replyForm(t, frame), reply)
 
 	// nesting is the point: the reply has to live inside the parent's thread, not beside it
-	parentThread := frame.Locator("[aria-expanded]", playwright.FrameLocatorLocatorOptions{HasText: parent}).First()
+	parentThread := frame.Locator(`[role="listitem"]`, playwright.FrameLocatorLocatorOptions{HasText: parent}).First()
 	waitVisible(t, parentThread.Locator("article", playwright.LocatorLocatorOptions{HasText: reply}))
 }
 
@@ -77,13 +83,17 @@ func TestComment_EditWithinTheDeadline(t *testing.T) {
 	// the countdown only renders while the comment is still editable
 	waitVisible(t, actions(frame, original).Locator(`[role="timer"]`))
 	require.NoError(t, actions(frame, original).Locator(`button:has-text("Edit")`).Click())
+	// the action becomes its own way out; leaving Edit in place strands a reader in the editor
+	waitVisible(t, actions(frame, original).Locator(`button:has-text("Cancel")`))
+	waitHidden(t, actions(frame, original).Locator(`button:has-text("Edit")`),
+		"the Edit action stayed beside Cancel while the comment was being edited")
 
 	edited := "after edit " + runID
 	submitForm(t, replyForm(t, frame), edited)
 
 	waitVisible(t, comment(frame, edited))
 	// an edit replaces the comment instead of adding one, and counting is the only sound
-	// way to say the old text is gone: a text filter cannot tell absent from off screen
+	// way to say the old text is gone: a text filter cannot tell absent from not drawn yet
 	assert.Equal(t, 1, articleCount(t, frame), "editing should not add a comment")
 	txt, err := frame.Locator("article").First().InnerText()
 	require.NoError(t, err)
@@ -128,7 +138,7 @@ func TestComment_EditExpiresAfterTheDeadline(t *testing.T) {
 	// to outlast the window itself, which started when the comment was posted
 	expiry := playwright.LocatorWaitForOptions{
 		State:   playwright.WaitForSelectorStateHidden,
-		Timeout: playwright.Float(float64((waitTimeout + editWindow).Milliseconds())),
+		Timeout: new(float64((waitTimeout + editWindow).Milliseconds())),
 	}
 	require.NoError(t, editButton.WaitFor(expiry))
 	require.NoError(t, timer.WaitFor(expiry))
@@ -164,8 +174,8 @@ func TestComment_DeleteRemovesTheText(t *testing.T) {
 	require.NoError(t, actions(frame, text).Locator(`button:has-text("Delete")`).Click())
 
 	// the widget does not remove the node, it swaps the text for a tombstone. asserting the
-	// tombstone is present says more than asserting the old text is gone, which a comment
-	// scrolled out of view would also satisfy
+	// tombstone is present says more than asserting the old text is gone, which a thread drawn
+	// again without the comment would also satisfy
 	waitVisible(t, comment(frame, "This comment was deleted"))
 
 	// and it stays gone instead of reappearing from cache on the next load. the survivor is
@@ -247,13 +257,7 @@ func TestComment_PostFailureKeepsTheText(t *testing.T) {
 	signInDev(t, page, frame)
 
 	require.NoError(t, page.Route("**/api/v1/comment?**", func(route playwright.Route) {
-		if err := route.Fulfill(playwright.RouteFulfillOptions{
-			Status:      playwright.Int(http.StatusBadRequest),
-			ContentType: playwright.String("application/json"),
-			Body:        playwright.String(`{"code":19,"details":"comment contains restricted words","error":"rejected"}`),
-		}); err != nil {
-			t.Errorf("fulfill refused comment response: %v", err)
-		}
+		fulfillJSON(t, route, http.StatusBadRequest, `{"code":19,"details":"comment contains restricted words","error":"rejected"}`)
 	}))
 
 	text := "rejected " + runID
@@ -269,6 +273,124 @@ func TestComment_PostFailureKeepsTheText(t *testing.T) {
 	require.NoError(t, page.Unroute("**/api/v1/comment?**"))
 	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
 	waitVisible(t, comment(frame, text))
+}
+
+// zeroEditWindow serves the page the instance's config with a zero edit window, which is what the
+// widget reads the window from, and reports whether it did. No instance runs with EDIT_TIME=0
+func zeroEditWindow(t *testing.T, page playwright.Page, instance, probe string) *atomic.Bool {
+	t.Helper()
+	return configWith(t, page, instance, probe, map[string]any{"edit_duration": 0})
+}
+
+// configWith serves the page the instance's own config with the given fields changed, and reports
+// whether it did. The widget reads its server-side settings from that answer alone, so a setting
+// no instance of the stack runs with is reached this way. instance is the address the page asks,
+// probe the one this process reaches the same instance at
+func configWith(t *testing.T, page playwright.Page, instance, probe string, fields map[string]any) *atomic.Bool {
+	t.Helper()
+	var rewritten atomic.Bool
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		// the fetch is made outside the browser, which is the only place the stack's name resolves
+		resp, err := route.Fetch(playwright.RouteFetchOptions{
+			URL: new(strings.Replace(route.Request().URL(), instance, probe, 1)),
+		})
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		var config map[string]any
+		body, err := resp.Body()
+		if err != nil || json.Unmarshal(body, &config) != nil {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+			return
+		}
+		maps.Copy(config, fields)
+		changed, _ := json.Marshal(config)
+		rewritten.Store(true)
+		_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp, Body: string(changed)})
+	}))
+	return &rewritten
+}
+
+// TestComment_ZeroEditWindowOffersNoEdit covers EDIT_TIME=0, which disables editing: the reader's
+// own comment, posted a moment ago, offers neither Edit nor Delete, since the server refuses both
+func TestComment_ZeroEditWindowOffersNoEdit(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	rewritten := zeroEditWindow(t, page, baseURL, probeURL)
+	frame := openThread(t, page)
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	signInAnon(t, page, frame, anonName("zeroedit"))
+	text := "zero edit window " + runID
+	postComment(t, frame, text)
+
+	// the actions are drawn, Reply among them, so the two missing are missing from a drawn row
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Reply")`))
+	for _, name := range []string{"Edit", "Delete"} {
+		n, err := actions(frame, text).Locator(`button:has-text("` + name + `")`).Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "a comment under a zero edit window offers %s", name)
+	}
+}
+
+// TestComment_ShortcutSendsForASignedInReader is the half of the shortcut a reader uses: Ctrl+Enter
+// in the field sends the comment, without the Send button
+func TestComment_ShortcutSendsForASignedInReader(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("shortcut"))
+
+	text := "sent with the shortcut " + runID
+	field := frame.Locator(commentFormSel).First().Locator("textarea")
+	require.NoError(t, field.Fill(text))
+	require.NoError(t, field.Press("Control+Enter"))
+	waitVisible(t, comment(frame, text))
+}
+
+// TestComment_ShortcutSendsNothingWhenTheWidgetShowsAGuest covers Ctrl+Enter in a form that offers
+// no Send button. A guest has only the shortcut, and for one without a session the server refuses
+// the request anyway. The case that tells is a widget showing a guest over a session that is still
+// alive, which the host page's signout message produces: it clears the user in the widget and
+// leaves the cookies alone, so a request the form sent would be accepted
+func TestComment_ShortcutSendsNothingWhenTheWidgetShowsAGuest(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	var posts atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if u, err := neturl.Parse(r.URL()); err == nil && r.Method() == http.MethodPost && u.Path == "/api/v1/comment" {
+			posts.Add(1)
+		}
+	})
+
+	_, err := page.Evaluate(`() => {
+		document.querySelector('#remark42 iframe').contentWindow.postMessage({ signout: true }, '*');
+	}`)
+	require.NoError(t, err)
+	waitVisible(t, frame.Locator(".auth-button"))
+
+	form := frame.Locator(commentFormSel).First()
+	waitHidden(t, form.Locator(`button[type="submit"]`), "the form of a guest still offers a Send button")
+
+	field := form.Locator("textarea")
+	require.NoError(t, field.Fill("typed in a form that shows a guest "+runID))
+	require.NoError(t, field.Press("Control+Enter"))
+
+	// the message is waited for first and required last: the wait gives a request the time to
+	// leave, and a failure then names the comment that was sent, not only the message that is missing
+	alertErr := form.Locator(`[role="alert"]`, playwright.LocatorLocatorOptions{HasText: "Please sign in to do this."}).
+		WaitFor(playwright.LocatorWaitForOptions{
+			State:   playwright.WaitForSelectorStateVisible,
+			Timeout: new(float64(waitTimeout.Milliseconds())),
+		})
+	assert.Zero(t, posts.Load(), "the shortcut sent the comment from a form that shows nobody signed in")
+	require.NoError(t, alertErr, "the form did not ask the guest to sign in")
 }
 
 // TestComment_AdminPinsAndVerifies covers two moderator actions that change what every reader
@@ -298,6 +420,9 @@ func TestComment_AdminPinsAndVerifies(t *testing.T) {
 	waitVisible(t, adminFrame.Locator(`[role="region"][aria-label="Pinned comments"]`))
 
 	// the verification toggle sits in the comment header beside the author, not in the action bar
+	// nothing marks an author verified until an admin says so, and the icon is what says it did
+	waitHidden(t, comment(adminFrame, text).Locator(`[title="Verified user"]`).First(),
+		"the author was shown as verified before anyone verified them")
 	require.NoError(t, comment(adminFrame, text).Locator(`[title="Toggle verification"]`).First().Click())
 	waitVisible(t, comment(adminFrame, text).Locator(`[title="Verified user"]`).First())
 
@@ -342,20 +467,19 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 	textarea := form.Locator("textarea")
 
 	t.Run("a failed upload leaves the text as it was", func(t *testing.T) {
+		// held until the in-flight state has been seen: without it the placeholder comes and
+		// goes inside one frame, and "the text is unchanged" would hold just as well for an
+		// upload that never started
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
 		require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {
-			// held briefly so the in-flight state is observable: without it the placeholder
-			// comes and goes inside one frame, and "the text is unchanged" would hold just as
-			// well for an upload that never started
-			time.Sleep(300 * time.Millisecond)
-			if err := route.Fulfill(playwright.RouteFulfillOptions{
-				Status:      playwright.Int(http.StatusInternalServerError),
-				ContentType: playwright.String("application/json"),
-				Body:        playwright.String(`{"code":0,"details":"upload failed","error":"nope"}`),
-			}); err != nil {
-				t.Errorf("fulfill failed upload response: %v", err)
-			}
+			<-release
+			fulfillJSON(t, route, http.StatusInternalServerError, `{"code":0,"details":"upload failed","error":"nope"}`)
 		}))
 		defer func() { require.NoError(t, page.Unroute("**/api/v1/picture**")) }()
+		// on a failure below the handler would otherwise hold the intercepted request forever
+		defer unblock()
 
 		written := "before the upload " + runID
 		require.NoError(t, textarea.Fill(written))
@@ -365,6 +489,7 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 			v, verr := textarea.InputValue()
 			return verr == nil && v != written
 		})
+		unblock()
 
 		waitVisible(t, form.Locator(`p[role="alert"]`))
 		eventually(t, waitTimeout, "the upload placeholder was left in the text after the failure", func() bool {
@@ -434,6 +559,77 @@ func TestComment_BlockedAuthorCannotPost(t *testing.T) {
 	waitVisible(t, authorFrame.Locator("text=blocked").First())
 }
 
+// TestComment_BlockAfterUnblockReachesTheSameUser covers changing the length of a block, which a
+// moderator does by taking the block back and blocking again from the same comment. Unblock
+// rewrites the author on that user's comments in the page, and the next block is sent for
+// whoever that author is by then. Only a thread whose first comment belongs to somebody else
+// tells the right author from the wrong one
+func TestComment_BlockAfterUnblockReachesTheSameUser(t *testing.T) {
+	t.Parallel()
+
+	moderatedName, bystanderName := anonName("reblocked"), anonName("bystander")
+	moderatedText := "to be moderated " + runID
+	bystanderText := "nothing to moderate here " + runID
+
+	moderated := newPage(t)
+	moderatedFrame := openThread(t, moderated)
+	signInAnon(t, moderated, moderatedFrame, moderatedName)
+	postComment(t, moderatedFrame, moderatedText)
+
+	bystander := newPage(t)
+	bystanderFrame := openURL(t, bystander, threadURL(t))
+	signInAnon(t, bystander, bystanderFrame, bystanderName)
+	postComment(t, bystanderFrame, bystanderText)
+
+	admin := newPage(t)
+	adminFrame := openURL(t, admin, threadURL(t))
+	signInDev(t, admin, adminFrame)
+
+	// the newest thread comes first under the default sort. With the moderated comment on top
+	// the case would pass whichever comment the author is taken from
+	first, err := adminFrame.Locator("article").First().InnerText()
+	require.NoError(t, err)
+	require.Contains(t, first, bystanderText, "the bystander's comment is not the first on the page")
+
+	var mu sync.Mutex
+	var blockedUsers []string
+	admin.OnRequest(func(r playwright.Request) {
+		u, perr := neturl.Parse(r.URL())
+		if perr != nil || r.Method() != http.MethodPut || !strings.HasPrefix(u.Path, "/api/v1/admin/user/") {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		blockedUsers = append(blockedUsers, strings.TrimPrefix(u.Path, "/api/v1/admin/user/"))
+	})
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+
+	moderation := actions(adminFrame, moderatedText)
+	blockForADay := func() {
+		t.Helper()
+		_, serr := moderation.Locator("select").SelectOption(playwright.SelectOptionValues{Values: &[]string{"1440m"}})
+		require.NoError(t, serr)
+		waitVisible(t, moderation.Locator(`button:has-text("Unblock")`))
+	}
+
+	blockForADay()
+	require.NoError(t, moderation.Locator(`button:has-text("Unblock")`).Click())
+	waitVisible(t, moderation.Locator("select"))
+
+	shown, err := comment(adminFrame, moderatedText).InnerText()
+	require.NoError(t, err)
+	assert.Contains(t, shown, moderatedName, "the unblocked user's comment no longer shows its author")
+	assert.NotContains(t, shown, bystanderName, "the unblocked user's comment shows the author of the first comment")
+
+	blockForADay()
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, blockedUsers, 3, "expected a block, an unblock and a block, got requests for %v", blockedUsers)
+	assert.Equal(t, blockedUsers[0], blockedUsers[1], "the unblock went to another user than the block")
+	assert.Equal(t, blockedUsers[0], blockedUsers[2], "the block after an unblock went to another user")
+}
+
 // TestComment_ReadOnlyThreadTakesTheFormAway covers the admin switch that closes a thread. A
 // reader arriving afterwards has to find no way to post, and the state has to come from the
 // server and not from the admin's own page
@@ -444,6 +640,12 @@ func TestComment_ReadOnlyThreadTakesTheFormAway(t *testing.T) {
 	url := threadURL(t)
 	frame := openURL(t, page, url)
 	signInDev(t, page, frame)
+
+	// a comment to hang the Reply action on. Without one the thread is empty and an assertion that
+	// Reply is gone passes whether or not read-only has anything to do with it
+	text := "locked thread reply " + runID
+	postComment(t, frame, text)
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Reply")`))
 
 	// the admin panel swaps its own button instead of showing the read-only notice, which is
 	// what an ordinary reader gets
@@ -457,10 +659,308 @@ func TestComment_ReadOnlyThreadTakesTheFormAway(t *testing.T) {
 	require.NoError(t, err)
 
 	readerFrame := reader.FrameLocator("#remark42 iframe")
-	waitVisible(t, readerFrame.Locator(`text=Read-only`))
+	// an exact match on the status: `text=` is a case-insensitive substring, so any comment whose
+	// own text contains the phrase would satisfy it too, and two matches is a strict-mode failure
+	waitVisible(t, readerFrame.Locator(`text="Comments disabled"`))
 	waitHidden(t, readerFrame.Locator(commentFormSel).First(),
 		"the thread is read-only but a reader is still shown a comment form")
+	// the form and the per-comment Reply action are separate controls, and a thread that takes one
+	// away has to take the other with it
+	waitVisible(t, comment(readerFrame, text))
+	waitHidden(t, readerFrame.Locator(`button:has-text("Reply")`).First(),
+		"the thread is read-only but a reader is still offered Reply on a comment")
 
 	require.NoError(t, frame.Locator(`button:has-text("Enable comments")`).Click())
 	waitVisible(t, frame.Locator(commentFormSel).First())
+}
+
+// TestComment_AdminActionsKeepTheirOrder covers the order of the moderation actions, which nothing
+// else asserts: every other case reaches one of them by name, so any arrangement passes.
+//
+// The order is what a moderator's hand learns, and Delete sits at the end of it deliberately. A
+// reshuffle that moved Delete next to Hide would pass every other case in this file while making
+// the destructive action the neighbor of a routine one. Approve follows Pin: both change the
+// comment rather than act on its author, and it reads Disapprove here because this post keeps no
+// premoderation, so the comment is approved from the start
+func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
+	t.Parallel()
+
+	text := "admin action order " + runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("actionorder"))
+	postComment(t, authorFrame, text)
+
+	admin := newPage(t)
+	adminFrame := openURL(t, admin, threadURL(t))
+	signInDev(t, admin, adminFrame)
+
+	additional := comment(adminFrame, text).Locator(".comment-actions-additional").First()
+	waitVisible(t, additional)
+
+	labels, err := additional.Locator("> *").AllTextContents()
+	require.NoError(t, err)
+	require.Len(t, labels, 6, "the moderation menu no longer holds six actions: %v", labels)
+
+	want := []string{"Hide user", "Copy", "Pin", "Disapprove", "Block", "Delete"}
+	for i, expected := range want {
+		assert.Contains(t, labels[i], expected,
+			"the moderation actions are out of order, wanted %v, got %v", want, labels)
+	}
+
+	// the label switches, which is the render branch under test. It says nothing about the
+	// clipboard: copyComment sets isCopied outside its own catch, so the label appears whether the
+	// write succeeded or threw
+	require.NoError(t, additional.Locator(`button:has-text("Copy")`).Click())
+	waitVisible(t, additional.Locator(`button:has-text("Copied!")`))
+}
+
+// TestComment_HeldCommentWithPremoderationOff covers a comment held before PREMODERATION was set to none,
+// which stays held until an admin approves it. No instance of the stack runs with none, and the widget reads
+// the mode from the config alone, so the pages are served a config with premoderation off while the stack's own
+// links mode holds the comment, a link in it. With premoderation off the widget still marks the held comment for
+// the admin and offers Approve on it, and only on it, and a guest sees the widget's sentence in place of its text
+func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
+	t.Parallel()
+
+	held := "held before premoderation was off " + runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("heldoff"))
+	postCommentMatching(t, authorFrame, held+" [a link](https://example.com)", held)
+
+	off := map[string]any{"premoderation": false}
+	admin := newPage(t)
+	rewritten := configWith(t, admin, baseURL, probeURL, off)
+	adminFrame := openThread(t, admin)
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	signInDev(t, admin, adminFrame)
+
+	approve := comment(adminFrame, held).Locator(".comment-actions-additional").First().Locator(`button:text-is("Approve")`)
+	waitVisible(t, comment(adminFrame, held).GetByText("Comment pending approval"))
+	waitVisible(t, approve)
+
+	// an approved comment offers neither action with premoderation off
+	approved := "approved reply " + runID
+	require.NoError(t, actions(adminFrame, held).Locator(`button:has-text("Reply")`).Click())
+	submitForm(t, replyForm(t, adminFrame), approved)
+	approvedMenu := comment(adminFrame, approved).Locator(".comment-actions-additional").First()
+	waitVisible(t, approvedMenu.Locator(`button:has-text("Pin")`))
+	for _, name := range []string{"Approve", "Disapprove"} {
+		n, err := approvedMenu.Locator(`button:text-is("` + name + `")`).Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "an approved comment offers %s with premoderation off", name)
+	}
+
+	// the reply keeps the held comment in a guest's thread, with the widget's sentence in place of its text
+	guest := newPage(t)
+	configWith(t, guest, baseURL, probeURL, off)
+	guestFrame := openThread(t, guest)
+	waitVisible(t, comment(guestFrame, approved))
+	waitVisible(t, guestFrame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment is pending approval"}))
+
+	require.NoError(t, approve.Click())
+	waitHidden(t, approve, "Approve stayed on the comment it approved")
+	waitHidden(t, comment(adminFrame, held).GetByText("Comment pending approval"),
+		"the approved comment is still marked as pending")
+
+	guestFrame = openThread(t, guest)
+	waitVisible(t, comment(guestFrame, held))
+}
+
+// TestComment_EditCountdownCountsDown covers what the countdown says, which nothing else reads.
+// TestComment_EditWithinTheDeadline waits for the element and TestComment_EditExpiresAfterTheDeadline
+// waits for it to go, so a timer rendering blank, showing the wrong unit, or frozen at its starting
+// value passes both of them while telling the reader nothing about how long they have left.
+//
+// Runs against the short-edit instance so the window is small enough to watch a tick.
+func TestComment_EditCountdownCountsDown(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openURL(t, page, threadURLOn(t, shortEditURL))
+	signInAnon(t, page, frame, anonName("countdown"))
+
+	text := "countdown " + runID
+	postedAt := time.Now()
+	postComment(t, frame, text)
+
+	timer := actions(frame, text).Locator(`[role="timer"]`)
+	waitVisible(t, timer)
+
+	// the whole shape, not just the digits: trimming a suffix that is not there and parsing what
+	// is left accepts a bare number, and the unit is part of what the reader is being told
+	countdownShape := regexp.MustCompile(`^\d+s$`)
+	seconds := func() int {
+		t.Helper()
+		// pollText and not TextContent: this runs inside eventually, and a bare read carries
+		// playwright's own 30s default, which outlives the loop's budget and reports the wrong
+		// failure
+		shown, err := pollText(timer)
+		require.NoError(t, err)
+		trimmed := strings.TrimSpace(shown)
+		require.Truef(t, countdownShape.MatchString(trimmed),
+			"the countdown reads %q, which is not a number of seconds", shown)
+		n, convErr := strconv.Atoi(strings.TrimSuffix(trimmed, "s"))
+		require.NoError(t, convErr)
+		return n
+	}
+
+	first := seconds()
+	// bounded from below as well as above, or a countdown starting at 2s would satisfy the shape,
+	// stay under the window and still decrease while telling the reader something wrong. The floor
+	// comes from the time actually spent since the comment was posted rather than a fixed number,
+	// since under -parallel 4 the setup can take seconds the scheduler decides
+	spent := int(time.Since(postedAt).Seconds())
+	assert.GreaterOrEqual(t, first, int(editWindow.Seconds())-spent-1,
+		"the countdown started %ds below the edit window, having spent %ds getting there", int(editWindow.Seconds())-first, spent)
+	// the widget rounds the remaining time up, so a fifteen second window reads 16 at the moment
+	// the comment lands
+	assert.LessOrEqual(t, first, int(editWindow.Seconds())+1,
+		"the countdown starts above the edit window the instance was given")
+
+	// it has to move, or a value hard-coded at the window would satisfy everything above
+	eventually(t, waitTimeout, "the countdown never decreased", func() bool {
+		return seconds() < first
+	})
+}
+
+// TestComment_ActionsDependOnWhoseCommentItIs covers which moderation actions an ordinary reader is
+// offered, which the rest of the suite only ever exercises as an admin:
+// TestThread_HideUserLeavesALineAndTheReplies clicks Hide from a reader signed in with signInDev, and
+// the stack gives that user ADMIN_SHARED_ID, so making either action admin-only would pass every
+// other case here.
+//
+// One reader, two comments, so each half is the other's positive control: a rule that dropped both
+// actions everywhere would satisfy an absence assertion on its own.
+func TestComment_ActionsDependOnWhoseCommentItIs(t *testing.T) {
+	t.Parallel()
+
+	other := newPage(t)
+	otherFrame := openThread(t, other)
+	signInAnon(t, other, otherFrame, anonName("actorsforeign"))
+	foreign := "foreign comment " + runID
+	postComment(t, otherFrame, foreign)
+
+	reader := newPage(t)
+	readerFrame := openURL(t, reader, threadURL(t))
+	signInAnon(t, reader, readerFrame, anonName("actorsown"))
+	own := "own comment " + runID
+	postComment(t, readerFrame, own)
+
+	waitVisible(t, comment(readerFrame, foreign))
+
+	// on their own comment the reader may delete but has nobody to hide
+	waitVisible(t, actions(readerFrame, own).Locator(`button:has-text("Delete")`))
+	waitHidden(t, actions(readerFrame, own).Locator(`button:has-text("Hide")`),
+		"the widget offered to hide the reader's own author")
+
+	// on another reader's comment the reverse: hideable, not deletable
+	waitVisible(t, actions(readerFrame, foreign).Locator(`button:has-text("Hide")`))
+	waitHidden(t, actions(readerFrame, foreign).Locator(`button:has-text("Delete")`),
+		"the widget offered an ordinary reader the delete action on someone else's comment")
+}
+
+// TestComment_ReplyKeepsItsTextWhileTheCommentDrawsAgain opens a reply under someone else's comment,
+// types into it and votes on the comment, in every engine. The vote draws the comment again with
+// its new score, and the reply under it has to be the same field still, with the text and the
+// selection the reader left in it. A form made again on every draw would bring the draft back from
+// storage, so the text alone would not tell: the field carries a mark only the original has.
+//
+// Every engine has to reach the instance and sign in, so the thread is on the instance that takes
+// anonymous votes, over its loopback address: only Chromium resolves the instances' names
+func TestComment_ReplyKeepsItsTextWhileTheCommentDrawsAgain(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURLOn(t, "http://"+parseServices(anonVoteURL)[0].loopback())
+	text := "redraw target " + runID
+	authorPage := newPage(t)
+	authorFrame := openURL(t, authorPage, thread)
+	signInAnon(t, authorPage, authorFrame, anonName("redrawauthor"))
+	postComment(t, authorFrame, text)
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		engine := page.Context().Browser().BrowserType().Name()
+		frame := openURL(t, page, thread)
+		signInAnon(t, page, frame, anonName("redrawvoter"+engine))
+		target := comment(frame, text)
+		waitVisible(t, target)
+
+		require.NoError(t, actions(frame, text).Locator(`button:has-text("Reply")`).Click())
+		field := replyForm(t, frame).Locator("textarea")
+		require.NoError(t, field.PressSequentially("half a reply"))
+		_, err := field.Evaluate(`el => { el.setSelectionRange(5, 7); el.e2eKept = true; }`, nil)
+		require.NoError(t, err)
+
+		before, err := score(frame, text).InnerText()
+		require.NoError(t, err)
+		require.NoError(t, target.Locator(`button[title="Vote up"]`).Click())
+		want, err := strconv.Atoi(strings.TrimSpace(before))
+		require.NoError(t, err)
+		waitText(t, score(frame, text), strconv.Itoa(want+1), "the vote did not count")
+		// the score shows at once, before the answer; the comment draws again with the vote the
+		// store keeps once the answer is in, which is the only state with Vote up disabled and
+		// Vote down enabled: both are disabled while the vote is in flight. The two are read in one
+		// call, so a change between two reads cannot pass for that state
+		eventually(t, waitTimeout, "the stored vote did not draw the comment again", func() bool {
+			drawn, evalErr := target.Evaluate(`el => {
+				const up = el.querySelector('button[title="Vote up"]');
+				const down = el.querySelector('button[title="Vote down"]');
+				return Boolean(up && down && up.disabled && !down.disabled);
+			}`, nil)
+			return evalErr == nil && drawn == true
+		})
+
+		kept, err := field.Evaluate(`el => el.e2eKept === true`, nil)
+		require.NoError(t, err)
+		assert.Equal(t, true, kept, "the reply field was made again when its comment drew")
+		got := readField(t, field)
+		assert.Equal(t, "half a reply", got.Value, "the reply lost its text")
+		assert.Equal(t, []int{5, 7}, []int{got.Start, got.End}, "the reply lost its selection")
+	})
+}
+
+// TestComment_UnchangedEditSendsNothing covers saving an edit whose text was not changed: the form
+// closes and no edit goes to the server, where it would count as an edit and could fail after the
+// form that would show the failure is gone
+func TestComment_UnchangedEditSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	text := "unchanged edit " + runID
+	postComment(t, frame, text)
+
+	var edits atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if r.Method() == http.MethodPut && strings.Contains(r.URL(), "/api/v1/comment/") {
+			edits.Add(1)
+		}
+	})
+
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Edit")`).Click())
+	form := replyForm(t, frame)
+	// a key typed and taken back leaves the text as it was, and puts it into the draft the reply
+	// form under the same comment starts from
+	field := form.Locator("textarea")
+	require.NoError(t, field.Press("End"))
+	require.NoError(t, field.PressSequentially("x"))
+	require.NoError(t, field.Press("Backspace"))
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	eventually(t, waitTimeout, "the edit form stayed open after saving it unchanged", func() bool {
+		n, err := frame.Locator(commentFormSel).Count()
+		return err == nil && n == 1
+	})
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Reply")`).Click())
+	reply, err := replyForm(t, frame).Locator("textarea").InputValue()
+	require.NoError(t, err)
+	assert.Empty(t, reply, "the reply form opened with the text of the edit saved unchanged")
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Cancel")`).Click())
+
+	// a request the widget makes after the click reaches this process before the response to one
+	// made later, and a reload makes one
+	frame = reload(t, page)
+	assert.Zero(t, edits.Load(), "saving an unchanged edit sent it to the server")
+	waitVisible(t, comment(frame, text))
 }

@@ -1,0 +1,115 @@
+.action-button {
+  position: relative;
+  display: inline-flex;
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid;
+  border-color: transparent;
+  padding: 7px 12px;
+  margin: 0;
+  justify-content: center;
+  align-items: center;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+  white-space: nowrap;
+  background-color: rgb(var(--primary-color));
+  color: rgb(var(--inverse-text-color));
+
+  &:hover {
+    background-color: rgb(var(--primary-brighter-color));
+  }
+
+  &:focus {
+    box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
+    outline: none;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
+    background-color: rgb(var(--primary-color));
+  }
+}
+
+.action-button-suffix {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-inline-end: -12px;
+  margin-inline-start: 12px;
+  padding: 0 10px;
+
+  &::before {
+    position: absolute;
+    inset-inline-start: 0;
+    content: '';
+    height: 36px;
+    border-inline-start: 1px solid rgb(var(--white-color), 0.2);
+  }
+}
+
+.action-button_selected:hover {
+  background-color: rgb(var(--primary-color));
+}
+
+.action-button_xs {
+  height: 28px;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.action-button_sm {
+  font-size: 14px;
+}
+
+.action-button_transparent {
+  background-color: rgb(var(--primary-color), 0.1);
+  color: rgb(var(--primary-color));
+
+  &:hover {
+    background-color: rgb(var(--primary-color), 0.2);
+    color: rgb(var(--primary-color));
+  }
+}
+
+.action-button_hollow {
+  color: rgb(var(--primary-color));
+  background-color: unset;
+  text-transform: initial;
+  width: auto;
+
+  &:hover {
+    background-color: rgb(var(--primary-color), 0.1);
+  }
+}
+
+.action-button_link {
+  border: 0;
+  padding: 2px;
+  font-weight: 600;
+
+  &:hover {
+    background-color: unset;
+    color: rgb(var(--primary-brighter-color));
+  }
+}
+
+.action-button_link[disabled] {
+  background-color: unset;
+  color: rgb(var(--primary-color), 0.9);
+}
+
+.dark {
+  & .action-button {
+    border-color: rgb(var(--white-color), 0.1);
+  }
+
+  & .action-button_transparent {
+    border-color: transparent;
+    color: inherit;
+  }
+}

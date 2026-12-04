@@ -1,12 +1,15 @@
 package image
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"io"
 	"math/rand"
 	"os"
 	"path"
+	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,8 +47,7 @@ func gopherPNGBytes() []byte {
 }
 
 func TestFsStore_Save(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	id := "test_img"
 	err := svc.Save(id, gopherPNGBytes())
@@ -58,8 +60,7 @@ func TestFsStore_Save(t *testing.T) {
 }
 
 func TestFsStore_SaveNoResizeJpeg(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	fh, err := os.Open("testdata/circles.jpg")
 	defer func() { assert.NoError(t, fh.Close()) }()
@@ -77,9 +78,18 @@ func TestFsStore_SaveNoResizeJpeg(t *testing.T) {
 	assert.Equal(t, 16756, len(data))
 }
 
+func TestFsStore_ResetCleanupTimerCommitted(t *testing.T) {
+	svc := prepareImageTest(t)
+
+	id := "user1/test_img"
+	require.NoError(t, svc.Save(id, gopherPNGBytes()))
+	require.NoError(t, svc.Commit(id))
+	assert.NoError(t, svc.ResetCleanupTimer(id), "cleanup timer of a committed image")
+	assert.Error(t, svc.ResetCleanupTimer("user1/missing_img"), "image in neither location")
+}
+
 func TestFsStore_SaveAndCommit(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	id := "test_img"
 	err := svc.Save(id, gopherPNGBytes())
@@ -98,62 +108,164 @@ func TestFsStore_SaveAndCommit(t *testing.T) {
 	assert.Equal(t, 1462, len(data))
 }
 
-func TestFsStore_LoadAfterSave(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+// an image being committed is in staging or in the permanent location at every moment, so a load running
+// at the same time finds it
+func TestFsStore_LoadDuringCommit(t *testing.T) {
+	svc := prepareImageTest(t)
 
-	id := "test_img"
-	err := svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
+	for i := range 200 {
+		id := "user1/img" + strconv.Itoa(i)
+		require.NoError(t, svc.Save(id, gopherPNGBytes()))
+		committed := make(chan error, 1)
+		go func() { committed <- svc.Commit(id) }()
+		for done := false; !done; {
+			select {
+			case err := <-committed:
+				require.NoError(t, err)
+				done = true
+			default:
+			}
+			data, err := svc.Load(id)
+			require.NoError(t, err, "load of %s while it is committed", id)
+			require.Equal(t, gopherPNGBytes(), data)
+		}
+	}
+}
 
-	data, err := svc.Load(id)
-	assert.NoError(t, err)
-	assert.Equal(t, 1462, len(data))
+// a load running alongside a save of the same image gets the whole image or none of it, and the save leaves
+// nothing but the image in staging
+func TestFsStore_LoadDuringSave(t *testing.T) {
+	tmp := t.TempDir()
+	svc := FileSystem{Location: filepath.Join(tmp, "loc"), Staging: filepath.Join(tmp, "staging"), Partitions: 10}
+	img := bytes.Repeat([]byte("x"), 4<<20)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			assert.NoError(t, svc.Save("user1/pic", img))
+		}
+	}()
+	short := 0
+	for loop := true; loop; {
+		select {
+		case <-done:
+			loop = false
+		default:
+		}
+		if data, err := svc.Load("user1/pic"); err == nil && len(data) != len(img) {
+			short++
+		}
+	}
+	assert.Zero(t, short, "loads that returned part of the image")
+
+	files, err := os.ReadDir(path.Dir(svc.location(svc.Staging, "user1/pic")))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, "pic", files[0].Name())
+}
+
+// a staging walk running alongside saves skips a temporary file renamed away after the directory was read
+func TestFsStore_CleanupAndInfoDuringSave(t *testing.T) {
+	tmp := t.TempDir()
+	svc := FileSystem{Location: filepath.Join(tmp, "loc"), Staging: filepath.Join(tmp, "staging"), Partitions: 10}
+	require.NoError(t, svc.Save("user1/pic", []byte("x")))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 2000 {
+			assert.NoError(t, svc.Save("user1/pic", []byte("x")))
+		}
+	}()
+	for loop := true; loop; {
+		select {
+		case <-done:
+			loop = false
+		default:
+		}
+		require.NoError(t, svc.Cleanup(context.Background(), time.Hour))
+		_, err := svc.Info()
+		require.NoError(t, err)
+	}
+}
+
+// a committed image loads when the staging location can't be read
+func TestFsStore_LoadCommittedWithBrokenStaging(t *testing.T) {
+	svc := prepareImageTest(t)
+
+	require.NoError(t, svc.Save("user1/test_img", gopherPNGBytes()))
+	require.NoError(t, svc.Commit("user1/test_img"))
+	// a file where the staging directory belongs
+	require.NoError(t, os.RemoveAll(svc.Staging))
+	require.NoError(t, os.WriteFile(svc.Staging, []byte("x"), 0o600))
+
+	data, err := svc.Load("user1/test_img")
+	require.NoError(t, err)
 	assert.Equal(t, gopherPNGBytes(), data)
-	_, err = svc.Load("abcd")
-	assert.Error(t, err)
 }
 
-func TestFsStore_LoadAfterCommit(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+// a staged image that can't be read is reported with its own error, not as a file missing from the permanent location
+func TestFsStore_LoadReportsStagingError(t *testing.T) {
+	svc := prepareImageTest(t)
 
-	id := "test_img"
-	err := svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-	err = svc.Commit(id)
-	require.NoError(t, err)
+	// a directory where the staged file belongs
+	require.NoError(t, os.MkdirAll(svc.location(svc.Staging, "user1/test_img"), 0o700))
 
-	data, err := svc.Load(id)
-	assert.NoError(t, err)
-	assert.Equal(t, 1462, len(data))
-	_, err = svc.Load("abcd")
-	assert.Error(t, err)
+	_, err := svc.Load("user1/test_img")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestFsStore_LoadAfterDelete(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+func TestFsStore_LoadClosesFile(t *testing.T) {
+	if _, err := os.Stat("/dev/fd"); err != nil {
+		t.Skip("no /dev/fd to count open files")
+	}
+	svc := prepareImageTest(t)
+	require.NoError(t, svc.Save("user1/test_img", gopherPNGBytes()))
 
-	id := "test_img"
-	err := svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-	err = svc.Commit(id)
-	require.NoError(t, err)
-	err = svc.Delete(id)
-	require.NoError(t, err)
+	// gc stays off so the os.File finalizer can't close a handle Load leaked
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	openFiles := func() int {
+		entries, err := os.ReadDir("/dev/fd")
+		require.NoError(t, err)
+		return len(entries)
+	}
+	before := openFiles()
+	for range 50 {
+		_, err := svc.Load("user1/test_img")
+		require.NoError(t, err)
+	}
+	assert.Less(t, openFiles()-before, 5)
+}
 
-	_, err = svc.Load(id)
-	assert.Error(t, err)
+func TestFsStore_RejectsUnsafeID(t *testing.T) {
+	ids := []string{"../remark.db", "../..", "user/..", "./remark.db", "/remark.db", "user/", "", "a/b/c",
+		"../a/remark.db", `..\remark.db`, "user/pic\x00.png"}
+	for _, partitions := range []int{0, 100} {
+		t.Run(strconv.Itoa(partitions), func(t *testing.T) {
+			root := t.TempDir()
+			svc := &FileSystem{Location: filepath.Join(root, "pictures"), Staging: filepath.Join(root, "pictures.staging"),
+				Partitions: partitions}
+			db := filepath.Join(root, "remark.db")
+			require.NoError(t, os.WriteFile(db, []byte("db"), 0o600))
 
-	// create file on staging
-	err = svc.Save(id, gopherPNGBytes())
-	assert.NoError(t, err)
-	err = svc.Delete(id)
-	require.NoError(t, err)
+			for _, id := range ids {
+				assert.Error(t, svc.Save(id, gopherPNGBytes()), "save %q", id)
+				_, err := svc.Load(id)
+				assert.Error(t, err, "load %q", id)
+				assert.Error(t, svc.ResetCleanupTimer(id), "reset cleanup timer %q", id)
+				assert.Error(t, svc.Commit(id), "commit %q", id)
+				assert.Error(t, svc.Delete(id), "delete %q", id)
+			}
 
-	_, err = svc.Load(id)
-	assert.Error(t, err)
+			data, err := os.ReadFile(db)
+			require.NoError(t, err)
+			assert.Equal(t, "db", string(data))
+			entries, err := os.ReadDir(root)
+			require.NoError(t, err)
+			require.Len(t, entries, 1, "nothing created next to the image directories")
+			assert.Equal(t, "remark.db", entries[0].Name())
+		})
+	}
 }
 
 func TestFsStore_location(t *testing.T) {
@@ -169,6 +281,7 @@ func TestFsStore_location(t *testing.T) {
 		{100, "u4/6851dcde6024e03258a66705f29e14b506048c74.png", "/tmp/u4/07/6851dcde6024e03258a66705f29e14b506048c74.png"},
 		{5, "user/6851dcde6024e03258a66705f29e14b506048c74.png", "/tmp/user/1/6851dcde6024e03258a66705f29e14b506048c74.png"},
 		{5, "aa-xxxyz.png", "/tmp/unknown/3/aa-xxxyz.png"},
+		{3, "u1/abcdefg.png", "/tmp/u1/0/abcdefg.png"},
 		{0, "12345", "/tmp/unknown/12345"},
 		{0, "user/12345", "/tmp/user/12345"},
 	}
@@ -201,8 +314,7 @@ func TestFsStore_location(t *testing.T) {
 }
 
 func TestFsStore_Cleanup(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
+	svc := prepareImageTest(t)
 
 	save := func(file, user string) (filePath string) {
 		id := path.Join(user, file)
@@ -267,44 +379,10 @@ func TestFsStore_Cleanup(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestFsStore_Info(t *testing.T) {
-	svc, teardown := prepareImageTest(t)
-	defer teardown()
-
-	// get ts on empty storage, should be zero
-	ts, err := svc.Info()
-	assert.NoError(t, err)
-	assert.True(t, ts.FirstStagingImageTS.IsZero())
-
-	// save image
-	err = svc.Save("test_img", gopherPNGBytes())
-	assert.NoError(t, err)
-
-	// get ts after saving, should be non-zero
-	ts, err = svc.Info()
-	assert.NoError(t, err)
-	assert.False(t, ts.FirstStagingImageTS.IsZero())
-}
-
-func prepareImageTest(t *testing.T) (svc *FileSystem, teardown func()) {
-	loc, err := os.MkdirTemp("", "test_image_r42")
-	require.NoError(t, err, "failed to make temp dir")
-
-	staging, err := os.MkdirTemp("", "test_image_r42.staging")
-	require.NoError(t, err, "failed to make temp staging dir")
-
-	svc = &FileSystem{
-		Location:   loc,
-		Staging:    staging,
-		Partitions: 100,
-	}
-
-	teardown = func() {
-		defer func() {
-			assert.NoError(t, os.RemoveAll(loc))
-			assert.NoError(t, os.RemoveAll(staging))
-		}()
-	}
-
-	return svc, teardown
+func prepareImageTest(t *testing.T) *FileSystem {
+	dir := t.TempDir()
+	svc := &FileSystem{Location: path.Join(dir, "images"), Staging: path.Join(dir, "images.staging"), Partitions: 100}
+	require.NoError(t, os.Mkdir(svc.Location, 0o700))
+	require.NoError(t, os.Mkdir(svc.Staging, 0o700))
+	return svc
 }

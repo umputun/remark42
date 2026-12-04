@@ -1,0 +1,75 @@
+.form-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:focus {
+    box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
+    outline: none;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+}
+
+.form-button_link {
+  background: transparent;
+  font-weight: 600;
+  color: rgb(var(--link-color));
+
+  &:hover {
+    color: rgb(var(--link-hover-color));
+  }
+
+  &:disabled,
+  &:hover:disabled {
+    color: rgb(var(--link-color));
+  }
+}
+
+.form-button_primary {
+  background: rgb(var(--primary-color));
+  color: rgb(var(--inverse-text-color));
+
+  &:hover {
+    background: rgb(var(--primary-brighter-color));
+  }
+
+  &:hover:disabled {
+    background: rgb(var(--primary-color));
+  }
+}
+
+.form-button_secondary {
+  background: rgb(var(--inverse-text-color));
+  color: rgb(var(--primary-color));
+
+  &:hover {
+    box-shadow: inset 0 0 0 2px rgb(var(--primary-brighter-color));
+  }
+}
+
+.form-button_middle {
+  height: 2rem;
+  padding: 0 12px;
+}
+
+.form-button_large {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 16px;
+}
+
+/* the comment form's preview is the one secondary button */
+.dark .form-button_secondary {
+  background: rgb(var(--primary-background-color));
+  color: rgb(var(--primary-text-color));
+}

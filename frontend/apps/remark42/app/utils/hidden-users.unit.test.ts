@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+// first, so the modules after it find a browser to read as they load
+import '../tests/browser-globals.ts';
 import type { User } from '../common/types.ts';
-
 import { parseHiddenUsers } from './hidden-users.ts';
 
 /**

@@ -1,7 +1,7 @@
-import type { OAuthProvider, Theme } from 'common/types';
-import { capitalizeFirstLetter } from 'utils/capitalize-first-letter';
+import type { OAuthProvider, Theme } from '../../../common/types.ts';
+import { capitalizeFirstLetter } from '../../../utils/capitalize-first-letter.ts';
 
-import { OAUTH_DATA } from './oauth.consts';
+import { OAUTH_DATA } from './oauth.consts.ts';
 
 export function getButtonVariant(num: number) {
   if (num === 2) {

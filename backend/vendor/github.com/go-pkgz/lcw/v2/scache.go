@@ -4,26 +4,63 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Scache wraps LoadingCache with partitions (sub-system), and scopes.
-// Simplified interface with just 4 funcs - Get, Flush, Stats and Close
+// Simplified interface with just 4 funcs - Get, Flush, Stat and Close
 type Scache[V any] struct {
 	lc LoadingCache[V]
+
+	mu    sync.Mutex
+	loads map[*scacheLoad]struct{} // loads in progress, for Flush to mark
+}
+
+// scacheLoad is a load in progress; flushed is set by a Flush matching its key while the load runs
+type scacheLoad struct {
+	key     string
+	flushed bool
 }
 
 // NewScache creates Scache on top of LoadingCache
 func NewScache[V any](lc LoadingCache[V]) *Scache[V] {
-	return &Scache[V]{lc: lc}
+	return &Scache[V]{lc: lc, loads: map[*scacheLoad]struct{}{}}
 }
 
-// Get retrieves a key from underlying backend
+// Get retrieves a key from underlying backend.
+// A value loaded while a Flush matching its key ran may have been read before the change the Flush is for,
+// so it is returned to this caller and removed from the cache instead of being kept until the next Flush.
 func (m *Scache[V]) Get(key Key, fn func() (V, error)) (data V, err error) {
 	keyStr := key.String()
-	val, err := m.lc.Get(keyStr, func() (value V, e error) {
+	var ld *scacheLoad
+	defer func() { m.endLoad(ld) }()
+	return m.lc.Get(keyStr, func() (value V, e error) {
+		ld = m.startLoad(keyStr)
 		return fn()
 	})
-	return val, err
+}
+
+func (m *Scache[V]) startLoad(key string) *scacheLoad {
+	ld := &scacheLoad{key: key}
+	m.mu.Lock()
+	m.loads[ld] = struct{}{}
+	m.mu.Unlock()
+	return ld
+}
+
+// endLoad forgets a load once the backend has stored its value, and removes the value if a Flush marked it.
+// ld is nil when the value came from the cache or from another caller's load.
+func (m *Scache[V]) endLoad(ld *scacheLoad) {
+	if ld == nil {
+		return
+	}
+	m.mu.Lock()
+	delete(m.loads, ld)
+	flushed := ld.flushed
+	m.mu.Unlock()
+	if flushed {
+		m.lc.Delete(ld.key)
+	}
 }
 
 // Stat delegates the call to the underlying cache backend
@@ -58,6 +95,16 @@ func (m *Scache[V]) Flush(req FlusherRequest) {
 		}
 		return false
 	}
+
+	// marked first, so a load that ends after this point drops its value even if it is stored after the keys
+	// below were removed
+	m.mu.Lock()
+	for ld := range m.loads {
+		if inScope(ld.key) {
+			ld.flushed = true
+		}
+	}
+	m.mu.Unlock()
 
 	for _, k := range m.lc.Keys() {
 		if inScope(k) {
@@ -96,15 +143,28 @@ func (k Key) Scopes(scopes ...string) Key {
 
 // String makes full string key from primary key, partition and scopes
 // key string made as <partition>@@<id>@@<scope1>$$<scope2>....
+// Each part is escaped, so an id or scope containing @@ or $$ (a URL, for example) keeps the key parseable.
 func (k Key) String() string {
 	bld := strings.Builder{}
-	_, _ = bld.WriteString(k.partition)
+	_, _ = bld.WriteString(keyEscaper.Replace(k.partition))
 	_, _ = bld.WriteString("@@")
-	_, _ = bld.WriteString(k.id)
+	_, _ = bld.WriteString(keyEscaper.Replace(k.id))
 	_, _ = bld.WriteString("@@")
-	_, _ = bld.WriteString(strings.Join(k.scopes, "$$"))
+	for i, s := range k.scopes {
+		if i > 0 {
+			_, _ = bld.WriteString("$$")
+		}
+		_, _ = bld.WriteString(keyEscaper.Replace(s))
+	}
 	return bld.String()
 }
+
+// keyEscaper replaces the characters of the key separators, and the escape character itself,
+// so escaped parts never contain @ or $; keyUnescaper reverses it
+var (
+	keyEscaper   = strings.NewReplacer("%", "%25", "@", "%40", "$", "%24")
+	keyUnescaper = strings.NewReplacer("%25", "%", "%40", "@", "%24", "$")
+)
 
 // parseKey gets compound key string created by Key func and split it to the actual key, partition and scopes
 // key string made as <partition>@@<id>@@<scope1>$$<scope2>....
@@ -118,9 +178,12 @@ func parseKey(keyStr string) (Key, error) {
 	if len(scopes) == 1 && scopes[0] == "" {
 		scopes = []string{}
 	}
+	for i := range scopes {
+		scopes[i] = keyUnescaper.Replace(scopes[i])
+	}
 	key := Key{
-		partition: elems[0],
-		id:        elems[1],
+		partition: keyUnescaper.Replace(elems[0]),
+		id:        keyUnescaper.Replace(elems[1]),
 		scopes:    scopes,
 	}
 

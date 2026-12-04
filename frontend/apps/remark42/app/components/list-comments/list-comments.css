@@ -1,0 +1,96 @@
+/* The last comments widget renders into the site's own page, so its stylesheet is the site's
+   too. Every class here starts with remark42__last-comments, the name the site gives the widget's
+   node: a rule of this file reaches nothing else on the page. class-names.unit.test.ts keeps it so.
+
+   The rules are those a comment in the widget has, for the parts the list draws, each with the
+   specificity it has there: a site's own rule wins over them, or loses to them, as it did. */
+.remark42__last-comments-item {
+  display: block;
+  padding: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.4;
+  transition: background 0.3s ease-in-out;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.remark42__last-comments-body {
+  padding-inline-start: 17px;
+}
+
+.remark42__last-comments-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding-inline-end: 84px;
+  font-size: 14px;
+  position: relative;
+}
+
+/* a word longer than the line breaks instead of overflowing the host page's column */
+.remark42__last-comments-text {
+  margin-bottom: 4px;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+
+.remark42__last-comments-username {
+  vertical-align: middle;
+  font-weight: 700;
+  text-decoration: none;
+
+  &:hover {
+    opacity: 0.75;
+  }
+}
+
+.remark42__last-comments-item_deleted {
+  & .remark42__last-comments-body {
+    opacity: 0.35;
+
+    &:hover {
+      opacity: 1;
+    }
+  }
+}
+
+/* the parts of an item as the list lays them out: the title on a line of its own, then the name
+   and the start of the text running on in one line */
+.remark42__last-comments-item .remark42__last-comments-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgb(var(--link-color));
+}
+
+.remark42__last-comments-item .remark42__last-comments-title-link {
+  color: rgb(var(--link-color));
+  text-decoration: none;
+
+  &:hover {
+    opacity: 0.75;
+  }
+}
+
+.remark42__last-comments-item .remark42__last-comments-info {
+  display: inline;
+  padding-inline-end: 0;
+  font-weight: 700;
+  color: rgb(var(--secondary-text-color));
+
+  &::after {
+    content: ' ';
+  }
+}
+
+.remark42__last-comments-item .remark42__last-comments-username {
+  color: rgb(var(--link-color));
+}
+
+.remark42__last-comments-item .remark42__last-comments-text {
+  display: inline;
+  vertical-align: bottom;
+}

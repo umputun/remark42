@@ -6,6 +6,7 @@ on:
     tags:
     paths:
       - ".github/workflows/ci-backend.yml"
+      - ".github/actions/setup-go/**"
       - "backend/**"
       - "Dockerfile"
       - "docker-init.sh"
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/ci-backend.yml"
+      - ".github/actions/setup-go/**"
       - "backend/**"
       - "Dockerfile"
       - "docker-init.sh"
@@ -40,16 +42,15 @@ jobs:
           DEBUG: ${{secrets.DEBUG}}
 
       - name: install go
-        uses: actions/setup-go@v7
+        uses: ./.github/actions/setup-go
         with:
-          go-version: "1.25"
-          check-latest: true
+          go-mod: backend/go.mod
           cache-dependency-path: backend
 
       - name: test and build backend
         run: |
           go test -race -timeout=300s -covermode=atomic -coverprofile=$GITHUB_WORKSPACE/profile.cov_tmp ./...
-          cat $GITHUB_WORKSPACE/profile.cov_tmp | grep -v "_mock.go" > $GITHUB_WORKSPACE/profile.cov
+          cat $GITHUB_WORKSPACE/profile.cov_tmp | grep -v -e "_mock.go" -e "/store/engine/enginetest/" > $GITHUB_WORKSPACE/profile.cov
           go build -race ./...
         working-directory: backend/app
         env:
@@ -66,19 +67,19 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: "v2.13.1"
+          version: "v2.15.0"
           working-directory: backend/app
 
       - name: golangci-lint on example directory
         uses: golangci/golangci-lint-action@v9
         with:
-          version: "v2.13.1"
+          version: "v2.15.0"
           args: --config ../../.golangci.yml
           working-directory: backend/_example/memory_store
 
       - name: submit coverage
         run: |
-          go install github.com/mattn/goveralls@latest
+          go install github.com/mattn/goveralls@v0.0.12
           goveralls -service="github" -coverprofile=$GITHUB_WORKSPACE/profile.cov
         working-directory: backend
         env:
@@ -96,10 +97,9 @@ jobs:
           persist-credentials: false
 
       - name: install go
-        uses: actions/setup-go@v7
+        uses: ./.github/actions/setup-go
         with:
-          go-version: "1.25"
-          check-latest: true
+          go-mod: backend/go.mod
           # both go.sum files so the cache key covers the main and example modules scanned below
           cache-dependency-path: |
             backend/go.sum

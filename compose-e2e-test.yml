@@ -9,6 +9,25 @@
 # secret, dev oauth2 and an admin shared id, and `go test` can start it unattended, so it
 # must not be reachable from the network. the suite only ever talks to 127.0.0.1.
 
+# the readiness probe every remark42 instance on plain http answers
+x-ping: &ping
+  test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
+  interval: 2s
+  timeout: 3s
+  retries: 30
+
+# an extra instance running the image the first service builds, for the services that need
+# nothing else from the stack
+x-instance: &instance
+  image: ghcr.io/umputun/remark42:dev
+  # these services have no build of their own, so without this a pull could substitute the
+  # published image for the one built from this checkout
+  pull_policy: never
+  # only needs the image the first service builds, not a running one
+  depends_on:
+    remark42:
+      condition: service_started
+
 services:
   remark42:
     build:
@@ -63,27 +82,19 @@ services:
       - E2E_SOURCE_STAMP=${E2E_STAMP:-unstamped}
     volumes:
       - remark42-e2e-var:/srv/var
+      # an instance owner's own stylesheet, mounted the way the Custom styles page says, so the
+      # widget's document on this instance loads it after its own
+      - ./e2e/custom.css:/srv/web/custom.css:ro
     depends_on:
       mailpit:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # a second instance whose edit window expires almost immediately, so the expired-edit
   # path can be exercised without holding a test open for the default five minutes
   remark42-shortedit:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-shortedit"
-    # this service has no build of its own, so without this a pull could substitute the
-    # published image for the one built from this checkout
-    pull_policy: never
-    # only needs the image the first service builds, not a running one
-    depends_on:
-      remark42:
-        condition: service_started
 
     ports:
       - "127.0.0.1:8081:8080"
@@ -101,11 +112,7 @@ services:
       - UPDATE_LIMIT=100
     volumes:
       - remark42-e2e-shortedit-var:/srv/var
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # ADMIN_EDIT gives admins an unlimited edit window, which #1986 reported the frontend ignoring.
   # a separate instance because the setting is global and removes the countdown the ordinary
@@ -143,21 +150,13 @@ services:
       - UPDATE_LIMIT=100
     volumes:
       - remark42-e2e-adminedit-var:/srv/var
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # AUTH_SEND_JWT_HEADER moves the token out of the cookie and into a header the frontend has to
   # keep for itself, which #1877 reported losing on every reload
   remark42-jwtheader:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-jwtheader"
-    pull_policy: never
-    depends_on:
-      remark42:
-        condition: service_started
 
     ports:
       - "127.0.0.1:8083:8080"
@@ -167,24 +166,69 @@ services:
       - SECRET=12345
       - AUTH_ANON=true
       - AUTH_SEND_JWT_HEADER=true
+      # short, so a case can outlive the token the widget holds in memory without waiting out the
+      # default five minutes. the backend refuses that token in a header once it has expired and
+      # renews only the one in the cookie, which is what a session in this mode has to survive
+      - AUTH_TTL_JWT=15s
       - UPDATE_LIMIT=100
     volumes:
       - remark42-e2e-jwtheader-var:/srv/var
+    healthcheck: *ping
+
+  # answers as the Telegram bot API, so the auth flow that ends inside Telegram becomes drivable.
+  # the provider's configurable base url directs both authentication and notifications here
+  telegram-stub:
+    build:
+      context: ./e2e/telegramstub
+    container_name: "remark42-e2e-telegram-stub"
+    ports:
+      - "127.0.0.1:8091:8091"
+    environment:
+      - STUB_ADDR=:8091
+      - STUB_BOT_USERNAME=remark42_e2e_bot
+      # the token the stub demands in the path, and the one the instance below presents
+      - STUB_BOT_TOKEN=stub-token
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
+      test: ["CMD", "curl", "--fail", "http://localhost:8091/botstub-token/getMe"]
       interval: 2s
       timeout: 3s
       retries: 30
 
-  # no auth provider at all, which #1456 reported rendering as a widget with nothing to say. it
-  # cannot be a setting on another instance: the absence is the configuration
-  remark42-noauth:
+  # telegram auth on its own instance: adding it to the main one would change the provider list
+  # every other case reads out of the auth panel
+  remark42-telegram:
     image: ghcr.io/umputun/remark42:dev
-    container_name: "remark42-e2e-noauth"
+    container_name: "remark42-e2e-telegram"
     pull_policy: never
     depends_on:
       remark42:
         condition: service_started
+      telegram-stub:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:8087:8080"
+
+    environment:
+      - REMARK_URL=http://remark42-telegram:8087
+      - SECRET=12345
+      - AUTH_TELEGRAM=true
+      - TELEGRAM_TOKEN=stub-token
+      # the whole reason this instance exists: every bot call goes to the stub instead of Telegram
+      - TELEGRAM_API_URL=http://telegram-stub:8091
+      # notifications through the same stub, which is what makes the telegram subscription flow
+      # drivable: the update poll runs through the notify service, so both halves have to agree
+      - NOTIFY_USERS=telegram
+      - UPDATE_LIMIT=100
+    volumes:
+      - remark42-e2e-telegram-var:/srv/var
+    healthcheck: *ping
+
+  # no auth provider at all, which #1456 reported rendering as a widget with nothing to say. it
+  # cannot be a setting on another instance: the absence is the configuration
+  remark42-noauth:
+    <<: *instance
+    container_name: "remark42-e2e-noauth"
 
     ports:
       - "127.0.0.1:8085:8080"
@@ -199,22 +243,14 @@ services:
       - UPDATE_LIMIT=100
     volumes:
       - remark42-e2e-noauth-var:/srv/var
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # anonymous voting, which the default configuration refuses: rest_private.go turns down a vote
   # from an anonymous user unless ANON_VOTE is set, and it only works alongside VOTES_IP, which
   # is what scopes it
   remark42-anonvote:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-anonvote"
-    pull_policy: never
-    depends_on:
-      remark42:
-        condition: service_started
 
     ports:
       - "127.0.0.1:8086:8080"
@@ -228,11 +264,7 @@ services:
       - UPDATE_LIMIT=100
     volumes:
       - remark42-e2e-anonvote-var:/srv/var
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # a page on an origin the widget is not served from, which is the separate-domain setup the
   # manuals describe and the one readers actually hit problems with. every other host page in the
@@ -277,13 +309,14 @@ services:
       # the widget is embedded from another origin here, so its cookies have to survive a
       # third-party frame; this is the setting that decides whether they do
       - AUTH_SAME_SITE=none
-      # and the token arrives in a header, so the widget writes the cookies itself through
-      # setAuthCookie. Without this the client-side writer never runs on any https page in the
-      # stack, and every assertion about the attributes it chooses is vacuous
+      # header delivery on, so the TLS cases run with the token in X-JWT as well. The embedded
+      # pair a framed widget keeps does not depend on it: remark42-https-cookie below is the same
+      # instance with the flag off
       - AUTH_SEND_JWT_HEADER=true
       # email as well as anonymous, so the flow most operators run off-domain is measured here
-      # and not inferred from the anonymous one. the writer keys off the X-JWT header rather than
-      # off the provider, which is exactly the assumption a case signing in by email checks
+      # and not inferred from the anonymous one. the embedded pair is added to whichever
+      # sign-in sets the cookies, whatever the provider, which is exactly the assumption a case
+      # signing in by email checks
       - AUTH_EMAIL_ENABLE=true
       - AUTH_EMAIL_FROM=remark42@example.com
       - SMTP_HOST=mailpit
@@ -294,6 +327,76 @@ services:
       - ./e2e/tls:/srv/tls:ro
     healthcheck:
       test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8443/ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # the same TLS instance with AUTH_SEND_JWT_HEADER and AUTH_SAME_SITE at their defaults, which is
+  # what an operator starts from. A widget framed by another site is given the embedded pair in
+  # either mode, and the cookies, not the header, are what keep it signed in across a reload, so
+  # this one has to give the framed reader a session it can keep as well. The token is short, so a
+  # case can see it renewed in the embedded pair
+  remark42-https-cookie:
+    image: ghcr.io/umputun/remark42:dev
+    container_name: "remark42-e2e-https-cookie"
+    pull_policy: never
+    depends_on:
+      remark42:
+        condition: service_started
+
+    ports:
+      - "127.0.0.1:8447:8447"
+
+    environment:
+      - REMARK_URL=https://remark42-https-cookie:8447
+      - SECRET=12345
+      - AUTH_ANON=true
+      - SSL_TYPE=static
+      - SSL_PORT=8447
+      - SSL_CERT=/srv/tls/cert.pem
+      - SSL_KEY=/srv/tls/key.pem
+      - AUTH_TTL_JWT=15s
+      - UPDATE_LIMIT=100
+    volumes:
+      - remark42-e2e-https-cookie-var:/srv/var
+      - ./e2e/tls:/srv/tls:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8447/ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # the TLS instance a reader in a browser still taking third-party cookies shares one session with:
+  # AUTH_SAME_SITE=none with header delivery off, so a frame on another site sees the shared pair
+  # and is served from it. Signing out on remark42's own page has to stay signed out after that
+  # frame reloads, and the short token is what makes the frame need a renewal
+  remark42-https-shared:
+    image: ghcr.io/umputun/remark42:dev
+    container_name: "remark42-e2e-https-shared"
+    pull_policy: never
+    depends_on:
+      remark42:
+        condition: service_started
+
+    ports:
+      - "127.0.0.1:8446:8446"
+
+    environment:
+      - REMARK_URL=https://remark42-https-shared:8446
+      - SECRET=12345
+      - AUTH_ANON=true
+      - SSL_TYPE=static
+      - SSL_PORT=8446
+      - SSL_CERT=/srv/tls/cert.pem
+      - SSL_KEY=/srv/tls/key.pem
+      - AUTH_SAME_SITE=none
+      - AUTH_TTL_JWT=15s
+      - UPDATE_LIMIT=100
+    volumes:
+      - remark42-e2e-https-shared-var:/srv/var
+      - ./e2e/tls:/srv/tls:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8446/ping"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -311,6 +414,68 @@ services:
     healthcheck:
       # 127.0.0.1 and not localhost: nginx listens on IPv4 only and busybox wget tries ::1 first
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/post-https.html"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # an OAuth2 provider on a site of its own, for the instance below. Its authorize page is what the
+  # browser reaches, as oauth-stub over TLS through the resolver rules, and the token and user info
+  # calls are remark42's, as oauth-stub over plain http inside this network
+  oauth-stub:
+    build:
+      context: ./e2e/oauthstub
+    container_name: "remark42-e2e-oauth-stub"
+    ports:
+      - "127.0.0.1:8092:8092"
+      - "127.0.0.1:8493:8493"
+    environment:
+      # the authorize page over TLS, where a browser applies its Cross-Origin-Opener-Policy
+      - STUB_TLS_ADDR=:8493
+      - STUB_TLS_CERT=/tls/cert.pem
+      - STUB_TLS_KEY=/tls/key.pem
+    volumes:
+      - ./e2e/tls:/tls:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8092/ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # OAuth sign-in for a widget framed by another site over TLS, which the popup hands over to the
+  # frame. With the configuration readers start from: SameSite left to the browser and no JWT
+  # header, so nothing but the handoff gives the frame a session
+  remark42-oauth:
+    image: ghcr.io/umputun/remark42:dev
+    container_name: "remark42-e2e-oauth"
+    pull_policy: never
+    depends_on:
+      remark42:
+        condition: service_started
+      oauth-stub:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:8445:8445"
+
+    environment:
+      - REMARK_URL=https://remark42-oauth:8445
+      - SECRET=12345
+      - SSL_TYPE=static
+      - SSL_PORT=8445
+      - SSL_CERT=/srv/tls/cert.pem
+      - SSL_KEY=/srv/tls/key.pem
+      - AUTH_CUSTOM_NAME=stubauth
+      - AUTH_CUSTOM_CID=e2e-client
+      - AUTH_CUSTOM_CSEC=e2e-secret
+      - AUTH_CUSTOM_AUTH_URL=https://oauth-stub:8493/authorize
+      - AUTH_CUSTOM_TOKEN_URL=http://oauth-stub:8092/token
+      - AUTH_CUSTOM_INFO_URL=http://oauth-stub:8092/user
+      - UPDATE_LIMIT=100
+    volumes:
+      - remark42-e2e-oauth-var:/srv/var
+      - ./e2e/tls:/srv/tls:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8445/ping"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -335,7 +500,11 @@ volumes:
   remark42-e2e-var:
   remark42-e2e-shortedit-var:
   remark42-e2e-adminedit-var:
+  remark42-e2e-telegram-var:
   remark42-e2e-jwtheader-var:
   remark42-e2e-noauth-var:
   remark42-e2e-anonvote-var:
   remark42-e2e-https-var:
+  remark42-e2e-oauth-var:
+  remark42-e2e-https-cookie-var:
+  remark42-e2e-https-shared-var:

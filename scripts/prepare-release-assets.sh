@@ -7,7 +7,7 @@ PUBLIC_DIR="$APP_DIR/public"
 EMBED_DIR="$ROOT/backend/app/cmd/web"
 PREPARED_MARKER="$EMBED_DIR/.release-assets-prepared"
 
-for cmd in git pnpm; do
+for cmd in git go; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "error: $cmd is required to build release assets" >&2
     exit 1
@@ -38,13 +38,9 @@ trap 'exit 143' TERM
 rm -rf "$PUBLIC_DIR" "$EMBED_DIR"
 mkdir -p "$EMBED_DIR"
 
-(
-  cd "$APP_DIR"
-  if [[ "${SKIP_PNPM_INSTALL:-}" != "true" ]]; then
-    CI=true pnpm install --frozen-lockfile
-  fi
-  CI=true pnpm build
-)
+# the widget is compiled by the go program in frontend/build. No entry imports a package, and the
+# build fails if one ever does, so the assets need nothing from node_modules and no package install
+go -C "$ROOT/frontend/build" run . -app "$APP_DIR"
 
 cp -R "$PUBLIC_DIR"/. "$EMBED_DIR"/
 
@@ -53,6 +49,23 @@ cp -R "$PUBLIC_DIR"/. "$EMBED_DIR"/
 # address into every copy of the release
 if ! grep -Rq "{% REMARK_URL %}" "$EMBED_DIR"; then
   echo "error: no REMARK_URL placeholder in $EMBED_DIR, the build stopped templating it" >&2
+  exit 1
+fi
+
+# `//go:embed web` in app/cmd/server.go takes the default pattern rules, which skip every name
+# beginning with a dot or an underscore. A bundle emitted under such a name would be absent from
+# the binary while still present in frontend/apps/remark42/public, so it would serve correctly from
+# --web-root and 404 from a released binary, which is the arrangement nobody tests. Nothing emits
+# one today; this fails the release if that ever changes, instead of shipping the hole.
+# The marker below is written after this check because it is itself such a name.
+# sed, not head: head closes the pipe once it has its five lines, and on a tree with enough of
+# them sort dies of SIGPIPE, which pipefail turns into a failed assignment and errexit turns into
+# an exit before the message below is ever printed
+hidden=$(find "$EMBED_DIR" -mindepth 1 \( -name '.*' -o -name '_*' \) | sort | sed -n '1,5p')
+if [[ -n "$hidden" ]]; then
+  echo "error: go:embed would drop these from the binary, since it ignores names starting with a" >&2
+  echo "dot or an underscore, and they would 404 from a release while working under --web-root:" >&2
+  echo "$hidden" >&2
   exit 1
 fi
 

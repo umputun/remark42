@@ -145,6 +145,9 @@ func (b *Bundle) Handle(pattern string, handler http.Handler) {
 	// for file server paths (ending with /), preserve the pattern as-is
 	if strings.HasSuffix(pattern, "/") {
 		fullPath := b.basePath + pattern
+		if matches := reGo122.FindStringSubmatch(pattern); len(matches) > 2 {
+			fullPath = matches[1] + " " + b.basePath + matches[2]
+		}
 		b.mux.Handle(fullPath, b.wrapMiddleware(handler))
 		return
 	}
@@ -154,6 +157,13 @@ func (b *Bundle) Handle(pattern string, handler http.Handler) {
 // HandleFiles is a helper to serve static files from a directory
 func (b *Bundle) HandleFiles(pattern string, root http.FileSystem) {
 	b.lockRoot() // lock root on first route registration
+
+	// the method part must stay out of the path that gets the mount prefix and is stripped
+	var method string
+	if matches := reGo122.FindStringSubmatch(pattern); len(matches) > 2 {
+		method = matches[1] + " "
+		pattern = matches[2]
+	}
 
 	// normalize pattern to always have trailing slash
 	if !strings.HasSuffix(pattern, "/") {
@@ -165,13 +175,13 @@ func (b *Bundle) HandleFiles(pattern string, root http.FileSystem) {
 
 	if pattern == "/" && b.basePath == "" {
 		// root case - serve directly without stripping
-		b.mux.Handle("/", b.wrapMiddleware(http.FileServer(root)))
+		b.mux.Handle(method+"/", b.wrapMiddleware(http.FileServer(root)))
 		return
 	}
 
 	// for both mounted groups and prefixed paths, strip the fullPath
 	handler := http.StripPrefix(strings.TrimSuffix(fullPath, "/"), http.FileServer(root))
-	b.mux.Handle(fullPath, b.wrapMiddleware(handler))
+	b.mux.Handle(method+fullPath, b.wrapMiddleware(handler))
 }
 
 // HandleFunc registers the handler function for the given pattern to the Group's mux.
@@ -249,14 +259,15 @@ func (b *Bundle) Route(configureFn func(*Bundle)) {
 
 // HandleRoot adds a handler for the group's root path without trailing slash.
 // This avoids the 301 redirect that would occur with a "/" pattern.
+// On a bundle without a base path it handles the exact root "/" only, not every path.
 // Method parameter can be empty to register for all HTTP methods.
 func (b *Bundle) HandleRoot(method string, handler http.Handler) {
 	b.lockRoot() // lock root on first route registration
 
-	// for empty base path, use "/" to match the root
+	// for empty base path, use "/{$}" to match the exact root without becoming a catch-all
 	pattern := b.basePath
 	if pattern == "" {
-		pattern = "/"
+		pattern = "/{$}"
 	}
 
 	// add method if specified
@@ -271,10 +282,10 @@ func (b *Bundle) HandleRoot(method string, handler http.Handler) {
 func (b *Bundle) HandleRootFunc(method string, handler http.HandlerFunc) {
 	b.lockRoot() // lock root on first route registration
 
-	// for empty base path, use "/" to match the root
+	// for empty base path, use "/{$}" to match the exact root without becoming a catch-all
 	pattern := b.basePath
 	if pattern == "" {
-		pattern = "/"
+		pattern = "/{$}"
 	}
 
 	// add method if specified
