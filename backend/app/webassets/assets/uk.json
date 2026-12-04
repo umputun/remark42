@@ -89,6 +89,7 @@
   "commentsSort.oldest": "Старі",
   "commentsSort.recently-updated": "Нещодавно оновлені",
   "commentsSort.worst": "Гірші",
+  "confirmDialog.confirm": "Підтвердити",
   "empty-state": "Поки немає коментарів",
   "errors.0": "Щось пішло не так,спробуйте ще раз пізніше.",
   "errors.1": "Коментар не знайдено. Перезавантажте сторінку і спробуйте ще раз.",

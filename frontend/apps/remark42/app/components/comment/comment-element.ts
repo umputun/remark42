@@ -8,6 +8,7 @@ import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { webAssetUrl } from '../../common/web-asset.ts';
 import { StaticStore } from '../../common/static-store.ts';
+import { inlineConfirm } from '../../common/settings.ts';
 import { copy } from '../../common/copy.ts';
 import { sizeImages } from '../../common/sized-images.ts';
 import {
@@ -28,6 +29,11 @@ import { type CommentFormProps, mountCommentForm } from '../comment-form/comment
 import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.ts';
 import { type ActionsProps, mountActions } from './actions.ts';
+import { mountConfirmDialog } from '../confirm-dialog/confirm-dialog.ts';
+
+// the controls the keyboard can be returned to after an inline question
+const FOCUSABLE =
+  'button:not(:disabled), select:not(:disabled), a[href], textarea:not(:disabled), input:not(:disabled)';
 
 // how long Copy shows that the text was copied, and how long a pick of a blocking period waits
 // for the select to settle before it asks
@@ -129,6 +135,9 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
   let votes: { root: HTMLSpanElement; votes: ReturnType<typeof mountVotes> } | undefined;
   let actions: { root: HTMLDivElement; actions: ReturnType<typeof mountActions> } | undefined;
+  /** the question asked inline, with the action it guards and the control the reader asked it from */
+  let confirmation: { message: string; action: () => unknown; opener: HTMLElement | null } | undefined;
+  let dialog: { root: HTMLDivElement; dialog: ReturnType<typeof mountConfirmDialog> } | undefined;
   let form:
     | {
       mode: CommentMode;
@@ -199,19 +208,96 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     postMessageToParent({ profile: { id, name, picture, token: issueReaderToken() } });
   }
 
+  /**
+   * runs the action once the reader agrees to the question: in a dialog under the actions when the site sets
+   * inline_confirm, since iOS Safari blocks window.confirm inside an iframe, and with window.confirm otherwise
+   */
+  function confirmThen(message: string, action: () => unknown) {
+    if (!inlineConfirm) {
+      if (window.confirm(message)) {
+        action();
+      }
+      return;
+    }
+    // Safari does not focus a button on a click, so a control outside this comment is no opener
+    const active = root.ownerDocument.activeElement;
+    const opener = active instanceof HTMLElement && root.contains(active) && !dialog?.root.contains(active)
+      ? active
+      : confirmation?.opener ?? null;
+    confirmation = { message, action, opener };
+    render();
+    // a question that replaces a pending one takes the keyboard again
+    dialog?.dialog.focus();
+  }
+
+  function answerConfirmation(agreed: boolean) {
+    const asked = confirmation;
+    if (!asked) {
+      return;
+    }
+    // the dialog goes before the action runs, as hiding a user takes this comment off the page
+    confirmation = undefined;
+    render();
+    restoreFocus(asked.opener);
+    if (agreed) {
+      // the action can take the opener away when it lands, as a delete or a hide does
+      void Promise.resolve(asked.action()).finally(() => restoreFocus(asked.opener));
+    }
+  }
+
+  /**
+   * returns the keyboard, when it has been lost, to the control the question was asked from, or, when that is
+   * gone, to the first control left in the actions, or to the nearest control beside the comment. Focus the reader
+   * has put anywhere meanwhile stays where it is
+   */
+  function restoreFocus(opener: HTMLElement | null) {
+    if (destroyed) {
+      return;
+    }
+    const doc = root.ownerDocument;
+    const active = doc.activeElement;
+    // the frame's document reports its body as active while the reader types on the host page too
+    if (!doc.hasFocus() || (active && active !== doc.body)) {
+      return;
+    }
+    const target = opener?.isConnected && root.contains(opener) ? opener : nearbyControl();
+    target?.focus();
+  }
+
+  /**
+   * the first control in the actions, or else the control just before or just after the comment, whichever is nearer
+   * on the page. Comments hidden around it have no controls, so either side can be far away
+   */
+  function nearbyControl(): HTMLElement | null {
+    const inActions = actions?.root.querySelector<HTMLElement>(FOCUSABLE);
+    if (inActions) {
+      return inActions;
+    }
+    const outside = Array.from(root.ownerDocument.querySelectorAll<HTMLElement>(FOCUSABLE))
+      .filter((el) => !root.contains(el));
+    const before = outside.filter((el) => root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING).pop();
+    const after = outside.find((el) => root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    if (!before || !after) {
+      return before ?? after ?? null;
+    }
+    const at = root.getBoundingClientRect();
+    return at.top - before.getBoundingClientRect().bottom <= after.getBoundingClientRect().top - at.bottom
+      ? before
+      : after;
+  }
+
   function togglePin() {
     const value = !props.data.pin;
-    if (window.confirm(say(value ? 'pinComment' : 'unpinComment'))) {
-      comments.setPinState(props.data.id, value);
-    }
+    confirmThen(say(value ? 'pinComment' : 'unpinComment'), () => comments.setPinState(props.data.id, value));
   }
 
   function toggleVerify() {
     const value = !props.data.user.verified;
     const { id, name } = props.data.user;
-    if (window.confirm(say(value ? 'verifyUser' : 'unverifyUser', { userName: name }))) {
-      users.setVerifiedStatus(id, value);
-    }
+    confirmThen(
+      say(value ? 'verifyUser' : 'unverifyUser', { userName: name }),
+      () => users.setVerifiedStatus(id, value),
+    );
   }
 
   function blockUser(ttl: BlockTTL) {
@@ -231,24 +317,20 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         userName: author.name,
         duration: duration.charAt(0).toLowerCase() + duration.slice(1),
       });
-      if (window.confirm(question)) {
-        users.blockUser(author.id, author.name, ttl);
-      }
+      confirmThen(question, () => users.blockUser(author.id, author.name, ttl));
     }, BLOCK_WAIT_MS);
   }
 
   function unblockUser() {
     const { user: author } = props.data;
-    if (window.confirm(say('unblockUser', { userName: author.name }))) {
-      users.unblockUser(author.id);
-    }
+    confirmThen(say('unblockUser', { userName: author.name }), () => users.unblockUser(author.id));
   }
 
   function deleteComment() {
-    if (window.confirm(say('deleteMessage'))) {
+    confirmThen(say('deleteMessage'), () => {
       setReplyEditState(CommentMode.None);
-      comments.removeComment(props.data.id);
-    }
+      return comments.removeComment(props.data.id);
+    });
   }
 
   function toggleApprove() {
@@ -257,10 +339,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   }
 
   function hideUser() {
-    if (!window.confirm(say('hideUserComments', { userName: props.data.user.name }))) {
-      return;
-    }
-    users.hideUser(props.data.user);
+    const author = props.data.user;
+    confirmThen(say('hideUserComments', { userName: author.name }), () => users.hideUser(author));
   }
 
   function scrollToParent(evt: Event) {
@@ -461,6 +541,28 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     actions = { root: actionsRoot, actions: mountActions(actionsRoot, actionsProps) };
   }
 
+  function placeDialog() {
+    // a question is asked under the actions, or in place of them where the comment shows none, as a pinned copy
+    // does, whose verification badge still asks
+    if (!confirmation) {
+      confirmation = undefined;
+      dialog?.dialog.destroy();
+      dialog = undefined;
+      return;
+    }
+    const dialogProps = {
+      message: confirmation.message,
+      onConfirm: () => answerConfirmation(true),
+      onCancel: () => answerConfirmation(false),
+    };
+    if (dialog) {
+      dialog.dialog.update(dialogProps);
+      return;
+    }
+    const dialogRoot = element('div');
+    dialog = { root: dialogRoot, dialog: mountConfirmDialog(dialogRoot, dialogProps) };
+  }
+
   function render() {
     if (destroyed) {
       return;
@@ -638,6 +740,10 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     if (actions) {
       bodyParts.push(actions.root);
     }
+    placeDialog();
+    if (dialog) {
+      bodyParts.push(dialog.root);
+    }
     placeChildren(body, bodyParts);
     top.push(body);
 
@@ -663,6 +769,10 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     votes = undefined;
     actions?.actions.destroy();
     actions = undefined;
+    // a question pending on a comment that goes away, as one of a hidden author does, is dropped with it
+    confirmation = undefined;
+    dialog?.dialog.destroy();
+    dialog = undefined;
     form?.form?.destroy();
     form = undefined;
   }
