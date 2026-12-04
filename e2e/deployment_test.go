@@ -3,6 +3,12 @@
 package e2e
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +57,10 @@ func TestComment_AdminEditHasNoDeadline(t *testing.T) {
 		assert.Zero(t, count, msg)
 	}
 	assertNoCountdown(frame, "an admin's new comment is counting down an edit window that does not apply to it")
+	// and the admin controls are there before any reload: the user a sign-in endpoint answers with
+	// carries the admin flag where the widget does not read it, so storing that user showed an admin
+	// who signed in by email as a regular user until the page came back (#2205)
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Pin")`))
 
 	frame = reload(t, page)
 	assertNoCountdown(frame, "an admin's comment is counting down an edit window that does not apply to it")
@@ -68,6 +78,105 @@ func TestComment_AdminEditHasNoDeadline(t *testing.T) {
 	// widget showing the new text says nothing about which of the two answered
 	frame = reload(t, page)
 	waitVisible(t, comment(frame, edited))
+}
+
+// TestComment_AdminKeepsEditUnderAZeroEditWindow is the other half of EDIT_TIME=0: it takes editing
+// away from readers, and ADMIN_EDIT still lets an admin edit their own comments at any time, so the
+// admin's comment keeps its Edit. Not parallel: the admin signs in by email at the one address
+// ADMIN_SHARED_ID names, and TestComment_AdminEditHasNoDeadline would read the other's message
+func TestComment_AdminKeepsEditUnderAZeroEditWindow(t *testing.T) {
+	page := newPage(t)
+	rewritten := zeroEditWindow(t, page, adminEditURL, adminEditProbeURL)
+	frame := openURL(t, page, threadURLOn(t, adminEditURL))
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	signInEmail(t, page, frame, "admineditzero", adminEditAddress)
+
+	text := "admin zero edit window " + runID
+	postComment(t, frame, text)
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Edit")`))
+}
+
+// TestAuth_HeaderSignOutEndsTheSessionWhenTheServerRefuses signs out in header mode with the
+// logout refused, which is what an expired token gets. The widget holds the token itself, so a
+// sign-out that kept it on a refusal would go on sending it: the panel shows the reader signed out
+// while every request still authenticates them, and on a shared machine the next person to use the
+// page acts as them. The request the sign-out makes for the comments is the one checked
+func TestAuth_HeaderSignOutEndsTheSessionWhenTheServerRefuses(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openURL(t, page, threadURLOn(t, jwtHeaderURL))
+	signInAnon(t, page, frame, anonName("headerrefused"))
+
+	require.NoError(t, page.Route("**/auth/logout**", func(r playwright.Route) {
+		fulfillJSON(t, r, http.StatusForbidden, `{"error":"refused for the test"}`)
+	}))
+	var mu sync.Mutex
+	var refused bool
+	var afterRefusal, withToken []string
+	page.OnResponse(func(r playwright.Response) {
+		if strings.Contains(r.URL(), "/auth/logout") {
+			mu.Lock()
+			refused = true
+			mu.Unlock()
+		}
+	})
+	page.OnRequest(func(r playwright.Request) {
+		if !strings.Contains(r.URL(), "/api/v1/") {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !refused {
+			return
+		}
+		afterRefusal = append(afterRefusal, r.URL())
+		if v, err := r.HeaderValue("X-JWT"); err == nil && v != "" {
+			withToken = append(withToken, r.URL())
+		}
+	})
+
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitVisible(t, frame.Locator(".auth-button"))
+
+	// signing out loads the comments again for the reader who is now nobody, which is the request
+	// checked; without it this case would pass on nothing
+	eventually(t, waitTimeout, "the sign-out made no request to the API after the refusal", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(afterRefusal) > 0
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, withToken, "requests after a refused sign-out still carried the reader's token")
+}
+
+// TestAuth_HeaderSignOutInAnotherTabEndsTheSessionHere signs out in one tab while another tab of
+// the same site shows the reader. In header mode each frame holds the token itself, and the backend
+// reads that header before the cookie, so the tab that is told of the sign-out has to forget its own
+// copy: otherwise it asks who the reader is with the token and is answered with the reader, and
+// goes on showing them after they signed out. The token is taken by the second tab, which signs in,
+// and the sign-out is made in the first one
+func TestAuth_HeaderSignOutInAnotherTabEndsTheSessionHere(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURLOn(t, jwtHeaderURL)
+	first := newPage(t)
+	firstFrame := openURL(t, first, thread)
+	second := newPageInContextOf(t, first)
+	secondFrame := openURL(t, second, thread)
+
+	signInAnon(t, second, secondFrame, anonName("headertabs"))
+	waitVisible(t, firstFrame.Locator(`[title="Sign out"]`))
+
+	pauseForAuthLimit()
+	require.NoError(t, firstFrame.Locator(`[title="Sign out"]`).Click())
+	waitVisible(t, firstFrame.Locator(".auth-button"))
+
+	waitVisible(t, secondFrame.Locator(".auth-button"))
+	waitHidden(t, secondFrame.Locator(`[title="Sign out"]`),
+		"the tab holding the token still shows the reader after they signed out in another")
 }
 
 // TestAuth_HeaderJWTSurvivesReload covers #1877. With AUTH_SEND_JWT_HEADER the token arrives in a
@@ -92,6 +201,102 @@ func TestAuth_HeaderJWTSurvivesReload(t *testing.T) {
 	waitVisible(t, frame.Locator(".auth-button"))
 	waitHidden(t, frame.Locator(`[title="Sign out"]`),
 		"the header-borne session came back after signing out")
+}
+
+// TestAuth_HeaderSessionOutlivesItsToken is the half of header mode a reload cannot show. The
+// widget keeps the token from every X-JWT response in memory and used to send it back on each
+// request for as long as the page stayed open. The backend reads that header before the cookie,
+// refuses a token that has expired there, and renews only a token that arrived in the cookie. So the
+// first authorized request made after AUTH_TTL_JWT got a 401, the widget dropped the session, and a
+// reader who had left the page open for five minutes was signed out by posting a comment.
+//
+// The instance's token lives for 15 seconds, see compose-e2e-test.yml, and the wait is counted from
+// the token the widget was actually handed.
+func TestAuth_HeaderSessionOutlivesItsToken(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+
+	// the newest token the instance handed over, and when it arrived
+	var mu sync.Mutex
+	var issued string
+	var issuedAt time.Time
+	page.OnResponse(func(r playwright.Response) {
+		if tkn, err := r.HeaderValue("x-jwt"); err == nil && tkn != "" {
+			mu.Lock()
+			issued, issuedAt = tkn, time.Now()
+			mu.Unlock()
+		}
+	})
+
+	frame := openURL(t, page, threadURLOn(t, jwtHeaderURL))
+	signInAnon(t, page, frame, anonName("headerexpiry"))
+
+	mu.Lock()
+	tkn, receivedAt := issued, issuedAt
+	mu.Unlock()
+	require.NotEmpty(t, tkn, "sign-in answered without an X-JWT header, so remark42-jwtheader is no longer in "+
+		"header mode and nothing below is about it")
+
+	// both claims come from one clock, the server's, so their distance holds whatever this
+	// machine's clock reads. counting it from the arrival of the response can only overshoot
+	waitUntil(receivedAt.Add(tokenLifetime(t, tkn) + time.Second))
+
+	text := "posted after the token expired " + runID
+	req, err := page.ExpectRequest(regexp.MustCompile(`/api/v1/comment\?`), func() error {
+		submitForm(t, frame.Locator(commentFormSel).First(), text)
+		return nil
+	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	require.Equal(t, http.MethodPost, req.Method())
+
+	sent, err := req.HeaderValue("x-jwt")
+	require.NoError(t, err)
+	assert.Empty(t, sent, "the request made after the token expired still carried it in X-JWT. The backend "+
+		"refuses an expired token in that header without looking at the cookie, so it has to be left out")
+
+	resp, err := req.Response()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, resp.Status(),
+		"posting after the token expired was refused, so the session ended with the token")
+	renewed, err := resp.HeaderValue("x-jwt")
+	require.NoError(t, err)
+	assert.NotEmpty(t, renewed, "the comment was accepted without the token being renewed, so it had not "+
+		"expired and the wait above was too short to test anything")
+
+	waitVisible(t, comment(frame, text))
+	assertSignedIn(t, page, frame)
+
+	// and the renewed token reached the cookie, or the session would end at the reload instead
+	frame = reload(t, page)
+	assertSignedIn(t, page, frame)
+	waitVisible(t, comment(frame, text))
+}
+
+// tokenLifetime reads how long a JWT was issued for out of its own claims
+func tokenLifetime(t *testing.T, tkn string) time.Duration {
+	t.Helper()
+
+	parts := strings.Split(tkn, ".")
+	require.Len(t, parts, 3, "not a JWT: %q", tkn)
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	require.NoError(t, err)
+
+	var claims struct {
+		Exp int64 `json:"exp"`
+		Iat int64 `json:"iat"`
+	}
+	require.NoError(t, json.Unmarshal(payload, &claims))
+	require.Greater(t, claims.Exp, claims.Iat, "the token carries no usable exp and iat: %s", payload)
+	return time.Duration(claims.Exp-claims.Iat) * time.Second
+}
+
+// waitUntil sleeps until a deadline computed from something known, which is not the same as
+// sleeping for a guess: there is nothing in the page to poll for while a token runs out
+func waitUntil(deadline time.Time) {
+	if wait := time.Until(deadline); wait > 0 {
+		time.Sleep(wait)
+	}
 }
 
 // TestAuth_NoProvidersSaysSo covers #1456, where an instance with no auth provider rendered a

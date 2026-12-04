@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-pkgz/rest"
 	"github.com/golang-jwt/jwt/v5"
@@ -117,6 +120,9 @@ func (p Oauth2Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// PKCE (RFC 7636), sent to every server: one without PKCE support ignores the parameters
+	verifier := oauth2.GenerateVerifier()
+
 	aud := r.URL.Query().Get("site") // legacy, for back compat
 	if aud == "" {
 		aud = r.URL.Query().Get("aud")
@@ -124,8 +130,9 @@ func (p Oauth2Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	claims := token.Claims{
 		Handshake: &token.Handshake{
-			State: state,
-			From:  r.URL.Query().Get("from"),
+			State:        state,
+			From:         r.URL.Query().Get("from"),
+			CodeVerifier: verifier,
 		},
 		SessionOnly: sessionOnlyFromRequest(r),
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -150,8 +157,12 @@ func (p Oauth2Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	p.conf.RedirectURL = p.makeRedirURL(r.URL.Path)
 
 	// return login url
-	loginURL := p.conf.AuthCodeURL(state)
-	p.Logf("[DEBUG] login url %s, claims=%+v", loginURL, claims)
+	loginURL := p.conf.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
+	// claims print as JSON, so log a copy without the verifier
+	logged, hs := claims, *claims.Handshake
+	hs.CodeVerifier = ""
+	logged.Handshake = &hs
+	p.Logf("[DEBUG] login url %s, claims=%+v", loginURL, logged)
 
 	http.Redirect(w, r, loginURL, http.StatusFound)
 }
@@ -159,7 +170,7 @@ func (p Oauth2Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 // AuthHandler fills user info and redirects to "from" url. This is callback url redirected locally by browser
 // GET /callback
 func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
-	oauthClaims, _, err := p.JwtService.Get(r)
+	oauthClaims, err := handshakeFromCookie(p.JwtService, r)
 	if err != nil {
 		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to get token")
 		return
@@ -179,14 +190,18 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	p.conf.RedirectURL = p.makeRedirURL(r.URL.Path)
 
 	p.Logf("[DEBUG] token with state %s", retrievedState)
-	tok, err := p.conf.Exchange(context.Background(), r.URL.Query().Get("code"))
+	var exchangeOpts []oauth2.AuthCodeOption
+	if v := oauthClaims.Handshake.CodeVerifier; v != "" { // empty for a login started before PKCE support
+		exchangeOpts = append(exchangeOpts, oauth2.VerifierOption(v))
+	}
+	tok, err := p.conf.Exchange(context.Background(), r.URL.Query().Get("code"), exchangeOpts...)
 	if err != nil {
 		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "exchange failed")
 		return
 	}
 
 	client := p.conf.Client(context.Background(), tok)
-	uinfo, err := client.Get(p.infoURL)
+	uinfo, err := p.infoClient(client).Get(p.infoURL)
 	if err != nil {
 		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable, err, "failed to get client info")
 		return
@@ -213,15 +228,20 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 
 	jData := map[string]any{}
 	if e := json.Unmarshal(data, &jData); e != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to unmarshal user info")
+		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, e, "failed to unmarshal user info")
 		return
 	}
 	p.Logf("[DEBUG] got raw user info %s", userDataLogSummary(jData))
 	u := p.mapUser(jData, data)
+	// a user without id is the same user for everyone mapped this way
+	if u.ID == "" {
+		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable, fmt.Errorf("no user id"), "failed to get user info")
+		return
+	}
 	if oauthClaims.NoAva {
 		u.Picture = "" // reset picture on no avatar request
 	}
-	u, err = setAvatar(p.AvatarSaver, u, client)
+	u, err = setAvatar(p.AvatarSaver, u, p.avatarClient(client))
 	if err != nil {
 		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 		return
@@ -272,10 +292,99 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	rest.RenderJSON(w, &u)
 }
 
+// infoClient returns a copy of the oauth2 client for the user info request. The oauth2 transport adds the
+// access token to every redirect hop, so the copy stops at a redirect off the scheme, host and port of the
+// user info URL, or past ten hops when the client has no redirect policy of its own, and returns that
+// redirect response, which the caller answers with 503 and logs by status only, keeping a signed
+// Location out of the log. The check runs after the client's own redirect policy, which may rewrite the
+// request. With a non-ASCII info host no redirect is followed.
+func (p Oauth2Handler) infoClient(authed *http.Client) *http.Client {
+	origin := ""
+	if info, err := url.Parse(p.infoURL); err == nil {
+		origin = urlOrigin(info)
+	}
+	ic := *authed
+	next := authed.CheckRedirect
+	ic.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if next != nil {
+			if err := next(req, via); err != nil {
+				return err
+			}
+		}
+		if (next == nil && len(via) >= 10) || origin == "" || urlOrigin(req.URL) != origin {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	return &ic
+}
+
+// avatarClient returns the client the avatar saver fetches the user's picture with. It sends the access
+// token only with requests to the scheme, host and port of the user info URL, so a picture served by the
+// provider's own API, like the Microsoft Graph photo, still loads, while a picture on any other host,
+// including one reached by a redirect, is fetched without the token. Both kinds of request go through
+// the base transport of the oauth2 client and follow its redirect policy.
+func (p Oauth2Handler) avatarClient(authed *http.Client) *http.Client {
+	plain := http.DefaultTransport
+	if ot, ok := authed.Transport.(*oauth2.Transport); ok && ot.Base != nil {
+		plain = ot.Base
+	}
+	client := &http.Client{Timeout: 5 * time.Second, Transport: plain, CheckRedirect: authed.CheckRedirect}
+	info, err := url.Parse(p.infoURL)
+	if err != nil {
+		return client
+	}
+	if origin := urlOrigin(info); origin != "" {
+		client.Transport = &infoOriginTransport{origin: origin, authed: authed.Transport, plain: plain}
+	}
+	return client
+}
+
+// infoOriginTransport sends requests to origin with the authed transport and all others with the plain one
+type infoOriginTransport struct {
+	origin string
+	authed http.RoundTripper
+	plain  http.RoundTripper
+}
+
+// RoundTrip picks the transport per request, so every redirect hop is checked on its own
+func (t *infoOriginTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if o := urlOrigin(r.URL); o != "" && o == t.origin {
+		return t.authed.RoundTrip(r)
+	}
+	return t.plain.RoundTrip(r)
+}
+
+// urlOrigin returns scheme://host:port in lower case, with the default port filled in. It returns an empty
+// string for a URL without a host and for a host with non-ASCII characters, which net/http converts to
+// punycode before dialing, so lowercasing them could make a different host look like the info host.
+func urlOrigin(u *url.URL) string {
+	host := u.Hostname()
+	if host == "" {
+		return ""
+	}
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			return ""
+		}
+	}
+	scheme, port := strings.ToLower(u.Scheme), u.Port()
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(strings.ToLower(host), port)
+}
+
 // LogoutHandler - GET /logout
 func (p Oauth2Handler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	if _, _, err := p.JwtService.Get(r); err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusForbidden, err, "logout not allowed")
+		// the query can carry a token, which Get leaves unread with DisableJWTQuery
+		rest.SendErrorJSON(w, withoutQuery(r), p.L, http.StatusForbidden, err, "logout not allowed")
 		return
 	}
 	p.JwtService.Reset(w)

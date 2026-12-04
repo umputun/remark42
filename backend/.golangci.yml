@@ -45,26 +45,16 @@ linters:
         text: at least one file in a package should have a package comment
       - linters:
           - revive
-        text: 'package-comments: should have a package comment'
+        text: "package-comments: should have a package comment"
       - linters:
           - revive
-        text: 'var-naming: avoid meaningless package names'
+        text: "var-naming: avoid meaningless package names"
       - linters:
           - revive
-        text: 'var-naming: avoid package names that conflict with Go standard library package names'
+        text: "var-naming: avoid package names that conflict with Go standard library package names"
       - linters:
           - dupl
           - gosec
         path: _test\.go
     paths:
       - vendor
-      - third_party$
-      - builtin$
-      - examples$
-formatters:
-  exclusions:
-    generated: lax
-    paths:
-      - third_party$
-      - builtin$
-      - examples$

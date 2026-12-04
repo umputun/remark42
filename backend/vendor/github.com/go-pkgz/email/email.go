@@ -27,6 +27,7 @@ import (
 
 //go:generate moq -out mocks/smpt_client.go -pkg mocks -skip-ensure -fmt goimports . SMTPClient
 //go:generate moq -out mocks/logger.go -pkg mocks -skip-ensure -fmt goimports . Logger
+//go:generate moq -out mocks/resetter.go -pkg mocks -skip-ensure -fmt goimports . resetter:ResetterMock
 
 // Sender implements email sender
 type Sender struct {
@@ -35,7 +36,7 @@ type Sender struct {
 	host               string     // SMTP host
 	heloHost           string     // SMTP HELO/EHLO host
 	port               int        // SMTP port
-	contentType        string     // content type, optional. Will trigger MIME and Content-Type headers
+	contentType        string     // content type of the text body, the ContentType option stores text/plain for an empty value
 	tls                bool       // TLS auth
 	starttls           bool       // startTLS
 	insecureSkipVerify bool       // insecure Skip Verify
@@ -50,17 +51,17 @@ type Sender struct {
 // Params contains all user-defined parameters to send emails
 type Params struct {
 	From            string   // from email field
-	To              []string // from email field
+	To              []string // recipients, each "addr" or "Name <addr>"
 	Subject         string   // email subject
 	UnsubscribeLink string   // POST, https://support.google.com/mail/answer/81126 -> "Use one-click unsubscribe"
-	InReplyTo       string   // identifier for email group (category), used for email grouping
+	InReplyTo       string   // Message-ID of the message this one replies to, without angle brackets; written as In-Reply-To
 	Attachments     []string // attachments path
-	InlineImages    []string // InlineImages images path
+	InlineImages    []string // inline images path, the HTML refers to each by its Content-ID, the file name or N.name, see the README
 }
 
 // Logger is used to log errors and debug messages
 type Logger interface {
-	Logf(format string, args ...interface{})
+	Logf(format string, args ...any)
 }
 
 // SMTPClient interface defines subset of net/smtp used by email client
@@ -71,6 +72,55 @@ type SMTPClient interface {
 	Data() (io.WriteCloser, error)
 	Quit() error
 	Close() error
+}
+
+// resetter is implemented by SMTP clients able to abort a failed transaction with RSET, as smtp.Client does
+type resetter interface {
+	Reset() error
+}
+
+// Message is a single email for SendBatch, with the same text and params Send takes
+type Message struct {
+	Text   string
+	Params Params
+}
+
+// BatchError is returned by SendBatch when some of the messages failed.
+// Errs has an entry for every message, in the order they were passed, nil for the sent ones.
+type BatchError struct {
+	Errs []error
+}
+
+// Error lists the failed messages by their index in the batch
+func (e *BatchError) Error() string {
+	var failed []string
+	for i, err := range e.Errs {
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("message %d: %v", i, err))
+		}
+	}
+	return fmt.Sprintf("failed to send %d of %d messages: %s", len(failed), len(e.Errs), strings.Join(failed, "; "))
+}
+
+// Is reports whether the error of any failed message matches target, it makes errors.Is look into the batch.
+// Is and As are used in place of a multi-error Unwrap, which errors.Is and errors.As don't follow before Go 1.20.
+func (e *BatchError) Is(target error) bool {
+	for _, err := range e.Errs {
+		if err != nil && errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// As finds the first failed message error that matches target and sets target to it, for errors.As
+func (e *BatchError) As(target any) bool {
+	for _, err := range e.Errs {
+		if err != nil && errors.As(err, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // NewSender creates email client with prepared smtp
@@ -112,7 +162,7 @@ func (em *Sender) Send(text string, params Params) error {
 // Note that a client set that way owns its connection, so such a transaction can't be terminated in the middle.
 // Always closes client on completion or failure.
 func (em *Sender) SendContext(ctx context.Context, text string, params Params) error {
-	em.logger.Logf("[DEBUG] send %q to %v", text, params.To)
+	em.logger.Logf("[DEBUG] send %d bytes to %v", len(text), params.To) // the text can hold a secret, i.e. a reset code
 
 	client := em.smtpClient // set by the SMTP option, nil when SendContext makes its own client below
 
@@ -130,8 +180,8 @@ func (em *Sender) SendContext(ctx context.Context, text string, params Params) e
 		return err
 	}
 
-	if len(params.To) == 0 {
-		return errors.New("no recipients")
+	if err := params.checkEnvelope(); err != nil {
+		return err
 	}
 
 	// message is built before the connection is made, this way a bad message doesn't reach the server at all
@@ -149,19 +199,178 @@ func (em *Sender) SendContext(ctx context.Context, text string, params Params) e
 		client = c
 	}
 
-	if auth := em.auth(); auth != nil {
-		if err = client.Auth(auth); err != nil {
-			return fmt.Errorf("failed to auth to smtp %s:%d, %w", em.host, em.port, err)
+	if err := em.authenticate(client); err != nil {
+		return err
+	}
+
+	if err := em.transaction(client, msg, params); err != nil {
+		return err
+	}
+
+	quit = em.quit(client)
+	return nil
+}
+
+// SendBatch sends messages one after another over a single SMTP connection, authenticating once,
+// and ends the session with QUIT after the last one. The connection and the context are the same as for SendContext:
+// the whole batch is terminated as soon as ctx is done.
+//
+// A message the server rejects doesn't stop the batch when the client aborts the failed transaction with
+// a Reset() error method, as smtp.Client does; a custom client set with the SMTP option without that method
+// stops the batch at the first message the server rejects. A broken connection or a done ctx stop the batch:
+// the message in flight fails, though it may have been delivered already, and the rest are not sent.
+// It returns nil when every message is sent and *BatchError, telling which ones failed, when any failed
+// after the session was set up. Any other error means the session couldn't be set up and nothing was sent.
+func (em *Sender) SendBatch(ctx context.Context, msgs []Message) error {
+	em.logger.Logf("[DEBUG] send batch of %d messages", len(msgs))
+
+	client := em.smtpClient // set by the SMTP option, nil when SendBatch makes its own client below
+
+	var quit bool
+	defer func() {
+		if quit || client == nil {
+			return
+		}
+		if e := client.Close(); e != nil {
+			em.logger.Logf("[WARN] can't close smtp connection, %v", e)
+		}
+	}()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+
+	if client == nil {
+		c, stop, err := em.client(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to make smtp client: %w", err)
+		}
+		defer stop()
+		client = c
+	}
+
+	if err := em.authenticate(client); err != nil {
+		return err
+	}
+
+	errs := make([]error, len(msgs))
+	failed := false
+	for i, m := range msgs {
+		if err := ctx.Err(); err != nil {
+			em.fillUnsent(errs[i:], err)
+			failed = true
+			break
+		}
+
+		em.logger.Logf("[DEBUG] send batch message %d, %d bytes to %v", i, len(m.Text), m.Params.To)
+		err := em.sendMessage(client, m)
+		if err == nil {
+			continue
+		}
+		errs[i], failed = err, true
+
+		var msgErr *messageError
+		if errors.As(err, &msgErr) {
+			continue // the message was rejected before any SMTP command, the session is untouched
+		}
+		if cerr := ctxDone(ctx); cerr != nil {
+			var reply *textproto.Error
+			if !errors.As(err, &reply) { // a done ctx closes a connection made here under the message in flight
+				errs[i] = fmt.Errorf("%w: %v", cerr, err)
+			}
+			em.fillUnsent(errs[i+1:], cerr)
+			break
+		}
+		if rerr := em.reset(client, err); rerr != nil {
+			if cerr := ctxDone(ctx); cerr != nil {
+				rerr = fmt.Errorf("%w: %v", cerr, rerr)
+			}
+			em.fillUnsent(errs[i+1:], fmt.Errorf("not sent, the session ended after message %d failed: %w", i, rerr))
+			break
 		}
 	}
 
-	if err = client.Mail(extractEmailAddress(params.From)); err != nil {
+	quit = em.quit(client)
+	if failed {
+		return &BatchError{Errs: errs}
+	}
+	return nil
+}
+
+// ctxDone returns the ctx error, also when the deadline has passed and ctx.Err isn't set yet:
+// the connection made by client has the same deadline, which can fire before the one of ctx
+func ctxDone(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// messageError is a message rejected before it reached the server, recipients or content
+type messageError struct{ err error }
+
+func (e *messageError) Error() string { return e.err.Error() }
+func (e *messageError) Unwrap() error { return e.err }
+
+func (em *Sender) sendMessage(client SMTPClient, m Message) error {
+	if err := m.Params.checkEnvelope(); err != nil {
+		return &messageError{err: err}
+	}
+	msg, err := em.buildMessage(m.Text, m.Params)
+	if err != nil {
+		return &messageError{err: fmt.Errorf("can't make email message: %w", err)}
+	}
+	return em.transaction(client, msg, m.Params)
+}
+
+// reset aborts the failed transaction so the next message can start a new one.
+// It returns an error when the session can't go on: the connection broke, or the client has no RSET.
+func (em *Sender) reset(client SMTPClient, failure error) error {
+	var reply *textproto.Error
+	if !errors.As(failure, &reply) { // no reply from the server, i.e. the connection broke mid-transaction
+		return failure
+	}
+	r, ok := client.(resetter)
+	if !ok {
+		return errors.New("smtp client can't reset the transaction")
+	}
+	if err := r.Reset(); err != nil {
+		return fmt.Errorf("failed to reset smtp transaction: %w", err)
+	}
+	return nil
+}
+
+func (em *Sender) fillUnsent(errs []error, err error) {
+	for i := range errs {
+		errs[i] = err
+	}
+}
+
+func (em *Sender) authenticate(client SMTPClient) error {
+	auth := em.auth()
+	if auth == nil {
+		return nil
+	}
+	if err := client.Auth(auth); err != nil {
+		return fmt.Errorf("failed to auth to smtp %s:%d, %w", em.host, em.port, err)
+	}
+	return nil
+}
+
+func (em *Sender) transaction(client SMTPClient, msg *bytes.Buffer, params Params) error {
+	if err := client.Mail(extractEmailAddress(params.From)); err != nil {
 		return fmt.Errorf("bad from address %q: %w", params.From, err)
 	}
 
 	for _, rcpt := range params.To {
-		if err = client.Rcpt(extractEmailAddress(rcpt)); err != nil {
-			return fmt.Errorf("bad to address %q: %w", params.To, err)
+		if err := client.Rcpt(extractEmailAddress(rcpt)); err != nil {
+			return fmt.Errorf("bad to address %q: %w", rcpt, err)
 		}
 	}
 
@@ -177,13 +386,16 @@ func (em *Sender) SendContext(ctx context.Context, text string, params Params) e
 	if err = writer.Close(); err != nil {
 		return fmt.Errorf("failed to send email to %q: %w", params.To, err)
 	}
-
-	if err = client.Quit(); err != nil {
-		em.logger.Logf("[WARN] failed to send quit command to %s:%d, %v", em.host, em.port, err)
-	} else {
-		quit = true
-	}
 	return nil
+}
+
+// quit ends the session, it reports whether QUIT passed, closing the connection as well
+func (em *Sender) quit(client SMTPClient) bool {
+	if err := client.Quit(); err != nil {
+		em.logger.Logf("[WARN] failed to send quit command to %s:%d, %v", em.host, em.port, err)
+		return false
+	}
+	return true
 }
 
 // extractEmailAddress extracts the email address from a string that may contain a display name.
@@ -195,6 +407,75 @@ func extractEmailAddress(from string) string {
 		return from
 	}
 	return addr.Address
+}
+
+// formatAddress makes the header value of an address with a display name, encoding a non-ASCII name as RFC 2047 says,
+// so it reaches the recipient intact instead of as raw 8-bit header text.
+// An address without a display name, or one that doesn't parse, is used as given.
+func formatAddress(addr string) string {
+	a, err := mail.ParseAddress(strings.TrimSpace(addr))
+	if err != nil || a.Name == "" {
+		return addr
+	}
+	return a.String()
+}
+
+// maxLineLen is the longest header line RFC 5322 allows, in octets without the line break
+const maxLineLen = 998
+
+// foldWords folds s at its spaces where the next word would take the line, already lineLen octets long, past
+// maxLineLen, keeping reserve octets free after the last word. It returns s folded and the length of its last line.
+// A word longer than a line stays whole, there is no place to fold it.
+func foldWords(s string, lineLen, reserve int) (folded string, lastLen int) {
+	words := strings.Split(s, " ")
+	var b strings.Builder
+	for i, w := range words {
+		if i > 0 {
+			need := len(" ") + len(w)
+			if i == len(words)-1 {
+				need += reserve
+			}
+			if lineLen+need > maxLineLen {
+				b.WriteString("\n ")
+				lineLen = len(" ")
+			} else {
+				b.WriteString(" ")
+				lineLen += len(" ")
+			}
+		}
+		b.WriteString(w)
+		lineLen += len(w)
+	}
+	return b.String(), lineLen
+}
+
+// joinAddresses joins the trimmed addresses of a header with ", " for a line that already holds start octets,
+// the header name and colon. The space after a comma is where the header folds, when the next address would take
+// the line past maxLineLen, so a short list stays on one line. An address too long for a line of its own folds
+// between its words, i.e. the encoded words of its display name.
+func joinAddresses(addrs []string, start int) string {
+	var b strings.Builder
+	lineLen := start
+	for i, addr := range addrs {
+		addr = strings.TrimSpace(addr)
+		comma := 0
+		if i < len(addrs)-1 {
+			comma = len(",") // the comma that follows the address on the same line
+		}
+		if i > 0 {
+			if lineLen+len(", ")+len(addr)+comma > maxLineLen {
+				b.WriteString(",\n ")
+				lineLen = len(" ")
+			} else {
+				b.WriteString(", ")
+				lineLen += len(", ")
+			}
+		}
+		var folded string
+		folded, lineLen = foldWords(addr, lineLen, comma)
+		b.WriteString(folded)
+	}
+	return b.String()
 }
 
 func (em *Sender) String() string {
@@ -234,7 +515,7 @@ func (em *Sender) client(ctx context.Context) (c *smtp.Client, stop func(), err 
 		}
 	} else {
 		if conn, err = dialer.DialContext(ctx, "tcp", srvAddress); err != nil {
-			return nil, nil, fmt.Errorf("timeout connecting to %s: %w", srvAddress, err)
+			return nil, nil, fmt.Errorf("failed to connect to %s: %w", srvAddress, err)
 		}
 	}
 
@@ -308,6 +589,22 @@ func (em *Sender) auth() smtp.Auth {
 	return smtp.PlainAuth("", em.smtpUserName, em.smtpPassword, em.host)
 }
 
+// checkEnvelope rejects params without the sender or the recipients the SMTP transaction needs
+func (params Params) checkEnvelope() error {
+	if len(params.To) == 0 {
+		return errors.New("no recipients")
+	}
+	for _, to := range params.To {
+		if strings.TrimSpace(to) == "" { // would go out as RCPT TO:<> while the To header has no such address
+			return errors.New("empty recipient")
+		}
+	}
+	if strings.TrimSpace(params.From) == "" {
+		return errors.New("no sender")
+	}
+	return nil
+}
+
 // validateHeaders rejects user-provided values which would break out of the header they are put into.
 // CR and LF allow injecting arbitrary headers and message body, i.e. sending a different email than the caller intended.
 func (params Params) validateHeaders() error {
@@ -356,9 +653,15 @@ func (em *Sender) buildMessage(text string, params Params) (*bytes.Buffer, error
 	mpRelated := multipart.NewWriter(buff)
 	boundaryRelated := mpRelated.Boundary()
 
-	addHeader("From", params.From)
-	addHeader("To", strings.Join(params.To, ","))
-	addHeader("Subject", mime.BEncoding.Encode("utf-8", params.Subject))
+	from, _ := foldWords(formatAddress(params.From), len("From: "), 0)
+	addHeader("From", from)
+	to := make([]string, 0, len(params.To))
+	for _, rcpt := range params.To {
+		to = append(to, formatAddress(rcpt))
+	}
+	addHeader("To", joinAddresses(to, len("To: ")))
+	subject, _ := foldWords(mime.BEncoding.Encode("utf-8", params.Subject), len("Subject: "), 0)
+	addHeader("Subject", subject)
 
 	if params.UnsubscribeLink != "" {
 		addHeader("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
@@ -372,10 +675,7 @@ func (em *Sender) buildMessage(text string, params Params) (*bytes.Buffer, error
 	withAttachments := len(params.Attachments) > 0
 	withInlineImg := len(params.InlineImages) > 0
 
-	if em.contentType != "" || withAttachments || withInlineImg {
-		addHeader("MIME-version", "1.0")
-	}
-
+	addHeader("MIME-version", "1.0")
 	addHeader("Date", em.timeNow().Format(time.RFC1123Z))
 
 	if withAttachments {
@@ -388,10 +688,8 @@ func (em *Sender) buildMessage(text string, params Params) (*bytes.Buffer, error
 			boundaryRelated, "--"+boundaryRelated))
 	}
 
-	if em.contentType != "" {
-		addHeader("Content-Transfer-Encoding", "quoted-printable")
-		addHeader("Content-Type", fmt.Sprintf("%s; charset=%q", em.contentType, em.contentCharset))
-	}
+	addHeader("Content-Transfer-Encoding", "quoted-printable")
+	addHeader("Content-Type", fmt.Sprintf("%s; charset=%q", em.contentType, em.contentCharset))
 
 	buff.WriteString("\n") // empty line between the headers and the body
 
@@ -427,8 +725,20 @@ func (em *Sender) writeBody(wc io.WriteCloser, text string) error {
 }
 
 func (em *Sender) writeFiles(mp *multipart.Writer, files []string, disposition string) error {
-	for _, attachment := range files {
-		if err := em.writeFile(mp, attachment, disposition); err != nil {
+	var ids []string
+	if disposition == "inline" {
+		names := make([]string, len(files))
+		for i, f := range files {
+			names[i] = filepath.Base(f)
+		}
+		ids = contentIDs(names)
+	}
+	for i, attachment := range files {
+		id := ""
+		if ids != nil {
+			id = ids[i]
+		}
+		if err := em.writeFile(mp, attachment, disposition, id); err != nil {
 			return err
 		}
 	}
@@ -438,8 +748,9 @@ func (em *Sender) writeFiles(mp *multipart.Writer, files []string, disposition s
 	return nil
 }
 
-// writeFile adds a single file as a mime part, the file is closed on every return path
-func (em *Sender) writeFile(mp *multipart.Writer, attachment, disposition string) (err error) {
+// writeFile adds a single file as a mime part, the file is closed on every return path.
+// The contentID, without angle brackets, is written as the Content-ID of an inline image.
+func (em *Sender) writeFile(mp *multipart.Writer, attachment, disposition, contentID string) (err error) {
 	file, err := os.Open(filepath.Clean(attachment))
 	if err != nil {
 		return err
@@ -481,7 +792,7 @@ func (em *Sender) writeFile(mp *multipart.Writer, attachment, disposition string
 		header.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": fName}))
 	}
 	if disposition == "inline" {
-		header.Set("Content-ID", fmt.Sprintf("<%s>", fName))
+		header.Set("Content-ID", "<"+contentID+">")
 	}
 
 	writer, err := mp.CreatePart(header)
@@ -499,6 +810,84 @@ func (em *Sender) writeFile(mp *multipart.Writer, attachment, disposition string
 		return err
 	}
 	return encoder.Close()
+}
+
+// contentIDs returns the Content-ID of each inline image, without angle brackets. A valid file name used by one image
+// only is kept, so HTML written as cid:logo.png keeps working; kept names are reserved first so no generated ID equals one.
+func contentIDs(names []string) []string {
+	count := make(map[string]int, len(names))
+	for _, name := range names {
+		count[name]++
+	}
+	ids := make([]string, len(names))
+	used := make(map[string]bool, len(names))
+	for i, name := range names {
+		if count[name] == 1 && validContentID(name) {
+			ids[i] = name
+			used[name] = true
+		}
+	}
+	for i, name := range names {
+		if ids[i] != "" {
+			continue
+		}
+		base := generatedContentID(name)
+		id := strconv.Itoa(i) + "." + base
+		for k := 1; used[id]; k++ {
+			id = strconv.Itoa(i) + "-" + strconv.Itoa(k) + "." + base
+		}
+		ids[i] = id
+		used[id] = true
+	}
+	return ids
+}
+
+// validContentID reports whether a file name is a valid Content-ID as is: an RFC 5322 msg-id without the brackets,
+// with the right side after "@" optional, so a name such as logo.png or logo@2x.png can be kept. A cid: URL
+// percent-encodes the # % / ? ^ ` { | } characters of a kept name, so <50%.png> is referred to as cid:50%25.png.
+func validContentID(name string) bool {
+	left, right, hasRight := strings.Cut(name, "@")
+	if !validDotAtom(left) {
+		return false
+	}
+	return !hasRight || validDotAtom(right)
+}
+
+// validDotAtom reports whether s is RFC 5322 dot-atom-text
+func validDotAtom(s string) bool {
+	for _, atom := range strings.Split(s, ".") {
+		if atom == "" {
+			return false
+		}
+		for _, r := range atom {
+			if !isAtext(r) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isAtext reports whether r is RFC 5322 atext
+func isAtext(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("!#$%&'*+-/=?^_`{|}~", r)
+}
+
+// generatedContentID makes the name part of a generated Content-ID, a dot-atom-text that a cid: URL carries unescaped
+func generatedContentID(fName string) string {
+	name := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, fName)
+	atoms := strings.Split(name, ".")
+	for i, atom := range atoms {
+		if atom == "" {
+			atoms[i] = "_"
+		}
+	}
+	return strings.Join(atoms, ".")
 }
 
 // base64LineLimit is the maximum line length for base64 encoded mime parts, set by RFC 2045
@@ -542,4 +931,4 @@ func (lw *lineWrapper) Write(p []byte) (int, error) {
 
 type nopLogger struct{}
 
-func (nopLogger) Logf(_ string, _ ...interface{}) {}
+func (nopLogger) Logf(_ string, _ ...any) {}

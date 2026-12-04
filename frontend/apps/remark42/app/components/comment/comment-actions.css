@@ -1,0 +1,34 @@
+.comment-actions {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  color: rgb(var(--primary-color));
+}
+
+.comment-actions > * + *,
+.comment-actions-additional > * + * {
+  margin-inline-start: 0.5em;
+}
+
+.comment-actions-countdown {
+  color: rgb(var(--lighter-text-color));
+}
+
+@media (hover: hover) {
+  .comment-actions-additional {
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+
+  /* and to the keyboard, which reaches them without a pointer over the row */
+  .comment-actions:hover .comment-actions-additional,
+  .comment-actions:focus-within .comment-actions-additional {
+    opacity: 1;
+  }
+}
+
+.comment-actions-additional::before {
+  content: '•';
+  color: rgb(var(--secondary-text-color));
+  margin-inline-end: 0.5em;
+}

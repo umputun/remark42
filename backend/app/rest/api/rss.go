@@ -1,21 +1,23 @@
 package api
 
 import (
+	"encoding/xml"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	cache "github.com/go-pkgz/lcw/v2"
 	log "github.com/go-pkgz/lgr"
-	"github.com/gorilla/feeds"
 
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
 )
 
 type rss struct {
-	dataService rssStore
-	cache       LoadingCache
+	dataService  rssStore
+	premoderator Premoderator
+	cache        LoadingCache
 }
 
 type rssStore interface {
@@ -36,29 +38,16 @@ func (s *rss) postCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
 	log.Printf("[DEBUG] get rss for post %+v", locator)
 
-	key := cache.NewKey(locator.SiteID).ID(URLKey(r)).Scopes(locator.SiteID, locator.URL)
-	data, err := s.cache.Get(key, func() ([]byte, error) {
-		comments, e := s.dataService.Find(locator, "-time", rest.GetUserOrEmpty(r))
+	key := cache.NewKey(locator.SiteID).ID(urlKey(r, true)).Scopes(locator.SiteID, locator.URL)
+	s.cachedFeed(w, r, key, func() (string, error) {
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.Find(locator, "-time", user)
 		if e != nil {
-			return nil, e
+			return "", e
 		}
-		feed, e := s.toRssFeed(locator.URL, comments, "post comments for "+r.URL.Query().Get("url"))
-		if e != nil {
-			return nil, e
-		}
-		return []byte(feed), e
-	})
-
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't find comments", rest.ErrPostNotFound)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	if _, err = w.Write(data); err != nil { //nolint:gosec // xml feed bytes from gorilla/feeds, not HTML
-		log.Printf("[WARN] failed to send response to %s, %s", r.RemoteAddr, err)
-	}
+		comments = s.premoderator.FilterVisibleTo(comments, user)
+		return s.toRssFeed(locator.URL, comments, "post comments for "+locator.URL, user)
+	}, "can't find comments", rest.ErrPostNotFound)
 }
 
 // GET /rss/site?site=siteID
@@ -66,30 +55,16 @@ func (s *rss) siteCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
 	log.Printf("[DEBUG] get rss for site %s", siteID)
 
-	key := cache.NewKey(siteID).ID(URLKey(r)).Scopes(siteID, lastCommentsScope)
-	data, err := s.cache.Get(key, func() ([]byte, error) {
-		comments, e := s.dataService.Last(siteID, maxRssItems, time.Time{}, rest.GetUserOrEmpty(r))
+	key := cache.NewKey(siteID).ID(urlKey(r, true)).Scopes(siteID, lastCommentsScope)
+	s.cachedFeed(w, r, key, func() (string, error) {
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.Last(siteID, maxRssItems, time.Time{}, user)
 		if e != nil {
-			return nil, e
+			return "", e
 		}
-
-		feed, e := s.toRssFeed(r.URL.Query().Get("site"), comments, "site comment for "+siteID)
-		if e != nil {
-			return nil, e
-		}
-		return []byte(feed), e
-	})
-
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get last comments", rest.ErrSiteNotFound)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	if _, err = w.Write(data); err != nil { //nolint:gosec // xml feed bytes from gorilla/feeds, not HTML
-		log.Printf("[WARN] failed to send response to %s, %s", r.RemoteAddr, err)
-	}
+		comments = s.premoderator.FilterVisibleTo(comments, user)
+		return s.toRssFeed(siteID, comments, "site comment for "+siteID, user)
+	}, "can't get last comments", rest.ErrSiteNotFound)
 }
 
 // GET /rss/reply?user=userID&site=siteID
@@ -98,33 +73,77 @@ func (s *rss) repliesCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
 	log.Printf("[DEBUG] get rss replies to user %s for site %s", userID, siteID)
 
-	key := cache.NewKey(siteID).ID(URLKey(r)).Scopes(siteID, lastCommentsScope)
-	data, err := s.cache.Get(key, func() (res []byte, e error) {
+	key := cache.NewKey(siteID).ID(urlKey(r, true)).Scopes(siteID, lastCommentsScope)
+	s.cachedFeed(w, r, key, func() (string, error) {
 		replies, userName, e := s.dataService.UserReplies(siteID, userID, maxRssItems, maxReplyDuration)
 		if e != nil {
-			return nil, fmt.Errorf("can't get last comments: %w", e)
+			return "", fmt.Errorf("can't get last comments: %w", e)
 		}
+		user := rest.GetUserOrEmpty(r)
+		replies = s.premoderator.FilterVisibleTo(replies, user)
+		return s.toRssFeed(siteID, replies, "replies to "+userName, user)
+	}, "can't get replies", rest.ErrSiteNotFound)
+}
 
-		feed, e := s.toRssFeed(siteID, replies, "replies to "+userName)
+// cachedFeed responds with the rss feed load returns, cached under key. A load error is not cached
+// and is sent as a 400 JSON error with errDetails and errCode
+func (s *rss) cachedFeed(w http.ResponseWriter, r *http.Request, key cache.Key, load func() (string, error),
+	errDetails string, errCode int) {
+	data, err := s.cache.Get(key, func() ([]byte, error) {
+		feed, e := load()
 		if e != nil {
 			return nil, e
 		}
-		return []byte(feed), e
+		return []byte(feed), nil
 	})
-
 	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get replies", rest.ErrSiteNotFound)
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, errDetails, errCode)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	if _, err = w.Write(data); err != nil { //nolint:gosec // xml feed bytes from gorilla/feeds, not HTML
+	if _, err = w.Write(data); err != nil { //nolint:gosec // xml feed bytes from encoding/xml, not HTML
 		log.Printf("[WARN] failed to send response to %s, %s", r.RemoteAddr, err)
 	}
 }
 
-func (s *rss) toRssFeed(url string, comments []store.Comment, description string) (string, error) {
+// rssDocument is an RSS 2.0 feed with the content namespace declared
+type rssDocument struct {
+	XMLName   xml.Name   `xml:"rss"`
+	Version   string     `xml:"version,attr"`
+	Namespace string     `xml:"xmlns:content,attr"`
+	Channel   rssChannel `xml:"channel"`
+}
+
+type rssChannel struct {
+	Title       string    `xml:"title"`
+	Link        string    `xml:"link"`
+	Description string    `xml:"description"`
+	PubDate     string    `xml:"pubDate,omitempty"`
+	Items       []rssItem `xml:"item"`
+}
+
+type rssItem struct {
+	Title       string `xml:"title"`
+	Link        string `xml:"link"`
+	Description string `xml:"description"`
+	Author      string `xml:"author,omitempty"`
+	GUID        string `xml:"guid,omitempty"`
+	PubDate     string `xml:"pubDate,omitempty"`
+}
+
+// rssDate formats t for a pubDate, empty for the zero time
+func rssDate(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format(time.RFC1123Z)
+}
+
+// toRssFeed renders the feed for the reader, who sees the comments FilterVisibleTo left and whose view
+// of a quoted parent is the same as everywhere else
+func (s *rss) toRssFeed(url string, comments []store.Comment, description string, user store.User) (string, error) {
 	if description == "" {
 		description = "comment updates"
 	}
@@ -133,29 +152,25 @@ func (s *rss) toRssFeed(url string, comments []store.Comment, description string
 		lastCommentTS = comments[0].Timestamp
 	}
 
-	feed := &feeds.Feed{
-		Title:       "Remark42 comments",
-		Link:        &feeds.Link{Href: url},
-		Description: description,
-		Created:     lastCommentTS,
-	}
-
-	feed.Items = []*feeds.Item{}
-	for i, c := range comments {
-		f := feeds.Item{
+	channel := rssChannel{Title: "Remark42 comments", Link: url, Description: description, PubDate: rssDate(lastCommentTS)}
+	for _, c := range comments[:min(len(comments), maxRssItems)] {
+		f := rssItem{
 			Title:       c.User.Name,
-			Link:        &feeds.Link{Href: c.Locator.URL + uiNav + c.ID},
+			Link:        c.Locator.URL + uiNav + c.ID,
 			Description: c.Text,
-			Created:     c.Timestamp,
-			Author:      &feeds.Author{Name: c.User.Name},
-			Id:          c.ID,
+			Author:      c.User.Name,
+			GUID:        c.ID,
+			PubDate:     rssDate(c.Timestamp),
 		}
 		if c.ParentID != "" {
 			// add indication to parent comment
-			parentComment, err := s.dataService.Get(c.Locator, c.ParentID, store.User{})
+			parentComment, err := s.dataService.Get(c.Locator, c.ParentID, user)
 			if err == nil {
 				f.Title = fmt.Sprintf("%s > %s", c.User.Name, parentComment.User.Name)
-				f.Description = f.Description + "<blockquote><p>" + parentComment.Snippet(300) + "</p></blockquote>"
+				// a held parent is quoted only for those who can see it, as its text is not public yet
+				if s.premoderator.VisibleTo(parentComment, user) {
+					f.Description = f.Description + "<blockquote><p>" + parentComment.Snippet(300) + "</p></blockquote>"
+				}
 			} else {
 				log.Printf("[WARN] failed to get info about parent comment, %s", err)
 			}
@@ -163,11 +178,13 @@ func (s *rss) toRssFeed(url string, comments []store.Comment, description string
 		if c.PostTitle != "" {
 			f.Title = f.Title + ", " + c.PostTitle
 		}
-
-		feed.Items = append(feed.Items, &f)
-		if i > maxRssItems {
-			break
-		}
+		channel.Items = append(channel.Items, f)
 	}
-	return feed.ToRss()
+
+	data, err := xml.MarshalIndent(rssDocument{Version: "2.0", Namespace: "http://purl.org/rss/1.0/modules/content/", Channel: channel}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	// the xml declaration without its newline, so the root element follows it on the same line
+	return strings.TrimSuffix(xml.Header, "\n") + string(data), nil
 }

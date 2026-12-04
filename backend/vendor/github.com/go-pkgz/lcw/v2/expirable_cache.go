@@ -2,6 +2,7 @@ package lcw
 
 import (
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -15,10 +16,13 @@ import (
 type ExpirableCache[V any] struct {
 	Workers[V]
 	CacheStat
-	currentSize int64
+	currentSize atomic.Int64
 	id          string
 	backend     *expirable.LRU[string, V]
 	loads       loadGroup[V]
+	storeMu     sync.Mutex
+	closed      atomic.Bool            // set by Close, evictions reported after it are not published on the event bus
+	storing     atomic.Pointer[string] // key whose expired entry store is removing, keeps the callback from publishing it
 }
 
 // NewExpirableCache makes expirable LoadingCache implementation, 1000 max keys by default and 5m TTL.
@@ -48,11 +52,20 @@ func NewExpirableCache[V any](opts ...Option[V]) (*ExpirableCache[V], error) {
 	}
 
 	res.backend = expirable.NewLRU[string, V](res.maxKeys, func(key string, value V) {
+		// read before OnEvicted: Close sets the flag without the backend lock, and a Close that starts while the
+		// handler runs must not stop this removal from being published. The callbacks of Close's own purge read true
+		closed := res.closed.Load()
 		if res.onEvicted != nil {
 			res.onEvicted(key, value)
 		}
 		if size, ok := sizeOf(value); ok {
-			atomic.AddInt64(&res.currentSize, -1*int64(size))
+			res.currentSize.Add(-1 * int64(size))
+		}
+		if closed {
+			return // a closed cache drops its entries locally, other instances keep their copies
+		}
+		if k := res.storing.Load(); k != nil && *k == key && res.storing.CompareAndSwap(k, nil) {
+			return // the expired entry store removes, see there
 		}
 		// ignore the error on Publish as we don't have log inside the module and
 		// there is no other way to handle it: we publish the cache invalidation
@@ -85,28 +98,62 @@ func (c *ExpirableCache[V]) Get(key string, fn func() (V, error)) (data V, err e
 		}
 		atomic.AddInt64(&c.Misses, 1)
 
-		if !c.allowed(key, data) {
-			return data, nil
-		}
-
-		if size, ok := sizeOf(data); ok {
-			if c.maxCacheSize > 0 && atomic.LoadInt64(&c.currentSize)+int64(size) >= c.maxCacheSize {
-				return data, nil
-			}
-			atomic.AddInt64(&c.currentSize, int64(size))
-		}
-
-		c.backend.Add(key, data)
-
+		c.store(key, data)
 		return data, nil
 	})
 }
 
+// store adds data to the backend if the limits allow it.
+// the checks and the insert run under one lock, otherwise concurrent loads of different keys
+// all pass the checks and overshoot MaxCacheSize, or evict entries to stay within MaxKeys.
+func (c *ExpirableCache[V]) store(key string, data V) {
+	c.storeMu.Lock()
+	defer c.storeMu.Unlock()
+
+	// Add would replace an expired entry of the key without the eviction callback, so its size would never
+	// be subtracted; it is removed here through the callback, and the marker keeps that removal off the bus.
+	// The callback of the first removal of the key takes the marker and skips the publish: when that was another
+	// removal, it is published here at once, and when it was this one, only if the limits refuse the new value.
+	marker := &key
+	c.storing.Store(marker)
+	removed := c.backend.Remove(key)
+	taken := !c.storing.CompareAndSwap(marker, nil)
+	if taken && !removed {
+		_ = c.eventBus.Publish(c.id, key)
+	}
+
+	if c.admit(key, data) {
+		c.backend.Add(key, data)
+		return
+	}
+	if taken && removed {
+		_ = c.eventBus.Publish(c.id, key)
+	}
+}
+
+// admit checks the limits for data and, if they allow it, adds its size to the cache size
+func (c *ExpirableCache[V]) admit(key string, data V) bool {
+	if !c.allowed(key, data) {
+		return false
+	}
+	if size, ok := sizeOf(data); ok {
+		if c.maxCacheSize > 0 && c.currentSize.Load()+int64(size) > c.maxCacheSize {
+			return false
+		}
+		c.currentSize.Add(int64(size))
+	}
+	return true
+}
+
 // Invalidate removes keys with passed predicate fn, i.e. fn(key) should be true to get evicted
 func (c *ExpirableCache[V]) Invalidate(fn func(key string) bool) {
-	for _, key := range c.backend.Keys() {
+	// the keys are read under storeMu, so a key whose expired entry store is replacing is not missed
+	c.storeMu.Lock()
+	keys := c.backend.Keys()
+	c.storeMu.Unlock()
+	for _, key := range keys {
 		if fn(key) {
-			c.backend.Remove(key)
+			c.Delete(key)
 		}
 	}
 }
@@ -118,12 +165,18 @@ func (c *ExpirableCache[V]) Peek(key string) (V, bool) {
 
 // Purge clears the cache completely.
 func (c *ExpirableCache[V]) Purge() {
+	c.storeMu.Lock()
+	defer c.storeMu.Unlock()
 	c.backend.Purge()
-	atomic.StoreInt64(&c.currentSize, 0)
+	c.currentSize.Store(0)
 }
 
 // Delete cache item by key
 func (c *ExpirableCache[V]) Delete(key string) {
+	// under storeMu, so the removal can't fall between store's removal of an expired entry and its add,
+	// where it would find nothing to publish
+	c.storeMu.Lock()
+	defer c.storeMu.Unlock()
 	c.backend.Remove(key)
 }
 
@@ -143,12 +196,12 @@ func (c *ExpirableCache[V]) Stat() CacheStat {
 	}
 }
 
-// Close supposed to kill cleanup goroutine,
-// but it's not possible before https://github.com/hashicorp/golang-lru/issues/159 is solved
-// so for now it just cleans it.
+// Close removes all entries, calling OnEvicted for each of them, and publishes none of them on the event bus.
+// With a TTL other than 0 the cleanup goroutine keeps running, see https://github.com/hashicorp/golang-lru/issues/159.
 func (c *ExpirableCache[V]) Close() error {
+	c.closed.Store(true)
 	c.backend.Purge()
-	atomic.StoreInt64(&c.currentSize, 0)
+	c.currentSize.Store(0)
 	return nil
 }
 
@@ -160,7 +213,7 @@ func (c *ExpirableCache[V]) onBusEvent(id, key string) {
 }
 
 func (c *ExpirableCache[V]) size() int64 {
-	return atomic.LoadInt64(&c.currentSize)
+	return c.currentSize.Load()
 }
 
 func (c *ExpirableCache[V]) keys() int {
@@ -175,7 +228,7 @@ func (c *ExpirableCache[V]) allowed(key string, data V) bool {
 		return false
 	}
 	if size, ok := sizeOf(data); ok {
-		if c.maxValueSize > 0 && size >= c.maxValueSize {
+		if c.maxValueSize > 0 && size > c.maxValueSize {
 			return false
 		}
 	}

@@ -1,4 +1,4 @@
-import type { Config } from './types';
+import type { Config } from './types.ts';
 
 interface StaticStoreType {
   config: Config;
@@ -10,11 +10,12 @@ interface StaticStoreType {
 /**
  * Represent store of values that and will not change, or doesn't need reactivity
  *
- * Initialized once at webpack's entry points (i.e remark.tsx)
+ * Initialized once at the build's entry points (i.e remark.ts)
  */
 export const StaticStore: StaticStoreType = {
   config: {
     version: '',
+    premoderation: true,
     edit_duration: 5000,
     admin_edit: false,
     max_comment_size: 5000,

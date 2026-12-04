@@ -10,6 +10,8 @@ import (
 
 	log "github.com/go-pkgz/lgr"
 	ntf "github.com/go-pkgz/notify"
+
+	"github.com/umputun/remark42/backend/app/store"
 )
 
 const (
@@ -27,6 +29,7 @@ type WebhookParams struct {
 // Webhook implements notify.Destination for Webhook notifications
 type Webhook struct {
 	*ntf.Webhook
+	noVerification
 
 	url      string
 	template *template.Template
@@ -64,19 +67,29 @@ func NewWebhook(params WebhookParams) (*Webhook, error) {
 
 // Send sends Webhook notification
 func (w *Webhook) Send(ctx context.Context, req Request) error {
+	if !req.Audience.includesAdmins() {
+		// the webhook is an admin destination, and a comment released from premoderation goes to users
+		return nil
+	}
 	log.Printf("[DEBUG] send webhook notification, comment id %s", req.Comment.ID)
 	var payload bytes.Buffer
+	if req.Comment.PendingApproval {
+		// a held comment is announced without its text, and its original text is dropped as well: a custom
+		// template can render Orig, which is what the author typed and has not been shown on the site
+		req.Comment.Text = pendingApprovalText
+		req.Comment.Orig = pendingApprovalText
+		req.Comment.PostTitle = "" // the commenter can set it, so it is held with the text
+		// an edit that held the comment again carries the author's summary of it, which is held as the text is
+		if req.Comment.Edit != nil {
+			req.Comment.Edit = &store.Edit{Timestamp: req.Comment.Edit.Timestamp} // a copy, the caller's edit is shared
+		}
+	}
 	err := w.template.Execute(&payload, req.Comment)
 	if err != nil {
 		return fmt.Errorf("unable to compile webhook template: %w", err)
 	}
 
 	return w.Webhook.Send(ctx, w.url, payload.String())
-}
-
-// SendVerification is not implemented for Webhook
-func (w *Webhook) SendVerification(_ context.Context, _ VerificationRequest) error {
-	return nil
 }
 
 // String describes the webhook instance

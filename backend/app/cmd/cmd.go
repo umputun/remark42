@@ -4,9 +4,11 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,7 +96,11 @@ func (p *fileParser) parse(now time.Time) (string, error) {
 		fname = filepath.Join(p.path, p.file)
 	}
 
-	if err := template.Must(template.New("bb").Parse(fname)).Execute(&bb, fileTemplate); err != nil {
+	tmpl, err := template.New("bb").Parse(fname)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse %q: %w", fname, err)
+	}
+	if err = tmpl.Execute(&bb, fileTemplate); err != nil {
 		return "", fmt.Errorf("failed to parse %q: %w", fname, err)
 	}
 	return bb.String(), nil
@@ -109,6 +115,47 @@ func resetEnv(envs ...string) {
 	}
 }
 
+// adminRequest sends an admin request to endpoint with the escaped query and basic auth, and hands a 2xx
+// response to handle when it is set; any other status comes back as responseError
+func (o SupportCmdOpts) adminRequest(ctx context.Context, method, endpoint string, query url.Values, body io.Reader,
+	handle func(*http.Response) error) error {
+	reqURL := endpoint + "?" + query.Encode()
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
+	if err != nil {
+		return fmt.Errorf("can't make request for %s: %w", reqURL, err)
+	}
+	req.SetBasicAuth("admin", o.AdminPasswd)
+
+	client := http.Client{}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req) //nolint:gosec // reqURL is built from operator-supplied CLI flags, not user input
+	if err != nil {
+		return fmt.Errorf("request failed for %s: %w", reqURL, err)
+	}
+	defer func() {
+		if err = resp.Body.Close(); err != nil {
+			log.Printf("[WARN] failed to close response, %s", err)
+		}
+	}()
+	if resp.StatusCode >= 300 {
+		return responseError(resp)
+	}
+	if handle == nil {
+		return nil
+	}
+	return handle(resp)
+}
+
+// logResponse logs the status and body of a completed admin request
+func logResponse(resp *http.Response) error {
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("can't get response: %w", err)
+	}
+	log.Printf("[INFO] completed, status=%d, %s", resp.StatusCode, string(body))
+	return nil
+}
+
 // responseError returns error with status and response body
 func responseError(resp *http.Response) error {
 	body, e := io.ReadAll(resp.Body)
@@ -117,6 +164,13 @@ func responseError(resp *http.Response) error {
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return fmt.Errorf("error response %q, ensure you have set ADMIN_PASSWD and provided it to the command you're running: %s", resp.Status, body)
+	}
+	// the http client follows a redirect itself unless it can't replay the request body, which is the case for
+	// the file import and remap stream when the answer is 307 or 308. Such a redirect means the server, or
+	// a proxy in front of it, moves REMARK_URL elsewhere, for example from http:// to https://
+	if loc, err := resp.Location(); err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("error response %q, the server redirected the request to %q; set REMARK_URL or --url to the address Remark42 is served on",
+			resp.Status, loc)
 	}
 	return fmt.Errorf("error response %q, %s", resp.Status, body)
 }

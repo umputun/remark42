@@ -1,0 +1,68 @@
+.subscribe-by-email {
+  display: flex;
+  flex-wrap: wrap;
+  flex-direction: column;
+  padding: 8px;
+  width: 200px;
+  box-sizing: border-box;
+  line-height: 1.2;
+  text-align: start;
+}
+
+.subscribe-by-email-subscribed,
+.subscribe-by-email-unsubscribed {
+  padding: 8px 12px;
+  text-align: start;
+  font-size: 14px;
+}
+
+.subscribe-by-email-title {
+  margin-bottom: 4px;
+}
+
+.subscribe-by-email-description {
+  margin-bottom: 12px;
+  font-size: 0.8em;
+  opacity: 0.75;
+}
+
+.subscribe-by-email-button {
+  margin-top: 10px;
+  flex-grow: 1;
+}
+
+.subscribe-by-email-preloader {
+  margin: 0 auto;
+}
+
+.subscribe-by-email-token-input {
+  resize: vertical;
+  border: 1px solid rgb(var(--line-brighter-color));
+  padding: 4px;
+  font-family: inherit;
+  font-size: 0.8em;
+  font-weight: normal;
+  line-height: 1.5;
+
+  &:focus {
+    box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
+    border-color: rgb(var(--primary-color));
+    outline: none;
+  }
+}
+
+.dark .subscribe-by-email-token-input {
+  background-color: rgb(var(--secondary-background-color));
+  color: rgb(var(--white-color), 0.8);
+}
+
+.subscribe-by-email-error {
+  margin-top: 8px;
+  padding: 6px 8px;
+  line-height: 1.2;
+}
+
+.subscribe-by-email .subscribe-by-email-error {
+  background: rgb(var(--error-background));
+  color: rgb(var(--error-color));
+}

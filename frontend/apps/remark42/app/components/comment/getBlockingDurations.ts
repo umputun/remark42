@@ -1,6 +1,5 @@
-import type { IntlShape } from 'common/intl';
-import { defineMessages } from 'common/intl';
-import type { BlockTTL } from 'common/types';
+import { defineMessages, intl } from '../../common/intl.ts';
+import type { BlockTTL } from '../../common/types.ts';
 
 export interface BlockingDuration {
   label: string;
@@ -30,7 +29,7 @@ const blockingMessages = defineMessages({
   },
 });
 
-export function getBlockingDurations(intl: IntlShape): BlockingDuration[] {
+export function getBlockingDurations(): BlockingDuration[] {
   return [
     {
       label: intl.formatMessage(blockingMessages.block),

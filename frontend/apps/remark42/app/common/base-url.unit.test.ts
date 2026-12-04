@@ -6,8 +6,7 @@ import { resolveBaseUrl } from './base-url.ts';
 /**
  * The host comes from the embedding page, so it is attacker-controlled wherever that page is, and
  * whatever survives this check becomes the origin every request and the iframe src are built from.
- * The jest suite reaches one branch of it by running in a jsdom pinned to an https url; here the
- * page protocol is just an argument, so every combination is one line.
+ * The page protocol is just an argument here, so every combination is one line.
  */
 /** The message each console.error call carried, which is the part these cases assert on. */
 function messages(spy: Mock<typeof console.error>): string[] {
@@ -64,7 +63,7 @@ describe('resolveBaseUrl', () => {
   it('refuses a javascript url', (t) => {
     const errors = t.mock.method(console, 'error', () => {});
 
-    // eslint-disable-next-line no-script-url -- the scheme is the input under test
+    // the scheme is the input under test
     assert.throws(() => resolveBaseUrl('javascript:alert(1)', 'http:'), /Invalid host URL/);
     assert.ok(messages(errors).includes('Remark42: Wrong protocol in host URL.'));
   });
@@ -108,5 +107,23 @@ describe('resolveBaseUrl', () => {
 
     assert.throws(() => resolveBaseUrl('httpx://example.com', 'http:'), /Invalid host URL/);
     assert.throws(() => resolveBaseUrl('https-x://example.com', 'http:'), /Invalid host URL/);
+  });
+
+  // the widget appends its request paths to the host as text, so a host ending in a fragment or in
+  // an open query would send every request, with the reader's session, to the one url it names
+  it('refuses a host carrying a query or a fragment, even an empty one', (t) => {
+    const errors = t.mock.method(console, 'error', () => {});
+
+    for (
+      const host of [
+        'https://example.com/api/v1/admin/wait?site=blog#',
+        'https://example.com/api/v1/user?site=blog&x=',
+        'https://example.com/sub?',
+        'https://example.com/sub#',
+      ]
+    ) {
+      assert.throws(() => resolveBaseUrl(host, 'https:'), /Invalid host URL/, host);
+    }
+    assert.ok(messages(errors).includes('Remark42: Query or fragment in host URL.'));
   });
 });

@@ -11,3 +11,8 @@ trim_trailing_whitespace = false
 [*.{yml,json}]
 indent_size = 2
 indent_style = space
+
+# the files deno formats, as it formats them; Go and the Makefile keep the tabs above
+[*.{js,mjs,ts,css,html,xml}]
+indent_size = 2
+indent_style = space

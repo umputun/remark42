@@ -3,17 +3,25 @@ package image
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"io"
 	"strings"
 	"time"
 
 	"github.com/go-pkgz/jrpc"
+
+	"github.com/umputun/remark42/backend/app/store"
+	"github.com/umputun/remark42/backend/app/store/internal/rpccall"
 )
 
 // RPC implements remote engine and delegates all Calls to remote http server
 type RPC struct {
 	jrpc.Client
+}
+
+// Call makes the remote call, see store.HideRemoteAddress about its errors
+func (r *RPC) Call(method string, args ...any) (*jrpc.Response, error) {
+	resp, err := r.Client.Call(method, args...)
+	return resp, store.HideRemoteAddress(method, err)
 }
 
 // Save saves image with given id to staging.
@@ -30,12 +38,8 @@ func (r *RPC) ResetCleanupTimer(id string) error {
 
 // Load image with given id
 func (r *RPC) Load(id string) ([]byte, error) {
-	resp, err := r.Call("image.load", id)
+	rawImg, err := rpccall.Value[string](r, "image.load", id)
 	if err != nil {
-		return nil, err
-	}
-	var rawImg string
-	if err := json.Unmarshal(*resp.Result, &rawImg); err != nil {
 		return nil, err
 	}
 	return io.ReadAll(base64.NewDecoder(base64.StdEncoding, strings.NewReader(rawImg)))
@@ -61,13 +65,9 @@ func (r *RPC) Cleanup(_ context.Context, ttl time.Duration) error {
 
 // Info returns meta information about storage
 func (r *RPC) Info() (StoreInfo, error) {
-	resp, err := r.Call("image.info")
+	info, err := rpccall.Value[StoreInfo](r, "image.info")
 	if err != nil {
-		return StoreInfo{}, err
+		return StoreInfo{}, err // no part of a result that failed to decode
 	}
-	info := StoreInfo{}
-	if e := json.Unmarshal(*resp.Result, &info); e != nil {
-		return StoreInfo{}, e
-	}
-	return info, err
+	return info, nil
 }

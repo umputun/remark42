@@ -1,7 +1,9 @@
-import type { StylesDeclaration } from 'utils/set-dom-props';
-import { setAttributes, setStyles } from 'utils/set-dom-props';
-import { createIframe } from 'utils/create-iframe';
-import type { Profile } from 'common/types';
+import type { StylesDeclaration } from './utils/set-dom-props.ts';
+import { setAttributes, setStyles } from './utils/set-dom-props.ts';
+import { createIframe } from './utils/create-iframe.ts';
+import type { ProfileRequest } from './common/types.ts';
+
+const PROFILE_TITLE = 'Profile | Remark42';
 
 let root: HTMLDivElement | null = null;
 let iframe: HTMLIFrameElement | null = null;
@@ -13,7 +15,7 @@ function removeIframe() {
 function createElement<K extends keyof HTMLElementTagNameMap>(
   tagName: K,
   styles: StylesDeclaration,
-  attrs?: Record<string, string>
+  attrs?: Record<string, string>,
 ) {
   const element = document.createElement(tagName);
   setStyles(element, styles);
@@ -21,7 +23,7 @@ function createElement<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-function createFragment(params: Profile & Record<string, string | unknown>) {
+function createFragment(params: ProfileRequest & Record<string, string | unknown>) {
   removeIframe();
   // the iframe is hidden until it reveals itself, and a hidden element cannot take
   // focus, so focus from the reveal rather than on a timer
@@ -31,10 +33,12 @@ function createFragment(params: Profile & Record<string, string | unknown>) {
     styles: styles.iframe,
     onReveal: () => created.isConnected && created.focus(),
   });
+  // the comments iframe carries the generic title; this one is told apart from it
+  setAttributes(created, { title: PROFILE_TITLE });
   iframe = created;
 
   if (!root) {
-    root = createElement('div', styles.root);
+    root = createElement('div', styles.root, { role: 'dialog', 'aria-label': PROFILE_TITLE });
     document.body.appendChild(root);
   }
 
@@ -73,14 +77,13 @@ function animateDisappear(): Promise<void> {
 }
 
 function handleKeydown(evt: KeyboardEvent) {
-  console.log(evt.code);
   if (evt.code !== 'Escape') {
     return;
   }
   closeProfile();
 }
 
-export function openProfile(params: Profile & Record<string, string | unknown>) {
+export function openProfile(params: ProfileRequest & Record<string, string | unknown>) {
   setStyles(document.body, { overflow: 'hidden' });
   createFragment(params);
   animateAppear();
@@ -100,6 +103,24 @@ export function closeProfile() {
     removeIframe();
     document.body.style.removeProperty('overflow');
   });
+}
+
+/**
+ * Takes an open profile away at once, with the widget it belongs to. Left on the page it would
+ * have nobody to talk to: its sign-out is a message to that widget, and so is its close button
+ */
+export function removeProfile() {
+  window.removeEventListener('keydown', handleKeydown);
+
+  if (!iframe?.isConnected) {
+    return;
+  }
+
+  removeIframe();
+  if (root) {
+    setStyles(root, styles.rootHidden);
+  }
+  document.body.style.removeProperty('overflow');
 }
 
 const styles = {

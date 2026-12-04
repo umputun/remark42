@@ -1,0 +1,35 @@
+.select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 2px;
+  font-weight: 600;
+}
+
+.select_sm {
+  font-size: 14px;
+}
+
+.select_focused {
+  box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
+  outline: none;
+}
+
+.select-element {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  width: 100%;
+  height: 100%;
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.select-arrow {
+  margin-inline-start: 0.4em;
+}

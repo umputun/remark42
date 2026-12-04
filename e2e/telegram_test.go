@@ -127,10 +127,18 @@ func tgReaderID(t *testing.T) string {
 	return fmt.Sprintf("%d", 100_000_000+uint64(crc32.ChecksumIEEE([]byte(key)))%900_000_000)
 }
 
+// telegramBot is the bot the stub reports, STUB_BOT_USERNAME in compose-e2e-test.yml
+const telegramBot = "remark42_e2e_bot"
+
+// telegramStartToken checks that the link opens the stub's bot on t.me and returns the token it
+// carries. A link to another host or bot looks the same in the panel and leads nowhere
 func telegramStartToken(t *testing.T, href string) string {
 	t.Helper()
 	parsed, err := url.Parse(href)
 	require.NoError(t, err, "parse telegram link %q", href)
+	require.Equal(t, "https", parsed.Scheme, "the telegram link is not https: %s", href)
+	require.Equal(t, "t.me", parsed.Host, "the telegram link does not open telegram: %s", href)
+	require.Equal(t, "/"+telegramBot+"/", parsed.Path, "the telegram link names another bot: %s", href)
 	token := parsed.Query().Get("start")
 	require.NotEmpty(t, token, "no token in the telegram link: %s", href)
 	return token
@@ -173,9 +181,18 @@ func tgStartSignIn(t *testing.T, frame playwright.FrameLocator) string {
 
 	href, hrefErr := link.GetAttribute("href")
 	require.NoError(t, hrefErr)
-	require.Contains(t, href, "remark42_e2e_bot", "the panel names a bot the stub never reported: %s", href)
+	require.Contains(t, href, telegramBot, "the panel names a bot the stub never reported: %s", href)
 
 	return telegramStartToken(t, href)
+}
+
+// tgSignIn signs the reader in through the bot: the panel mints a token, the reader sends it to the
+// bot under the given id and name, and the widget confirms it
+func tgSignIn(t *testing.T, page playwright.Page, frame playwright.FrameLocator, id, firstName string) {
+	t.Helper()
+	token := tgStartSignIn(t, frame)
+	tgSendToBot(t, "/start "+token, id, firstName)
+	tgConfirmSignIn(t, page, frame)
 }
 
 // TestTelegram_SignInThroughTheBot drives the whole two-step flow the widget performs: ask the
@@ -187,6 +204,13 @@ func TestTelegram_SignInThroughTheBot(t *testing.T) {
 	frame := openURL(t, page, threadURLOn(t, telegramURL))
 
 	token := tgStartSignIn(t, frame)
+
+	// the link stands inside a sentence, in a color close to the color of the text around it, so
+	// the underline is what shows a reader where to click
+	decoration, err := frame.Locator(`.telegram a`).First().Evaluate(`el => getComputedStyle(el).textDecorationLine`, nil,
+		playwright.LocatorEvaluateOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	assert.Equal(t, "underline", decoration, "the link in the Telegram panel is not underlined")
 
 	// the reader messages the bot, and the shared update dispatcher picks it up
 	tgSendToBot(t, "/start "+token, tgReaderID(t), "E2E Reader")
@@ -208,14 +232,10 @@ func TestTelegram_CommentSurvivesAReload(t *testing.T) {
 	page := newPage(t)
 	frame := openURL(t, page, threadURLOn(t, telegramURL))
 
-	token := tgStartSignIn(t, frame)
-
 	// a distinct id per run, so the comments of one run cannot be read as another's. Digits only,
 	// the way anonName builds a name: E2E_RUN_ID is "<run>-<attempt>" on CI, so anything slicing it
 	// raw hands the stub something strconv cannot read
-	tgSendToBot(t, "/start "+token, tgReaderID(t), "Reload Reader")
-
-	tgConfirmSignIn(t, page, frame)
+	tgSignIn(t, page, frame, tgReaderID(t), "Reload Reader")
 
 	text := "posted after telegram sign-in " + runID
 	postComment(t, frame, text)

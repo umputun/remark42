@@ -120,8 +120,7 @@ func TestGeometry_NoFooterKeepsTheContentInsideTheFrame(t *testing.T) {
 			waitVisible(t, frame.Locator("article").First())
 			waitHeightSettled(t, page)
 
-			// by role: the production build hashes every css-module class name to a short opaque
-			// id, so the footer's own class is not a selector any test can hold
+			// by role, which is what makes the element the footer whatever its class
 			footers, err := frame.Locator(`[role="contentinfo"]`).Count()
 			require.NoError(t, err)
 			if tc.noFooter {
@@ -217,7 +216,7 @@ func inWidget(t *testing.T, page playwright.Page, script string) float64 {
 	t.Helper()
 
 	v, err := page.FrameLocator("#remark42 iframe").Locator("body").Evaluate(script, nil,
-		playwright.LocatorEvaluateOptions{Timeout: playwright.Float(float64(waitTimeout.Milliseconds()))})
+		playwright.LocatorEvaluateOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
 	require.NoError(t, err)
 	return asNumber(t, v)
 }
@@ -279,7 +278,7 @@ func TestGeometry_CollapsingAThreadShrinksTheFrame(t *testing.T) {
 
 	id, err := comment(frame, parent).GetAttribute("id")
 	require.NoError(t, err)
-	thread := frame.Locator(fmt.Sprintf("[aria-expanded]:has(article#%s)", id))
+	thread := frame.Locator(fmt.Sprintf(`[role="listitem"]:has(> article#%s)`, id))
 	require.NoError(t, thread.Locator(`:scope > [role="button"]`).Click())
 
 	eventually(t, waitTimeout, "the frame did not shrink when the thread collapsed", func() bool {

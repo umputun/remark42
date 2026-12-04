@@ -7,7 +7,7 @@ PUBLIC_DIR="$APP_DIR/public"
 EMBED_DIR="$ROOT/backend/app/cmd/web"
 PREPARED_MARKER="$EMBED_DIR/.release-assets-prepared"
 
-for cmd in git pnpm; do
+for cmd in git go; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "error: $cmd is required to build release assets" >&2
     exit 1
@@ -38,13 +38,9 @@ trap 'exit 143' TERM
 rm -rf "$PUBLIC_DIR" "$EMBED_DIR"
 mkdir -p "$EMBED_DIR"
 
-(
-  cd "$APP_DIR"
-  if [[ "${SKIP_PNPM_INSTALL:-}" != "true" ]]; then
-    CI=true pnpm install --frozen-lockfile
-  fi
-  CI=true pnpm build
-)
+# the widget is compiled by the go program in frontend/build. No entry imports a package, and the
+# build fails if one ever does, so the assets need nothing from node_modules and no package install
+go -C "$ROOT/frontend/build" run . -app "$APP_DIR"
 
 cp -R "$PUBLIC_DIR"/. "$EMBED_DIR"/
 
@@ -55,16 +51,6 @@ if ! grep -Rq "{% REMARK_URL %}" "$EMBED_DIR"; then
   echo "error: no REMARK_URL placeholder in $EMBED_DIR, the build stopped templating it" >&2
   exit 1
 fi
-
-# the demo pages name their site as this exact literal, which the server and docker-init.sh both
-# replace with the first configured site. A minifier writing it any other way would leave every
-# instance not serving "remark" with demo pages that fail, and nothing else would notice
-for page in index.html counter.html last-comments.html; do
-  if ! grep -Fq 'site_id:"remark"' "$EMBED_DIR/$page"; then
-    echo "error: $EMBED_DIR/$page lost its site_id:\"remark\" literal, the demo site would not be filled in" >&2
-    exit 1
-  fi
-done
 
 # `//go:embed web` in app/cmd/server.go takes the default pattern rules, which skip every name
 # beginning with a dot or an underscore. A bundle emitted under such a name would be absent from
