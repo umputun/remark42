@@ -28,6 +28,10 @@ _This is the recommended way to run Remark42_
 - pull prepared images from the GitHub Container Registry and start - `docker compose pull && docker compose up -d`
 - alternatively, compile from the sources - `docker compose build && docker compose up -d`
 
+You can also run it with [Appdonia](https://appdonia.com), which deploys open-source apps on your own server:
+
+[![Deploy on Appdonia](https://appdonia.com/images/badges/deploy-on-appdonia.svg)](https://appdonia.com/self-host/remark42)
+
 ### Installation with Binary
 
 - download [archive for the stable release](https://github.com/umputun/remark42/releases)
