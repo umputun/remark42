@@ -63,6 +63,7 @@ type msgTmplData struct {
 	Email             string
 	UnsubscribeLink   string
 	ForAdmin          bool
+	Edited            bool   // the admin notification announces an edit of the comment
 	LinkHost          string // the host CommentLink and ParentCommentLink lead to, set in admin notifications only
 }
 
@@ -399,6 +400,9 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 	subject := "New reply to your comment"
 	if forAdmin {
 		subject = "New comment to your site"
+		if req.isEdit() {
+			subject = "Edited comment on your site"
+		}
 		if req.Comment.PendingApproval {
 			subject = fmt.Sprintf("%s is pending approval", subject)
 		}
@@ -451,6 +455,7 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 		Email:           email,
 		UnsubscribeLink: unsubscribeLink,
 		ForAdmin:        forAdmin,
+		Edited:          forAdmin && req.isEdit(),
 	}
 	// in case of message to admin, parent message might be empty
 	if req.Comment.ParentID != "" {

@@ -81,3 +81,14 @@ func TestSlack_HeldComment(t *testing.T) {
 	// a user-only request, such as a comment released from premoderation, sends nothing to the admin channel
 	assert.NoError(t, ts.Send(context.Background(), Request{Comment: store.Comment{ID: "1"}, Audience: AudienceUsers}))
 }
+
+// an edit is announced as one, and a new comment as new
+func TestSlack_MessageMarksEdit(t *testing.T) {
+	c := store.Comment{ID: "999", ParentID: "1", User: store.User{Name: "author"}}
+	parent := store.Comment{ID: "1", User: store.User{Name: "parent author"}}
+	assert.Equal(t, "New comment from author → parent author", slackMessage(Request{Comment: c, parent: parent}))
+
+	c.Edit = &store.Edit{Summary: "fix"}
+	assert.Equal(t, "Edited comment from author → parent author",
+		slackMessage(Request{Comment: c, parent: parent, Audience: AudienceAdmins}))
+}

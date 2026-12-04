@@ -708,3 +708,40 @@ func TestEmail_SendAudience(t *testing.T) {
 	assert.Contains(t, errAdminsOnly.Error(), "problem sending admin email notification")
 	assert.NotContains(t, errAdminsOnly.Error(), "user email notification", "a user target is not used for an admin-only request")
 }
+
+// the admin copy of an edit says it is one in its subject and heading; a reply notification to a user is not marked
+func TestEmail_AdminEditMarked(t *testing.T) {
+	// the templates shipped with the server, which admins receive
+	email, err := NewEmail(EmailParams{From: "from@example.org", AdminEmails: []string{"admin@example.org"}},
+		ntf.SMTPParams{Port: 99999})
+	require.NoError(t, err)
+	email.TokenGenFn = TokenGenFn
+
+	c := store.Comment{ID: "999", User: store.User{ID: "1", Name: "test_user"}, PostTitle: "test_title",
+		Edit: &store.Edit{Summary: "fix"}}
+	msg, err := email.buildMessageFromRequest(Request{Comment: c, Audience: AudienceAdmins}, "admin@example.org", true)
+	require.NoError(t, err)
+	assert.Equal(t, `Edited comment on your site for "test_title"`, msg.subject)
+	assert.Contains(t, msg.body, "<title>Edited comment on your site | Remark42</title>")
+	assert.Contains(t, msg.body, ">Edited comment from test_user on your site")
+	assert.NotContains(t, msg.body, "New comment")
+
+	c.PendingApproval = true
+	msg, err = email.buildMessageFromRequest(Request{Comment: c, Audience: AudienceAdmins}, "admin@example.org", true)
+	require.NoError(t, err)
+	assert.Equal(t, `Edited comment on your site is pending approval for "test_title"`, msg.subject)
+
+	c.PendingApproval = false
+	msg, err = email.buildMessageFromRequest(Request{Comment: c, Audience: AudienceUsers}, "user@example.org", false)
+	require.NoError(t, err)
+	assert.Equal(t, `New reply to your comment for "test_title"`, msg.subject)
+	assert.NotContains(t, msg.body, "Edited")
+
+	// a new comment keeps its wording
+	c.Edit = nil
+	msg, err = email.buildMessageFromRequest(Request{Comment: c, Audience: AudienceAll}, "admin@example.org", true)
+	require.NoError(t, err)
+	assert.Equal(t, `New comment to your site for "test_title"`, msg.subject)
+	assert.Contains(t, msg.body, ">New comment from test_user on your site")
+	assert.NotContains(t, msg.body, "Edited")
+}

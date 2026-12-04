@@ -815,6 +815,7 @@ func TestRest_UpdateNotification(t *testing.T) {
 	assert.Equal(t, "<p>spam text</p>\n", sent.Text, "announced the edited text, not the original")
 	require.NotNil(t, sent.Edit, "announced comment carries the edit mark")
 	assert.Equal(t, "my edit", sent.Edit.Summary)
+	assert.Empty(t, sent.User.IP, "the announced comment is the one other users read, without the author's IP hash")
 
 	// a delete is not announced, mailing the removed text out would defeat the removal
 	body, code = call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",

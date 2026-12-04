@@ -60,7 +60,7 @@ func (t *Telegram) Send(ctx context.Context, req Request) error {
 	msg := t.buildMessage(req)
 
 	if t.AdminChannelID != "" && req.Audience.includesAdmins() {
-		err := t.Telegram.Send(ctx, fmt.Sprintf("telegram:%s?parseMode=HTML", t.AdminChannelID), msg)
+		err := t.Telegram.Send(ctx, fmt.Sprintf("telegram:%s?parseMode=HTML", t.AdminChannelID), adminMessage(req, msg))
 		if err != nil {
 			errs = append(errs,
 				fmt.Errorf("problem sending admin telegram notification about comment ID %s to %s: %w",
@@ -121,6 +121,14 @@ func (t *Telegram) buildMessage(req Request) string {
 		msg += fmt.Sprintf("\n\n↦  <a href=%q>%s</a>", html.EscapeString(req.Comment.Locator.URL), ntf.EscapeTelegramText(shortenTitle(req.Comment.PostTitle)))
 	}
 
+	return msg
+}
+
+// adminMessage marks the message for the admin channel as an edit when it announces one
+func adminMessage(req Request, msg string) string {
+	if req.isEdit() {
+		return "<i>edited</i> " + msg
+	}
 	return msg
 }
 
