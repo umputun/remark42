@@ -1,9 +1,7 @@
-import '../../tests/browser-globals.ts';
-
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { displayWebsite, safeWebsite } from './profile-website.ts';
+import { displayWebsite, safeWebsite } from './website-url.ts';
 
 // the unsafe schemes are test data that must be rejected, never followed
 const SCRIPT_URL = ['javascript', 'alert(1)'].join(':');
