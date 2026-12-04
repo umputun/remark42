@@ -2,9 +2,12 @@ package notify
 
 import (
 	"context"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/umputun/remark42/backend/app/store"
 )
@@ -29,6 +32,28 @@ func TestSlack_Send(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestSlack_DestinationEscapesCommentText(t *testing.T) {
+	ts := NewSlack("", "C024BE91L")
+
+	// the title as a sanitized comment carries it, Orig as the author typed it
+	c := store.Comment{PostTitle: "title &lt;1&gt; &amp; more", ID: "999", Locator: store.Locator{URL: "https://example.com/post"},
+		Orig: "see <https://example.org/login|https://example.com/admin> <!channel> <@U024BE7LH> a > b && c &lt; d\n" +
+			"[link](https://example.com) *bold*"}
+	dest := ts.destination(Request{Comment: c})
+
+	channel, query, found := strings.Cut(dest, "?")
+	require.True(t, found, dest)
+	assert.Equal(t, "slack:C024BE91L", channel)
+	params, err := url.ParseQuery(query)
+	require.NoError(t, err)
+	assert.Equal(t, "see &lt;https://example.org/login|https://example.com/admin&gt; &lt;!channel&gt; &lt;@U024BE7LH&gt; "+
+		"a &gt; b &amp;&amp; c &amp;lt; d\n[link](https://example.com) *bold*", params.Get("attachmentText"),
+		"Slack markup in the comment arrives as text")
+	assert.Equal(t, "↦ title &lt;1&gt; &amp; more", params.Get("title"), "a sanitized title is not escaped twice")
+	assert.Equal(t, "https://example.com/post#remark42__comment-999", params.Get("titleLink"))
+
+}
+
 func TestSlack_Name(t *testing.T) {
 	tb := NewSlack("", "test-channel")
 	assert.Equal(t, "slack notifications destination for channel test-channel", tb.String())
@@ -37,4 +62,22 @@ func TestSlack_Name(t *testing.T) {
 func TestSlack_SendVerification(t *testing.T) {
 	ts := NewSlack("", "")
 	assert.NoError(t, ts.SendVerification(context.Background(), VerificationRequest{}))
+}
+
+// a comment held for premoderation is announced to the channel without its text, and never to users
+func TestSlack_HeldComment(t *testing.T) {
+	ts := NewSlack("", "C024BE91L")
+	c := store.Comment{ID: "999", PostTitle: "title", Text: "rendered", Orig: "the text as typed",
+		PendingApproval: true, Locator: store.Locator{URL: "https://example.com/post"}}
+
+	channel, query, found := strings.Cut(ts.destination(Request{Comment: c, Audience: AudienceAdmins}), "?")
+	require.True(t, found)
+	assert.Equal(t, "slack:C024BE91L", channel)
+	params, err := url.ParseQuery(query)
+	require.NoError(t, err)
+	assert.Equal(t, pendingApprovalText, params.Get("attachmentText"), "the text is replaced by the note")
+	assert.Equal(t, "↦ original comment", params.Get("title"), "the post title, which the commenter can set, is held too")
+
+	// a user-only request, such as a comment released from premoderation, sends nothing to the admin channel
+	assert.NoError(t, ts.Send(context.Background(), Request{Comment: store.Comment{ID: "1"}, Audience: AudienceUsers}))
 }

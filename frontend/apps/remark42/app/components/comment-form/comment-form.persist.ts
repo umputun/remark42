@@ -1,5 +1,5 @@
-import { getJsonItem, updateJsonItem } from 'common/local-storage';
-import { LS_SAVED_COMMENT_VALUE } from 'common/constants';
+import { getJsonItem, setJsonItem } from '../../common/local-storage.ts';
+import { LS_SAVED_COMMENT_VALUE } from '../../common/constants.ts';
 
 export function getPersistedComments() {
   return getJsonItem<Record<string, string>>(LS_SAVED_COMMENT_VALUE);
@@ -15,15 +15,13 @@ export function getPersistedComment(id: string | undefined): string | undefined 
 }
 
 export function updatePersistedComments(id: string, value: string) {
-  updateJsonItem(LS_SAVED_COMMENT_VALUE, { ...getPersistedComments(), [id]: value });
+  setJsonItem(LS_SAVED_COMMENT_VALUE, { ...getPersistedComments(), [id]: value });
 }
 
 export function removePersistedComment(id: string) {
-  updateJsonItem<Record<string, string> | null>(LS_SAVED_COMMENT_VALUE, (data) => {
-    if (!data) {
-      return null;
-    }
-    delete data[id];
-    return data;
-  });
+  const comments = getPersistedComments() || null;
+  if (comments) {
+    delete comments[id];
+  }
+  setJsonItem(LS_SAVED_COMMENT_VALUE, comments);
 }

@@ -27,12 +27,10 @@ export interface CookieOptions {
 }
 
 /**
- * Attributes an auth cookie has to carry to be delivered in the context the widget is running in.
- *
- * The name is never decorated. These cookies exist to be read by someone else: the JWT by the
- * backend, which looks for `JWT`, and the XSRF value by `fetcher`, which reads `XSRF-TOKEN`. A
- * `__Host-` prefix would satisfy neither, and the security it buys is worth nothing on a cookie
- * that no longer reaches its reader.
+ * Attributes that address an auth cookie in the context the widget is running in, so the widget can
+ * expire the cookies script can reach: the backend's XSRF cookies and the pair older versions of the
+ * widget wrote. `Partitioned` has to match the cookie being expired, or the browser treats the write
+ * as a different cookie and leaves the original in place. The backend expires its HttpOnly cookies.
  *
  * `SameSite` follows the embedding. Strict is right when the widget and the page share an origin
  * and keeps the cookie off cross-site requests entirely. It is fatal once they do not: a Strict
@@ -106,7 +104,7 @@ export function readCookie(cookies: string, name: string): string | undefined {
 
   try {
     return decodeURIComponent(matches[1]);
-  } catch (e) {
+  } catch {
     return matches[1];
   }
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +16,6 @@ import (
 	cache "github.com/go-pkgz/lcw/v2"
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
-	"github.com/google/uuid"
 	"github.com/skip2/go-qrcode"
 
 	"github.com/umputun/remark42/backend/app/rest"
@@ -30,20 +30,18 @@ type public struct {
 	readOnlyAge      int
 	commentFormatter *store.CommentFormatter
 	imageService     *image.Service
+	premoderator     Premoderator
 }
 
 type pubStore interface {
-	Create(comment store.Comment) (commentID string, err error)
 	Get(locator store.Locator, commentID string, user store.User) (store.Comment, error)
 	FindSince(locator store.Locator, sort string, user store.User, since time.Time) ([]store.Comment, error)
 	Last(siteID string, limit int, since time.Time, user store.User) ([]store.Comment, error)
 	User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error)
-	UserCount(siteID, userID string) (int, error)
+	UserCount(siteID, userID string, user store.User) (int, error)
 	Count(locator store.Locator) (int, error)
 	List(siteID string, limit, skip int) ([]store.PostInfo, error)
 	Info(locator store.Locator, readonlyAge int) (store.PostInfo, error)
-
-	ValidateComment(c *store.Comment) error
 	IsReadOnly(locator store.Locator) bool
 	Counts(siteID string, postIDs []string) ([]store.PostInfo, error)
 }
@@ -58,7 +56,7 @@ type pubStore interface {
 // format="tree" limits comments by top-level comments and all their replies,
 // and never returns parent comment with only part of replies.
 //
-// `count` in the response refers to total number of non-deleted comments,
+// `count` in the response refers to total number of comments that are neither deleted nor held for premoderation,
 // `count_left` to amount of comments left to be returned _including deleted_.
 func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
@@ -87,36 +85,42 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// not checked for a UUID: imported comments keep the IDs of the system they came from
 	offsetID := r.URL.Query().Get("offset_id")
-	if offsetID != "" {
-		if _, err = uuid.Parse(offsetID); err != nil {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "bad offset_id value", rest.ErrCommentNotFound)
-			return
-		}
-	}
 
 	log.Printf("[DEBUG] get comments for %+v, sort %s, format %s, since %v, limit %d, offset %s", locator, sort, format, since, limit, offsetID)
 
-	key := cache.NewKey(locator.SiteID).ID(URLKeyWithUser(r)).Scopes(locator.SiteID, locator.URL)
-	data, err := s.cache.Get(key, func() ([]byte, error) {
-		comments, e := s.dataService.FindSince(locator, sort, rest.GetUserOrEmpty(r), since)
+	key := cache.NewKey(locator.SiteID).ID(urlKey(r, true)).Scopes(locator.SiteID, locator.URL)
+	s.cachedJSON(w, r, key, func() (any, error) {
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.FindSince(locator, sort, user, since)
 		if e != nil {
 			comments = []store.Comment{} // error should clear comments and continue for post info
 		}
-		comments = s.applyView(comments, view)
+
+		unfilteredComments := slices.Clone(comments)
+		comments = s.premoderator.FilterVisibleTo(unfilteredComments, user)
 
 		var commentsInfo store.PostInfo
 		if info, ee := s.dataService.Info(locator, s.readOnlyAge); ee == nil {
 			commentsInfo = info
 		}
 
+		// counted before the view, which keeps only the id and the user and so loses which comments are held
 		if !since.IsZero() { // if since is set, number of comments can be different from total in the DB
 			commentsInfo.Count = 0
 			for _, c := range comments {
-				if !c.Deleted {
+				if !c.Deleted && !c.PendingApproval {
 					commentsInfo.Count++
 				}
 			}
+		}
+		comments = s.applyView(comments, view)
+		// the tree of the full comments keeps a held parent of a visible reply, masked, while the tree of the user
+		// view has every comment as a top-level node, as the view clears the parents
+		treeComments := unfilteredComments
+		if strings.EqualFold(view, "user") {
+			treeComments = comments
 		}
 
 		// post might be readonly without any comments, Info call will fail then and ReadOnly flag should be checked separately
@@ -124,60 +128,37 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 			commentsInfo.ReadOnly = true
 		}
 
-		var b []byte
-		switch format {
-		case "tree":
-			withInfo := treeWithInfo{Tree: service.MakeTree(comments, sort, limit, offsetID), Info: commentsInfo}
+		if format == "tree" {
+			withInfo := treeWithInfo{Tree: service.MakeTree(treeComments, sort, limit, offsetID, user, s.premoderator.IsAdmin(locator.SiteID, user)), Info: commentsInfo}
 			withInfo.Info.CountLeft = withInfo.CountLeft()
 			withInfo.Info.LastComment = withInfo.LastComment()
+			// a first page with more to come lists the pins of the later pages too; a whole thread holds its pins
+			if limit > 0 && offsetID == "" && withInfo.Info.CountLeft > 0 {
+				withInfo.Pinned = pinnedComments(comments)
+			}
 			if withInfo.Nodes == nil { // eliminate json nil serialization
 				withInfo.Nodes = []*service.Node{}
 			}
-			b, e = encodeJSONWithHTML(withInfo)
-		default:
-			if limit > 0 || offsetID != "" {
-				comments, commentsInfo.CountLeft = limitComments(comments, limit, offsetID)
-			}
-			if limit > 0 && len(comments) > 0 {
-				commentsInfo.LastComment = comments[len(comments)-1].ID
-			}
-			withInfo := commentsWithInfo{Comments: comments, Info: commentsInfo}
-			b, e = encodeJSONWithHTML(withInfo)
+			return withInfo, nil
 		}
-		return b, e
-	})
-
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't find comments", rest.ErrCommentNotFound)
-		return
-	}
-
-	if err = R.RenderJSONFromBytes(w, r, data); err != nil {
-		log.Printf("[WARN] can't render comments for post %+v", locator)
-	}
+		if limit > 0 || offsetID != "" {
+			comments, commentsInfo.CountLeft = limitComments(comments, limit, offsetID)
+		}
+		if limit > 0 && len(comments) > 0 {
+			commentsInfo.LastComment = comments[len(comments)-1].ID
+		}
+		return commentsWithInfo{Comments: comments, Info: commentsInfo}, nil
+	}, http.StatusBadRequest, "can't find comments", rest.ErrCommentNotFound)
 }
 
 // GET /info?site=siteID&url=post-url - get info about the post
 func (s *public) infoCtrl(w http.ResponseWriter, r *http.Request) {
 	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
 
-	key := cache.NewKey(locator.SiteID).ID(URLKey(r)).Scopes(locator.SiteID, locator.URL)
-	data, err := s.cache.Get(key, func() ([]byte, error) {
-		info, e := s.dataService.Info(locator, s.readOnlyAge)
-		if e != nil {
-			return nil, e
-		}
-		return encodeJSONWithHTML(info)
-	})
-
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get post info", rest.ErrPostNotFound)
-		return
-	}
-
-	if err = R.RenderJSONFromBytes(w, r, data); err != nil {
-		log.Printf("[WARN] can't render info for post %+v", locator)
-	}
+	key := cache.NewKey(locator.SiteID).ID(urlKey(r, false)).Scopes(locator.SiteID, locator.URL)
+	s.cachedJSON(w, r, key, func() (any, error) {
+		return s.dataService.Info(locator, s.readOnlyAge)
+	}, http.StatusBadRequest, "can't get post info", rest.ErrPostNotFound)
 }
 
 // GET /last/{limit}?site=siteID&since=unix_ts_msec - last comments for the siteID, across all posts, sorted by time, optionally
@@ -197,25 +178,20 @@ func (s *public) lastCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := cache.NewKey(siteID).ID(URLKeyWithUser(r)).Scopes(lastCommentsScope, lastVotesScope)
-	data, err := s.cache.Get(key, func() ([]byte, error) {
-		comments, e := s.dataService.Last(siteID, limit, sinceTime, rest.GetUserOrEmpty(r))
+	key := cache.NewKey(siteID).ID(urlKey(r, true)).Scopes(siteID, lastCommentsScope, lastVotesScope)
+	s.cachedJSON(w, r, key, func() (any, error) {
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.Last(siteID, limit, sinceTime, user)
 		if e != nil {
 			return nil, e
 		}
+
 		// filter deleted from last comments view. Blocked marked as deleted and will sneak in without
-		filterDeleted := filterComments(comments, func(c store.Comment) bool { return !c.Deleted })
-		return encodeJSONWithHTML(filterDeleted)
-	})
-
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't get last comments", rest.ErrInternal)
-		return
-	}
-
-	if err = R.RenderJSONFromBytes(w, r, data); err != nil {
-		log.Printf("[WARN] can't render last comments for site %s", siteID)
-	}
+		deleteFilter := func(c store.Comment) bool { return !c.Deleted }
+		comments = filterComments(comments, deleteFilter)
+		// we don't want to leak unapproved comments
+		return s.premoderator.FilterVisibleTo(comments, user), nil
+	}, http.StatusInternalServerError, "can't get last comments", rest.ErrInternal)
 }
 
 // GET /id/{id}?site=siteID&url=post-url - gets a comment by id
@@ -225,10 +201,18 @@ func (s *public) commentByIDCtrl(w http.ResponseWriter, r *http.Request) {
 	url := r.URL.Query().Get("url")
 
 	log.Printf("[DEBUG] get comments by id %s, %s %s", id, siteID, url)
+	user := rest.GetUserOrEmpty(r)
 
-	comment, err := s.dataService.Get(store.Locator{SiteID: siteID, URL: url}, id, rest.GetUserOrEmpty(r))
+	comment, err := s.dataService.Get(store.Locator{SiteID: siteID, URL: url}, id, user)
 	if err != nil {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get comment by id", rest.ErrCommentNotFound)
+		return
+	}
+
+	if !s.premoderator.VisibleTo(comment, user) {
+		// the answer of a comment that does not exist, so a held one is not revealed by a different error
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no value for %s", id),
+			"can't get comment by id", rest.ErrCommentNotFound)
 		return
 	}
 
@@ -252,39 +236,35 @@ func (s *public) findUserCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 
 	limit, skip := getNumWithDef("limit"), getNumWithDef("skip")
 
-	resp := struct {
+	type userComments struct {
 		Comments []store.Comment `json:"comments"`
 		Count    int             `json:"count"`
-	}{}
+	}
 
 	log.Printf("[DEBUG] get comments for userID %s, %s", userID, siteID)
 
-	key := cache.NewKey(siteID).ID(URLKeyWithUser(r)).Scopes(userID, siteID)
-	data, err := s.cache.Get(key, func() ([]byte, error) {
-		comments, e := s.dataService.User(siteID, userID, limit, skip, rest.GetUserOrEmpty(r))
-		if e != nil {
-			if strings.Contains(e.Error(), "no comments for user") { // store returns this error when no comments found
-				resp.Comments, resp.Count = []store.Comment{}, 0
-				return encodeJSONWithHTML(resp)
-			}
-			return nil, e
-		}
-		comments = filterComments(comments, func(c store.Comment) bool { return !c.Deleted })
-		count, e := s.dataService.UserCount(siteID, userID)
+	key := cache.NewKey(siteID).ID(urlKey(r, true)).Scopes(userID, siteID)
+	s.cachedJSON(w, r, key, func() (any, error) {
+		user := rest.GetUserOrEmpty(r)
+		comments, e := s.dataService.User(siteID, userID, limit, skip, user)
 		if e != nil {
 			return nil, e
 		}
-		resp.Comments, resp.Count = comments, count
-		return encodeJSONWithHTML(resp)
-	})
 
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get comment by user id", rest.ErrCommentNotFound)
-		return
-	}
-	if err = R.RenderJSONFromBytes(w, r, data); err != nil {
-		log.Printf("[WARN] can't render found comments for user %s", userID)
-	}
+		// filter deleted from the user's comments view. Blocked users' comments are marked as deleted
+		// and would sneak in without
+		deleteFilter := func(c store.Comment) bool { return !c.Deleted }
+		comments = filterComments(comments, deleteFilter)
+		// we don't want to leak unapproved comments
+		comments = s.premoderator.FilterVisibleTo(comments, user)
+
+		count, e := s.dataService.UserCount(siteID, userID, user)
+		if e != nil {
+			return nil, e
+		}
+		return userComments{Comments: comments, Count: count}, nil
+
+	}, http.StatusBadRequest, "can't get comment by user id", rest.ErrCommentNotFound)
 }
 
 // GET /count?site=siteID&url=post-url - get number of comments for given post
@@ -308,28 +288,16 @@ func (s *public) countMultiCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// key could be long for multiple posts, make it sha1
-	k := URLKey(r) + strings.Join(posts, ",")
+	// key could be long for multiple posts, make it sha1. Every post is quoted and the list is kept apart
+	// from the request url, which holds no line break, so different lists never share a key
+	k := fmt.Sprintf("%s\n%q", urlKey(r, false), posts)
 	h := sha1.Sum([]byte(k)) // nolint
 	sha := base64.URLEncoding.EncodeToString(h[:])
 
 	key := cache.NewKey(siteID).ID(sha).Scopes(siteID)
-	data, err := s.cache.Get(key, func() ([]byte, error) {
-		counts, e := s.dataService.Counts(siteID, posts)
-		if e != nil {
-			return nil, e
-		}
-		return encodeJSONWithHTML(counts)
-	})
-
-	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get counts for "+siteID, rest.ErrSiteNotFound)
-		return
-	}
-
-	if err = R.RenderJSONFromBytes(w, r, data); err != nil {
-		log.Printf("[WARN] can't render comments counters site %s", siteID)
-	}
+	s.cachedJSON(w, r, key, func() (any, error) {
+		return s.dataService.Counts(siteID, posts)
+	}, http.StatusBadRequest, "can't get counts for "+siteID, rest.ErrSiteNotFound)
 }
 
 // GET /list?site=siteID&limit=50&skip=10 - list posts with comments
@@ -344,22 +312,29 @@ func (s *public) listCtrl(w http.ResponseWriter, r *http.Request) {
 		skip = v
 	}
 
-	key := cache.NewKey(siteID).ID(URLKey(r)).Scopes(siteID)
+	key := cache.NewKey(siteID).ID(urlKey(r, false)).Scopes(siteID)
+	s.cachedJSON(w, r, key, func() (any, error) {
+		return s.dataService.List(siteID, limit, skip)
+	}, http.StatusBadRequest, "can't get list of comments for "+siteID, rest.ErrSiteNotFound)
+}
+
+// cachedJSON responds with the JSON of what load returns, cached under key. A load error is not cached
+// and is sent as a JSON error with errStatus, errDetails and errCode
+func (s *public) cachedJSON(w http.ResponseWriter, r *http.Request, key cache.Key, load func() (any, error),
+	errStatus int, errDetails string, errCode int) {
 	data, err := s.cache.Get(key, func() ([]byte, error) {
-		posts, e := s.dataService.List(siteID, limit, skip)
+		v, e := load()
 		if e != nil {
 			return nil, e
 		}
-		return encodeJSONWithHTML(posts)
+		return encodeJSONWithHTML(v)
 	})
-
 	if err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get list of comments for "+siteID, rest.ErrSiteNotFound)
+		rest.SendErrorJSONFromHelper(w, r, errStatus, err, errDetails, errCode)
 		return
 	}
-
 	if err = R.RenderJSONFromBytes(w, r, data); err != nil {
-		log.Printf("[WARN] can't render posts list for site %s", siteID)
+		log.Printf("[WARN] can't render %s, %v", r.URL.Path, err)
 	}
 }
 
@@ -368,7 +343,7 @@ func (s *public) listCtrl(w http.ResponseWriter, r *http.Request) {
 // 7-day client cache of the success path.
 func sendPictureError(w http.ResponseWriter, r *http.Request, status int, err error, details string, code int) {
 	w.Header().Set("Cache-Control", "no-store")
-	rest.SendErrorJSON(w, r, status, err, details, code)
+	rest.SendErrorJSONFromHelper(w, r, status, err, details, code)
 }
 
 // GET /picture/{user}/{id} - get picture
@@ -402,7 +377,7 @@ func (s *public) loadPictureCtrl(w http.ResponseWriter, r *http.Request) {
 	// limits ARE preserved verbatim by resize, so the browser defense relies on the
 	// response headers (validated Content-Type + nosniff + strict CSP +
 	// Content-Disposition: inline), not on byte normalization. Picture IDs are limited
-	// to image.SafeIDSegment (alphanumeric xid-generated guids), so the comma split
+	// to image.SafeIDSegment (alphanumeric generated guids), so the comma split
 	// inside rest.EtagMatches cannot collide; if the ID format ever changes, revisit.
 	etag := `"` + id + `"`
 	w.Header().Set("Etag", etag)
@@ -496,10 +471,17 @@ func (s *public) parseSince(r *http.Request) (time.Time, error) {
 	return sinceTS, nil
 }
 
+// pinnedComments returns the pinned comments that are not deleted, oldest first
+func pinnedComments(comments []store.Comment) []store.Comment {
+	res := filterComments(comments, func(c store.Comment) bool { return c.Pin && !c.Deleted })
+	slices.SortStableFunc(res, func(a, b store.Comment) int { return a.Timestamp.Compare(b.Timestamp) })
+	return res
+}
+
 // limitComments returns limited list of comments and count of comments left after limit.
 // If offsetID is provided, the list will be sliced starting from the comment with this ID.
 // If offsetID is not found, the full list will be returned.
-// It's used for only "
+// It's used only for the plain format of GET /find; service.MakeTree limits the tree format.
 func limitComments(c []store.Comment, limit int, offsetID string) (comments []store.Comment, countLeft int) {
 	if offsetID != "" {
 		for i, comment := range c {

@@ -10,7 +10,7 @@
   }
 
   & a {
-    color: var(--color9);
+    color: rgb(var(--link-color));
     text-decoration: underline;
 
     &:hover {
@@ -19,15 +19,31 @@
   }
 
   & img {
+    /* the one height limit, which the width of a sized image is worked out from as well */
+    --max-height: 300px;
+
     max-width: 100%;
-    max-height: 300px;
+    max-height: var(--max-height);
+  }
+
+  /* the server gives an image it holds its own width and height and the class, and the widget copies
+     them into --width and --height (common/sized-images.ts). The image is as wide as its own width and
+     the height limit allow, max-width narrows it to the column, and its height follows from its width,
+     so the browser keeps its space before the image loads. The column stays out of the width itself:
+     in a table cell a percentage there has nothing to resolve against before the image loads. contain
+     keeps the picture's shape in a box a stored rounded size makes a fraction off */
+  & img.sized {
+    /* set by common/sized-images.ts */
+    width: min(calc(var(--width) * 1px), calc(var(--max-height) * var(--width) / var(--height)));
+    height: auto;
+    object-fit: contain;
   }
 
   & blockquote {
     padding-block: 12px;
     padding-inline: 16px 8px;
     border-inline-start: 2px solid;
-    border-inline-start-color: var(--color45);
+    border-inline-start-color: rgb(var(--shadow-color));
   }
 
   & p,
@@ -44,20 +60,22 @@
     & th {
       text-align: start;
       font-weight: 600;
+      background-color: rgb(var(--primary-color));
+      color: rgb(var(--inverse-text-color));
     }
 
     & th,
     & td {
       padding: 6px 13px;
-      border: 1px solid var(--color16);
+      border: 1px solid rgb(var(--line-brighter-color));
     }
 
     & tr {
-      border-top: 1px solid var(--color43);
-      background-color: var(--color6);
+      border-top: 1px solid rgb(var(--line-color));
+      background-color: rgb(var(--primary-background-color));
 
       &:nth-child(2n) {
-        background-color: var(--color21);
+        background-color: rgb(var(--highlight-color));
       }
     }
   }
@@ -72,7 +90,7 @@
 
   & hr {
     border-width: 0 0 1px 0;
-    border-color: var(--color21);
+    border-color: rgb(var(--line-brighter-color));
   }
 
   & code {
@@ -206,39 +224,43 @@
       color: var(--chroma-06);
     }
   }
+
+  /* a table header is filled with the primary color, which links and inline code would otherwise
+     be drawn in or close to; here they take the header's own text color */
+  & table th a,
+  & table th code {
+    color: inherit;
+  }
 }
 
 .dark .raw-content {
-  /* Syntax Highlight Colors */
-  --chroma-bg: rgb(255, 255, 255, 0.05);
-  --chroma-base: #a0b2b2;
-  --chroma-c: #586e75;
-  --chroma-01: #9ef203;
-  --chroma-03: rgb(80, 180, 252);
-  --chroma-05: #a7ec07;
-  --chroma-06: #ed403d;
-  --chroma-07: #a1e6fb;
-
   & blockquote {
-    border-inline-start-color: var(--color44);
+    border-inline-start-color: rgb(var(--lighter-text-color));
   }
 
   & table {
+    /* white on the dark theme's teal would be 3.5:1, too little for text */
+    & th {
+      background-color: rgb(var(--highlight-color));
+      color: rgb(var(--primary-text-color));
+    }
+
     & th,
     & td {
-      border: 1px solid var(--color24);
+      border: 1px solid rgb(var(--line-brighter-color));
     }
 
     & tr {
-      background-color: var(--color8);
+      background-color: rgb(var(--primary-background-color));
 
+      /* the base stripe, --highlight-color, would put links at 3.6:1 here; this keeps them at 4.4:1 */
       &:nth-child(2n) {
-        background-color: var(--color23);
+        background-color: rgb(var(--secondary-background-color));
       }
     }
   }
 
   & hr {
-    border-color: var(--color22);
+    border-color: rgb(var(--line-brighter-color));
   }
 }

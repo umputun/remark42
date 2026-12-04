@@ -4,8 +4,8 @@
  *
  * Kept apart from fetcher.ts so they can be tested without a fetch, a document or a bundler. That
  * module reaches settings, cookies and StaticStore, all of which read browser globals at import
- * time, and its jest suite spends most of its length faking those instead of exercising these
- * rules. The clock reading in particular turns on the date header being absent or unparsable,
+ * time, and a test of it spends most of its length standing in for those instead of exercising
+ * these rules. The clock reading in particular turns on the date header being absent or unparsable,
  * which no browser test can arrange, since the server always sends a good one.
  */
 
@@ -16,27 +16,95 @@ export type Payload = BodyInit | Record<string, unknown> | null;
 export const JWT_HEADER = 'X-JWT';
 /** Header name for XSRF token */
 export const XSRF_HEADER = 'X-XSRF-TOKEN';
+/** Header marking a framed widget's request for the backend's embedded-session handling; see frameHeaders */
+export const PARTITIONED_COOKIE_HEADER = 'X-Remark42-Partitioned-Cookie';
 
 /**
- * Decodes a JWT payload, or returns null when it cannot.
+ * Decodes a JWT payload, and throws when the token has none that parses.
  *
  * base64url is not base64: it swaps two characters of the alphabet, and a token carrying either of
- * them decodes to nonsense without the substitution. Returning null instead of throwing is what
+ * them decodes to nonsense without the substitution. The JSON is UTF-8, so a name in the payload
+ * reads as written.
+ */
+function decodePayload(token: string): unknown {
+  const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+/**
+ * Decodes a JWT payload, or returns null when it cannot. Returning null instead of throwing is what
  * lets a request whose token this widget cannot read still be sent.
  */
 export function jwtPayload(token: string): Record<string, unknown> | null {
   try {
-    const base64Url = token.split('.')[1];
-
-    if (!base64Url) {
+    if (!token.split('.')[1]) {
       return null;
     }
 
-    return JSON.parse(atob(base64Url.replace(/-/g, '+').replace(/_/g, '/')));
+    return decodePayload(token) as Record<string, unknown> | null;
   } catch (e) {
     console.error('Failed to parse JWT payload', e);
     return null;
   }
+}
+
+/** Whether a JWT's `exp` has passed; throws when the token has no payload that parses. */
+export function isJwtExpired(token: string): boolean {
+  const { exp } = decodePayload(token) as { exp: number };
+
+  return exp * 1000 < Date.now();
+}
+
+/**
+ * How long a JWT was issued for, in milliseconds, or null when the token does not say.
+ *
+ * The difference of two claims the server wrote with one clock, so it holds whatever the client
+ * clock reads. Comparing `exp` with the client clock instead would end a session early, or never,
+ * on a machine whose clock is off.
+ *
+ * Zero or less is an answer and not a missing one: the backend can hand over a token that had
+ * already expired when it was written, by setting new claims on an expired token, and such a token
+ * has to count as expired from the start instead of as one that never expires.
+ */
+export function jwtLifetimeMs(payload: Record<string, unknown> | null): number | null {
+  const { exp, iat } = payload ?? {};
+
+  if (typeof exp !== 'number' || typeof iat !== 'number') {
+    return null;
+  }
+
+  return (exp - iat) * 1000;
+}
+
+/**
+ * Whether a url is on the given origin. A url that cannot be parsed is on no origin.
+ */
+export function sameOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The header the widget's frame sends with every request when another host frames it, and nothing
+ * otherwise.
+ *
+ * The backend answers it with the frame's own pair of cookies, `__Host-JWT-EMBEDDED` and
+ * `__Host-XSRF-TOKEN-EMBEDDED`, set as Partitioned, the only form a browser blocking third-party
+ * cookies keeps, unless the frame sends remark42's own session for the same account. Script cannot
+ * be relied on to write such a cookie itself: WebKit refuses a partitioned `JWT` from script while
+ * an HttpOnly cookie of that name exists for the same host outside the frame. Over http there is
+ * nothing to ask for, since a partitioned cookie has to be Secure.
+ *
+ * Only a document on the api's own origin asks. The fetcher also runs on a host page, in the
+ * last-comments widget, where the request is cross-origin: a header outside the backend's CORS
+ * list would cost that request a preflight it fails, for cookies the page has no use for.
+ */
+export function frameHeaders(isThirdParty: boolean, isSecure: boolean, isOwnOrigin: boolean): Record<string, string> {
+  return isThirdParty && isSecure && isOwnOrigin ? { [PARTITIONED_COOKIE_HEADER]: '1' } : {};
 }
 
 /**
@@ -88,7 +156,7 @@ export function requestURL(baseUrl: string, uri: string, query: QueryParams, sit
  */
 export function requestBody(
   body: Payload | undefined,
-  siteId: string
+  siteId: string,
 ): { body: BodyInit | null | undefined; headers: Record<string, string> } {
   if (body instanceof FormData) {
     return { body, headers: {} };

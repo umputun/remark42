@@ -19,14 +19,15 @@ var ErrSiteNotFound = errors.New("not found")
 // NOTE: matryer/moq should be installed globally and works with `go generate ./...`
 //go:generate moq --out engine_mock.go . Interface
 
-// Interface defines methods provided by low-level storage engine
+// Interface defines methods provided by low-level storage engine.
+// A user with no comments on an existing site is not an error: Find returns an empty list and Count returns zero.
 type Interface interface {
 	Create(comment store.Comment) (commentID string, err error) // create new comment, avoid dups by id
-	Update(comment store.Comment) error                         // update comment, mutable parts only
+	Update(comment store.Comment) error                         // update comment, mutable parts only; fails for a deleted comment
 	Get(req GetRequest) (store.Comment, error)                  // get comment by id
 	Find(req FindRequest) ([]store.Comment, error)              // find comments for locator or site
 	Info(req InfoRequest) ([]store.PostInfo, error)             // get post(s) meta info
-	Count(req FindRequest) (int, error)                         // get count for post or user
+	Count(req FindRequest) (int, error)                         // get count for post or user, see FindRequest.AdminRequest
 	Delete(req DeleteRequest) error                             // Delete post(s), user, comment, user details, or everything
 	Flag(req FlagRequest) (bool, error)                         // set and get flags
 	ListFlags(req FlagRequest) ([]any, error)                   // get list of flagged keys, like blocked & verified user
@@ -53,6 +54,10 @@ type FindRequest struct {
 	Since   time.Time     `json:"since"`             // time limit for found results
 	Limit   int           `json:"limit,omitempty"`
 	Skip    int           `json:"skip,omitempty"`
+	// AdminRequest includes the comments held for premoderation in the site's last comments, a user's comments
+	// and a user's count. A post's comments include them whatever it says, as the tree needs them, and a post's
+	// count never does. A remote store built before premoderation ignores it and drops the hold
+	AdminRequest bool `json:"admin_request,omitempty"`
 }
 
 // InfoRequest is the input of Info operation used to get meta data about posts
@@ -98,6 +103,9 @@ const (
 	UserEmail = UserDetail("email")
 	// UserTelegram is a user telegram
 	UserTelegram = UserDetail("telegram")
+	// UserGithubAccount is the user ID made from the numeric GitHub account ID of the account that the
+	// login-based GitHub user ID belongs to
+	UserGithubAccount = UserDetail("github_account")
 	// UserWebsite is a user website, shown as a link in the user's profile
 	UserWebsite = UserDetail("website")
 	// AllUserDetails used for listing and deletion requests
@@ -121,7 +129,9 @@ type UserDetailEntry struct {
 	UserID   string `json:"user_id"`            // duplicate user's id to use this structure not only embedded but separately
 	Email    string `json:"email,omitempty"`    // UserEmail
 	Telegram string `json:"telegram,omitempty"` // UserTelegram
-	Website  string `json:"website,omitempty"`  // UserWebsite
+	// GithubAccount is UserGithubAccount
+	GithubAccount string `json:"github_account,omitempty"`
+	Website       string `json:"website,omitempty"` // UserWebsite
 }
 
 // UserDetailRequest is the input for both get/set for details, like email
@@ -140,41 +150,34 @@ const (
 
 // SortComments is for engines can't sort data internally
 func SortComments(comments []store.Comment, sortFld string) []store.Comment {
-	sort.Slice(comments, func(i, j int) bool {
-		switch sortFld {
-		case "+time", "-time", "time", "+active", "-active", "active":
-			if strings.HasPrefix(sortFld, "-") {
-				return comments[i].Timestamp.After(comments[j].Timestamp)
-			}
-			return comments[i].Timestamp.Before(comments[j].Timestamp)
-
-		case "+score", "-score", "score":
-			if strings.HasPrefix(sortFld, "-") {
-				if comments[i].Score == comments[j].Score {
-					return comments[i].Timestamp.Before(comments[j].Timestamp)
-				}
-				return comments[i].Score > comments[j].Score
-			}
-			if comments[i].Score == comments[j].Score {
-				return comments[i].Timestamp.Before(comments[j].Timestamp)
-			}
-			return comments[i].Score < comments[j].Score
-
-		case "+controversy", "-controversy", "controversy":
-			if strings.HasPrefix(sortFld, "-") {
-				if comments[i].Controversy == comments[j].Controversy {
-					return comments[i].Timestamp.Before(comments[j].Timestamp)
-				}
-				return comments[i].Controversy > comments[j].Controversy
-			}
-			if comments[i].Controversy == comments[j].Controversy {
-				return comments[i].Timestamp.Before(comments[j].Timestamp)
-			}
-			return comments[i].Controversy < comments[j].Controversy
-
-		default:
-			return comments[i].Timestamp.Before(comments[j].Timestamp)
-		}
-	})
+	sort.Slice(comments, func(i, j int) bool { return LessComments(&comments[i], &comments[j], sortFld) })
 	return comments
+}
+
+// LessComments reports whether comment a sorts before b by sortFld: time, active, score or controversy,
+// optionally prefixed with + for ascending or - for descending order. Active sorts by Timestamp here.
+// Equal scores or controversies, and any other sortFld, sort by Timestamp, oldest first.
+func LessComments(a, b *store.Comment, sortFld string) bool {
+	desc := strings.HasPrefix(sortFld, "-")
+	switch sortFld {
+	case "+time", "-time", "time", "+active", "-active", "active":
+		if desc {
+			return a.Timestamp.After(b.Timestamp)
+		}
+	case "+score", "-score", "score":
+		if a.Score != b.Score {
+			if desc {
+				return a.Score > b.Score
+			}
+			return a.Score < b.Score
+		}
+	case "+controversy", "-controversy", "controversy":
+		if a.Controversy != b.Controversy {
+			if desc {
+				return a.Controversy > b.Controversy
+			}
+			return a.Controversy < b.Controversy
+		}
+	}
+	return a.Timestamp.Before(b.Timestamp)
 }

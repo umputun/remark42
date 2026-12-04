@@ -9,14 +9,11 @@ package server
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/go-pkgz/jrpc"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/umputun/remark42/backend/app/store/image"
@@ -50,11 +47,7 @@ func gopherPNGBytes() []byte {
 }
 
 func TestRPC_imgLoadHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ri := image.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ri := image.RPC{Client: prepTestStore(t)}
 	// save
 	id := "test_img"
 	err := ri.Save(id, gopherPNGBytes())
@@ -88,21 +81,13 @@ func TestRPC_imgLoadHndl(t *testing.T) {
 }
 
 func TestRPC_imgCommitHndlFail(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ri := image.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ri := image.RPC{Client: prepTestStore(t)}
 	err := ri.Commit("test_id")
 	assert.EqualError(t, err, "failed to commit test_id, not found in staging")
 }
 
 func TestRPC_imgCleanupHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ri := image.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ri := image.RPC{Client: prepTestStore(t)}
 
 	// save
 	id := "test_img"
@@ -142,11 +127,7 @@ func TestRPC_imgCleanupHndl(t *testing.T) {
 }
 
 func TestRPC_imgInfoHndl(t *testing.T) {
-	port, teardown := prepTestStore(t)
-	defer teardown()
-	api := fmt.Sprintf("http://localhost:%d/test", port)
-
-	ri := image.RPC{Client: jrpc.Client{API: api, Client: http.Client{Timeout: 1 * time.Second}}}
+	ri := image.RPC{Client: prepTestStore(t)}
 
 	// get info on empty storage, should be zero
 	info, err := ri.Info()

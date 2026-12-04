@@ -50,8 +50,7 @@ func TestHarness_ReaderIPRequestScope(t *testing.T) {
 		{name: "non-http scheme", rawURL: "ftp://remark42:8080/file", want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, requestNeedsReaderIP(tc.rawURL), tc.rawURL)
-			assert.Equal(t, tc.want, readerIPRoutePattern.MatchString(tc.rawURL), "route pattern: "+tc.rawURL)
+			assert.Equal(t, tc.want, readerIPRoutePattern.MatchString(tc.rawURL), tc.rawURL)
 		})
 	}
 }
@@ -64,7 +63,7 @@ func TestHarness_ForwardedIPSeparatesAuthLimiter(t *testing.T) {
 		err    error
 	}
 	status := func(ip string) result {
-		req, err := http.NewRequest(http.MethodGet, probeURL+"/auth/status?site=remark", http.NoBody)
+		req, err := http.NewRequest(http.MethodGet, probeURL+"/auth/list?site=remark", http.NoBody)
 		if err != nil {
 			return result{err: err}
 		}
@@ -127,7 +126,7 @@ func TestHarness_BrowserContextsHaveIndependentAuthLimiters(t *testing.T) {
 	}
 	burst := func(page playwright.Page) burstResult {
 		value, err := page.Evaluate(`url => Promise.all([fetch(url), fetch(url)]).then(rs => rs.map(r => r.status))`,
-			probeURL+"/auth/status?site=remark")
+			probeURL+"/auth/list?site=remark")
 		if err != nil {
 			return burstResult{err: err}
 		}

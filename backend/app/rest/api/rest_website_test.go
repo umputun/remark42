@@ -14,8 +14,7 @@ import (
 )
 
 func TestRest_UserWebsite(t *testing.T) {
-	ts, srv, teardown := startupT(t)
-	defer teardown()
+	ts, srv := startupT(t)
 
 	send := func(method, url, body, tkn string, basicAuth bool) (int, string) {
 		t.Helper()

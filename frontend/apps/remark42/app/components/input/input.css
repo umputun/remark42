@@ -1,0 +1,90 @@
+.input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgb(var(--line-color));
+  border-radius: 4px;
+  margin: 0;
+  padding: 0 8px;
+  height: 36px;
+  font-size: 16px;
+  font-family: inherit;
+  background-color: rgb(var(--primary-background-color));
+  color: rgb(var(--primary-text-color));
+
+  &:hover {
+    border-color: rgb(var(--line-brighter-color));
+  }
+
+  &:focus {
+    box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
+    border-color: rgb(var(--primary-color));
+    outline: none;
+  }
+
+  &:disabled {
+    background-color: rgb(var(--highlight-color));
+    border-color: rgb(var(--line-color));
+  }
+
+  &::placeholder {
+    color: rgb(var(--lighter-text-color));
+    -webkit-text-fill-color: rgb(var(--lighter-text-color));
+  }
+
+  /* dir="auto" only sniffs the field's own value, never the placeholder, so an
+     empty field stays direction: ltr even when its placeholder is Hebrew or Arabic.
+     Falling back to the ancestor's direction while the placeholder is showing fixes that,
+     since the placeholder text always matches the active locale's direction; it stops applying
+     the moment real input exists, so mid-typing auto-detection is unaffected. */
+  &:placeholder-shown {
+    direction: inherit;
+  }
+}
+
+.input:-webkit-autofill {
+  box-shadow: 0 0 0 1000px rgb(var(--primary-background-color)) inset;
+  -webkit-text-fill-color: rgb(var(--primary-text-color));
+
+  &:focus {
+    box-shadow:
+      0 0 0 1000px rgb(var(--primary-background-color)) inset,
+      0 0 0 2px rgb(var(--primary-color), 0.4);
+  }
+
+  &::placeholder {
+    -webkit-text-fill-color: rgb(var(--lighter-text-color));
+  }
+}
+
+.dark {
+  & .input {
+    background-color: rgb(var(--secondary-background-color));
+    color: rgb(var(--primary-text-color), 0.8);
+
+    &:focus {
+      border-color: rgb(var(--primary-color));
+      box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
+    }
+
+    &::placeholder {
+      color: rgb(var(--primary-text-color), 0.6);
+      -webkit-text-fill-color: rgb(var(--primary-text-color), 0.6);
+    }
+  }
+
+  & .input:-webkit-autofill {
+    box-shadow: 0 0 0 1000px rgb(var(--secondary-background-color)) inset;
+    -webkit-text-fill-color: rgb(var(--primary-text-color), 0.8);
+
+    &:focus {
+      box-shadow:
+        0 0 0 1000px rgb(var(--secondary-background-color)) inset,
+        0 0 0 2px rgb(var(--primary-color), 0.4);
+      -webkit-text-fill-color: rgb(var(--primary-text-color), 0.8);
+    }
+
+    &::placeholder {
+      -webkit-text-fill-color: rgb(var(--primary-text-color), 0.4);
+    }
+  }
+}

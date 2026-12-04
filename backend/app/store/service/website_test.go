@@ -49,7 +49,7 @@ func TestNormalizeWebsite(t *testing.T) {
 		{in: "http://1.2.3.0x", ok: false},
 		{in: "http://example.0x1", ok: false},
 		{in: "http://\uff11\uff12\uff17.\uff10.\uff10.\uff11", ok: false}, // fullwidth 127.0.0.1
-		{in: "http://127\u30020\u30020\u30021", ok: false},                    // ideographic full stops
+		{in: "http://127\u30020\u30020\u30021", ok: false},                // ideographic full stops
 		{in: "http://ex%61mple.com", ok: false},
 		// domains that only look numeric stay valid
 		{in: "https://1.example.com", out: "https://1.example.com", ok: true},
@@ -72,8 +72,7 @@ func TestNormalizeWebsite(t *testing.T) {
 }
 
 func TestService_UserWebsite(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond, AdminStore: admin.NewStaticKeyStore("secret 123")}
 
 	res, err := b.SetUserWebsite("radio-t", "u1", "example.com/me")
@@ -100,8 +99,7 @@ func TestService_UserWebsite(t *testing.T) {
 }
 
 func TestService_UserWebsiteOnComments(t *testing.T) {
-	eng, teardown := prepStoreEngine(t)
-	defer teardown()
+	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond, AdminStore: admin.NewStaticKeyStore("secret 123")}
 
 	_, err := b.SetUserWebsite("radio-t", "user1", "https://user1.example.com")

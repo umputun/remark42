@@ -3,6 +3,7 @@ worth: later
 where: backend/app/rest/api/middleware_test.go:246
 added: 2026-08-18
 ---
+
 # TestRest_securityHeaders deadlocks the whole api suite on macOS
 
 `cd backend/app && go test -timeout=300s -count 1 ./...` fails on macOS with the `app/rest/api` package

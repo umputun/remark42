@@ -1,20 +1,25 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
+	"crypto/md5"  //nolint:gosec // the hash gravatar looks pictures up by, not for security
 	"crypto/sha1" //nolint:gosec // used only for stable ID hashing, not for security
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,7 +28,6 @@ import (
 	log "github.com/go-pkgz/lgr"
 	ntf "github.com/go-pkgz/notify"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/kyokomi/emoji/v2"
 	bolt "go.etcd.io/bbolt"
 	"golang.org/x/oauth2"
 
@@ -37,6 +41,7 @@ import (
 	"github.com/umputun/remark42/backend/app/migrator"
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/providers"
+	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/rest/api"
 	"github.com/umputun/remark42/backend/app/rest/proxy"
 	"github.com/umputun/remark42/backend/app/safehttp"
@@ -79,8 +84,8 @@ type ServerCommand struct {
 	CriticalScore              int           `long:"critical-score" env:"CRITICAL_SCORE" default:"-10" description:"critical score threshold"`
 	PositiveScore              bool          `long:"positive-score" env:"POSITIVE_SCORE" description:"enable positive score only"`
 	ReadOnlyAge                int           `long:"read-age" env:"READONLY_AGE" default:"0" description:"read-only age of comments, days"`
-	EditDuration               time.Duration `long:"edit-time" env:"EDIT_TIME" default:"5m" description:"edit window; set to 0 to disable comment editing and staged image cleanup"`
-	AdminEdit                  bool          `long:"admin-edit" env:"ADMIN_EDIT" description:"unlimited edit for admins"`
+	EditDuration               time.Duration `long:"edit-time" env:"EDIT_TIME" default:"5m" description:"how long the author can edit or delete a comment; 0 disables both and staged image cleanup"`
+	AdminEdit                  bool          `long:"admin-edit" env:"ADMIN_EDIT" description:"let admins edit and delete their own comments at any time, with edit-time 0 too"`
 	UserWebsite                bool          `long:"user-website" env:"USER_WEBSITE" description:"let users set a website shown in their profile"`
 	Port                       int           `long:"port" env:"REMARK_PORT" default:"8080" description:"port"`
 	Address                    string        `long:"address" env:"REMARK_ADDRESS" default:"" description:"listening address"`
@@ -88,6 +93,7 @@ type ServerCommand struct {
 	UpdateLimit                float64       `long:"update-limit" env:"UPDATE_LIMIT" default:"0.5" description:"updates/sec limit"`
 	TrustedProxies             []string      `long:"trusted-proxy" env:"TRUSTED_PROXY" description:"reverse-proxy networks (CIDR or IP) trusted to set the client IP; if unset, trusted from any client (see docs)" env-delim:","`
 	RestrictedWords            []string      `long:"restricted-words" env:"RESTRICTED_WORDS" description:"words prohibited to use in comments" env-delim:","`
+	RestrictedWordsFile        string        `long:"restricted-words-file" env:"RESTRICTED_WORDS_FILE" description:"file with words prohibited to use in comments, one per line, re-read on change"`
 	RestrictedNames            []string      `long:"restricted-names" env:"RESTRICTED_NAMES" description:"names prohibited to use by user" env-delim:","`
 	EnableEmoji                bool          `long:"emoji" env:"EMOJI" description:"enable emoji"`
 	SimpleView                 bool          `long:"simple-view" env:"SIMPLE_VIEW" description:"minimal comment editor mode"`
@@ -103,7 +109,7 @@ type ServerCommand struct {
 			Cookie time.Duration `long:"cookie" env:"COOKIE" default:"200h" description:"auth cookie TTL"`
 		} `group:"ttl" namespace:"ttl" env-namespace:"TTL"`
 
-		SendJWTHeader bool   `long:"send-jwt-header" env:"SEND_JWT_HEADER" description:"also send JWT as a header, so the frontend can store it in a client-side cookie that survives third-party cookie blocking; server-set cookies are still sent (note: increases vulnerability to XSS attacks)"`
+		SendJWTHeader bool   `long:"send-jwt-header" env:"SEND_JWT_HEADER" description:"also send JWT in a response header script can read; server-set cookies are still sent, and a widget embedded on another host keeps its session without it (note: increases vulnerability to XSS attacks)"`
 		SameSite      string `long:"same-site" env:"SAME_SITE" description:"set same site policy for cookies" choice:"default" choice:"none" choice:"lax" choice:"strict" default:"default"` // nolint
 
 		Apple     AppleGroup         `group:"apple" namespace:"apple" env-namespace:"APPLE" description:"Apple OAuth"`
@@ -112,7 +118,7 @@ type ServerCommand struct {
 		Facebook  AuthGroup          `group:"facebook" namespace:"facebook" env-namespace:"FACEBOOK" description:"Facebook OAuth"`
 		Microsoft MicrosoftAuthGroup `group:"microsoft" namespace:"microsoft" env-namespace:"MICROSOFT" description:"Microsoft OAuth"`
 		Yandex    AuthGroup          `group:"yandex" namespace:"yandex" env-namespace:"YANDEX" description:"Yandex OAuth"`
-		Twitter   AuthGroup          `group:"twitter" namespace:"twitter" env-namespace:"TWITTER" description:"[deprecated, doesn't work] Twitter OAuth"`
+		Twitter   AuthGroup          `group:"twitter" namespace:"twitter" env-namespace:"TWITTER" description:"X (Twitter) OAuth"`
 		Patreon   AuthGroup          `group:"patreon" namespace:"patreon" env-namespace:"PATREON" description:"Patreon OAuth"`
 		Discord   AuthGroup          `group:"discord" namespace:"discord" env-namespace:"DISCORD" description:"Discord OAuth"`
 		Custom    CustomAuthGroup    `group:"custom" namespace:"custom" env-namespace:"CUSTOM" description:"Custom OAuth2 provider"`
@@ -121,7 +127,7 @@ type ServerCommand struct {
 		Anonymous bool               `long:"anon" env:"ANON" description:"enable anonymous login"`
 		Email     struct {
 			Enable       bool          `long:"enable" env:"ENABLE" description:"enable auth via email"`
-			From         string        `long:"from" env:"FROM" description:"from email address"`
+			From         string        `long:"from" env:"FROM" description:"from email address, required for email login"`
 			Subject      string        `long:"subj" env:"SUBJ" default:"remark42 confirmation" description:"email's subject"`
 			ContentType  string        `long:"content-type" env:"CONTENT_TYPE" default:"text/html" description:"content type"`
 			Host         string        `long:"host" env:"HOST" description:"[deprecated, use --smtp.host] SMTP host"`
@@ -134,22 +140,21 @@ type ServerCommand struct {
 		} `group:"email" namespace:"email" env-namespace:"EMAIL"`
 	} `group:"auth" namespace:"auth" env-namespace:"AUTH"`
 
-	CommonOpts
+	Premoderation string `long:"premoderation" env:"PREMODERATION" default:"links" description:"use comments premoderation. Possible values: 'none', 'first', 'all', 'links'"`
 
-	emailMsgTemplatePath          string // used only in tests
-	emailVerificationTemplatePath string // used only in tests
+	CommonOpts
 }
 
 // ImageProxyGroup defines options group for image proxy
 type ImageProxyGroup struct {
-	HTTP2HTTPS    bool `long:"http2https" env:"HTTP2HTTPS" description:"enable HTTP->HTTPS proxy"`
-	CacheExternal bool `long:"cache-external" env:"CACHE_EXTERNAL" description:"enable caching for external images"`
+	HTTP2HTTPS    bool `long:"http2https" env:"HTTP2HTTPS" description:"enable HTTP->HTTPS proxy, no effect when remark url is http"`
+	CacheExternal bool `long:"cache-external" env:"CACHE_EXTERNAL" description:"proxy external images, store the ones posted comments show"`
 }
 
 // AppleGroup defines options for Apple auth params
 type AppleGroup struct {
 	CID                string `long:"cid" env:"CID" description:"Apple client ID (App ID or Services ID)"`
-	TID                string `long:"tid" env:"TID" description:"Apple service ID"`
+	TID                string `long:"tid" env:"TID" description:"Apple Team ID"`
 	KID                string `long:"kid" env:"KID" description:"Private key ID"`
 	PrivateKeyFilePath string `long:"private-key-filepath" env:"PRIVATE_KEY_FILEPATH" description:"Private key file location" default:"/srv/var/apple.p8"`
 }
@@ -180,6 +185,7 @@ type CustomAuthGroup struct {
 	NameField    string   `long:"name-field" env:"NAME_FIELD" default:"name" description:"user info field used as display name"`
 	PictureField string   `long:"picture-field" env:"PICTURE_FIELD" default:"picture" description:"user info field used as avatar url"`
 	EmailField   string   `long:"email-field" env:"EMAIL_FIELD" default:"email" description:"user info field used as email"`
+	Gravatar     bool     `long:"gravatar" env:"GRAVATAR" description:"use the email's Gravatar picture when the provider returns no picture"`
 }
 
 // StoreGroup defines options group for store params
@@ -219,8 +225,12 @@ type AvatarGroup struct {
 		File string `long:"file" env:"FILE" default:"./var/avatars.db" description:"avatars bolt file location"`
 	} `group:"bolt" namespace:"bolt" env-namespace:"BOLT"`
 	URI    string `long:"uri" env:"URI" default:"./var/avatars" description:"avatars store URI"`
-	RszLmt int    `long:"rsz-lmt" env:"RESIZE" default:"0" description:"max image size for resizing avatars on save"`
+	RszLmt int    `long:"rsz-lmt" env:"RESIZE" default:"0" description:"max avatar width and height in pixels; larger avatars are scaled down on save, keeping the aspect ratio"`
 }
+
+// identiconSize is the width and height in pixels of the avatar generated for a user without a picture,
+// twice the 24px comment avatar, which keeps its blocks sharp at device pixel ratios 1 and 2
+const identiconSize = 48
 
 // CacheGroup defines options group for cache params
 type CacheGroup struct {
@@ -272,12 +282,12 @@ type NotifyGroup struct {
 	QueueSize int      `long:"queue" env:"QUEUE" description:"size of notification queue" default:"100"`
 	Telegram  struct {
 		Channel string        `long:"chan" env:"CHAN" description:"the ID of telegram channel for admin notifications"`
-		API     string        `long:"api" env:"API" default:"https://api.telegram.org/bot" description:"[deprecated, not used] telegram api prefix"`
+		API     string        `long:"api" env:"API" default:"https://api.telegram.org/bot" description:"[deprecated, use --telegram.api-url] telegram api prefix"`
 		Token   string        `long:"token" env:"TOKEN" description:"[deprecated, use --telegram.token] telegram token"`
 		Timeout time.Duration `long:"timeout" env:"TIMEOUT" default:"5s" description:"[deprecated, use --telegram.timeout] telegram timeout"`
 	} `group:"telegram" namespace:"telegram" env-namespace:"TELEGRAM"`
 	Email struct {
-		From                string `long:"from_address" env:"FROM" description:"from email address"`
+		From                string `long:"from_address" env:"FROM" description:"from email address, required for email notifications"`
 		VerificationSubject string `long:"verification_subj" env:"VERIFICATION_SUBJ" description:"verification message subject"`
 		AdminNotifications  bool   `long:"notify_admin" env:"ADMIN" description:"[deprecated, use --notify.admins=email] notify admin on new comments via ADMIN_SHARED_EMAIL"`
 	} `group:"email" namespace:"email" env-namespace:"EMAIL"`
@@ -288,7 +298,7 @@ type NotifyGroup struct {
 	Webhook struct {
 		URL      string        `long:"url" env:"URL" description:"webhook URL for admin notifications"`
 		Template string        `long:"template" env:"TEMPLATE" description:"webhook payload template (Go text/template); falls back to {\"text\": {{.Text | escapeJSONString}}} when empty"`
-		Headers  []string      `long:"headers" description:"webhook headers in format --notify.webhook.headers=Header1:Value1,Value2,... [$NOTIFY_WEBHOOK_HEADERS]"` // env NOTIFY_WEBHOOK_HEADERS split in code below to allow , inside ""
+		Headers  []string      `long:"headers" description:"webhook header in format Header:Value, repeat the flag for each header; the env var takes Header1:Value1,Header2:Value2 [$NOTIFY_WEBHOOK_HEADERS]"` // env NOTIFY_WEBHOOK_HEADERS split in code below to allow , inside ""
 		Timeout  time.Duration `long:"timeout" env:"TIMEOUT" description:"webhook timeout" default:"5s"`
 	} `group:"webhook" namespace:"webhook" env-namespace:"WEBHOOK"`
 }
@@ -311,24 +321,21 @@ type RPCGroup struct {
 	AuthPassword string        `long:"auth_passwd" env:"AUTH_PASSWD" description:"basic auth user password"`
 }
 
+// client makes the json-rpc client of a remote store
+func (g RPCGroup) client() jrpc.Client {
+	return jrpc.Client{API: g.API, Client: http.Client{Timeout: g.TimeOut}, AuthUser: g.AuthUser, AuthPasswd: g.AuthPassword}
+}
+
 // AdminRPCGroup defines options for remote admin store
 type AdminRPCGroup struct {
 	RPCGroup
 	SecretPerSite bool `long:"secret_per_site" env:"SECRET_PER_SITE" description:"enable JWT secret retrieval per aud, which is site_id in this case"`
 }
 
-// LoadingCache defines interface for caching
-type LoadingCache interface {
-	Get(key cache.Key, fn func() ([]byte, error)) (data []byte, err error) // load from cache if found or put to cache and return
-	Flush(req cache.FlusherRequest)                                        // evict matched records
-	Close() error
-}
-
 // serverApp holds all active objects
 type serverApp struct {
 	*ServerCommand
 	restSrv       *api.Rest
-	migratorSrv   *api.Migrator
 	exporter      migrator.Exporter
 	devAuth       *provider.DevAuthServer
 	dataService   *service.DataStore
@@ -341,9 +348,13 @@ type serverApp struct {
 	authRefreshCache *authRefreshCache // stored only to close it properly on shutdown
 }
 
-// Execute is the entry point for "server" command, called by flag parser
-func (s *ServerCommand) Execute(_ []string) error {
-	log.Printf("[INFO] start server on port %s:%d", s.Address, s.Port)
+// clearSecretEnv removes secrets from the environment once the flags are parsed. The webhook headers,
+// which may carry an Authorization value, are read from the environment here, because the flag parser
+// can't split them, and kept in the options
+func (s *ServerCommand) clearSecretEnv() {
+	if len(s.Notify.Webhook.Headers) == 0 {
+		s.Notify.Webhook.Headers = splitAtCommas(os.Getenv("NOTIFY_WEBHOOK_HEADERS")) // env value may have comma inside ""
+	}
 	resetEnv(
 		"SECRET",
 		"AUTH_APPLE_KID",
@@ -356,24 +367,31 @@ func (s *ServerCommand) Execute(_ []string) error {
 		"AUTH_PATREON_CSEC",
 		"AUTH_DISCORD_CSEC",
 		"AUTH_CUSTOM_CSEC",
+		"AUTH_EMAIL_PASSWD",
 		"TELEGRAM_TOKEN",
+		"NOTIFY_TELEGRAM_TOKEN",
+		"NOTIFY_SLACK_TOKEN",
+		"NOTIFY_WEBHOOK_HEADERS",
 		"SMTP_PASSWORD",
 		"ADMIN_PASSWD",
+		"STORE_RPC_AUTH_PASSWD",
+		"IMAGE_RPC_AUTH_PASSWD",
+		"ADMIN_RPC_AUTH_PASSWD",
 	)
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { // catch signal and invoke graceful termination
-		stop := make(chan os.Signal, 1)
-		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-		<-stop
-		log.Printf("[WARN] interrupt signal")
-		cancel()
-	}()
+// Execute is the entry point for "server" command, called by flag parser
+func (s *ServerCommand) Execute(_ []string) error {
+	log.Printf("[INFO] start server on port %s:%d", s.Address, s.Port)
+	s.clearSecretEnv()
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM) // graceful termination
+	defer cancel()
 
 	app, err := s.newServerApp(ctx)
 	if err != nil {
-		log.Printf("[PANIC] failed to setup application, %+v", err)
-		return err
+		// returned to main, which logs it; a PANIC level here would dump the stack and exit before the return
+		return fmt.Errorf("failed to setup application: %w", err)
 	}
 	if err = app.run(ctx); err != nil {
 		log.Printf("[ERROR] remark terminated with error %+v", err)
@@ -383,116 +401,70 @@ func (s *ServerCommand) Execute(_ []string) error {
 	return nil
 }
 
-// HandleDeprecatedFlags sets new flags from deprecated returns their list.
-// Returned list has DeprecatedFlag.Old and DeprecatedFlag.Version set, and DeprecatedFlag.New is optional
-// (as some entries are removed without substitute).
-// Also it returns flags found by findDeprecatedFlagsCollisions, with DeprecatedFlag.Collision flag set.
+// HandleDeprecatedFlags sets new flags from deprecated ones and returns their list.
+// An entry has Old and Version set and New when there is a substitute. A flag set both the old and
+// the new way to different values comes back with Collision set instead: the new one is used.
 func (s *ServerCommand) HandleDeprecatedFlags() (result []DeprecatedFlag) {
-	if s.Auth.Email.Host != "" && s.SMTP.Host == "" {
-		s.SMTP.Host = s.Auth.Email.Host
-		result = append(result, DeprecatedFlag{Old: "auth.email.host", New: "smtp.host", Version: "1.5"})
-	}
-	if s.Auth.Email.Port != 0 && s.SMTP.Port == 0 {
-		s.SMTP.Port = s.Auth.Email.Port
-		result = append(result, DeprecatedFlag{Old: "auth.email.port", New: "smtp.port", Version: "1.5"})
-	}
-	if s.Auth.Email.TLS && !s.SMTP.TLS {
-		s.SMTP.TLS = s.Auth.Email.TLS
-		result = append(result, DeprecatedFlag{Old: "auth.email.tls", New: "smtp.tls", Version: "1.5"})
-	}
-	if s.Auth.Email.SMTPUserName != "" && s.SMTP.Username == "" {
-		s.SMTP.Username = s.Auth.Email.SMTPUserName
-		result = append(result, DeprecatedFlag{Old: "auth.email.user", New: "smtp.username", Version: "1.5"})
-	}
-	if s.Auth.Email.SMTPPassword != "" && s.SMTP.Password == "" {
-		s.SMTP.Password = s.Auth.Email.SMTPPassword
-		result = append(result, DeprecatedFlag{Old: "auth.email.passwd", New: "smtp.password", Version: "1.5"})
-	}
-	const emailDefaultTimout = 10 * time.Second
-	if s.Auth.Email.TimeOut != emailDefaultTimout && s.SMTP.TimeOut == emailDefaultTimout {
-		s.SMTP.TimeOut = s.Auth.Email.TimeOut
-		result = append(result, DeprecatedFlag{Old: "auth.email.timeout", New: "smtp.timeout", Version: "1.5"})
-	}
+	result = moveDeprecated(result, s.Auth.Email.Host, &s.SMTP.Host, "", "auth.email.host", "smtp.host", "1.5")
+	result = moveDeprecated(result, s.Auth.Email.Port, &s.SMTP.Port, 0, "auth.email.port", "smtp.port", "1.5")
+	result = moveDeprecated(result, s.Auth.Email.TLS, &s.SMTP.TLS, false, "auth.email.tls", "smtp.tls", "1.5")
+	result = moveDeprecated(result, s.Auth.Email.SMTPUserName, &s.SMTP.Username, "", "auth.email.user", "smtp.username", "1.5")
+	result = moveDeprecated(result, s.Auth.Email.SMTPPassword, &s.SMTP.Password, "", "auth.email.passwd", "smtp.password", "1.5")
+	result = moveDeprecated(result, s.Auth.Email.TimeOut, &s.SMTP.TimeOut, 10*time.Second, "auth.email.timeout", "smtp.timeout", "1.5")
 	if s.Auth.Email.MsgTemplate != "email_confirmation_login.html.tmpl" {
 		result = append(result, DeprecatedFlag{Old: "auth.email.template", Version: "1.5"})
 	}
-	if s.LegacyImageProxy && !s.ImageProxy.HTTP2HTTPS {
-		s.ImageProxy.HTTP2HTTPS = s.LegacyImageProxy
-		result = append(result, DeprecatedFlag{Old: "img-proxy", New: "image-proxy.http2https", Version: "1.5"})
-	}
-	if !contains("none", s.Notify.Type) &&
-		contains("none", s.Notify.Users) &&
-		contains("none", s.Notify.Admins) { // if new notify param(s) are used, safe to ignore the old one
-		s.handleDeprecatedNotifications()
-		result = append(result, DeprecatedFlag{Old: "notify.type", New: "notify.(users|admins)", Version: "1.9"})
+	result = moveDeprecated(result, s.LegacyImageProxy, &s.ImageProxy.HTTP2HTTPS, false, "img-proxy", "image-proxy.http2https", "1.5")
+	if !contains("none", s.Notify.Type) {
+		// if new notify param(s) are used, safe to ignore the old one
+		collision := !contains("none", s.Notify.Users) || !contains("none", s.Notify.Admins)
+		if !collision {
+			s.handleDeprecatedNotifications()
+		}
+		result = append(result, deprecated("notify.type", "notify.(users|admins)", "1.9", collision))
 	}
 	if s.Notify.Email.AdminNotifications && !contains("email", s.Notify.Admins) {
 		s.Notify.Admins = append(s.Notify.Admins, "email")
 		result = append(result, DeprecatedFlag{Old: "notify.email.notify_admin", New: "notify.admins=email", Version: "1.9"})
 	}
-	if s.Notify.Telegram.Token != "" && s.Telegram.Token == "" {
-		s.Telegram.Token = s.Notify.Telegram.Token
-		result = append(result, DeprecatedFlag{Old: "notify.telegram.token", New: "telegram.token", Version: "1.9"})
-	}
-	const telegramDefaultTimeout = time.Second * 5
-	if s.Notify.Telegram.Timeout != telegramDefaultTimeout && s.Telegram.Timeout == telegramDefaultTimeout {
-		s.Telegram.Timeout = s.Notify.Telegram.Timeout
-		result = append(result, DeprecatedFlag{Old: "notify.telegram.timeout", New: "telegram.timeout", Version: "1.9"})
-	}
-	if s.Notify.Telegram.API != "https://api.telegram.org/bot" && s.Telegram.APIURL == "" {
-		if base, ok := telegramAPIBaseFromDeprecated(s.Notify.Telegram.API); ok {
+	result = moveDeprecated(result, s.Notify.Telegram.Token, &s.Telegram.Token, "", "notify.telegram.token", "telegram.token", "1.9")
+	result = moveDeprecated(result, s.Notify.Telegram.Timeout, &s.Telegram.Timeout, 5*time.Second, "notify.telegram.timeout", "telegram.timeout", "1.9")
+	if s.Notify.Telegram.API != "https://api.telegram.org/bot" {
+		base, ok := telegramAPIBaseFromDeprecated(s.Notify.Telegram.API)
+		switch {
+		case !ok && s.Telegram.APIURL == "":
+			result = append(result, DeprecatedFlag{Old: "notify.telegram.api", Version: "1.9"})
+		case ok && s.Telegram.APIURL == "":
 			s.Telegram.APIURL = base
 			result = append(result, DeprecatedFlag{Old: "notify.telegram.api", New: "telegram.api-url", Version: "1.9"})
-		} else {
-			result = append(result, DeprecatedFlag{Old: "notify.telegram.api", Version: "1.9"})
+		case ok && base != "" && base != s.Telegram.APIURL:
+			result = append(result, deprecated("notify.telegram.api", "telegram.api-url", "1.9", true))
 		}
 	}
-	if s.Auth.Twitter.CID != "" {
-		result = append(result, DeprecatedFlag{Old: "auth.twitter.cid", Version: "1.14"})
-	}
-	if s.Auth.Twitter.CSEC != "" {
-		result = append(result, DeprecatedFlag{Old: "auth.twitter.csec", Version: "1.14"})
-	}
-	return append(result, s.findDeprecatedFlagsCollisions()...)
+	return result
 }
 
-// findDeprecatedFlagsCollisions returns flags which are set both old (deprecated) and new way,
-// which means new ones are used and old ones are ignored by deprecated flag handler.
-// It returns DeprecatedFlag list which always has only DeprecatedFlag.Old and DeprecatedFlag.New set,
-// and DeprecatedFlag.Collision set to true.
-func (s *ServerCommand) findDeprecatedFlagsCollisions() (result []DeprecatedFlag) {
-	if stringsSetAndDifferent(s.Auth.Email.Host, s.SMTP.Host) {
-		result = append(result, DeprecatedFlag{Old: "auth.email.host", New: "smtp.host", Collision: true})
+// moveDeprecated carries the value of a deprecated flag over to its replacement when only the old one
+// is set, and reports a collision when both are set to different values. unset is the flags' default.
+func moveDeprecated[T comparable](res []DeprecatedFlag, old T, cur *T, unset T, oldName, newName, version string) []DeprecatedFlag {
+	switch {
+	case old == unset:
+		return res
+	case *cur == unset:
+		*cur = old
+		return append(res, deprecated(oldName, newName, version, false))
+	case *cur != old:
+		return append(res, deprecated(oldName, newName, version, true))
 	}
-	if s.Auth.Email.Port != 0 && s.SMTP.Port != 0 && s.Auth.Email.Port != s.SMTP.Port {
-		result = append(result, DeprecatedFlag{Old: "auth.email.port", New: "smtp.port", Collision: true})
+	return res
+}
+
+// deprecated makes the entry for a deprecated flag; a collision carries no version
+func deprecated(oldName, newName, version string, collision bool) DeprecatedFlag {
+	if collision {
+		return DeprecatedFlag{Old: oldName, New: newName, Collision: true}
 	}
-	if stringsSetAndDifferent(s.Auth.Email.SMTPUserName, s.SMTP.Username) {
-		result = append(result, DeprecatedFlag{Old: "auth.email.user", New: "smtp.username", Collision: true})
-	}
-	if stringsSetAndDifferent(s.Auth.Email.SMTPPassword, s.SMTP.Password) {
-		result = append(result, DeprecatedFlag{Old: "auth.email.passwd", New: "smtp.password", Collision: true})
-	}
-	const emailDefaultTimout = 10 * time.Second
-	if s.Auth.Email.TimeOut != emailDefaultTimout && s.SMTP.TimeOut != emailDefaultTimout && s.Auth.Email.TimeOut != s.SMTP.TimeOut {
-		result = append(result, DeprecatedFlag{Old: "auth.email.timeout", New: "smtp.timeout", Collision: true})
-	}
-	if !contains("none", s.Notify.Type) &&
-		(!contains("none", s.Notify.Users) || !contains("none", s.Notify.Admins)) {
-		result = append(result, DeprecatedFlag{Old: "notify.type", New: "notify.(users|admins)", Collision: true})
-	}
-	if stringsSetAndDifferent(s.Notify.Telegram.Token, s.Telegram.Token) {
-		result = append(result, DeprecatedFlag{Old: "notify.telegram.token", New: "telegram.token", Collision: true})
-	}
-	const telegramDefaultTimeout = time.Second * 5
-	if s.Notify.Telegram.Timeout != telegramDefaultTimeout && s.Telegram.Timeout != telegramDefaultTimeout && s.Notify.Telegram.Timeout != s.Telegram.Timeout {
-		result = append(result, DeprecatedFlag{Old: "notify.telegram.timeout", New: "telegram.timeout", Collision: true})
-	}
-	if base, ok := telegramAPIBaseFromDeprecated(s.Notify.Telegram.API); ok &&
-		s.Notify.Telegram.API != "https://api.telegram.org/bot" && stringsSetAndDifferent(base, s.Telegram.APIURL) {
-		result = append(result, DeprecatedFlag{Old: "notify.telegram.api", New: "telegram.api-url", Collision: true})
-	}
-	return result
+	return DeprecatedFlag{Old: oldName, New: newName, Version: version}
 }
 
 func telegramAPIBaseFromDeprecated(prefix string) (string, bool) {
@@ -514,101 +486,131 @@ func (s *ServerCommand) handleDeprecatedNotifications() {
 	}
 }
 
-func stringsSetAndDifferent(s1, s2 string) bool {
-	if s1 != "" && s2 != "" && s1 != s2 {
-		return true
-	}
-	return false
-}
-
 func contains(s string, a []string) bool {
 	return slices.Contains(a, s)
 }
 
-var reservedCustomProviderNames = map[string]struct{}{
-	"email":     {},
-	"anonymous": {},
-	"google":    {},
-	"github":    {},
-	"facebook":  {},
-	"yandex":    {},
-	"twitter":   {},
-	"microsoft": {},
-	"patreon":   {},
-	"discord":   {},
-	"telegram":  {},
-	"dev":       {},
-	"apple":     {},
+var reservedCustomProviderNames = []string{
+	"email", "anonymous", "google", "github", "facebook", "yandex", "twitter",
+	"microsoft", "patreon", "discord", "telegram", "dev", "apple",
 }
 
 var validCustomProviderName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-func isReservedCustomProviderName(name string) bool {
-	_, ok := reservedCustomProviderNames[name]
-	return ok
+// customProviderSourceID returns the value identifying a user at the custom OAuth2 provider: what
+// the user info holds in the configured id field, or the email when it holds nothing there, which
+// keeps the ids of users of a provider set up without an id field. With neither it returns an empty
+// string. A name or a picture never stands in: its owner can change it and two users can have the
+// same one, so a user identified by it is whoever claims that value. An email identifies a user
+// only as well as the provider checks it, so its use is logged. Only a string with something in it
+// is an email: false, 0 or [] sent for a missing one would be the id of every account without one.
+// raw is the user info as the provider sent it and data the same decoded. An id sent as a whole
+// number too large for a float64 to hold exactly is taken from raw, with all its digits.
+func customProviderSourceID(data provider.UserData, raw []byte, cfg CustomAuthGroup) string {
+	if id := cmp.Or(customProviderLargeInt(raw, cfg.IDField), data.Value(cfg.IDField)); id != "" {
+		return id
+	}
+	email, _ := data[cfg.EmailField].(string)
+	if strings.TrimSpace(email) == "" {
+		return ""
+	}
+	// no advice to set the id field here: a user identified by the email gets a new id when it is set
+	log.Printf("[WARN] custom oauth provider returned no value in the id field %q, user identified by the email field %q",
+		cfg.IDField, cfg.EmailField)
+	return email
 }
 
-func isValidCustomProviderName(name string) bool {
-	return validCustomProviderName.MatchString(name)
+// maxExactFloatInt is 2^53: every whole number up to it, of either sign, is a float64 of its own,
+// and above it several share one
+var maxExactFloatInt = new(big.Int).Lsh(big.NewInt(1), 53)
+
+// customProviderLargeInt returns the digits of a top-level field of the user info when the provider
+// sent it as a whole number beyond 2^53, and an empty string for anything else. The user info is
+// decoded with numbers as float64, where such numbers lose their last digits, so that adjacent
+// ids of different users read as one. A number within the exact range is left to the decoded value,
+// formatted as it always was, 1345027 as "1.345027e+06": users keep the id that format gave them.
+func customProviderLargeInt(raw []byte, field string) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return ""
+	}
+	// only a plain integer literal parses here, a string comes with its quotes
+	n, ok := new(big.Int).SetString(string(fields[field]), 10)
+	if !ok || n.CmpAbs(maxExactFloatInt) <= 0 {
+		return ""
+	}
+	return n.String()
 }
 
-func customProviderSourceID(data provider.UserData, cfg CustomAuthGroup) string {
-	sourceID := data.Value(cfg.IDField)
+// customProviderUser maps the user info of the custom OAuth2 provider to a user: raw is what the
+// provider sent and data the same decoded. The id is the provider name and the sha1 of the value
+// identifying the user at the provider. That value is always hashed, also when it looks like a sha1
+// digest already: token.HashID returns such a value as it is, and a user whose identifier at the
+// provider spells the hash of another user's would get that user's id.
+//
+// User info with neither a value in the id field nor an email gives a user without an id, whom
+// customAvatarSaver refuses to sign in.
+//
+// With cfg.Gravatar set, a user without a picture gets the address of the Gravatar one for their
+// email. Nothing is requested here: customAvatarSaver fetches it with the sign-in, and a user whose
+// email has no Gravatar picture gets an identicon from there.
+func customProviderUser(name string, data provider.UserData, raw []byte, cfg CustomAuthGroup) token.User {
+	sourceID := customProviderSourceID(data, raw, cfg)
 	if sourceID == "" {
-		sourceID = data.Value(cfg.EmailField)
+		log.Printf("[WARN] custom oauth provider returned no value in the id field %q and no email in %q, sign-in refused: "+
+			"set AUTH_CUSTOM_ID_FIELD to the user info field that identifies a user", cfg.IDField, cfg.EmailField)
+		return token.User{}
 	}
-	if sourceID == "" {
-		sourceID = data.Value(cfg.NameField)
+	hashID := fmt.Sprintf("%x", sha1.Sum([]byte(sourceID))) //nolint:gosec // stable id, not a secret
+	user := token.User{
+		ID:      name + "_" + hashID,
+		Name:    data.Value(cfg.NameField),
+		Picture: data.Value(cfg.PictureField),
+		Email:   data.Value(cfg.EmailField),
 	}
-	if sourceID == "" {
-		sourceID = data.Value(cfg.PictureField)
+	if user.Name == "" {
+		user.Name = "noname_" + hashID[:4]
 	}
-	if sourceID == "" {
-		payload, err := json.Marshal(data)
-		if err != nil {
-			log.Printf("[WARN] failed to serialize custom oauth user data for ID fallback: %v", err)
-		} else {
-			sourceID = string(payload)
-		}
+	if cfg.Gravatar && user.Picture == "" && strings.Contains(user.Email, "@") {
+		user.Picture = gravatarURL(user.Email)
 	}
-	if sourceID == "" || sourceID == "{}" {
-		log.Printf("[WARN] custom oauth provider returned no stable user identifier fields, falling back to hashed payload")
-	}
-	return sourceID
+	return user
+}
+
+// gravatarAvatarURL is where Gravatar serves the picture of an email, under the hash of the email
+const gravatarAvatarURL = "https://www.gravatar.com/avatar/"
+
+// gravatarURL returns the address of the Gravatar picture of email, found by the md5 of the trimmed,
+// lower-cased address. d=404 makes Gravatar answer 404 for an address without a picture instead of
+// sending its default image
+func gravatarURL(email string) string {
+	hash := md5.Sum([]byte(strings.ToLower(strings.TrimSpace(email)))) //nolint:gosec // the hash Gravatar looks pictures up by
+	return fmt.Sprintf("%s%x?d=404&s=80", gravatarAvatarURL, hash)
 }
 
 func (c CustomAuthGroup) isConfigured() bool {
 	return c.Name != "" || c.CID != "" || c.CSEC != "" || c.AuthURL != "" || c.TokenURL != "" || c.InfoURL != "" ||
-		len(c.Scopes) > 0 || c.IDField != "sub" || c.NameField != "name" || c.PictureField != "picture" || c.EmailField != "email"
+		len(c.Scopes) > 0 || c.IDField != "sub" || c.NameField != "name" || c.PictureField != "picture" || c.EmailField != "email" ||
+		c.Gravatar
 }
 
 func (c CustomAuthGroup) missingRequired() []string {
 	missing := []string{}
-	if c.Name == "" {
-		missing = append(missing, "AUTH_CUSTOM_NAME")
-	}
-	if c.CID == "" {
-		missing = append(missing, "AUTH_CUSTOM_CID")
-	}
-	if c.CSEC == "" {
-		missing = append(missing, "AUTH_CUSTOM_CSEC")
-	}
-	if c.AuthURL == "" {
-		missing = append(missing, "AUTH_CUSTOM_AUTH_URL")
-	}
-	if c.TokenURL == "" {
-		missing = append(missing, "AUTH_CUSTOM_TOKEN_URL")
-	}
-	if c.InfoURL == "" {
-		missing = append(missing, "AUTH_CUSTOM_INFO_URL")
+	for _, f := range []struct{ value, env string }{
+		{c.Name, "AUTH_CUSTOM_NAME"}, {c.CID, "AUTH_CUSTOM_CID"}, {c.CSEC, "AUTH_CUSTOM_CSEC"},
+		{c.AuthURL, "AUTH_CUSTOM_AUTH_URL"}, {c.TokenURL, "AUTH_CUSTOM_TOKEN_URL"}, {c.InfoURL, "AUTH_CUSTOM_INFO_URL"},
+	} {
+		if f.value == "" {
+			missing = append(missing, f.env)
+		}
 	}
 	return missing
 }
 
 // newServerApp prepares application and return it with all active parts
 // doesn't start anything
-func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
-	if err := makeDirs(s.BackupLocation); err != nil {
+func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err error) {
+	if err = makeDirs(s.BackupLocation); err != nil {
 		return nil, fmt.Errorf("failed to create backup store: %w", err)
 	}
 
@@ -616,6 +618,10 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 		return nil, fmt.Errorf("invalid remark42 url %s", s.RemarkURL)
 	}
 	log.Printf("[INFO] root url=%s", s.RemarkURL)
+
+	if senderErr := s.checkEmailSenders(); senderErr != nil {
+		log.Printf("[WARN] %s", strings.ReplaceAll(senderErr.Error(), "\n", "; "))
+	}
 
 	// parse trusted proxies up front so a bad CIDR fails before any resource is allocated
 	trustedProxies, err := api.ParseTrustedProxies(s.TrustedProxies)
@@ -627,6 +633,12 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 		log.Printf("[WARN] --trusted-proxy not set: forwarding headers are trusted from any client and can be spoofed to bypass rate limiting / vote dedup; set it behind a reverse proxy (see docs)")
 	case api.TrustsAnyPeer(trustedProxies):
 		log.Printf("[WARN] --trusted-proxy has a catch-all (0.0.0.0/0 or ::/0): forwarding headers are trusted from any client, re-opening the spoofing bypass; scope it to your proxy network")
+	}
+
+	// read the restricted words file up front so a wrong path fails before any resource is allocated
+	restrictedWords, err := s.makeRestrictedWordsLister()
+	if err != nil {
+		return nil, err
 	}
 
 	storeEngine, err := s.makeDataStore()
@@ -645,6 +657,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 	}
 	log.Printf("[DEBUG] image service for url=%s, EditDuration=%v", imageService.ImageAPI, imageService.EditDuration)
 
+	imgProxy, commentFormatter := s.makeCommentFormatter(imageService)
 	dataService := &service.DataStore{
 		Engine:                 storeEngine,
 		EditDuration:           s.EditDuration,
@@ -656,85 +669,91 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 		MaxVotes:               s.MaxVotes,
 		PositiveScore:          s.PositiveScore,
 		ImageService:           imageService,
+		ImageURLSigner:         imgProxy, // the proxy serves the images of the comments read by their signed urls only
 		TitleExtractor:         service.NewTitleExtractor(http.Client{Timeout: time.Second * 5, Transport: safehttp.Transport()}, s.getAllowedDomains()),
-		RestrictedWordsMatcher: service.NewRestrictedWordsMatcher(service.StaticRestrictedWordsLister{Words: s.RestrictedWords}),
+		RestrictedWordsMatcher: service.NewRestrictedWordsMatcher(restrictedWords),
 	}
 	dataService.RestrictSameIPVotes.Enabled = s.RestrictVoteIP
 	dataService.RestrictSameIPVotes.Duration = s.DurationVoteIP
 
+	// from here on a failed setup closes what it has opened
+	var refreshCache *authRefreshCache
+	defer func() {
+		if err == nil {
+			return
+		}
+		_ = dataService.Close()
+		if refreshCache != nil {
+			_ = refreshCache.Close()
+		}
+	}()
+
 	loadingCache, err := s.makeCache()
 	if err != nil {
-		_ = dataService.Close()
 		return nil, fmt.Errorf("failed to make cache: %w", err)
 	}
 
 	avatarStore, err := s.makeAvatarStore()
 	if err != nil {
-		_ = dataService.Close()
 		return nil, fmt.Errorf("failed to make avatar store: %w", err)
 	}
-	authRefreshCache := newAuthRefreshCache()
-	authenticator := s.getAuthenticator(dataService, avatarStore, adminStore, authRefreshCache)
+	refreshCache = newAuthRefreshCache()
+	authenticator := s.getAuthenticator(dataService, avatarStore, adminStore, refreshCache)
 
 	// telegram auth requires the TelegramAPI listener started below
 	telegramAuth, err := s.makeTelegramAuth(authenticator)
 	if err != nil {
-		_ = dataService.Close()
-		_ = authRefreshCache.Close()
 		return nil, err
 	}
 	telegramService, err := s.startTelegramAuthAndNotify(ctx, telegramAuth)
 	if err != nil {
-		_ = dataService.Close()
-		_ = authRefreshCache.Close()
 		return nil, err
 	}
 
-	err = s.addAuthProviders(authenticator)
+	providersCount, err := s.addAuthProviders(authenticator)
 	if err != nil {
-		_ = dataService.Close()
-		_ = authRefreshCache.Close()
 		return nil, fmt.Errorf("failed to make authenticator: %w", err)
+	}
+	if providersCount == 0 {
+		log.Printf("[WARN] no auth providers defined")
 	}
 
 	exporter := &migrator.Native{DataStore: dataService}
+	disqusImporter := &migrator.Disqus{DataStore: dataService}
+	commentoImporter := &migrator.Commento{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting}
+	if avatarProxy := authenticator.AvatarProxy(); avatarProxy != nil {
+		// imported avatars are stored and served the same way as the ones from login
+		disqusImporter.Avatars = avatarProxy
+		commentoImporter.Avatars = avatarProxy
+	}
 
 	migr := &api.Migrator{
 		Cache:             loadingCache,
 		NativeImporter:    &migrator.Native{DataStore: dataService},
-		DisqusImporter:    &migrator.Disqus{DataStore: dataService},
+		DisqusImporter:    disqusImporter,
 		WordPressImporter: &migrator.WordPress{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting},
-		CommentoImporter:  &migrator.Commento{DataStore: dataService},
+		CommentoImporter:  commentoImporter,
 		NativeExporter:    &migrator.Native{DataStore: dataService},
 		URLMapperMaker:    migrator.NewURLMapper,
-		KeyStore:          adminStore,
 	}
 
 	notifyDestinations, err := s.makeNotifyDestinations(authenticator)
 	if err != nil {
-		log.Printf("[WARN] failed to prepare notify destinations, %s", err)
+		// each error leaves out one destination or the admin part of one; the rest are set up and work.
+		// errors.Join puts each error on its own line, kept on this one so every part carries the level
+		log.Printf("[ERROR] notifications are not fully set up, %s", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 
 	notifyService := s.makeNotifyService(dataService, notifyDestinations, telegramService)
 
-	imgProxy := &proxy.Image{
-		HTTP2HTTPS:    s.ImageProxy.HTTP2HTTPS,
-		CacheExternal: s.ImageProxy.CacheExternal,
-		RoutePath:     "/api/v1/img",
-		RemarkURL:     s.RemarkURL,
-		ImageService:  imageService,
-	}
-	emojiFmt := store.CommentConverterFunc(func(text string) string { return text })
-	if s.EnableEmoji {
-		emojiFmt = func(text string) string { return emoji.Sprint(text) }
-	}
-	commentFormatter := store.NewCommentFormatter(imgProxy, emojiFmt)
-
 	sslConfig, err := s.makeSSLConfig()
 	if err != nil {
-		_ = dataService.Close()
-		_ = authRefreshCache.Close()
 		return nil, fmt.Errorf("failed to make config of ssl server params: %w", err)
+	}
+
+	premoderator, err := api.NewPremoderator(s.Premoderation, dataService)
+	if err != nil {
+		return nil, err
 	}
 
 	srv := &api.Rest{
@@ -756,7 +775,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 		SSLConfig:                  sslConfig,
 		UpdateLimiter:              s.UpdateLimit,
 		ImageService:               imageService,
-		EmailNotifications:         contains("email", s.Notify.Users),
+		EmailNotifications:         s.offerEmailSubscription(notifyDestinations),
 		TelegramNotifications:      contains("telegram", s.Notify.Users) && telegramService != nil,
 		EmojiEnabled:               s.EnableEmoji,
 		AnonVote:                   s.AnonymousVote && s.RestrictVoteIP,
@@ -768,6 +787,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 		DisableSignature:           s.DisableSignature,
 		DisableFancyTextFormatting: s.DisableFancyTextFormatting,
 		ExternalImageProxy:         s.ImageProxy.CacheExternal,
+		Premoderator:               premoderator,
 	}
 
 	// assigned only when there is one: telegramService is an interface field, so a nil
@@ -784,8 +804,6 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 	if s.Auth.Dev {
 		da, errDevAuth := authenticator.DevAuth()
 		if errDevAuth != nil {
-			_ = dataService.Close()
-			_ = authRefreshCache.Close()
 			return nil, fmt.Errorf("can't make dev oauth2 server: %w", errDevAuth)
 		}
 		devAuth = da
@@ -794,7 +812,6 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 	return &serverApp{
 		ServerCommand:    s,
 		restSrv:          srv,
-		migratorSrv:      migr,
 		exporter:         exporter,
 		devAuth:          devAuth,
 		dataService:      dataService,
@@ -803,7 +820,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (*serverApp, error) {
 		imageService:     imageService,
 		authenticator:    authenticator,
 		terminated:       make(chan struct{}),
-		authRefreshCache: authRefreshCache,
+		authRefreshCache: refreshCache,
 	}, nil
 }
 
@@ -890,14 +907,20 @@ func (a *serverApp) run(ctx context.Context) error {
 		log.Printf("[WARN] admin basic auth enabled")
 	}
 
+	// shutdown on context cancellation, or when the server stops on its own, as the https server does when its
+	// port is taken while the http one keeps serving; shutdownDone tells run that the shutdown has finished
+	serverStopped, shutdownDone := make(chan struct{}), make(chan struct{})
 	go func() {
-		// shutdown on context cancellation
-		<-ctx.Done()
-		log.Print("[INFO] shutdown initiated")
+		defer close(shutdownDone)
+		select {
+		case <-ctx.Done():
+			log.Print("[INFO] shutdown initiated")
+		case <-serverStopped:
+		}
 		a.restSrv.Shutdown()
 	}()
 
-	a.activateBackup(ctx) // runs in goroutine for each site
+	stopBackups := a.activateBackup(ctx)
 	if a.Auth.Dev {
 		go a.devAuth.Run(ctx) // dev oauth2 server on :8084
 	}
@@ -910,11 +933,19 @@ func (a *serverApp) run(ctx context.Context) error {
 	go a.imageService.Cleanup(ctx) // pictures cleanup for staging images
 
 	a.restSrv.Run(a.Address, a.Port)
+	close(serverStopped)
+	<-shutdownDone // the http server returns from Run as soon as its shutdown starts, not when it ends
 
 	// shutdown procedures after HTTP server is stopped
+	stopBackups() // before the data store closes under an export in progress
 	if a.devAuth != nil {
 		a.devAuth.Shutdown()
 	}
+	// commit the pictures of comments still in their edit window before the data store closes, as each
+	// commit reads its comment from the store. Bounded by a minute, as a safeguard against a store that hangs
+	minuteCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a.imageService.Close(minuteCtx)
 	if e := a.dataService.Close(); e != nil {
 		log.Printf("[WARN] failed to close data store, %s", e)
 	}
@@ -928,10 +959,6 @@ func (a *serverApp) run(ctx context.Context) error {
 		log.Printf("[WARN] failed to close auth authRefreshCache, %s", e)
 	}
 	a.notifyService.Close()
-	// call potentially infinite loop with cancellation after a minute as a safeguard
-	minuteCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	a.imageService.Close(minuteCtx)
 
 	close(a.terminated)
 	return nil
@@ -942,8 +969,11 @@ func (a *serverApp) Wait() {
 	<-a.terminated
 }
 
-// activateBackup runs background backups for each site
-func (a *serverApp) activateBackup(ctx context.Context) {
+// activateBackup runs background backups for each site. The returned function stops them and waits,
+// for up to backupStopWait, for an export in progress to end
+func (a *serverApp) activateBackup(ctx context.Context) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
 	for _, siteID := range a.Sites {
 		backup := migrator.AutoBackup{
 			Exporter:       a.exporter,
@@ -952,8 +982,46 @@ func (a *serverApp) activateBackup(ctx context.Context) {
 			KeepMax:        a.MaxBackupFiles,
 			Duration:       24 * time.Hour,
 		}
-		go backup.Do(ctx)
+		wg.Go(func() { backup.Do(ctx) })
 	}
+	return func() {
+		cancel()
+		if !waitGroupTimeout(&wg, backupStopWait) {
+			log.Printf("[WARN] a backup did not stop in %s, shutdown goes on without it", backupStopWait)
+		}
+	}
+}
+
+// backupStopWait is how long shutdown waits for a backup in progress. An export stops at its next write,
+// but with a remote store that has stopped answering it sits in a read for the rpc timeout of each call
+const backupStopWait = 10 * time.Second
+
+// waitGroupTimeout waits for wg for up to d and reports whether it finished in that time
+func waitGroupTimeout(wg *sync.WaitGroup, d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// makeRestrictedWordsLister makes the lister of the words prohibited in comments. A configured file is
+// loaded up front, so a wrong path fails before any resource is allocated
+func (s *ServerCommand) makeRestrictedWordsLister() (service.RestrictedWordsLister, error) {
+	if s.RestrictedWordsFile == "" {
+		return service.StaticRestrictedWordsLister{Words: s.RestrictedWords}, nil
+	}
+	fileWords := &service.FileRestrictedWordsLister{Path: s.RestrictedWordsFile, Words: s.RestrictedWords}
+	if err := fileWords.Load(); err != nil {
+		return nil, fmt.Errorf("invalid --restricted-words-file: %w", err)
+	}
+	return fileWords, nil
 }
 
 // makeDataStore creates store for all sites
@@ -971,13 +1039,11 @@ func (s *ServerCommand) makeDataStore() (result engine.Interface, err error) {
 		}
 		result, err = engine.NewBoltDB(bolt.Options{Timeout: s.Store.Bolt.Timeout}, sites...)
 	case "rpc":
-		r := &engine.RPC{Client: jrpc.Client{
-			API:        s.Store.RPC.API,
-			Client:     http.Client{Timeout: s.Store.RPC.TimeOut},
-			AuthUser:   s.Store.RPC.AuthUser,
-			AuthPasswd: s.Store.RPC.AuthPassword,
-		}}
-		return r, nil
+		remote := &engine.RPC{Client: s.Store.RPC.client()}
+		if checkErr := s.checkGithubAccountSupport(remote); checkErr != nil {
+			return nil, checkErr
+		}
+		return remote, nil
 	default:
 		return nil, fmt.Errorf("unsupported store type %s", s.Store.Type)
 	}
@@ -989,28 +1055,48 @@ func (s *ServerCommand) makeDataStore() (result engine.Interface, err error) {
 
 func (s *ServerCommand) makeAvatarStore() (avatar.Store, error) {
 	log.Printf("[INFO] make avatar store, type=%s", s.Avatar.Type)
+	return newAvatarStore(s.Avatar)
+}
 
-	switch s.Avatar.Type {
-	case "fs":
-		if err := makeDirs(s.Avatar.FS.Path); err != nil {
-			return nil, fmt.Errorf("failed to create avatar store: %w", err)
-		}
-		return avatar.NewLocalFS(s.Avatar.FS.Path), nil
-	case "bolt":
-		if err := makeDirs(path.Dir(s.Avatar.Bolt.File)); err != nil {
-			return nil, fmt.Errorf("failed to create avatar store: %w", err)
-		}
-		return avatar.NewBoltDB(s.Avatar.Bolt.File, bolt.Options{})
-	case "uri":
-		return avatar.NewStore(s.Avatar.URI)
+// makeCommentFormatter makes the image proxy and the formatter of comment text, which proxies images, sizes
+// the ones the image store holds and, when enabled, turns emoji codes into emoji. With external images cached,
+// the image store fetches the ones posted comments show through the proxy
+func (s *ServerCommand) makeCommentFormatter(imageService *image.Service) (*proxy.Image, *store.CommentFormatter) {
+	imgProxy := &proxy.Image{
+		HTTP2HTTPS:    s.ImageProxy.HTTP2HTTPS,
+		CacheExternal: s.ImageProxy.CacheExternal,
+		RoutePath:     "/api/v1/img",
+		RemarkURL:     s.sanitizedRemarkURL(),
+		ImageService:  imageService,
+		Secret:        s.SharedSecret,
 	}
-	return nil, fmt.Errorf("unsupported avatar store type %s", s.Avatar.Type)
+	if s.ImageProxy.CacheExternal {
+		imageService.FetchExternal = imgProxy.Download
+	}
+	emojiFmt := store.CommentConverterFunc(func(text string) string { return text })
+	if s.EnableEmoji {
+		emojiFmt = newEmojiConverter(s.emojiTable())
+	}
+	// sizes go on after the proxy, which turns an external image into one the image store may hold
+	return imgProxy, store.NewCommentFormatter(imgProxy, store.CommentConverterFunc(imageService.SetSizes), emojiFmt)
+}
+
+// sanitizedRemarkURL returns RemarkURL as the comment sanitizer writes it in a link or an image source, with a
+// host name that is not ASCII percent-encoded. The image proxy and the image service find remark42's own
+// images in comment text by this prefix, and the text they see is sanitized.
+func (s *ServerCommand) sanitizedRemarkURL() string {
+	u, err := url.Parse(s.RemarkURL)
+	if err != nil {
+		return s.RemarkURL
+	}
+	return u.String()
 }
 
 func (s *ServerCommand) makePicturesStore() (*image.Service, error) {
+	remarkURL := s.sanitizedRemarkURL()
 	imageServiceParams := image.ServiceParams{
-		ImageAPI:     s.RemarkURL + "/api/v1/picture/",
-		ProxyAPI:     s.RemarkURL + "/api/v1/img",
+		ImageAPI:     remarkURL + "/api/v1/picture/",
+		ProxyAPI:     remarkURL + "/api/v1/img",
 		EditDuration: s.EditDuration,
 		MaxSize:      s.Image.MaxSize,
 		MaxHeight:    s.Image.ResizeHeight,
@@ -1033,13 +1119,7 @@ func (s *ServerCommand) makePicturesStore() (*image.Service, error) {
 			Partitions: s.Image.FS.Partitions,
 		}, imageServiceParams), nil
 	case "rpc":
-		return image.NewService(&image.RPC{
-			Client: jrpc.Client{
-				API:        s.Image.RPC.API,
-				Client:     http.Client{Timeout: s.Image.RPC.TimeOut},
-				AuthUser:   s.Image.RPC.AuthUser,
-				AuthPasswd: s.Image.RPC.AuthPassword,
-			}}, imageServiceParams), nil
+		return image.NewService(&image.RPC{Client: s.Image.RPC.client()}, imageServiceParams), nil
 	}
 	return nil, fmt.Errorf("unsupported pictures store type %s", s.Image.Type)
 }
@@ -1059,19 +1139,13 @@ func (s *ServerCommand) makeAdminStore() (admin.Store, error) {
 		}
 		return admin.NewStaticStore(s.SharedSecret, s.Sites, s.Admin.Shared.Admins, sharedAdminEmail), nil
 	case "rpc":
-		r := &admin.RPC{Client: jrpc.Client{
-			API:        s.Admin.RPC.API,
-			Client:     http.Client{Timeout: s.Admin.RPC.TimeOut},
-			AuthUser:   s.Admin.RPC.AuthUser,
-			AuthPasswd: s.Admin.RPC.AuthPassword,
-		}}
-		return r, nil
+		return &admin.RPC{Client: s.Admin.RPC.client()}, nil
 	default:
 		return nil, fmt.Errorf("unsupported admin store type %s", s.Admin.Type)
 	}
 }
 
-func (s *ServerCommand) makeCache() (LoadingCache, error) {
+func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 	log.Printf("[INFO] make cache, type=%s", s.Cache.Type)
 	o := cache.NewOpts[[]byte]()
 	switch s.Cache.Type {
@@ -1099,13 +1173,37 @@ func (s *ServerCommand) makeCache() (LoadingCache, error) {
 	return nil, fmt.Errorf("unsupported cache type %s", s.Cache.Type)
 }
 
-//nolint:gocyclo // simple code but many if checks
-func (s *ServerCommand) addAuthProviders(authenticator *auth.Service) error {
-	providersCount := 0
-	if s.Auth.Telegram {
-		providersCount++
+// checkEmailSenders reports email login and email notifications set up without a from address:
+// go-pkgz/email rejects a mail without a sender, so every such send would fail, and both are left off
+func (s *ServerCommand) checkEmailSenders() error {
+	var errs []error
+	if s.Auth.Email.Enable && !s.hasAuthEmailSender() {
+		errs = append(errs, errors.New("--auth.email.from (AUTH_EMAIL_FROM) is not set, so email login is off: it can't send a mail without a sender"))
 	}
+	if s.emailNotifications() && !s.hasNotifyEmailSender() {
+		errs = append(errs, errors.New("--notify.email.from_address (NOTIFY_EMAIL_FROM) is not set, so email notifications are off: "+
+			"they can't be sent without a sender"))
+	}
+	return errors.Join(errs...)
+}
 
+// hasAuthEmailSender tells whether email login has the from address it needs to send a mail
+func (s *ServerCommand) hasAuthEmailSender() bool { return strings.TrimSpace(s.Auth.Email.From) != "" }
+
+// hasNotifyEmailSender tells whether email notifications have the from address they need to be sent
+func (s *ServerCommand) hasNotifyEmailSender() bool {
+	return strings.TrimSpace(s.Notify.Email.From) != ""
+}
+
+// emailNotifications tells whether email notifications are configured for users or admins
+func (s *ServerCommand) emailNotifications() bool {
+	return contains("email", s.Notify.Users) || contains("email", s.Notify.Admins)
+}
+
+// addAuthProviders registers the configured sign-in providers and returns how many the authenticator
+// has in total, the Telegram one registered earlier by makeTelegramAuth included. The count is taken
+// from the authenticator, so email and anonymous sign-in, which need no OAuth2 provider, count as well.
+func (s *ServerCommand) addAuthProviders(authenticator *auth.Service) (int, error) {
 	if s.Auth.Apple.CID != "" && s.Auth.Apple.TID != "" && s.Auth.Apple.KID != "" {
 		err := authenticator.AddAppleProvider(
 			provider.AppleConfig{
@@ -1116,93 +1214,97 @@ func (s *ServerCommand) addAuthProviders(authenticator *auth.Service) error {
 			provider.LoadApplePrivateKeyFromFile(s.Auth.Apple.PrivateKeyFilePath),
 		)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		providersCount++
 	}
-	if s.Auth.Google.CID != "" && s.Auth.Google.CSEC != "" {
-		authenticator.AddProvider("google", s.Auth.Google.CID, s.Auth.Google.CSEC)
-		providersCount++
-	}
-	if s.Auth.Github.CID != "" && s.Auth.Github.CSEC != "" {
-		authenticator.AddProvider("github", s.Auth.Github.CID, s.Auth.Github.CSEC)
-		providersCount++
-	}
-	if s.Auth.Facebook.CID != "" && s.Auth.Facebook.CSEC != "" {
-		authenticator.AddProvider("facebook", s.Auth.Facebook.CID, s.Auth.Facebook.CSEC)
-		providersCount++
-	}
-	if s.Auth.Microsoft.CID != "" && s.Auth.Microsoft.CSEC != "" {
-		authenticator.AddMicrosoftProvider(s.Auth.Microsoft.CID, s.Auth.Microsoft.CSEC, s.Auth.Microsoft.Tenant)
-		providersCount++
-	}
-	if s.Auth.Yandex.CID != "" && s.Auth.Yandex.CSEC != "" {
-		authenticator.AddProvider("yandex", s.Auth.Yandex.CID, s.Auth.Yandex.CSEC)
-		providersCount++
-	}
-	if s.Auth.Twitter.CID != "" && s.Auth.Twitter.CSEC != "" {
-		authenticator.AddProvider("twitter", s.Auth.Twitter.CID, s.Auth.Twitter.CSEC)
-		providersCount++
-	}
-	if s.Auth.Patreon.CID != "" && s.Auth.Patreon.CSEC != "" {
-		authenticator.AddProvider("patreon", s.Auth.Patreon.CID, s.Auth.Patreon.CSEC)
-		providersCount++
-	}
-	if s.Auth.Discord.CID != "" && s.Auth.Discord.CSEC != "" {
-		authenticator.AddProvider("discord", s.Auth.Discord.CID, s.Auth.Discord.CSEC)
-		providersCount++
+	// registration order is the order of providers in /api/v1/config
+	for _, p := range []struct{ name, cid, csec string }{
+		{"google", s.Auth.Google.CID, s.Auth.Google.CSEC},
+		{"github", s.Auth.Github.CID, s.Auth.Github.CSEC},
+		{"facebook", s.Auth.Facebook.CID, s.Auth.Facebook.CSEC},
+		{"microsoft", s.Auth.Microsoft.CID, s.Auth.Microsoft.CSEC},
+		{"yandex", s.Auth.Yandex.CID, s.Auth.Yandex.CSEC},
+		{"twitter", s.Auth.Twitter.CID, s.Auth.Twitter.CSEC},
+		{"patreon", s.Auth.Patreon.CID, s.Auth.Patreon.CSEC},
+		{"discord", s.Auth.Discord.CID, s.Auth.Discord.CSEC},
+	} {
+		if p.cid == "" || p.csec == "" {
+			continue
+		}
+		switch p.name {
+		case "microsoft":
+			authenticator.AddMicrosoftProvider(p.cid, p.csec, s.Auth.Microsoft.Tenant)
+		case "github":
+			// the user ID is made from the numeric account ID and the login goes into an attribute, for
+			// bindGithubAccount; the other parameters are the ones the authenticator gives its own providers
+			authenticator.AddCustomHandler(provider.NewGithub(provider.Params{
+				URL:                  s.authURL(),
+				JwtService:           authenticator.TokenService(),
+				Issuer:               authIssuer,
+				AvatarSaver:          authenticator.AvatarProxy(),
+				Cid:                  p.cid,
+				Csecret:              p.csec,
+				L:                    authLogger(),
+				UserAttributes:       provider.UserAttributes{"login": githubLoginAttr},
+				GithubNumericID:      true,
+				AllowedRedirectHosts: s.allowedRedirectHosts(),
+			}))
+		default:
+			authenticator.AddProvider(p.name, p.cid, p.csec)
+		}
 	}
 
 	if s.Auth.Custom.isConfigured() {
 		missing := s.Auth.Custom.missingRequired()
 		if len(missing) > 0 {
-			return fmt.Errorf("custom oauth provider configuration is incomplete, missing: %s", strings.Join(missing, ", "))
+			return 0, fmt.Errorf("custom oauth provider configuration is incomplete, missing: %s", strings.Join(missing, ", "))
 		}
 
 		customName := strings.ToLower(strings.TrimSpace(s.Auth.Custom.Name))
-		if !isValidCustomProviderName(customName) {
-			return fmt.Errorf("custom oauth provider name %q is invalid, expected pattern %q", customName, validCustomProviderName.String())
+		if !validCustomProviderName.MatchString(customName) {
+			return 0, fmt.Errorf("custom oauth provider name %q is invalid, expected pattern %q", customName, validCustomProviderName.String())
 		}
-		if isReservedCustomProviderName(customName) {
-			return fmt.Errorf("custom oauth provider name %q is reserved", customName)
+		if slices.Contains(reservedCustomProviderNames, customName) {
+			return 0, fmt.Errorf("custom oauth provider name %q is reserved", customName)
 		}
 
-		authenticator.AddCustomProvider(customName, auth.Client{Cid: s.Auth.Custom.CID, Csecret: s.Auth.Custom.CSEC}, provider.CustomHandlerOpt{
+		// registered as a handler of our own making and not with AddCustomProvider, which gives the
+		// provider the avatar proxy as it is: the proxy requests any address the user info names as
+		// the picture. The other parameters are the ones getAuthenticator gives the authenticator,
+		// which hands them to the providers it makes itself
+		params := provider.Params{
+			URL:                  s.authURL(),
+			JwtService:           authenticator.TokenService(),
+			Issuer:               authIssuer,
+			AvatarSaver:          customAvatarSaver{proxy: authenticator.AvatarProxy()},
+			Cid:                  s.Auth.Custom.CID,
+			Csecret:              s.Auth.Custom.CSEC,
+			L:                    authLogger(),
+			AllowedRedirectHosts: s.allowedRedirectHosts(),
+		}
+		authenticator.AddCustomHandler(provider.NewCustom(customName, params, provider.CustomHandlerOpt{
 			Endpoint: oauth2.Endpoint{
 				AuthURL:  s.Auth.Custom.AuthURL,
 				TokenURL: s.Auth.Custom.TokenURL,
 			},
 			InfoURL: s.Auth.Custom.InfoURL,
 			Scopes:  s.Auth.Custom.Scopes,
-			MapUserFn: func(data provider.UserData, _ []byte) token.User {
-				sourceID := customProviderSourceID(data, s.Auth.Custom)
-				hashID := token.HashID(sha1.New(), sourceID) //nolint:gosec // stable provider user id hash
-				user := token.User{
-					ID:      customName + "_" + hashID,
-					Name:    data.Value(s.Auth.Custom.NameField),
-					Picture: data.Value(s.Auth.Custom.PictureField),
-					Email:   data.Value(s.Auth.Custom.EmailField),
-				}
-				if user.Name == "" {
-					user.Name = "noname_" + hashID[:4]
-				}
-				return user
+			MapUserFn: func(data provider.UserData, raw []byte) token.User {
+				return customProviderUser(customName, data, raw, s.Auth.Custom)
 			},
-		})
-		providersCount++
+		}))
 	}
 
 	if s.Auth.Dev {
 		log.Print("[INFO] dev access enabled")
 		u, errURL := url.Parse(s.RemarkURL)
 		if errURL != nil {
-			return fmt.Errorf("can't parse Remark42 URL: %w", errURL)
+			return 0, fmt.Errorf("can't parse Remark42 URL: %w", errURL)
 		}
 		authenticator.AddDevProvider(u.Hostname(), 8084)
-		providersCount++
 	}
 
-	if s.Auth.Email.Enable {
+	if s.Auth.Email.Enable && s.hasAuthEmailSender() { // without a sender every mail fails, checkEmailSenders reports it
 		params := sender.EmailParams{
 			Host:               s.SMTP.Host,
 			Port:               s.SMTP.Port,
@@ -1219,53 +1321,55 @@ func (s *ServerCommand) addAuthProviders(authenticator *auth.Service) error {
 			Subject:            s.Auth.Email.Subject,
 			ContentType:        s.Auth.Email.ContentType,
 		}
-		sndr := sender.NewEmailClient(params, log.Default())
+		sndr := newEmailSender(params, log.Default())
 		tmpl, err := templates.Read(s.Auth.Email.MsgTemplate)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		authenticator.AddVerifProvider("email", string(tmpl), sndr)
 	}
 
 	if s.Auth.Anonymous {
 		log.Print("[INFO] anonymous access enabled")
-		var isValidAnonName = regexp.MustCompile(`^[\p{L}\d_ ]+$`).MatchString
-		authenticator.AddDirectProviderWithUserIDFunc("anonymous", provider.CredCheckerFunc(func(user, _ string) (ok bool, err error) {
-
-			// don't allow anon with space prefix or suffix
-			if strings.HasPrefix(user, " ") || strings.HasSuffix(user, " ") {
-				log.Printf("[WARN] name %q has space as a suffix or prefix", user)
-				return false, nil
-			}
-
-			user = strings.TrimSpace(user)
-			if len(user) < 3 {
-				log.Printf("[WARN] name %q is too short, should be at least 3 characters", user)
-				return false, nil
-			}
-			if len(user) > 64 {
-				log.Printf("[WARN] name %q is too long, should be up to 64 characters", user)
-				return false, nil
-			}
-
-			if !isValidAnonName(user) {
-				log.Printf("[WARN] name %q should have letters, digits, underscores and spaces only", user)
-				return false, nil
-			}
-			return true, nil
-		}),
-			// custom user ID generator, used to distinguish anonymous users with the same login
-			// coming from different IPs
-			func(user string, r *http.Request) string {
-				return user + r.RemoteAddr
-			})
+		authenticator.AddDirectProviderWithUserIDFunc("anonymous", provider.CredCheckerFunc(checkAnonymousName),
+			anonymousUserID(s.SharedSecret))
 	}
 
-	if providersCount == 0 {
-		log.Printf("[WARN] no auth providers defined")
-	}
+	return len(authenticator.Providers()), nil
+}
 
-	return nil
+// impersonationLogLine makes the log line for a user blocked for taking a restricted name. It names
+// the user's ID and name only: the user in the claims also carries the notification email, which
+// must stay out of the log.
+func impersonationLogLine(u *token.User) string {
+	return fmt.Sprintf("[INFO] blocked %s (%s), attempt to impersonate (restricted names)", u.ID, store.MaskForLog(u.Name))
+}
+
+// anonymousUserID makes the user ID of an anonymous login from the name and the client address, so
+// users with the same name coming from different addresses get different IDs. The ID is public and so
+// is the name, so the value is an HMAC keyed by the shared secret: a plain hash of the two would give
+// the address away to anyone trying every IPv4 address. The separator is a character a name can't
+// contain, so a name ending in digits and a shorter address can't add up to another user's input.
+// The result is 40 hex characters, which the auth library uses as is.
+func anonymousUserID(secret string) func(user string, r *http.Request) string {
+	return func(user string, r *http.Request) string {
+		return store.HashValue(user+"|"+r.RemoteAddr, secret)
+	}
+}
+
+// checkAnonymousName accepts a name for anonymous login by the rule of store.CheckUserName. A rejected name
+// is logged through the mask, as an email address can be typed here
+func checkAnonymousName(user, _ string) (bool, error) {
+	if err := store.CheckUserName(user); err != nil {
+		log.Printf("[WARN] anonymous login refused for %q: %v", store.MaskForLog(user), err)
+		return false, nil
+	}
+	return true, nil
+}
+
+// newEmailSender makes the sender of sign-in emails. Its debug line names the recipient, so the address is masked
+func newEmailSender(params sender.EmailParams, l log.L) *sender.Email {
+	return sender.NewEmailClient(params, rest.MaskedLog{L: l})
 }
 
 // creates and registers telegram auth, which we need separately from other auth providers
@@ -1302,9 +1406,6 @@ func (s *ServerCommand) makeTelegramAuth(authenticator *auth.Service) (*provider
 }
 
 func (s *ServerCommand) makeNotifyService(dataStore *service.DataStore, destinations []notify.Destination, telegram *notify.Telegram) *notify.Service {
-	if destinations == nil {
-		destinations = []notify.Destination{}
-	}
 	// it's possible that telegram notification service was created for auth but should not be used for notifications
 	if telegram != nil && (contains("telegram", s.Notify.Users) || contains("telegram", s.Notify.Admins)) {
 		destinations = append(destinations, telegram)
@@ -1317,27 +1418,39 @@ func (s *ServerCommand) makeNotifyService(dataStore *service.DataStore, destinat
 	return notify.NopService
 }
 
-// constructs list of notify destinations except for telegram, returns empty list in case of error
+// avatarURLs returns the URL prefixes of this instance's avatars at both routes, on the base URL the avatar
+// proxy makes pictures with. Each prefix is given as written and as a stored picture has it: a user picture is
+// stored through the URL sanitizer, which escapes a host name that is not ASCII.
+func (s *ServerCommand) avatarURLs() (res []string) {
+	base := strings.TrimSuffix(s.RemarkURL, "/")
+	for _, route := range []string{api.AvatarRoutePath, api.LegacyAvatarRoutePath} {
+		prefix := base + route + "/"
+		res = append(res, prefix)
+		if stored := (&store.Comment{}).SanitizeAsURL(prefix); stored != "" && stored != prefix {
+			res = append(res, stored)
+		}
+	}
+	return res
+}
+
+// constructs list of notify destinations except for telegram. A destination that cannot be built is
+// left out and its error returned, joined with the others, while the remaining destinations are still built
 func (s *ServerCommand) makeNotifyDestinations(authenticator *auth.Service) ([]notify.Destination, error) {
 	destinations := make([]notify.Destination, 0)
+	var errs []error
 
 	if contains("webhook", s.Notify.Admins) {
-		webhookHeaders := s.Notify.Webhook.Headers
-		if len(webhookHeaders) == 0 {
-			webhookHeaders = splitAtCommas(os.Getenv("NOTIFY_WEBHOOK_HEADERS")) // env value may have comma inside "", parsed separately
-		}
-
 		whParams := notify.WebhookParams{
 			URL:      s.Notify.Webhook.URL,
 			Template: s.Notify.Webhook.Template,
-			Headers:  webhookHeaders,
-			Timeout:  time.Second * 5,
+			Headers:  s.Notify.Webhook.Headers,
+			Timeout:  s.Notify.Webhook.Timeout,
 		}
-		webhook, err := notify.NewWebhook(whParams)
-		if err != nil {
-			return destinations, fmt.Errorf("failed to create webhook notification destination: %w", err)
+		if webhook, err := notify.NewWebhook(whParams); err != nil {
+			errs = append(errs, fmt.Errorf("failed to create webhook notification destination: %w", err))
+		} else {
+			destinations = append(destinations, webhook)
 		}
-		destinations = append(destinations, webhook)
 	}
 
 	if contains("slack", s.Notify.Admins) {
@@ -1348,23 +1461,39 @@ func (s *ServerCommand) makeNotifyDestinations(authenticator *auth.Service) ([]n
 	// with logic below admin notifications enable notifications for users on the backend even if they
 	// are not enabled explicitly, however they won't be visible to the users in the frontend
 	// because api.Rest.EmailNotifications would be set to false.
-	if contains("email", s.Notify.Users) || contains("email", s.Notify.Admins) {
+	if s.emailNotifications() {
+		var adminEmails []string
+		if contains("email", s.Notify.Admins) {
+			// the admin@ default of makeAdminStore is not used here: it is a guess, and notifications
+			// carry comment text, so they go only to addresses the operator has set
+			for _, email := range s.Admin.Shared.Email {
+				if strings.TrimSpace(email) != "" {
+					adminEmails = append(adminEmails, email)
+				}
+			}
+			if len(adminEmails) == 0 {
+				errs = append(errs, errors.New("admin email notifications are on, but --admin.shared.email (ADMIN_SHARED_EMAIL) "+
+					"has no address, so no admin is notified by email"))
+			}
+		}
+		if !s.hasNotifyEmailSender() {
+			// without a sender every mail fails, so email notifications are left off; checkEmailSenders reports it
+			return destinations, errors.Join(errs...)
+		}
 		emailParams := notify.EmailParams{
-			MsgTemplatePath:          s.emailMsgTemplatePath,
-			VerificationTemplatePath: s.emailVerificationTemplatePath, From: s.Notify.Email.From,
+			From:                s.Notify.Email.From,
+			AdminEmails:         adminEmails,
 			VerificationSubject: s.Notify.Email.VerificationSubject,
 			UnsubscribeURL:      s.RemarkURL + "/email/unsubscribe.html",
-			// TODO: uncomment after #560 frontend part is ready and URL is known
-			// subscribeURL:        s.RemarkURL + "/subscribe.html?token=",
+			AvatarURLs:          s.avatarURLs(),
+			SubscribeURL:        s.RemarkURL + "/email/subscribe.html?tkn=",
 			TokenGenFn: func(userID, email, site string) (string, error) {
 				claims := token.Claims{
 					Handshake: &token.Handshake{ID: userID + "::" + email},
-					RegisteredClaims: jwt.RegisteredClaims{
-						Audience:  jwt.ClaimStrings{site},
-						ExpiresAt: jwt.NewNumericDate(time.Now().Add(100 * 365 * 24 * time.Hour)),
-						NotBefore: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-						Issuer:    "remark42",
-					},
+					Audience:  jwt.ClaimStrings{site},
+					ExpiresAt: jwt.NewNumericDate(time.Now().Add(100 * 365 * 24 * time.Hour)),
+					NotBefore: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
+					Issuer:    "remark42",
 				}
 				tkn, err := authenticator.TokenService().Token(claims)
 				if err != nil {
@@ -1372,9 +1501,6 @@ func (s *ServerCommand) makeNotifyDestinations(authenticator *auth.Service) ([]n
 				}
 				return tkn, nil
 			},
-		}
-		if contains("email", s.Notify.Admins) {
-			emailParams.AdminEmails = s.Admin.Shared.Email
 		}
 		smtpParams := ntf.SMTPParams{
 			Host:               s.SMTP.Host,
@@ -1390,20 +1516,36 @@ func (s *ServerCommand) makeNotifyDestinations(authenticator *auth.Service) ([]n
 			ContentType:        "text/html",
 			Charset:            "UTF-8",
 		}
-		emailService, err := notify.NewEmail(emailParams, smtpParams)
-		if err != nil {
-			return destinations, fmt.Errorf("failed to create email notification destination: %w", err)
+		if emailService, err := notify.NewEmail(emailParams, smtpParams); err != nil {
+			errs = append(errs, fmt.Errorf("failed to create email notification destination: %w", err))
+		} else {
+			destinations = append(destinations, emailService)
 		}
-		destinations = append(destinations, emailService)
 	}
 
-	return destinations, nil
+	return destinations, errors.Join(errs...)
+}
+
+// offerEmailSubscription tells whether the widget offers readers an email subscription: user email
+// notifications are on, and their destination was set up, so the verification mail can be sent
+func (s *ServerCommand) offerEmailSubscription(destinations []notify.Destination) bool {
+	return contains("email", s.Notify.Users) && hasEmailDestination(destinations)
+}
+
+// hasEmailDestination tells whether email notifications were set up
+func hasEmailDestination(destinations []notify.Destination) bool {
+	for _, d := range destinations {
+		if _, ok := d.(*notify.Email); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // constructs Telegram notify service
 func (s *ServerCommand) makeTelegramNotify() (*notify.Telegram, error) {
 	if contains("telegram", s.Notify.Admins) && s.Notify.Telegram.Channel == "" {
-		return nil, fmt.Errorf("--notify.telegram.channel must be set for admin notifications to work")
+		return nil, errors.New("--notify.telegram.chan (NOTIFY_TELEGRAM_CHAN) must be set for admin notifications to work")
 	}
 	telegramParams := notify.TelegramParams{
 		AdminChannelID:    s.Notify.Telegram.Channel,
@@ -1453,11 +1595,71 @@ func (s *ServerCommand) makeSSLConfig() (config api.SSLConfig, err error) {
 	return config, err
 }
 
+// authIssuer is the issuer of the tokens the authenticator and its providers sign
+const authIssuer = "remark42"
+
+// authURL returns the address the authenticator and its providers build their own links from
+func (s *ServerCommand) authURL() string {
+	return strings.TrimSuffix(s.RemarkURL, "/")
+}
+
+// allowedRedirectHosts returns the hosts a sign-in may send the user back to, besides the host of
+// RemarkURL itself
+func (s *ServerCommand) allowedRedirectHosts() token.AllowedHosts {
+	return token.AllowedHostsFunc(func() ([]string, error) {
+		return s.getAllowedRedirectHosts(), nil
+	})
+}
+
+// authLogger returns the logger of the authenticator and its providers. Their error lines carry
+// the request url, which holds the address during email sign-in, so every line is masked
+func authLogger() rest.MaskedLog {
+	return rest.MaskedLog{L: log.Default()}
+}
+
 // getAuthenticator creates new authenticator service, which doesn't have any auth providers enabled
 func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Store, admns admin.Store, authRefreshCache *authRefreshCache) *auth.Service {
+	// claimsUpd sets what the store and the options say about a user, on a new token and on a refresh
+	claimsUpd := func(c token.Claims) token.Claims {
+		if c.User == nil {
+			return c
+		}
+		// audience is a slice but we set it to a single element, and situation when there is no audience or there are more than one is unexpected
+		if len(c.Audience) != 1 {
+			return c
+		}
+		audience := c.Audience[0]
+
+		bindGithubAccount(c.User, audience, ds)
+		if s.SubscribersOnly {
+			updatePaidSub(c.User, time.Now())
+		}
+		c.User.SetAdmin(ds.IsAdmin(audience, c.User.ID))
+		c.User.SetBoolAttr("blocked", ds.IsBlocked(audience, c.User.ID))
+		var err error
+		c.User.Email, err = ds.GetUserEmail(audience, c.User.ID)
+		if err != nil {
+			log.Printf("[WARN] can't read email for %s, %v", c.User.ID, err)
+		}
+
+		// don't allow anonymous and email with admins names
+		// exclude admin from impersonation detection over email, it prevents a valid admin to login with RestrictedNames
+		if strings.HasPrefix(c.User.ID, "anonymous_") || (strings.HasPrefix(c.User.ID, "email_") && !c.User.IsAdmin()) {
+			for _, a := range s.RestrictedNames {
+				if strings.EqualFold(strings.TrimSpace(c.User.Name), a) {
+					c.User.SetBoolAttr("blocked", true)
+					log.Print(impersonationLogLine(c.User))
+					break
+				}
+			}
+		}
+
+		return c
+	}
+
 	return auth.NewService(auth.Opts{
-		URL:            strings.TrimSuffix(s.RemarkURL, "/"),
-		Issuer:         "remark42",
+		URL:            s.authURL(),
+		Issuer:         authIssuer,
 		TokenDuration:  s.Auth.TTL.JWT,
 		CookieDuration: s.Auth.TTL.Cookie,
 		SendJWTHeader:  s.Auth.SendJWTHeader,
@@ -1466,46 +1668,13 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 		// enable the `from` redirect allowlist in go-pkgz/auth v2.1.2+ — limits
 		// post-auth redirects to RemarkURL's own host plus any configured
 		// AllowedHosts. Prevents the OAuth open-redirect / phishing vector.
-		AllowedRedirectHosts: token.AllowedHostsFunc(func() ([]string, error) {
-			return s.getAllowedRedirectHosts(), nil
-		}),
+		AllowedRedirectHosts: s.allowedRedirectHosts(),
 		SecretReader: token.SecretFunc(func(aud string) (string, error) { // get secret per site
 			return admns.Key(aud)
 		}),
 		AudienceReader: s.tokenAudiences(),
-		ClaimsUpd: token.ClaimsUpdFunc(func(c token.Claims) token.Claims { // set attributes, on new token or refresh
-			if c.User == nil {
-				return c
-			}
-			// audience is a slice but we set it to a single element, and situation when there is no audience or there are more than one is unexpected
-			if len(c.Audience) != 1 {
-				return c
-			}
-			audience := c.Audience[0]
-
-			c.User.SetAdmin(ds.IsAdmin(audience, c.User.ID))
-			c.User.SetBoolAttr("blocked", ds.IsBlocked(audience, c.User.ID))
-			var err error
-			c.User.Email, err = ds.GetUserEmail(audience, c.User.ID)
-			if err != nil {
-				log.Printf("[WARN] can't read email for %s, %v", c.User.ID, err)
-			}
-
-			// don't allow anonymous and email with admins names
-			// exclude admin from impersonation detection over email, it prevents a valid admin to login with RestrictedNames
-			if strings.HasPrefix(c.User.ID, "anonymous_") || (strings.HasPrefix(c.User.ID, "email_") && !c.User.IsAdmin()) {
-				for _, a := range s.RestrictedNames {
-					if strings.EqualFold(strings.TrimSpace(c.User.Name), a) {
-						c.User.SetBoolAttr("blocked", true)
-						log.Printf("[INFO] blocked %+v, attempt to impersonate (restricted names)", c.User)
-						break
-					}
-				}
-			}
-
-			return c
-		}),
-		AdminPasswd: s.AdminPasswd,
+		ClaimsUpd:      token.ClaimsUpdFunc(claimsUpd),
+		AdminPasswd:    s.AdminPasswd,
 		Validator: token.ValidatorFunc(func(_ string, claims token.Claims) bool { // check on each auth call (in middleware)
 			if claims.User == nil {
 				return false
@@ -1521,17 +1690,59 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 			if !s.servesAudience(claims.Audience) {
 				return false
 			}
-			return !claims.User.BoolAttr("blocked")
+			if claims.User.BoolAttr("blocked") {
+				return false
+			}
+			// the middleware checks the claims it refreshes an expired token to, but a refresh it has
+			// cached carries the block state of the moment it was cached, so an expired token is also
+			// judged here by the claims a refresh gives it now. A cookie refreshed before a block, sent
+			// again and again, would otherwise pass while that refresh stays cached. The user is
+			// copied, the claims in hand stay as they came
+			if tokenExpired(claims) {
+				user := *claims.User
+				user.Attributes = maps.Clone(user.Attributes)
+				claims.User = &user
+				return !claimsUpd(claims).User.BoolAttr("blocked")
+			}
+			return true
 		}),
-		JWTQuery:          "jwt", // change default from "token" as it used for deleteme
-		AvatarStore:       avas,
-		AvatarResizeLimit: s.Avatar.RszLmt,
-		AvatarRoutePath:   "/api/v1/avatar",
-		Logger:            log.Default(),
-		RefreshCache:      authRefreshCache,
-		UseGravatar:       true,
-		AudSecrets:        s.Admin.RPC.SecretPerSite,
+		JWTQuery:            api.QueryTokenParam, // not the default "token", which carries the delete-me token
+		DisableJWTQuery:     true,                // a token is never taken from a URL, where somebody else can put one
+		AuthRoutePath:       "/auth",             // endpoints answer at one path, sign-out also per provider, see api.Rest.routes
+		AvatarStore:         avas,
+		AvatarResizeLimit:   s.Avatar.RszLmt,
+		AvatarIdenticonSize: identiconSize,
+		AvatarRoutePath:     api.AvatarRoutePath,
+		Logger:              authLogger(),
+		RefreshCache:        authRefreshCache,
+		UseGravatar:         true,
+		AudSecrets:          s.Admin.RPC.SecretPerSite,
 	})
+}
+
+// updatePaidSub limits the paid status Patreon reports at a sign-in to rest.PaidSubPeriod, for subscribers-only
+// mode. It has to run before the claims updater sets any attribute of its own: a user without the "blocked"
+// attribute comes straight from the provider at a sign-in, the only time Patreon is asked, and the end of
+// the paid status is counted from then. Every token remark42 has made carries that attribute, so a refresh
+// keeps the end it finds, and a paid status that has ended or has no end, as in a token from before this
+// limit, is dropped until the next sign-in with Patreon
+func updatePaidSub(u *token.User, now time.Time) {
+	if !u.IsPaidSub() {
+		return
+	}
+	if _, refresh := u.Attributes["blocked"]; !refresh {
+		rest.SetPaidSubUntil(u, now.Add(rest.PaidSubPeriod))
+		return
+	}
+	if !rest.PaidSubActive(*u, now) {
+		u.SetPaidSub(false)
+	}
+}
+
+// tokenExpired reports whether the auth middleware takes the token of these claims for an expired
+// one, which it then refreshes. It is the check of token.Service.IsExpired, made without the service
+func tokenExpired(claims token.Claims) bool {
+	return errors.Is(jwt.NewValidator(jwt.WithExpirationRequired()).Validate(claims), jwt.ErrTokenExpired)
 }
 
 // tokenAudiences limits the audience of issued and accepted tokens to the configured sites when
@@ -1633,10 +1844,10 @@ func (s *ServerCommand) startTelegramAuthAndNotify(
 // based on https://stackoverflow.com/a/59318708
 func splitAtCommas(s string) []string {
 	cleanup := func(s string) string {
-		if s == "" {
-			return s
-		}
 		res := strings.TrimSpace(s)
+		if res == "" {
+			return res
+		}
 		if res[0] == '"' && res[len(res)-1] == '"' {
 			res = strings.TrimPrefix(res, `"`)
 			res = strings.TrimSuffix(res, `"`)
@@ -1686,7 +1897,9 @@ func (c *authRefreshCache) Get(key string) (token.Claims, bool) {
 	return c.Peek(key)
 }
 
-// Set implements cache setter with key converted to string
+// Set implements cache setter with key converted to string. It replaces an entry already there:
+// the middleware sets the claims of a new refresh when the cached ones have expired
 func (c *authRefreshCache) Set(key string, value token.Claims) {
+	c.Delete(key)
 	_, _ = c.LoadingCache.Get(key, func() (token.Claims, error) { return value, nil })
 }

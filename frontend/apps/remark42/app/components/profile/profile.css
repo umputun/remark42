@@ -1,0 +1,262 @@
+.profile {
+  display: flex;
+  justify-content: flex-end;
+  height: 100%;
+  width: 100%;
+  transform: translateX(100%);
+  transition: transform 0.5s ease-out;
+
+  @media (width >= 448px) {
+    transform: translateX(448px);
+  }
+}
+
+/* the docking side (justify-content: flex-end) already flips with dir via flexbox's own
+   writing-mode-aware "end", but the off-screen shift above is a transform, which has no logical
+   equivalent and always points physically rightward. In rtl the sidebar docks left instead of
+   right, so the same rightward shift no longer clears it off-screen; it has to point left instead.
+   :not(.profile_appear) keeps this out of the cascade once .profile_appear's translateX(0) is added to the
+   same element, rather than relying on which of the two ties in specificity happens to win */
+.profile[dir='rtl']:not(.profile_appear) {
+  transform: translateX(-100%);
+
+  @media (width >= 448px) {
+    transform: translateX(-448px);
+  }
+}
+
+.profile_appear {
+  transform: translateX(0);
+}
+
+.profile_disappear {
+  transition: transform 0.5s ease-in;
+}
+
+.profile-sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  background: rgb(var(--primary-background-color));
+  max-width: 100%;
+  width: 100%;
+  height: 100%;
+
+  @media (width >= 448px) {
+    width: 400px;
+  }
+}
+
+.profile-close-button-wrapper {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 10px;
+  top: 18px;
+  box-sizing: border-box;
+  color: rgb(var(--secondary-text-color));
+
+  @media (width >= 448px) {
+    position: initial;
+    width: 100%;
+    padding: 4px;
+    box-sizing: border-box;
+    color: rgb(var(--white-color));
+    text-align: end; /* Position close button at the trailing edge */
+  }
+}
+
+.profile-header {
+  display: flex;
+  padding: 16px;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+/* sits under the name and id, which start past the 16px header padding, the 32px avatar and
+   its 8px margin; the negative margin takes back half of the header's bottom padding so the
+   line reads as part of the header */
+.profile-edit-avatar {
+  flex-shrink: 0;
+  margin: -8px 0 16px;
+  padding-inline: 56px 16px;
+  font-size: 12px;
+  line-height: 1.4;
+
+  /* the link is a line of plain text above the hint, in a color close to the hint's, so the
+     underline is what marks it as a link */
+  & a {
+    text-decoration: underline;
+  }
+}
+
+.profile-edit-avatar-hint {
+  display: block;
+  color: rgb(var(--lighter-text-color));
+}
+
+.profile-comments {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  overflow-y: auto;
+  padding: 0 16px 16px;
+}
+
+.profile-error-content {
+  align-self: center;
+  text-align: center;
+  margin: auto;
+}
+
+.profile-error {
+  font-size: 14px;
+  margin: 0 0 16px;
+}
+
+.profile-comments::-webkit-scrollbar {
+  width: 10px;
+}
+
+.profile-comments::-webkit-scrollbar-track {
+  background: unset;
+  border-radius: 3px;
+}
+
+.profile-comments::-webkit-scrollbar-thumb {
+  background-color: rgb(var(--primary-background-color));
+  border-radius: 5px;
+  border: 2px solid rgb(var(--white-color));
+}
+
+.profile-footer {
+  position: sticky;
+  inset-inline: 0;
+  bottom: 0;
+  padding: 16px;
+  text-align: center;
+}
+
+.profile-avatar {
+  flex-shrink: 0;
+  height: 32px;
+  width: 32px;
+  margin-inline-end: 8px;
+}
+
+.profile-info {
+  max-width: 100%;
+  margin: 0;
+  padding-inline-end: 8px;
+  overflow: hidden;
+  line-height: 1;
+}
+
+.profile-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.profile-id {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: rgb(var(--lighter-text-color));
+}
+
+.profile-signout {
+  margin-inline-start: auto;
+  margin-inline-end: 28px;
+  color: rgb(var(--secondary-text-color));
+
+  &:hover {
+    color: inherit;
+  }
+
+  @media (width >= 448px) {
+    margin-inline-end: 0;
+  }
+}
+
+/* the icon's arrow points away from its door frame, meaning "outward" in ltr where this button
+   sits at the end of the header row; margin-inline-start:auto above still docks it at that same
+   inline-end edge in rtl, just now the physical left instead of the physical right, so without
+   this the same unmirrored glyph would point back in, toward the username, instead of continuing
+   to point away from the content */
+[dir='rtl'] .profile-signout svg {
+  transform: scaleX(-1);
+}
+
+.profile-title-wrapper {
+  position: sticky;
+  top: 0;
+  inset-inline-start: 0;
+  margin: 0 0 4px;
+  background-color: rgb(var(--primary-background-color));
+  z-index: 1;
+
+  &::after {
+    position: absolute;
+    top: 100%;
+    inset-inline-start: 0;
+    content: '';
+    width: 100%;
+    height: 20px;
+    background-image: linear-gradient(
+      0deg,
+      rgb(var(--primary-background-color), 0),
+      rgb(var(--primary-background-color), 1)
+    );
+  }
+}
+
+.profile-comments-title {
+  display: inline;
+  margin: 0;
+  padding-inline-end: 6px;
+  vertical-align: middle;
+}
+
+.profile-counter-wrapper {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.comments-counter {
+  font-size: 14px;
+  line-height: 1;
+  background-color: rgb(var(--verified-color));
+  color: rgb(var(--inverse-text-color));
+  font-weight: 700;
+  padding: 3px 4px 2px;
+  border-radius: 2px;
+}
+
+.dark .comments-counter {
+  background-color: rgb(var(--highlight-color));
+  color: rgb(var(--primary-text-color));
+}
+
+.profile-preloader {
+  margin: auto;
+  color: rgb(var(--deactivated-color));
+}
+
+.profile-emptyState {
+  margin: auto;
+  color: rgb(var(--deactivated-color));
+}
+
+.profile-load-more-wrapper {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 35px;
+  flex-shrink: 0;
+}

@@ -1,0 +1,23 @@
+.spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgb(var(--white-color), 0.2);
+  border-inline-end-color: rgb(var(--white-color));
+  animation: spin 1s linear infinite;
+}
+
+.spinner_dark {
+  border: 2px solid rgb(var(--shadow-color));
+  border-inline-end-color: rgb(var(--secondary-text-color));
+}
+
+@keyframes spin {
+  0% {
+    transform: rotate(0deg);
+  }
+
+  100% {
+    transform: rotate(360deg);
+  }
+}

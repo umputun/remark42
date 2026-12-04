@@ -1,0 +1,71 @@
+.auth-panel {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+  line-height: 16px;
+  align-items: center;
+}
+
+.auth-panel-column:last-child {
+  margin-inline-start: 8px;
+  text-align: end;
+}
+
+/* a link inside a sentence of the panel's text: the underline marks it, as its color alone is
+   close to the text's */
+.auth-panel-text-link {
+  text-decoration: underline;
+}
+
+.auth-panel-column_separated > * + * {
+  position: relative;
+  display: inline-block;
+  margin-inline-start: 20px;
+
+  &::before {
+    position: absolute;
+    inset-inline-start: -15px;
+    display: inline-block;
+    width: 10px;
+    text-align: center;
+    content: '•';
+  }
+}
+
+/* selector-only class for test targeting */
+.auth-panel-admin-action {}
+
+.auth-panel-user {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+}
+
+.auth-panel-user-button {
+  display: flex;
+  align-items: center;
+  font-weight: bold;
+  color: rgb(var(--secondary-text-color));
+  transition: color 0.15s;
+
+  &:hover {
+    color: inherit;
+  }
+}
+
+.auth-panel-user-logout-button {
+  margin-inline-start: 12px;
+}
+
+/* same reasoning as profile.css's .profile-signout: the icon's arrow points away from its door
+   frame, i.e. "outward", but the glyph itself doesn't know which physical side is "outward" in
+   rtl, so it needs mirroring alongside the layout */
+[dir='rtl'] .auth-panel-user-logout-button svg {
+  transform: scaleX(-1);
+}
+
+.auth-panel-user-avatar {
+  width: 20px;
+  height: 20px;
+  margin-inline-end: 8px;
+}

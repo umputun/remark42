@@ -1,4 +1,4 @@
-FROM alpine:3.24 AS build
+FROM alpine:3.24 AS hugo
 
 ARG HUGO_VERSION=0.165.0
 ARG TARGETARCH
@@ -23,9 +23,20 @@ RUN apk add --no-cache ca-certificates \
     && rm -f "/tmp/${HUGO_TAR}" /tmp/checksums.txt /tmp/expected.sha256 \
     && hugo version
 
+# docker-compose.yml runs this stage for local development; the default target skips it
+FROM hugo AS dev
 WORKDIR /site
 COPY ./ /site
-RUN hugo --minify --destination /site/build \
+EXPOSE 1313
+CMD ["hugo", "server", "--bind", "0.0.0.0", "--port", "1313", "--baseURL", "http://127.0.0.1:1313/", "--appendPort=false"]
+
+FROM hugo AS build
+# true in the workflow that publishes the image: the build then fails on a page that has no
+# commit date in data/lastmod.json, which scripts/page-dates.sh writes before the build
+ARG REQUIRE_PAGE_DATES=false
+WORKDIR /site
+COPY ./ /site
+RUN HUGO_PARAMS_REQUIREPAGEDATES="${REQUIRE_PAGE_DATES}" hugo --minify --destination /site/build \
     && test -s /site/build/index.html \
     && test -s /site/build/docs/getting-started/installation/index.html
 
@@ -41,4 +52,7 @@ LABEL org.opencontainers.image.authors="Umputun <umputun@gmail.com>" \
 COPY --from=build /site/build /srv/site
 EXPOSE 8080
 USER app
-ENTRYPOINT ["/srv/reproxy", "--assets.location=/srv/site", "--assets.not-found=404.html"]
+# the stylesheet and the script carry a hash of their content in their names, so they can be kept
+# for a year; everything else is asked for again after an hour
+ENTRYPOINT ["/srv/reproxy", "--assets.location=/srv/site", "--assets.not-found=404.html", \
+    "--assets.cache=1h", "--assets.cache=text/css:8760h", "--assets.cache=text/javascript:8760h"]

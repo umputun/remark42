@@ -1,0 +1,5 @@
+/* Your own styles for the comment widget. This file is empty on purpose: the widget loads it after
+   its built-in stylesheet, and every rule you put here wins over the built-in ones.
+   Replace it by mounting your file at /srv/web/custom.css in the container, or by answering
+   /web/custom.css from your proxy. Class names and colour variables you can use are listed at
+   https://remark42.com/docs/configuration/frontend/custom-styles/ */

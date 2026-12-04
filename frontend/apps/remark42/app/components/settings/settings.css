@@ -1,0 +1,71 @@
+.settings {
+  padding: 10px 0;
+
+  & .settings-action {
+    &::before {
+      color: rgb(var(--lighter-text-color));
+    }
+  }
+}
+
+.settings-section + .settings-section {
+  margin-top: 2em;
+}
+
+.settings-action {
+  margin-inline-start: 8px;
+  font-weight: 700;
+  color: rgb(var(--link-color));
+  cursor: pointer;
+
+  &:hover {
+    color: rgb(var(--link-hover-color));
+  }
+
+  &::before {
+    content: '•';
+    margin-inline-end: 8px;
+  }
+}
+
+.settings-list {
+  padding: 0;
+  padding-inline-start: 20px;
+}
+
+.settings-list-item {
+  cursor: default;
+  position: relative;
+  margin-bottom: 0.5em;
+
+  @media (hover: hover) {
+    & .settings-action {
+      opacity: 0;
+    }
+
+    &:hover,
+    &:focus-within {
+      & .settings-action {
+        opacity: 1;
+      }
+    }
+  }
+}
+
+.settings-username {
+  font-weight: 700;
+}
+
+.settings-user-id {
+  font-style: italic;
+  font-size: 0.8em;
+  word-break: break-all;
+}
+
+.settings-username_invisible {
+  opacity: 0.4;
+}
+
+.settings-dimmed {
+  opacity: 0.5;
+}

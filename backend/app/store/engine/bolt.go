@@ -84,16 +84,17 @@ func NewBoltDB(options bolt.Options, sites ...BoltSite) (*BoltDB, error) {
 
 // Create saves new comment to store. Adds to posts bucket, reference to last and user bucket and increments count bucket
 func (b *BoltDB) Create(comment store.Comment) (commentID string, err error) {
-	bdb, err := b.db(comment.Locator.SiteID)
-	if err != nil {
+	if _, err = b.db(comment.Locator.SiteID); err != nil {
 		return "", err
 	}
 
-	if b.checkFlag(FlagRequest{Locator: comment.Locator, Flag: ReadOnly}) {
+	// an imported comment is written whatever the post's state: a restore, an import or a remap has to
+	// bring back the comments of a post closed for new ones
+	if !comment.Imported && b.checkFlag(FlagRequest{Locator: comment.Locator, Flag: ReadOnly}) {
 		return "", fmt.Errorf("post %s is read-only", comment.Locator.URL)
 	}
 
-	err = bdb.Update(func(tx *bolt.Tx) (err error) {
+	err = b.update(comment.Locator.SiteID, func(tx *bolt.Tx) (err error) {
 		var postBkt, lastBkt, userBkt *bolt.Bucket
 
 		if postBkt, err = b.makePostBucket(tx, comment.Locator.URL); err != nil {
@@ -113,8 +114,7 @@ func (b *BoltDB) Create(comment store.Comment) (commentID string, err error) {
 
 		// add reference to comment to "last" bucket
 		lastBkt = tx.Bucket([]byte(lastBucketName))
-		commentTS := []byte(comment.Timestamp.Format(tsNano))
-		if err = lastBkt.Put(commentTS, ref); err != nil {
+		if err = b.putRef(lastBkt, comment.Timestamp, ref); err != nil {
 			return fmt.Errorf("can't put reference %s to %s: %w", ref, lastBucketName, err)
 		}
 
@@ -123,7 +123,7 @@ func (b *BoltDB) Create(comment store.Comment) (commentID string, err error) {
 			return fmt.Errorf("can't get bucket %s: %w", comment.User.ID, err)
 		}
 		// put into individual user's bucket with ts as a key
-		if err = userBkt.Put(commentTS, ref); err != nil {
+		if err = b.putRef(userBkt, comment.Timestamp, ref); err != nil {
 			return fmt.Errorf("failed to put user comment %s for %s: %w", comment.ID, comment.User.ID, err)
 		}
 
@@ -139,12 +139,7 @@ func (b *BoltDB) Create(comment store.Comment) (commentID string, err error) {
 
 // Get returns comment for locator.URL and commentID string
 func (b *BoltDB) Get(req GetRequest) (comment store.Comment, err error) {
-	bdb, err := b.db(req.Locator.SiteID)
-	if err != nil {
-		return comment, err
-	}
-
-	err = bdb.View(func(tx *bolt.Tx) error {
+	err = b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
 		bucket, e := b.getPostBucket(tx, req.Locator.URL)
 		if e != nil {
 			return e
@@ -158,14 +153,13 @@ func (b *BoltDB) Get(req GetRequest) (comment store.Comment, err error) {
 func (b *BoltDB) Find(req FindRequest) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
 
-	bdb, err := b.db(req.Locator.SiteID)
-	if err != nil {
+	if _, err = b.db(req.Locator.SiteID); err != nil {
 		return nil, err
 	}
 
 	switch {
 	case req.Locator.SiteID != "" && req.Locator.URL != "": // find post comments, i.e. for site and url
-		err = bdb.View(func(tx *bolt.Tx) error {
+		err = b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
 			bucket, e := b.getPostBucket(tx, req.Locator.URL)
 			if e != nil {
 				return e
@@ -183,9 +177,9 @@ func (b *BoltDB) Find(req FindRequest) (comments []store.Comment, err error) {
 			})
 		})
 	case req.Locator.SiteID != "" && req.Locator.URL == "" && req.UserID == "": // find last comments for site
-		comments, err = b.lastComments(req.Locator.SiteID, req.Limit, req.Since)
+		comments, err = b.lastComments(req.Locator.SiteID, req.Limit, req.Since, req.AdminRequest)
 	case req.Locator.SiteID != "" && req.UserID != "": // find comments for user
-		comments, err = b.userComments(req.Locator.SiteID, req.UserID, req.Limit, req.Skip)
+		comments, err = b.userComments(req.Locator.SiteID, req.UserID, req.Limit, req.Skip, false, req.AdminRequest)
 	}
 
 	if err != nil {
@@ -209,7 +203,7 @@ func (b *BoltDB) Flag(req FlagRequest) (val bool, err error) {
 // and all site's details listing under the same function (and not to extend interface by two separate functions).
 func (b *BoltDB) UserDetail(req UserDetailRequest) ([]UserDetailEntry, error) {
 	switch req.Detail {
-	case UserEmail, UserTelegram, UserWebsite:
+	case UserEmail, UserTelegram, UserGithubAccount, UserWebsite:
 		if req.UserID == "" {
 			return nil, fmt.Errorf("userid cannot be empty in request for single detail")
 		}
@@ -231,40 +225,54 @@ func (b *BoltDB) UserDetail(req UserDetailRequest) ([]UserDetailEntry, error) {
 	}
 }
 
-// Update for locator.URL with mutable part of comment
+// Update for locator.URL with mutable part of comment. The stored comment is read inside the write
+// transaction: a caller's copy can be older than a delete, and a deleted comment is not written over.
 func (b *BoltDB) Update(comment store.Comment) error {
-	getReq := GetRequest{Locator: comment.Locator, CommentID: comment.ID}
-	if curComment, err := b.Get(getReq); err == nil {
-		// preserve immutable fields
-		comment.ParentID = curComment.ParentID
-		comment.Locator = curComment.Locator
-		comment.Timestamp = curComment.Timestamp
-		comment.User = curComment.User
-	}
-
-	bdb, err := b.db(comment.Locator.SiteID)
-	if err != nil {
-		return err
-	}
-
-	return bdb.Update(func(tx *bolt.Tx) error {
+	return b.update(comment.Locator.SiteID, func(tx *bolt.Tx) error {
 		bucket, e := b.getPostBucket(tx, comment.Locator.URL)
 		if e != nil {
 			return e
+		}
+		curComment := store.Comment{}
+		if e = b.load(bucket, comment.ID, &curComment); e == nil {
+			if curComment.Deleted {
+				return fmt.Errorf("comment %s is deleted", comment.ID)
+			}
+			// if we are toggling approval need to update the post count
+			if curComment.PendingApproval != comment.PendingApproval {
+				val := 1
+				if comment.PendingApproval {
+					// we are sending it back to unapproved
+					val = -1
+				}
+				_, err := b.count(tx, comment.Locator.URL, val)
+				if err != nil {
+					return err
+				}
+				if !comment.PendingApproval {
+					if err := b.showTimes(tx, curComment); err != nil {
+						return err
+					}
+				}
+			}
+			// preserve immutable fields
+			comment.ParentID = curComment.ParentID
+			comment.Locator = curComment.Locator
+			comment.Timestamp = curComment.Timestamp
+			comment.User = curComment.User
 		}
 		return b.save(bucket, comment.ID, comment)
 	})
 }
 
-// Count returns number of comments for post or user
+// Count returns number of comments for post or user, zero for a user with no comments on the site
 func (b *BoltDB) Count(req FindRequest) (count int, err error) {
-	bdb, err := b.db(req.Locator.SiteID)
-	if err != nil {
+	if _, err = b.db(req.Locator.SiteID); err != nil {
 		return 0, err
 	}
 
 	if req.Locator.URL != "" { // comment's count for post
-		err = bdb.View(func(tx *bolt.Tx) error {
+		err = b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
 			var e error
 			count, e = b.count(tx, req.Locator.URL, 0)
 			return e
@@ -273,15 +281,15 @@ func (b *BoltDB) Count(req FindRequest) (count int, err error) {
 	}
 
 	if req.UserID != "" { // comment's count for user
-		err = bdb.View(func(tx *bolt.Tx) error {
+		err = b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
 			usersBkt := tx.Bucket([]byte(userBucketName))
 			userIDBkt := usersBkt.Bucket([]byte(req.UserID))
-			if userIDBkt == nil {
-				return fmt.Errorf("no comments for user %s in store for %s site", req.UserID, req.Locator.SiteID)
+			if userIDBkt == nil { // no references, the user has no comments on the site
+				return nil
 			}
-			stats := userIDBkt.Stats()
-			count = stats.KeyN
-			return nil
+			var e error
+			count, e = b.countUserComments(tx, userIDBkt, req.AdminRequest)
+			return e
 		})
 		return count, err
 	}
@@ -291,14 +299,13 @@ func (b *BoltDB) Count(req FindRequest) (count int, err error) {
 
 // Info get post(s) meta info
 func (b *BoltDB) Info(req InfoRequest) ([]store.PostInfo, error) {
-	bdb, err := b.db(req.Locator.SiteID)
-	if err != nil {
+	if _, err := b.db(req.Locator.SiteID); err != nil {
 		return []store.PostInfo{}, err
 	}
 
 	if req.Locator.URL != "" { // post info
 		info := store.PostInfo{}
-		err = bdb.View(func(tx *bolt.Tx) error {
+		err := b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
 			infoBkt := tx.Bucket([]byte(infoBucketName))
 			if e := b.load(infoBkt, req.Locator.URL, &info); e != nil {
 				return fmt.Errorf("can't load info for %s: %w", req.Locator.URL, e)
@@ -316,7 +323,7 @@ func (b *BoltDB) Info(req InfoRequest) ([]store.PostInfo, error) {
 
 	if req.Locator.URL == "" && req.Locator.SiteID != "" { // site info (list)
 		list := []store.PostInfo{}
-		err = bdb.View(func(tx *bolt.Tx) error {
+		err := b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
 			postsBkt := tx.Bucket([]byte(postsBucketName))
 
 			c := postsBkt.Cursor()
@@ -348,47 +355,42 @@ func (b *BoltDB) Info(req InfoRequest) ([]store.PostInfo, error) {
 // ListFlags get list of flagged keys, like blocked & verified user
 // works for full locator (post flags) or with userID
 func (b *BoltDB) ListFlags(req FlagRequest) (res []any, err error) {
-	bdb, e := b.db(req.Locator.SiteID)
-	if e != nil {
-		return nil, e
-	}
-
 	res = []any{}
-	switch req.Flag {
-	case Verified:
-		err = bdb.View(func(tx *bolt.Tx) error {
-			usersBkt := tx.Bucket([]byte(verifiedBucketName))
-			_ = usersBkt.ForEach(func(k, _ []byte) error {
+	var blocked []store.BlockedUser
+	err = b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
+		switch req.Flag {
+		case Verified:
+			return tx.Bucket([]byte(verifiedBucketName)).ForEach(func(k, _ []byte) error {
 				res = append(res, string(k))
 				return nil
 			})
-			return nil
-		})
-		return res, err
-	case Blocked:
-		err = bdb.View(func(tx *bolt.Tx) error {
-			bucket := tx.Bucket([]byte(blocksBucketName))
-			return bucket.ForEach(func(k []byte, v []byte) error {
-				ts, errParse := time.ParseInLocation(tsNano, string(v), time.Local)
-				if errParse != nil {
-					return fmt.Errorf("can't parse block ts: %w", errParse)
+		case Blocked:
+			return tx.Bucket([]byte(blocksBucketName)).ForEach(func(k, v []byte) error {
+				until, e := time.Parse(tsNano, string(v))
+				if e != nil {
+					return fmt.Errorf("can't parse block ts: %w", e)
 				}
-				if time.Now().Before(ts) {
-					// get user name from comment user section
-					userName := ""
-					findReq := FindRequest{Locator: store.Locator{SiteID: req.Locator.SiteID}, UserID: string(k), Limit: 1}
-					userComments, errUser := b.Find(findReq)
-					if errUser == nil && len(userComments) > 0 {
-						userName = userComments[0].User.Name
-					}
-					res = append(res, store.BlockedUser{ID: string(k), Name: userName, Until: ts})
+				if time.Now().Before(until) {
+					blocked = append(blocked, store.BlockedUser{ID: string(k), Until: until})
 				}
 				return nil
 			})
-		})
-		return res, err
+		}
+		return fmt.Errorf("flag %s not listable", req.Flag)
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("flag %s not listable", req.Flag)
+
+	// names come from the user's latest comment, read after the transaction above is closed.
+	// Deleted comments keep the user's name and are often all a blocked user has left.
+	for _, u := range blocked {
+		if comments, e := b.userComments(req.Locator.SiteID, u.ID, 1, 0, true, true); e == nil && len(comments) > 0 {
+			u.Name = comments[0].User.Name
+		}
+		res = append(res, u)
+	}
+	return res, nil
 }
 
 // Delete post(s), user, comment, user details, or everything
@@ -404,7 +406,7 @@ func (b *BoltDB) Delete(req DeleteRequest) error {
 	case req.Locator.URL != "" && req.CommentID != "" && req.UserDetail == "": // delete comment
 		return b.deleteComment(bdb, req.Locator, req.CommentID, req.DeleteMode)
 	case req.Locator.SiteID != "" && req.UserID != "" && req.CommentID == "" && req.UserDetail == "": // delete user
-		return b.deleteUser(bdb, req.Locator.SiteID, req.UserID, req.DeleteMode)
+		return b.deleteUser(bdb, req.UserID, req.DeleteMode)
 	case req.Locator.SiteID != "" && req.Locator.URL == "" && req.CommentID == "" && req.UserID == "" && req.UserDetail == "": // delete site
 		return b.deleteAll(bdb, req.Locator.SiteID)
 	}
@@ -425,19 +427,14 @@ func (b *BoltDB) Close() error {
 }
 
 // Last returns up to max last comments for given siteID
-func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comments []store.Comment, err error) {
+func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time, adminRequest bool) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
 
 	if maximum > lastLimit || maximum == 0 {
 		maximum = lastLimit
 	}
 
-	bdb, err := b.db(siteID)
-	if err != nil {
-		return nil, err
-	}
-
-	err = bdb.View(func(tx *bolt.Tx) error {
+	err = b.view(siteID, func(tx *bolt.Tx) error {
 		lastBkt := tx.Bucket([]byte(lastBucketName))
 		c := lastBkt.Cursor()
 
@@ -449,13 +446,17 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comm
 					break
 				}
 			}
+			// a reference that cannot be read is passed over, as a comment that cannot be loaded is below,
+			// so one bad entry does not fail the whole list
 			url, commentID, e := b.parseRef(v)
 			if e != nil {
-				return e
+				log.Printf("[WARN] skip last comment reference %s: %v", v, e)
+				continue
 			}
 			postBkt, e := b.getPostBucket(tx, url)
 			if e != nil {
-				return e
+				log.Printf("[WARN] skip last comment reference %s: %v", v, e)
+				continue
 			}
 
 			comment := store.Comment{}
@@ -463,7 +464,12 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comm
 				log.Printf("[WARN] can't load comment for %s from store %s", commentID, url)
 				continue
 			}
-			if comment.Deleted {
+			// a key moved forward by putRef can sort after since while its comment is not newer
+			if comment.Deleted || (!since.IsZero() && !comment.Timestamp.After(since)) {
+				continue
+			}
+			// pending messages are only returned to admins
+			if !adminRequest && comment.PendingApproval {
 				continue
 			}
 			comments = append(comments, comment)
@@ -477,260 +483,260 @@ func (b *BoltDB) lastComments(siteID string, maximum int, since time.Time) (comm
 	return comments, err
 }
 
-// userComments extracts all comments for given site and given userID
-// "users" bucket has sub-bucket for each userID, and keeps it as ts:ref
-func (b *BoltDB) userComments(siteID, userID string, limit, skip int) (comments []store.Comment, err error) {
+// userComments extracts comments for given site and given userID, newest first.
+// "users" bucket has sub-bucket for each userID, and keeps it as ts:ref.
+// Deleted comments keep their reference there; unless withDeleted is set they are passed over
+// and do not count towards limit or skip. A user with no comments on the site gets an empty list.
+func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDeleted, adminReq bool) (comments []store.Comment, err error) {
 	comments = []store.Comment{}
-	commentRefs := []string{}
-
-	bdb, err := b.db(siteID)
-	if err != nil {
-		return nil, err
-	}
 
 	if limit == 0 || limit > userLimit {
 		limit = userLimit
 	}
 
-	// get list of references to comments
-	err = bdb.View(func(tx *bolt.Tx) error {
+	err = b.view(siteID, func(tx *bolt.Tx) error {
 		usersBkt := tx.Bucket([]byte(userBucketName))
 		userIDBkt := usersBkt.Bucket([]byte(userID))
-		if userIDBkt == nil {
-			return fmt.Errorf("no comments for user %s in store", userID)
+		if userIDBkt == nil { // no references, the user has no comments on the site
+			return nil
 		}
 
+		postsBkt := tx.Bucket([]byte(postsBucketName))
 		c := userIDBkt.Cursor()
-		skipComments := 0
+		skipComments, refs := 0, 0
 		for k, v := c.Last(); k != nil; k, v = c.Prev() {
-			if len(commentRefs) >= limit {
+			if refs >= limit {
 				break
+			}
+			if !withDeleted {
+				live, e := b.isLiveRef(postsBkt, v)
+				if e != nil {
+					return e
+				}
+				if !live {
+					continue
+				}
+			}
+			// a reference counts towards skip and limit even if its comment can't be loaded, while a held
+			// comment its reader cannot see is passed over without using up either, so pages don't overlap.
+			// An admin request sees every comment, so it skips before loading one
+			if adminReq && skip > 0 && skipComments < skip {
+				skipComments++
+				continue
+			}
+			url, commentID, e := b.parseRef(v)
+			if e != nil {
+				return fmt.Errorf("can't parse reference %s: %w", v, e)
+			}
+			comment := store.Comment{}
+			postBkt, loadErr := b.getPostBucket(tx, url)
+			loaded := loadErr == nil && b.load(postBkt, commentID, &comment) == nil
+			if loaded && comment.PendingApproval && !adminReq {
+				continue
 			}
 			if skip > 0 && skipComments < skip {
 				skipComments++
 				continue
 			}
-			commentRefs = append(commentRefs, string(v))
+			refs++
+			if loaded {
+				comments = append(comments, comment)
+			}
 		}
 		return nil
 	})
 
-	if err != nil {
-		return comments, err
-	}
-
-	// retrieve comments for refs
-	for _, v := range commentRefs {
-		url, commentID, errParse := b.parseRef([]byte(v))
-		if errParse != nil {
-			return comments, fmt.Errorf("can't parse reference %s: %w", v, errParse)
-		}
-		getReq := GetRequest{Locator: store.Locator{SiteID: siteID, URL: url}, CommentID: commentID}
-		if c, errRef := b.Get(getReq); errRef == nil {
-			comments = append(comments, c)
-		}
-	}
-
 	return comments, err
 }
 
-func (b *BoltDB) checkFlag(req FlagRequest) (val bool) {
-	bdb, err := b.db(req.Locator.SiteID)
-	if err != nil {
-		return false
-	}
+// countUserComments counts the comments referenced from a user's bucket that are not deleted, and of the held
+// ones only for an admin request, as userComments lists them.
+// Deleted comments keep their reference, so the bucket's key count alone would include them.
+func (b *BoltDB) countUserComments(tx *bolt.Tx, userIDBkt *bolt.Bucket, adminReq bool) (count int, err error) {
+	postsBkt := tx.Bucket([]byte(postsBucketName))
+	err = userIDBkt.ForEach(func(_, ref []byte) error {
+		live, e := b.isLiveRef(postsBkt, ref)
+		if e != nil {
+			return e
+		}
 
-	key := req.Locator.URL
-	if req.UserID != "" {
-		key = req.UserID
-	}
-
-	if req.Flag == Blocked {
-		var blocked bool
-		_ = bdb.View(func(tx *bolt.Tx) error {
-			bucket := tx.Bucket([]byte(blocksBucketName))
-			v := bucket.Get([]byte(key))
-			if v == nil {
-				blocked = false
-				return nil
-			}
-
-			until, e := time.Parse(tsNano, string(v))
-			if e != nil {
-				blocked = false
-				return nil
-			}
-			blocked = time.Now().Before(until)
+		url, commentID, e := b.parseRef(ref)
+		if e != nil {
+			log.Printf("[WARN] skip user comment reference %s: %v", ref, e)
 			return nil
-		})
-		return blocked
-	}
+		}
+		comment := store.Comment{}
+		postBkt := postsBkt.Bucket([]byte(url))
+		if postBkt == nil {
+			return nil
+		}
+		if loadErr := b.load(postBkt, commentID, &comment); loadErr != nil {
+			return loadErr
+		}
 
-	_ = bdb.View(func(tx *bolt.Tx) error {
-		var bucket *bolt.Bucket
-		if bucket, err = b.flagBucket(tx, req.Flag); err != nil {
+		if live && (adminReq || !comment.PendingApproval) {
+			count++
+		}
+		return e
+	})
+	return count, err
+}
+
+// isLiveRef reports whether a user bucket's url!!id reference points to a stored comment that is not deleted.
+// Only the deleted flag is decoded from the comment. A reference that cannot be parsed, one without the "!!"
+// separator, is logged and passed over, so one such entry does not fail the whole list.
+func (b *BoltDB) isLiveRef(postsBkt *bolt.Bucket, ref []byte) (bool, error) {
+	url, commentID, err := b.parseRef(ref)
+	if err != nil {
+		log.Printf("[WARN] skip user comment reference %s: %v", ref, err)
+		return false, nil
+	}
+	postBkt := postsBkt.Bucket([]byte(url))
+	if postBkt == nil {
+		return false, nil
+	}
+	data := postBkt.Get([]byte(commentID))
+	if data == nil {
+		return false, nil
+	}
+	var c struct {
+		Deleted bool `json:"delete"`
+	}
+	if err = json.Unmarshal(data, &c); err != nil {
+		return false, fmt.Errorf("failed to unmarshal comment %s: %w", ref, err)
+	}
+	return !c.Deleted, nil
+}
+
+func (b *BoltDB) checkFlag(req FlagRequest) (val bool) {
+	_ = b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
+		bucket, err := b.flagBucket(tx, req.Flag)
+		if err != nil {
 			return err
 		}
-		val = bucket.Get([]byte(key)) != nil
+		v := bucket.Get(flagKey(req))
+		if req.Flag != Blocked || v == nil {
+			val = v != nil
+			return nil
+		}
+		// blocked flag holds the time the block expires
+		until, err := time.Parse(tsNano, string(v))
+		val = err == nil && time.Now().Before(until)
 		return nil
 	})
 	return val
 }
 
 func (b *BoltDB) setFlag(req FlagRequest) (res bool, err error) {
-	bdb, e := b.db(req.Locator.SiteID)
-	if e != nil {
-		return false, e
-	}
-
-	key := req.Locator.URL
-	if req.UserID != "" {
-		key = req.UserID
-	}
-
-	err = bdb.Update(func(tx *bolt.Tx) error {
-		var bucket *bolt.Bucket
-		if bucket, err = b.flagBucket(tx, req.Flag); err != nil {
-			return err
+	err = b.update(req.Locator.SiteID, func(tx *bolt.Tx) error {
+		bucket, e := b.flagBucket(tx, req.Flag)
+		if e != nil {
+			return e
 		}
+		key := flagKey(req)
 		switch req.Update {
 		case FlagTrue:
+			val := time.Now()
 			if req.Flag == Blocked {
-				val := time.Now().AddDate(100, 0, 0).Format(tsNano) // permanent is 100 year
+				val = val.AddDate(100, 0, 0) // permanent is 100 years
 				if req.TTL > 0 {
-					val = time.Now().Add(req.TTL).Format(tsNano)
+					val = time.Now().Add(req.TTL)
 				}
-				if e = bucket.Put([]byte(key), []byte(val)); e != nil {
-					return fmt.Errorf("failed to put blocked to %s: %w", key, e)
-				}
-				res = true
-				return nil
 			}
-
-			if e = bucket.Put([]byte(key), []byte(time.Now().Format(tsNano))); e != nil {
-				return fmt.Errorf("failed to set flag %s for %s: %w", req.Flag, req.Locator.URL, e)
+			if e = bucket.Put(key, []byte(val.Format(tsNano))); e != nil {
+				return fmt.Errorf("failed to set flag %s for %s: %w", req.Flag, key, e)
 			}
 			res = true
-			return nil
 		case FlagFalse:
-			if e = bucket.Delete([]byte(key)); e != nil {
-				return fmt.Errorf("failed to clean flag %s for %s: %w", req.Flag, req.Locator.URL, e)
+			if e = bucket.Delete(key); e != nil {
+				return fmt.Errorf("failed to clean flag %s for %s: %w", req.Flag, key, e)
 			}
-			res = false
 		}
 		return nil
 	})
-
 	return res, err
 }
 
-func (b *BoltDB) flagBucket(tx *bolt.Tx, flag Flag) (bkt *bolt.Bucket, err error) {
-	switch flag {
-	case ReadOnly:
-		bkt = tx.Bucket([]byte(readonlyBucketName))
-	case Blocked:
-		bkt = tx.Bucket([]byte(blocksBucketName))
-	case Verified:
-		bkt = tx.Bucket([]byte(verifiedBucketName))
-	default:
+// flagBuckets maps each flag to the top-level bucket holding it
+var flagBuckets = map[Flag]string{ReadOnly: readonlyBucketName, Blocked: blocksBucketName, Verified: verifiedBucketName}
+
+func (b *BoltDB) flagBucket(tx *bolt.Tx, flag Flag) (*bolt.Bucket, error) {
+	name, ok := flagBuckets[flag]
+	if !ok {
 		return nil, fmt.Errorf("unsupported flag %v", flag)
 	}
-	return bkt, nil
+	return tx.Bucket([]byte(name)), nil
+}
+
+// flagKey returns the key of a flag: user ID for user flags, post URL for post flags
+func flagKey(req FlagRequest) []byte {
+	if req.UserID != "" {
+		return []byte(req.UserID)
+	}
+	return []byte(req.Locator.URL)
 }
 
 // getUserDetail returns UserDetailEntry with requested userDetail (omitting other details)
-// as an only element of the slice.
+// as an only element of the slice, or nil if the user has no details.
 func (b *BoltDB) getUserDetail(req UserDetailRequest) (result []UserDetailEntry, err error) {
-	bdb, e := b.db(req.Locator.SiteID)
-	if e != nil {
-		return result, e
-	}
-
-	err = bdb.View(func(tx *bolt.Tx) error {
-		var entry UserDetailEntry
-		bucket := tx.Bucket([]byte(userDetailsBucketName))
-		value := bucket.Get([]byte(req.UserID))
-		// return no error in case of absent entry
-		if value != nil {
-			if err = json.Unmarshal(value, &entry); err != nil {
-				return fmt.Errorf("failed to unmarshal entry: %w", e)
-			}
-			switch req.Detail {
-			case UserEmail:
-				result = []UserDetailEntry{{UserID: req.UserID, Email: entry.Email}}
-			case UserTelegram:
-				result = []UserDetailEntry{{UserID: req.UserID, Telegram: entry.Telegram}}
-			case UserWebsite:
-				result = []UserDetailEntry{{UserID: req.UserID, Website: entry.Website}}
-			}
+	err = b.view(req.Locator.SiteID, func(tx *bolt.Tx) error {
+		entry, found, e := b.loadDetail(tx, req.UserID)
+		if e != nil || !found {
+			return e
+		}
+		switch req.Detail {
+		case UserEmail:
+			result = []UserDetailEntry{{UserID: req.UserID, Email: entry.Email}}
+		case UserTelegram:
+			result = []UserDetailEntry{{UserID: req.UserID, Telegram: entry.Telegram}}
+		case UserGithubAccount:
+			result = []UserDetailEntry{{UserID: req.UserID, GithubAccount: entry.GithubAccount}}
+		case UserWebsite:
+			result = []UserDetailEntry{{UserID: req.UserID, Website: entry.Website}}
 		}
 		return nil
 	})
-
 	return result, err
 }
 
-// setUserDetail sets requested userDetail, returning complete updated UserDetailEntry as an onlyIps
+// setUserDetail sets requested userDetail, returning complete updated UserDetailEntry as an only
 // element of the slice in case of success
-func (b *BoltDB) setUserDetail(req UserDetailRequest) (result []UserDetailEntry, err error) {
-	bdb, e := b.db(req.Locator.SiteID)
-	if e != nil {
-		return result, e
-	}
-
+func (b *BoltDB) setUserDetail(req UserDetailRequest) ([]UserDetailEntry, error) {
 	var entry UserDetailEntry
-	err = bdb.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(userDetailsBucketName))
-		value := bucket.Get([]byte(req.UserID))
-		// return no error in case of absent entry
-		if value != nil {
-			if err = json.Unmarshal(value, &entry); err != nil {
-				return fmt.Errorf("failed to unmarshal entry: %w", e)
-			}
+	err := b.update(req.Locator.SiteID, func(tx *bolt.Tx) (err error) {
+		if entry, _, err = b.loadDetail(tx, req.UserID); err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return result, err
-	}
-
-	if entry.UserID == "" {
-		// new entry to be created, need to set UserID for it
-		entry.UserID = req.UserID
-	}
-
-	switch req.Detail {
-	case UserEmail:
-		entry.Email = req.Update
-	case UserTelegram:
-		entry.Telegram = req.Update
-	case UserWebsite:
-		entry.Website = req.Update
-	}
-
-	err = bdb.Update(func(tx *bolt.Tx) error {
-		err = b.save(tx.Bucket([]byte(userDetailsBucketName)), req.UserID, entry)
-		if err != nil {
+		if entry.UserID == "" { // new entry
+			entry.UserID = req.UserID
+		}
+		switch req.Detail {
+		case UserEmail:
+			entry.Email = req.Update
+		case UserTelegram:
+			entry.Telegram = req.Update
+		case UserGithubAccount:
+			entry.GithubAccount = req.Update
+		case UserWebsite:
+			entry.Website = req.Update
+		}
+		if err = b.save(tx.Bucket([]byte(userDetailsBucketName)), req.UserID, entry); err != nil {
 			return fmt.Errorf("failed to update detail %s for %s in %s: %w", req.Detail, req.UserID, req.Locator.SiteID, err)
 		}
 		return nil
 	})
-
-	return []UserDetailEntry{entry}, err
+	if err != nil {
+		return nil, err
+	}
+	return []UserDetailEntry{entry}, nil
 }
 
 // listDetails lists all available users details for given site
 func (b *BoltDB) listDetails(loc store.Locator) (result []UserDetailEntry, err error) {
-	bdb, e := b.db(loc.SiteID)
-	if e != nil {
-		return result, e
-	}
-
-	err = bdb.View(func(tx *bolt.Tx) error {
-		var entry UserDetailEntry
-		bucket := tx.Bucket([]byte(userDetailsBucketName))
-		return bucket.ForEach(func(_, value []byte) error {
-			if err = json.Unmarshal(value, &entry); err != nil {
+	err = b.view(loc.SiteID, func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(userDetailsBucketName)).ForEach(func(_, value []byte) error {
+			var entry UserDetailEntry // fresh for each user, json.Unmarshal leaves absent fields as they were
+			if e := json.Unmarshal(value, &entry); e != nil {
 				return fmt.Errorf("failed to unmarshal entry: %w", e)
 			}
 			result = append(result, entry)
@@ -742,57 +748,51 @@ func (b *BoltDB) listDetails(loc store.Locator) (result []UserDetailEntry, err e
 
 // deleteUserDetail deletes requested UserDetail or whole UserDetailEntry
 func (b *BoltDB) deleteUserDetail(bdb *bolt.DB, userID string, userDetail UserDetail) error {
-	var entry UserDetailEntry
-	err := bdb.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(userDetailsBucketName))
-		value := bucket.Get([]byte(userID))
-		// return no error in case of absent entry
-		if value != nil {
-			if err := json.Unmarshal(value, &entry); err != nil {
-				return fmt.Errorf("failed to unmarshal entry: %w", err)
-			}
+	return bdb.Update(func(tx *bolt.Tx) error {
+		entry, _, err := b.loadDetail(tx, userID)
+		if err != nil || entry == (UserDetailEntry{}) { // nothing to delete
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
 
-	if entry == (UserDetailEntry{}) {
-		// absent entry means that we should not do anything
-		return nil
-	}
+		switch userDetail {
+		case UserEmail:
+			entry.Email = ""
+		case UserTelegram:
+			entry.Telegram = ""
+		case UserGithubAccount:
+			entry.GithubAccount = ""
+		case UserWebsite:
+			entry.Website = ""
+		case AllUserDetails:
+			// the github account stays: it keeps the next holder of a login from the user's block and admin
+			// right, which outlive the deletion of the user's data
+			entry = UserDetailEntry{UserID: userID, GithubAccount: entry.GithubAccount}
+		}
 
-	switch userDetail {
-	case UserEmail:
-		entry.Email = ""
-	case UserTelegram:
-		entry.Telegram = ""
-	case UserWebsite:
-		entry.Website = ""
-	case AllUserDetails:
-		entry = UserDetailEntry{UserID: userID}
-	}
-
-	if entry == (UserDetailEntry{UserID: userID}) {
-		// if entry doesn't have non-empty details, we should delete it
-		return bdb.Update(func(tx *bolt.Tx) error {
-			err := tx.Bucket([]byte(userDetailsBucketName)).Delete([]byte(userID))
-			if err != nil {
+		bucket := tx.Bucket([]byte(userDetailsBucketName))
+		if entry == (UserDetailEntry{UserID: userID}) { // no details left, drop the entry
+			if err = bucket.Delete([]byte(userID)); err != nil {
 				return fmt.Errorf("failed to delete user detail %s for %s: %w", userDetail, userID, err)
 			}
 			return nil
-		})
-	}
-
-	return bdb.Update(func(tx *bolt.Tx) error {
-		// updated entry is not empty and we need to store its updated copy
-		err := b.save(tx.Bucket([]byte(userDetailsBucketName)), userID, entry)
-		if err != nil {
+		}
+		if err = b.save(bucket, userID, entry); err != nil {
 			return fmt.Errorf("failed to update detail %s for %s: %w", userDetail, userID, err)
 		}
 		return nil
 	})
+}
+
+// loadDetail reads user's entry from the user details bucket; found is false if there is none
+func (b *BoltDB) loadDetail(tx *bolt.Tx, userID string) (entry UserDetailEntry, found bool, err error) {
+	value := tx.Bucket([]byte(userDetailsBucketName)).Get([]byte(userID))
+	if value == nil {
+		return entry, false, nil
+	}
+	if err = json.Unmarshal(value, &entry); err != nil {
+		return entry, false, fmt.Errorf("failed to unmarshal entry for %s: %w", userID, err)
+	}
+	return entry, true, nil
 }
 
 func (b *BoltDB) deleteComment(bdb *bolt.DB, locator store.Locator, commentID string, mode store.DeleteMode) error {
@@ -807,7 +807,7 @@ func (b *BoltDB) deleteComment(bdb *bolt.DB, locator store.Locator, commentID st
 			return fmt.Errorf("can't load key %s from bucket %s: %w", commentID, locator.URL, e)
 		}
 
-		if !comment.Deleted {
+		if !comment.Deleted && !comment.PendingApproval {
 			// decrement comments count for post url
 			if _, e = b.count(tx, comment.Locator.URL, -1); e != nil {
 				return fmt.Errorf("failed to decrement count for %s: %w", comment.Locator, e)
@@ -819,12 +819,6 @@ func (b *BoltDB) deleteComment(bdb *bolt.DB, locator store.Locator, commentID st
 
 		if e = b.save(postBkt, commentID, comment); e != nil {
 			return fmt.Errorf("can't save deleted comment for key %s from bucket %s: %w", commentID, locator.URL, e)
-		}
-
-		// delete from "last" bucket
-		lastBkt := tx.Bucket([]byte(lastBucketName))
-		if e = lastBkt.Delete([]byte(commentID)); e != nil {
-			return fmt.Errorf("can't delete key %s from bucket %s: %w", commentID, lastBucketName, e)
 		}
 
 		return nil
@@ -857,27 +851,20 @@ func (b *BoltDB) deleteAll(bdb *bolt.DB, siteID string) error {
 
 // deleteUser removes all comments and details for given user. Everything will be market as deleted
 // and user name and userID will be changed to "deleted". Also removes from last and from user buckets.
-func (b *BoltDB) deleteUser(bdb *bolt.DB, siteID, userID string, mode store.DeleteMode) error {
-	// get list of all comments outside of transaction loop
-	posts, err := b.Info(InfoRequest{Locator: store.Locator{SiteID: siteID}})
-	if err != nil {
-		return err
-	}
-
+func (b *BoltDB) deleteUser(bdb *bolt.DB, userID string, mode store.DeleteMode) error {
 	type commentInfo struct {
 		locator   store.Locator
 		commentID string
 	}
 
-	// get list of commentID for all user's comment
+	// collect all user's comments in one pass over the posts
 	comments := []commentInfo{}
-	for _, postInfo := range posts {
-		err = bdb.View(func(tx *bolt.Tx) error {
-			postsBkt := tx.Bucket([]byte(postsBucketName))
-			postBkt := postsBkt.Bucket([]byte(postInfo.URL))
-			err = postBkt.ForEach(func(_ []byte, commentVal []byte) error {
+	err := bdb.View(func(tx *bolt.Tx) error {
+		postsBkt := tx.Bucket([]byte(postsBucketName))
+		return postsBkt.ForEachBucket(func(postURL []byte) error {
+			e := postsBkt.Bucket(postURL).ForEach(func(_, commentVal []byte) error {
 				comment := store.Comment{}
-				if err = json.Unmarshal(commentVal, &comment); err != nil {
+				if err := json.Unmarshal(commentVal, &comment); err != nil {
 					return fmt.Errorf("failed to unmarshal: %w", err)
 				}
 				if comment.User.ID == userID {
@@ -885,14 +872,14 @@ func (b *BoltDB) deleteUser(bdb *bolt.DB, siteID, userID string, mode store.Dele
 				}
 				return nil
 			})
-			if err != nil {
-				return fmt.Errorf("failed to collect list of comments for deletion from %s: %w", postInfo.URL, err)
+			if e != nil {
+				return fmt.Errorf("failed to collect list of comments for deletion from %s: %w", postURL, e)
 			}
 			return nil
 		})
-		if err != nil {
-			return err
-		}
+	})
+	if err != nil {
+		return err
 	}
 
 	log.Printf("[DEBUG] comments for removal=%d", len(comments))
@@ -1007,17 +994,31 @@ func (b *BoltDB) setInfo(tx *bolt.Tx, comment store.Comment) (store.PostInfo, er
 	infoBkt := tx.Bucket([]byte(infoBucketName))
 	info := store.PostInfo{}
 	if err := b.load(infoBkt, comment.Locator.URL, &info); err != nil {
-		info = store.PostInfo{
-			Count:   0,
-			URL:     comment.Locator.URL,
-			FirstTS: comment.Timestamp,
-			LastTS:  comment.Timestamp,
-		}
+		info = store.PostInfo{URL: comment.Locator.URL}
 	}
-	info.Count++
-	info.LastTS = comment.Timestamp
+	// imports and backup restores create comments out of time order, and may create deleted ones;
+	// a deleted comment is not counted, the same as after a delete, and still sets the first and last time.
+	// A held comment never published sets neither, as it would tell readers when it was posted; its approval
+	// does, see showTimes. One published before, Released, as a restore brings back, sets them
+	if !comment.Deleted && !comment.PendingApproval {
+		info.Count++
+	}
+	if !comment.PendingApproval || comment.Released {
+		info.MoveTimes(comment.Timestamp)
+	}
 	err := b.save(infoBkt, comment.Locator.URL, &info)
 	return info, err
+}
+
+// showTimes moves the first and last times of the comment's post to take in the comment, made visible
+func (b *BoltDB) showTimes(tx *bolt.Tx, comment store.Comment) error {
+	infoBkt := tx.Bucket([]byte(infoBucketName))
+	info := store.PostInfo{URL: comment.Locator.URL}
+	if err := b.load(infoBkt, comment.Locator.URL, &info); err != nil {
+		info = store.PostInfo{URL: comment.Locator.URL}
+	}
+	info.MoveTimes(comment.Timestamp)
+	return b.save(infoBkt, comment.Locator.URL, &info)
 }
 
 func (b *BoltDB) db(siteID string) (*bolt.DB, error) {
@@ -1027,16 +1028,51 @@ func (b *BoltDB) db(siteID string) (*bolt.DB, error) {
 	return nil, fmt.Errorf("site %q %w", siteID, ErrSiteNotFound)
 }
 
+// view runs fn in a read-only transaction on the site's db
+func (b *BoltDB) view(siteID string, fn func(tx *bolt.Tx) error) error {
+	bdb, err := b.db(siteID)
+	if err != nil {
+		return err
+	}
+	return bdb.View(fn)
+}
+
+// update runs fn in a read-write transaction on the site's db
+func (b *BoltDB) update(siteID string, fn func(tx *bolt.Tx) error) error {
+	bdb, err := b.db(siteID)
+	if err != nil {
+		return err
+	}
+	return bdb.Update(fn)
+}
+
+// putRef stores ref in an index bucket, "last" or a user's, under the comment's timestamp. Comments sharing a
+// timestamp, as imported ones with one-second resolution do, would overwrite each other's entry, so a key already
+// taken moves forward a nanosecond at a time until it is free. The key stays a timestamp in
+// the format every version writes and reads, and the entries keep their order by time.
+func (b *BoltDB) putRef(bkt *bolt.Bucket, ts time.Time, ref []byte) error {
+	key := []byte(ts.Format(tsNano))
+	for bkt.Get(key) != nil {
+		ts = ts.Add(time.Nanosecond)
+		key = []byte(ts.Format(tsNano))
+	}
+	return bkt.Put(key, ref)
+}
+
 // makeRef creates reference combining url and comment id
 func (b *BoltDB) makeRef(comment store.Comment) []byte {
 	return fmt.Appendf(nil, "%s!!%s", comment.Locator.URL, comment.ID)
 }
 
-// parseRef gets parts of reference
+// parseRef gets parts of reference made by makeRef. It splits at the last separator: the url comes from the
+// page and may contain "!!" or end with "!", while the comment id comes last. That is right for an id that
+// neither contains "!!" nor starts with "!", as every id the server and the importers make is; a url ending
+// with "!" and an id starting with "!" give the same reference as the url without it and the id with one more.
 func (b *BoltDB) parseRef(val []byte) (url, id string, err error) {
-	elems := strings.Split(string(val), "!!")
-	if len(elems) != 2 {
-		return "", "", fmt.Errorf("invalid reference value %s", string(val))
+	ref := string(val)
+	idx := strings.LastIndex(ref, "!!")
+	if idx < 0 {
+		return "", "", fmt.Errorf("invalid reference value %s", ref)
 	}
-	return elems[0], elems[1], nil
+	return ref[:idx], ref[idx+len("!!"):], nil
 }

@@ -13,7 +13,14 @@ export type User = {
 };
 
 /** data which is used on user-info page */
-export type Profile = Pick<User, 'id' | 'name' | 'picture' | 'website'> & { current?: '1' };
+export type Profile = Pick<User, 'id' | 'name' | 'picture' | 'website'>;
+
+/**
+ * What the widget posts to the page to open a profile. The page reads it, so it says nothing of the
+ * reader: it names the author whose name was clicked, or nobody when readers open their own, and
+ * carries the token the profile frame quotes when it asks the widget who the reader is
+ */
+export type ProfileRequest = Partial<Profile> & { token: string };
 
 export interface BlockedUser {
   id: string;
@@ -66,13 +73,14 @@ export interface Comment {
   /** post title */
   title?: string;
   /**
-   * @ClientOnly defines whether comments was hidden (deleted)
+   * @ClientOnly whether the reader hid the comment's author
    *
-   * Situation may occur for example if user decided to hide someone,
-   * in this case we don't use `delete` field because comment with `delete`
-   * still renders, and comment with `hidden` flag completely removed from DOM
+   * Set on this reader's copy only, as the comments load and when the reader hides someone. Such
+   * a comment is drawn as one line in its place, with nothing of the comment in it, and the
+   * replies to it are drawn under that line
    */
   hidden?: boolean;
+  pendingApproval?: boolean;
 }
 export interface Node {
   comment: Comment;
@@ -85,11 +93,17 @@ export interface PostInfo {
   read_only?: boolean;
   first_time?: string;
   last_time?: string;
+  /** comments after the returned page, set when the request asked for a limit */
+  count_left?: number;
+  /** the last top-level comment of the returned page, where the next page starts */
+  last_comment?: string;
 }
 
 export interface Tree {
   comments: Node[];
   info: PostInfo;
+  /** the pinned comments of the whole post, on the first page of a limited request only */
+  pinned?: Comment[];
 }
 
 export type DefaultOAuthProvider =
@@ -104,12 +118,14 @@ export type DefaultOAuthProvider =
   | 'discord'
   | 'telegram'
   | 'dev';
+// deno-lint-ignore ban-types -- keeps the known names in editor completion while taking any string
 export type OAuthProvider = DefaultOAuthProvider | (string & {});
 export type FormProvider = 'email' | 'anonymous';
 export type Provider = OAuthProvider | FormProvider;
 
 export interface Config {
   version: string;
+  premoderation: boolean;
   auth_providers: Provider[];
   edit_duration: number;
   admin_edit: boolean;
@@ -132,16 +148,16 @@ export interface Config {
 export type Sorting = '-time' | '+time' | '-active' | '+active' | '-score' | '+score' | '-controversy' | '+controversy';
 export type BlockTTL = 'permanently' | '43200m' | '10080m' | '1440m';
 export type Theme = 'light' | 'dark';
+/** a theme as the host page sets it: 'auto' follows the visitor's system preference */
+export type ThemeSetting = Theme | 'auto';
 
 /**
  * Comment component's edit mode:
  * whether it should have reply or edit Input shown
  */
-export enum CommentMode {
-  None,
-  Reply,
-  Edit,
-}
+export const CommentMode = { None: 0, Reply: 1, Edit: 2 } as const;
+// the value and its type share a name, as they did when this was an enum
+export type CommentMode = (typeof CommentMode)[keyof typeof CommentMode];
 
 /**
  * Used as api.uploadImage response type
