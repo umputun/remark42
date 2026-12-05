@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"strings"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
@@ -31,6 +32,7 @@ type wpComment struct {
 	ID          string `xml:"comment_id"`
 	Author      string `xml:"comment_author"`
 	AuthorEmail string `xml:"comment_author_email"`
+	AuthorURL   string `xml:"comment_author_url"`
 	AuthorIP    string `xml:"comment_author_IP"`
 	Date        wpTime `xml:"comment_date_gmt"`
 	Content     string `xml:"comment_content"`
@@ -64,9 +66,34 @@ func (w *WordPress) Convert(text string) string {
 	return html.UnescapeString(text) // sanitize remains on comment create
 }
 
+// websiteSetter is implemented by stores that keep user websites (service.DataStore)
+type websiteSetter interface {
+	SetUserWebsite(siteID, userID, value string) (string, error)
+}
+
+// websiteStore keeps the website a WordPress comment carries as a user detail of its author, not as part of the
+// stored comment
+type websiteStore struct{ Store }
+
+// Create saves the comment without the website, then sets the website when the store keeps them
+func (s websiteStore) Create(c store.Comment) (string, error) {
+	website := c.User.Website
+	c.User.Website = ""
+	id, err := s.Store.Create(c)
+	if err != nil || website == "" {
+		return id, err
+	}
+	if websites, ok := s.Store.(websiteSetter); ok {
+		if _, e := websites.SetUserWebsite(c.Locator.SiteID, c.User.ID, website); e != nil {
+			log.Printf("[DEBUG] skip website %q of %s: %v", website, c.User.ID, e)
+		}
+	}
+	return id, nil
+}
+
 // Import comments from WP and save to store
 func (w *WordPress) Import(r io.Reader, siteID string) (size int, err error) {
-	return importComments(w.DataStore, r, siteID, w.convert)
+	return importComments(websiteStore{Store: w.DataStore}, r, siteID, w.convert)
 }
 
 // convert reads WordPress export (xml) from r and passes each approved comment to emit
@@ -135,9 +162,10 @@ func (w *WordPress) convert(r io.Reader, siteID string, emit func(store.Comment)
 							Locator:   store.Locator{URL: item.Link, SiteID: siteID},
 							PostTitle: item.Title,
 							User: store.User{
-								ID:   "wordpress_" + store.EncodeID(comment.Author),
-								Name: comment.Author,
-								IP:   comment.AuthorIP,
+								ID:      "wordpress_" + store.EncodeID(comment.Author),
+								Name:    comment.Author,
+								IP:      comment.AuthorIP,
+								Website: strings.TrimSpace(comment.AuthorURL),
 							},
 							Text:      commentFormatter.FormatHTML(wpCommentHTML(comment.Content, !w.DisableFancyTextFormatting)),
 							Timestamp: comment.Date.time,

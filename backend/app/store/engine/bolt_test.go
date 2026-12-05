@@ -391,3 +391,34 @@ func TestBoltDB_SameTimestampOldIndex(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 }
+
+func TestBoltDB_UserWebsite(t *testing.T) {
+	b := prep(t)
+	loc := store.Locator{SiteID: "radio-t"}
+
+	_, err := b.UserDetail(UserDetailRequest{Locator: loc, UserID: "u1", Detail: UserEmail, Update: "u1@example.com"})
+	require.NoError(t, err)
+	res, err := b.UserDetail(UserDetailRequest{Locator: loc, UserID: "u1", Detail: UserWebsite, Update: "https://u1.example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, []UserDetailEntry{{UserID: "u1", Email: "u1@example.com", Website: "https://u1.example.com"}}, res)
+
+	res, err = b.UserDetail(UserDetailRequest{Locator: loc, UserID: "u1", Detail: UserWebsite})
+	require.NoError(t, err)
+	assert.Equal(t, []UserDetailEntry{{UserID: "u1", Website: "https://u1.example.com"}}, res)
+
+	require.NoError(t, b.Delete(DeleteRequest{Locator: loc, UserID: "u1", UserDetail: UserWebsite}))
+	res, err = b.UserDetail(UserDetailRequest{Locator: loc, UserID: "u1", Detail: UserWebsite})
+	require.NoError(t, err)
+	assert.Equal(t, []UserDetailEntry{{UserID: "u1"}}, res, "website removed")
+	res, err = b.UserDetail(UserDetailRequest{Locator: loc, UserID: "u1", Detail: UserEmail})
+	require.NoError(t, err)
+	assert.Equal(t, []UserDetailEntry{{UserID: "u1", Email: "u1@example.com"}}, res, "other details kept")
+
+	// removing all details removes the website too
+	_, err = b.UserDetail(UserDetailRequest{Locator: loc, UserID: "u1", Detail: UserWebsite, Update: "https://u1.example.com"})
+	require.NoError(t, err)
+	require.NoError(t, b.Delete(DeleteRequest{Locator: loc, UserID: "u1", UserDetail: AllUserDetails}))
+	res, err = b.UserDetail(UserDetailRequest{Locator: loc, Detail: AllUserDetails})
+	require.NoError(t, err)
+	assert.Empty(t, res)
+}

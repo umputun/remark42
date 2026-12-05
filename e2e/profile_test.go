@@ -271,10 +271,10 @@ func TestProfile_PageLearnsNothingOfTheReader(t *testing.T) {
 }
 
 // profileKeys are the only fields a profile message may carry to the page: what the profile frame
-// needs to show an author, and the token it asks the widget frame with. Anything else the comment
-// holds about its author, such as an address, a verified flag or a subscription, would reach every
-// page that frames the widget
-var profileKeys = []string{"id", "name", "picture", "token"}
+// needs to show an author, the website included when the author set one, and the token it asks the
+// widget frame with. Anything else the comment holds about its author, such as an address, a verified
+// flag or a subscription, would reach every page that frames the widget
+var profileKeys = []string{"id", "name", "picture", "website", "token"}
 
 // assertProfileKeysAllowed fails on any field of a profile message outside profileKeys
 func assertProfileKeysAllowed(t *testing.T, m map[string]any) {

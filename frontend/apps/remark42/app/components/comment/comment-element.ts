@@ -204,8 +204,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     // the page embedding the widget receives this message, so it carries the fields the profile
     // shows and nothing else of the record, which for an admin holds the commenter's IP hash. Nor
     // does it say whether the author is the reader: the profile frame asks this frame that itself
-    const { id, name, picture } = props.data.user;
-    postMessageToParent({ profile: { id, name, picture, token: issueReaderToken() } });
+    const { id, name, picture, website } = props.data.user;
+    postMessageToParent({ profile: { id, name, picture, ...(website ? { website } : {}), token: issueReaderToken() } });
   }
 
   /**

@@ -281,7 +281,13 @@
       "avatar_identicon",
       "avatar_ghost",
       "profile-title",
-      "profile_current"
+      "profile_current",
+      "profile-website",
+      "profile-website-toggle",
+      "profile-website-form",
+      "profile-website-input",
+      "profile-website-error",
+      "profile-website-actions"
     ],
     "Controls": [
       "form-button",

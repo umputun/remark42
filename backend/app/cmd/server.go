@@ -86,6 +86,7 @@ type ServerCommand struct {
 	ReadOnlyAge                int           `long:"read-age" env:"READONLY_AGE" default:"0" description:"read-only age of comments, days"`
 	EditDuration               time.Duration `long:"edit-time" env:"EDIT_TIME" default:"5m" description:"how long the author can edit or delete a comment; 0 disables both and staged image cleanup"`
 	AdminEdit                  bool          `long:"admin-edit" env:"ADMIN_EDIT" description:"let admins edit and delete their own comments at any time, with edit-time 0 too"`
+	UserWebsite                bool          `long:"user-website" env:"USER_WEBSITE" description:"let users set a website shown in their profile"`
 	Port                       int           `long:"port" env:"REMARK_PORT" default:"8080" description:"port"`
 	Address                    string        `long:"address" env:"REMARK_ADDRESS" default:"" description:"listening address"`
 	WebRoot                    string        `long:"web-root" env:"REMARK_WEB_ROOT" default:"./web" description:"web root directory"`
@@ -662,6 +663,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		Engine:                 storeEngine,
 		EditDuration:           s.EditDuration,
 		AdminEdits:             s.AdminEdit,
+		UserWebsite:            s.UserWebsite,
 		AdminStore:             adminStore,
 		MinCommentSize:         s.MinCommentSize,
 		MaxCommentSize:         s.MaxCommentSize,

@@ -106,6 +106,8 @@ const (
 	// UserGithubAccount is the user ID made from the numeric GitHub account ID of the account that the
 	// login-based GitHub user ID belongs to
 	UserGithubAccount = UserDetail("github_account")
+	// UserWebsite is a user website, shown as a link in the user's profile
+	UserWebsite = UserDetail("website")
 	// AllUserDetails used for listing and deletion requests
 	AllUserDetails = UserDetail("all")
 )
@@ -129,6 +131,7 @@ type UserDetailEntry struct {
 	Telegram string `json:"telegram,omitempty"` // UserTelegram
 	// GithubAccount is UserGithubAccount
 	GithubAccount string `json:"github_account,omitempty"`
+	Website       string `json:"website,omitempty"` // UserWebsite
 }
 
 // UserDetailRequest is the input for both get/set for details, like email
