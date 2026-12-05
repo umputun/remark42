@@ -23,7 +23,7 @@ COPY --from=build-backend /build/bin/memory_store /srv/memory_store
 RUN chown -R app:app /srv
 
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD curl --fail http://localhost:8080/ping || exit 1
+HEALTHCHECK --interval=30s --timeout=3s CMD curl --fail "http://localhost:${PORT:-8080}/ping" || exit 1
 USER app
 
 CMD ["/srv/memory_store"]
