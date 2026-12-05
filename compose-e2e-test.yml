@@ -9,9 +9,10 @@
 # secret, dev oauth2 and an admin shared id, and `go test` can start it unattended, so it
 # must not be reachable from the network. the suite only ever talks to 127.0.0.1.
 
-# the readiness probe every remark42 instance on plain http answers
+# how often every remark42 instance runs the image's own health check, which asks /ping of the
+# listener serving the api, the https one on the TLS instances, so the stack starts only on a check
+# that works
 x-ping: &ping
-  test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
   interval: 2s
   timeout: 3s
   retries: 30
@@ -301,11 +302,7 @@ services:
       - UPDATE_LIMIT=100
     volumes:
       - remark42-e2e-noimages-var:/srv/var
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # a page on an origin the widget is not served from, which is the separate-domain setup the
   # manuals describe and the one readers actually hit problems with. every other host page in the
@@ -366,11 +363,7 @@ services:
     volumes:
       - remark42-e2e-https-var:/srv/var
       - ./e2e/tls:/srv/tls:ro
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8443/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # the same TLS instance with AUTH_SEND_JWT_HEADER and AUTH_SAME_SITE at their defaults, which is
   # what an operator starts from. A widget framed by another site is given the embedded pair in
@@ -401,11 +394,7 @@ services:
     volumes:
       - remark42-e2e-https-cookie-var:/srv/var
       - ./e2e/tls:/srv/tls:ro
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8447/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # the TLS instance a reader in a browser still taking third-party cookies shares one session with:
   # AUTH_SAME_SITE=none with header delivery off, so a frame on another site sees the shared pair
@@ -436,11 +425,7 @@ services:
     volumes:
       - remark42-e2e-https-shared-var:/srv/var
       - ./e2e/tls:/srv/tls:ro
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8446/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # and a host page for it, on its own name, so the embed is genuinely cross-site over TLS
   host-site-https:
@@ -515,11 +500,7 @@ services:
     volumes:
       - remark42-e2e-oauth-var:/srv/var
       - ./e2e/tls:/srv/tls:ro
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--insecure", "https://localhost:8445/ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+    healthcheck: *ping
 
   # catches the email-auth verification message; the suite reads it back over the HTTP API
   mailpit:
