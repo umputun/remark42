@@ -89,6 +89,7 @@
   "commentsSort.oldest": "Le plus ancien",
   "commentsSort.recently-updated": "Mis à jour récemment",
   "commentsSort.worst": "Le pire",
+  "confirmDialog.confirm": "Confirmer",
   "empty-state": "Pas encore de commentaires",
   "errors.0": "Une erreur s'est produite. Veuillez réessayer un peu plus tard.",
   "errors.1": "Commentaire introuvable. Rafraichissez la page et réessayez.",

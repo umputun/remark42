@@ -89,6 +89,7 @@
   "commentsSort.oldest": "Най-стар",
   "commentsSort.recently-updated": "Най-скоро променен",
   "commentsSort.worst": "Най-лошия",
+  "confirmDialog.confirm": "Потвърди",
   "empty-state": "Все още няма коментари",
   "errors.0": "Има някакъв проблем. Моля, опитайте отново по-късно.",
   "errors.1": "Коментара не бе намерен. Моля презаредете страницата и опитайте пак.",

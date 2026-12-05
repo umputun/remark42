@@ -35,6 +35,7 @@
 @import url('./components/comment/comment-votes.css') layer(remark42);
 @import url('./components/select/select.css') layer(remark42);
 @import url('./components/comment/comment-actions.css') layer(remark42);
+@import url('./components/confirm-dialog/confirm-dialog.css') layer(remark42);
 @import url('./components/comment/comment.css') layer(remark42);
 @import url('./components/comment/raw-content.css') layer(remark42);
 @import url('./components/settings/settings.css') layer(remark42);

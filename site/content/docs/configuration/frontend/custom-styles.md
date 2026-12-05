@@ -205,7 +205,7 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Comment actions
 
-`comment-actions`, `comment-actions-additional`, `comment-actions-countdown`
+`comment-actions`, `comment-actions-additional`, `comment-actions-countdown`, `confirm-dialog`, `confirm-dialog-message`, `confirm-dialog-buttons`, `confirm-dialog-button`
 
 ### Votes
 

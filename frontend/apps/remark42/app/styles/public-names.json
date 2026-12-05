@@ -130,7 +130,11 @@
     "Comment actions": [
       "comment-actions",
       "comment-actions-additional",
-      "comment-actions-countdown"
+      "comment-actions-countdown",
+      "confirm-dialog",
+      "confirm-dialog-message",
+      "confirm-dialog-buttons",
+      "confirm-dialog-button"
     ],
     "Votes": [
       "comment-votes",

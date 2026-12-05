@@ -235,7 +235,9 @@
   & .comment-body {
     opacity: 0.35;
 
-    &:hover {
+    /* the keyboard brings it back as the pointer does, so a question asked in it and its focus ring are clear */
+    &:hover,
+    &:focus-within {
       opacity: 1;
     }
   }

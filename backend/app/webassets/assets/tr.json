@@ -89,6 +89,7 @@
   "commentsSort.oldest": "En eskiler",
   "commentsSort.recently-updated": "En son güncellenen",
   "commentsSort.worst": "En kötüler",
+  "confirmDialog.confirm": "Onayla",
   "empty-state": "Henüz yorum yok",
   "errors.0": "Bir hata oluştu. Lütfen daha sonra tekrar deneyin.",
   "errors.1": "Yorum bulunamadı. Lütfen sayfayı yenileyip tekrar deneyin.",
