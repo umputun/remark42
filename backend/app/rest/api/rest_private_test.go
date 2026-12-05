@@ -791,6 +791,40 @@ func TestRest_Update(t *testing.T) {
 	assert.Equal(t, c2, c3, "same as response from update")
 }
 
+// an edit of a published comment is announced to the admins with its new text, so a text swapped in during the
+// edit window does not pass unseen. Readers are not notified again, and a delete is not announced
+func TestRest_UpdateNotification(t *testing.T) {
+	mockDestination := &fakeDestination{}
+	ts, srv := startupT(t, func(srv *Rest) { srv.NotifyService = notify.NewService(srv.DataService, 2, mockDestination) })
+	defer srv.NotifyService.Close()
+
+	c1 := store.Comment{Text: "innocuous text",
+		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}}
+	id := addComment(t, c1, ts)
+	waitForCount(t, 1, func() int { return len(mockDestination.Get()) }, "create announced")
+
+	body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
+		`{"text":"spam text", "summary":"my edit"}`, devToken)
+	require.Equal(t, http.StatusOK, code, body)
+
+	waitForCount(t, 2, func() int { return len(mockDestination.Get()) }, "edit announced")
+	r := mockDestination.Get()[1]
+	assert.Equal(t, notify.AudienceAdmins, r.Audience, "an edit goes to the admins only")
+	sent := r.Comment
+	assert.Equal(t, id, sent.ID)
+	assert.Equal(t, "<p>spam text</p>\n", sent.Text, "announced the edited text, not the original")
+	require.NotNil(t, sent.Edit, "announced comment carries the edit mark")
+	assert.Equal(t, "my edit", sent.Edit.Summary)
+	assert.Empty(t, sent.User.IP, "the announced comment is the one other users read, without the author's IP hash")
+
+	// a delete is not announced, mailing the removed text out would defeat the removal
+	body, code = call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
+		`{"delete":true, "summary":"removed"}`, devToken)
+	require.Equal(t, http.StatusOK, code, body)
+
+	waitForCountSettled(t, 2, func() int { return len(mockDestination.Get()) }, "delete not announced")
+}
+
 func TestRest_UpdateSanitizesSummary(t *testing.T) {
 	ts, srv := startupT(t)
 
@@ -1044,8 +1078,8 @@ func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
 }
 
 // an edit that puts a published comment on hold again is announced to the admins, as a new held comment is, since
-// the comment disappears from the page until one of them approves it. An edit that keeps the comment published,
-// an edit of a comment already held and a delete send nothing
+// the comment disappears from the page until one of them approves it, and once only. An edit that keeps the comment
+// published is announced to the admins as an edit; an edit of a comment already held and a delete send nothing
 func TestRest_UpdateHoldingAgainNotifiesAdmins(t *testing.T) {
 	for _, tc := range []struct {
 		strategy        string
@@ -1084,11 +1118,15 @@ func TestRest_UpdateHoldingAgainNotifiesAdmins(t *testing.T) {
 			}
 
 			edit(tc.published, false)
-			nextIsOther(2, "an edit that keeps the comment published sends nothing")
+			waitForCount(t, 2, func() int { return len(mockDestination.Get()) }, "the edit that keeps the comment published is announced")
+			r := mockDestination.Get()[1]
+			assert.Equal(t, id, r.Comment.ID)
+			assert.Equal(t, notify.AudienceAdmins, r.Audience, "to the admins only")
+			assert.False(t, r.Comment.PendingApproval, "as a published comment")
 
 			edit(tc.held, false)
 			waitForCount(t, 3, func() int { return len(mockDestination.Get()) }, "the edit that holds the comment is announced")
-			r := mockDestination.Get()[2]
+			r = mockDestination.Get()[2]
 			assert.Equal(t, id, r.Comment.ID)
 			assert.Equal(t, notify.AudienceAdmins, r.Audience, "to the admins only")
 			assert.True(t, r.Comment.PendingApproval, "as a held comment")

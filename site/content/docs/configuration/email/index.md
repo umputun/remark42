@@ -286,6 +286,7 @@ Used for notifying users about replies to their comments and for admin notificat
 | `{{.Email}}` | string | Recipient email address |
 | `{{.UnsubscribeLink}}` | string | Unsubscribe URL |
 | `{{.ForAdmin}}` | bool | True when this is an admin notification |
+| `{{.Edited}}` | bool | True when an admin notification announces an edit of a comment |
 | `{{.LinkHost}}` | string | Host that `{{.CommentLink}}` and `{{.ParentCommentLink}}` open, in ASCII, set in admin notifications only: the page address of a comment comes from the commenter, so the default template names the host next to both links |
 
 #### `email_confirmation_subscription.html.tmpl` — subscription confirmation

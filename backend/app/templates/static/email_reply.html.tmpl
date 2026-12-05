@@ -3,7 +3,7 @@
 <head>
 	<meta name="viewport" content="width=device-width" />
 	<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-	<title>{{if .ForAdmin}}New comment to your site{{else}}New reply to your comment{{end}} | Remark42</title>
+	<title>{{if .ForAdmin}}{{if .Edited}}Edited comment on your site{{else}}New comment to your site{{end}}{{else}}New reply to your comment{{end}} | Remark42</title>
 	<style type="text/css">
 		img {
 			max-width: 100%;
@@ -31,7 +31,7 @@
 	<div style="font-family: Helvetica, Arial, sans-serif; font-size: 18px; width: 100%; max-width: 640px; margin: auto;">
 		<h1 style="text-align: center; position: relative; color: #4fbbd6; margin-top: 10px; margin-bottom: 10px;">Remark42</h1>
 		{{- if .ForAdmin}}
-		<div style="font-size: 16px; text-align: center; margin-bottom: 10px; color:#000!important;">New comment from {{.UserName}} on your site {{if .PostTitle}} to «{{.PostTitle}}»{{ end }}</div>
+		<div style="font-size: 16px; text-align: center; margin-bottom: 10px; color:#000!important;">{{if .Edited}}Edited comment{{else}}New comment{{end}} from {{.UserName}} on your site {{if .PostTitle}} to «{{.PostTitle}}»{{ end }}</div>
 		{{- else }}
 		<div style="font-size: 16px; text-align: center; margin-bottom: 10px; color:#000!important;">New reply from {{.UserName}} on your comment{{if .PostTitle}} to «{{.PostTitle}}»{{ end }}</div>
 		{{- end }}

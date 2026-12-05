@@ -359,6 +359,14 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't load updated comment", rest.ErrInternal)
 		return
 	}
+
+	// an edit of a published comment is told to the admins, so a text swapped in during the edit window does not
+	// pass unseen. Readers are not notified again, and a delete is not announced: mailing the removed text out
+	// would defeat the removal
+	if s.notifyService != nil && !edit.Delete && !heldAgain && !res.PendingApproval && !res.Deleted {
+		s.notifyService.Submit(notify.Request{Comment: res, Audience: notify.AudienceAdmins})
+	}
+
 	R.RenderJSON(w, res)
 }
 
