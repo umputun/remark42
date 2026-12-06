@@ -2,14 +2,17 @@
 package limiter
 
 import (
+	"math"
 	"net/http"
 	"sync"
 	"time"
 
 	cache "github.com/go-pkgz/expirable-cache/v3"
 
-	"github.com/didip/tollbooth/v8/internal/time/rate"
+	"golang.org/x/time/rate"
 )
+
+const defaultExpirationTTL = 87600 * time.Hour
 
 // New is a constructor for Limiter.
 func New(generalExpirableOptions *ExpirableOptions) *Limiter {
@@ -19,7 +22,6 @@ func New(generalExpirableOptions *ExpirableOptions) *Limiter {
 		SetMessage("You have reached maximum request limit.").
 		SetStatusCode(429).
 		SetOnLimitReached(nil).
-		SetForwardedForIndexFromBehind(0).
 		SetHeaders(make(map[string][]string)).
 		SetContextValues(make(map[string][]string)).
 		SetIgnoreURL(false)
@@ -30,9 +32,8 @@ func New(generalExpirableOptions *ExpirableOptions) *Limiter {
 		lmt.generalExpirableOptions = &ExpirableOptions{}
 	}
 
-	// Default for DefaultExpirationTTL is 10 years.
 	if lmt.generalExpirableOptions.DefaultExpirationTTL <= 0 {
-		lmt.generalExpirableOptions.DefaultExpirationTTL = 87600 * time.Hour
+		lmt.generalExpirableOptions.DefaultExpirationTTL = defaultExpirationTTL
 	}
 
 	lmt.tokenBuckets = cache.NewCache[string, *rate.Limiter]().WithTTL(lmt.generalExpirableOptions.DefaultExpirationTTL)
@@ -131,6 +132,9 @@ func (l *Limiter) GetTokenBucketExpirationTTL() time.Duration {
 }
 
 // SetBasicAuthExpirationTTL is thread-safe way of setting custom basic auth expiration TTL.
+//
+// Deprecated: basic auth users never expire, so this setting has no effect.
+// Use RemoveBasicAuthUsers to stop limiting a user.
 func (l *Limiter) SetBasicAuthExpirationTTL(ttl time.Duration) *Limiter {
 	l.Lock()
 	l.basicAuthExpirationTTL = ttl
@@ -146,7 +150,10 @@ func (l *Limiter) GetBasicAuthExpirationTTL() time.Duration {
 	return l.basicAuthExpirationTTL
 }
 
-// SetHeaderEntryExpirationTTL is thread-safe way of setting custom basic auth expiration TTL.
+// SetHeaderEntryExpirationTTL is thread-safe way of setting custom header entry expiration TTL.
+//
+// Deprecated: header entries never expire, so this setting has no effect.
+// Use RemoveHeaderEntries to stop limiting a header value.
 func (l *Limiter) SetHeaderEntryExpirationTTL(ttl time.Duration) *Limiter {
 	l.Lock()
 	l.headerEntryExpirationTTL = ttl
@@ -163,6 +170,9 @@ func (l *Limiter) GetHeaderEntryExpirationTTL() time.Duration {
 }
 
 // SetContextValueEntryExpirationTTL is thread-safe way of setting custom Context value expiration TTL.
+//
+// Deprecated: context value entries never expire, so this setting has no effect.
+// Use RemoveContextValuesEntries to stop limiting a context value.
 func (l *Limiter) SetContextValueEntryExpirationTTL(ttl time.Duration) *Limiter {
 	l.Lock()
 	l.contextEntryExpirationTTL = ttl
@@ -179,9 +189,10 @@ func (l *Limiter) GetContextValueEntryExpirationTTL() time.Duration {
 }
 
 // SetMax is thread-safe way of setting maximum number of requests to limit per second.
-func (l *Limiter) SetMax(max float64) *Limiter {
+// A max that is not a positive, finite number (zero, negative, infinite or NaN) disables limiting.
+func (l *Limiter) SetMax(maxRequests float64) *Limiter {
 	l.Lock()
-	l.max = max
+	l.max = maxRequests
 	l.Unlock()
 
 	return l
@@ -330,6 +341,8 @@ func (l *Limiter) GetIgnoreURL() bool {
 }
 
 // SetForwardedForIndexFromBehind is thread-safe way of setting which X-Forwarded-For index to choose.
+//
+// Deprecated: not used anymore. Use SetIPLookup with IPLookup.IndexFromRight instead.
 func (l *Limiter) SetForwardedForIndexFromBehind(forwardedForIndex int) *Limiter {
 	l.Lock()
 	l.forwardedForIndex = forwardedForIndex
@@ -339,6 +352,8 @@ func (l *Limiter) SetForwardedForIndexFromBehind(forwardedForIndex int) *Limiter
 }
 
 // GetForwardedForIndexFromBehind is thread-safe way of getting which X-Forwarded-For index to choose.
+//
+// Deprecated: not used anymore. Use GetIPLookup and IPLookup.IndexFromRight instead.
 func (l *Limiter) GetForwardedForIndexFromBehind() int {
 	l.RLock()
 	defer l.RUnlock()
@@ -450,8 +465,12 @@ func (l *Limiter) SetHeader(header string, entries []string) *Limiter {
 // GetHeader is thread-safe way of getting entries of 1 HTTP header.
 func (l *Limiter) GetHeader(header string) []string {
 	l.RLock()
-	entriesAsGoCache := l.headers[header]
+	entriesAsGoCache, found := l.headers[header]
 	l.RUnlock()
+
+	if !found {
+		return nil
+	}
 
 	return entriesAsGoCache.Keys()
 }
@@ -543,8 +562,12 @@ func (l *Limiter) SetContextValue(contextValue string, entries []string) *Limite
 // GetContextValue is thread-safe way of getting 1 Context value entry.
 func (l *Limiter) GetContextValue(contextValue string) []string {
 	l.RLock()
-	entriesAsGoCache := l.contextValues[contextValue]
+	entriesAsGoCache, found := l.contextValues[contextValue]
 	l.RUnlock()
+
+	if !found {
+		return nil
+	}
 
 	return entriesAsGoCache.Keys()
 }
@@ -583,8 +606,25 @@ func (l *Limiter) RemoveContextValuesEntries(contextValue string, entriesForRemo
 func (l *Limiter) limitReachedWithTokenBucketTTL(key string, tokenBucketTTL time.Duration) bool {
 	lmtMax := l.GetMax()
 	lmtBurst := l.GetBurst()
+
+	if !limitsRequests(lmtMax) {
+		return false
+	}
+
 	l.Lock()
 	defer l.Unlock()
+
+	if tokenBucketTTL == defaultExpirationTTL {
+		if idleTTL, ok := idleTokenBucketTTL(lmtMax, lmtBurst); ok {
+			tokenBucket, found := l.tokenBuckets.Get(key)
+			if !found {
+				tokenBucket = rate.NewLimiter(rate.Limit(lmtMax), lmtBurst)
+			}
+			l.tokenBuckets.Set(key, tokenBucket, idleTTL)
+
+			return !tokenBucket.Allow()
+		}
+	}
 
 	if _, found := l.tokenBuckets.Get(key); !found {
 		l.tokenBuckets.Set(
@@ -600,6 +640,22 @@ func (l *Limiter) limitReachedWithTokenBucketTTL(key string, tokenBucketTTL time
 	}
 
 	return !expiringMap.Allow()
+}
+
+// limitsRequests reports whether maxRequests is a positive, finite number.
+func limitsRequests(maxRequests float64) bool {
+	return maxRequests > 0 && !math.IsInf(maxRequests, 1)
+}
+
+// idleTokenBucketTTL returns how long a token bucket must stay unused before it has fully refilled,
+// plus a margin. A bucket idle that long is identical to a new one, so it can be freed safely.
+func idleTokenBucketTTL(maxRequests float64, burst int) (time.Duration, bool) {
+	refillSeconds := float64(max(burst, 0)) / maxRequests
+	if refillSeconds >= defaultExpirationTTL.Seconds() {
+		return 0, false
+	}
+
+	return time.Duration(math.Ceil(refillSeconds*float64(time.Second))) + time.Second, true
 }
 
 // LimitReached returns a bool indicating if the Bucket identified by key ran out of tokens.

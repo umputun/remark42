@@ -8,9 +8,14 @@
 # image builds backend/_example/memory_store out of this same context
 !backend
 
-# the widget, which feeds the test and build stages, and frontend/build, the program
-# that compiles it
-!frontend/apps/remark42
+# the widget, which feeds the test and build stages: its sources, its tasks and its settings,
+# the link the format check is told to skip, and frontend/build, the program that compiles it.
+# Anything else in frontend, build output included, stays out
+!frontend/app
+!frontend/tasks
+!frontend/deno.json
+!frontend/tsconfig.json
+!frontend/README.md
 !frontend/build
 
 # installed as /srv/init.sh in the final image
@@ -22,7 +27,6 @@
 # dependencies and build output are produced inside the image, so a local copy is dead
 # weight that also invalidates the layer it lands in
 **/node_modules
-frontend/apps/remark42/public
 backend/_example/*/vendor
 backend/var
 backend/app/var

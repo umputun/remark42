@@ -1,6 +1,6 @@
 ---
 worth: yes
-where: frontend/apps/remark42/app/state/loading.ts, frontend/apps/remark42/app/state/comments.ts, frontend/apps/remark42/app/components/auth/auth.css, frontend/apps/remark42/app/components/icon-button/icon-button.css, frontend/apps/remark42/app/components/comment-form/emoji-completion.ts, frontend/apps/remark42/app/common/fetcher.ts, frontend/apps/remark42/app/components/comment/comment-element.ts
+where: frontend/app/state/loading.ts, frontend/app/state/comments.ts, frontend/app/components/auth/auth.css, frontend/app/components/icon-button/icon-button.css, frontend/app/components/comment-form/emoji-completion.ts, frontend/app/common/fetcher.ts, frontend/app/components/comment/comment-element.ts
 added: 2026-11-30
 ---
 
@@ -8,7 +8,7 @@ added: 2026-11-30
 
 Seven defects on master, found while the widget's other defects were fixed, which none of those
 fixes caused and each of which needs a change of its own. Paths are under
-`frontend/apps/remark42/app`.
+`frontend/app`.
 
 ## An older thread request takes away the preloader of a newer one
 

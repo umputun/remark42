@@ -25,8 +25,7 @@ This is a generic middleware to rate-limit HTTP requests.
 
 **v7.x.x:** Replaced `time/rate` with `embedded time/rate` so that we can support more rate limit headers.
 
-**v8.x.x:** Address `RemoteIP` vulnerability concern by replacing `SetIPLookups` with `SetIPLookup`, an explicit way to pick the IP address.
-
+**v8.x.x:** Address `RemoteIP` vulnerability concern by replacing `SetIPLookups` with `SetIPLookup`, an explicit way to pick the IP address. New `HTTPMiddleware` function which is compatible with standard routers.
 
 ## Five Minute Tutorial
 
@@ -34,38 +33,43 @@ This is a generic middleware to rate-limit HTTP requests.
 package main
 
 import (
-    "net/http"
+	"net/http"
 
-    "github.com/didip/tollbooth/v8"
-    "github.com/didip/tollbooth/v8/limiter"
+	"github.com/didip/tollbooth/v8/limiter"
 )
 
 func HelloHandler(w http.ResponseWriter, req *http.Request) {
-    w.Write([]byte("Hello, World!"))
+	w.Write([]byte("Hello, World!"))
 }
 
 func main() {
-    // Create a request limiter per handler.
-    lmt := tollbooth.NewLimiter(1, nil)
+	// Create a request limiter per handler.
+	lmt := tollbooth.NewLimiter(1, nil)
 
-    // New in version >= 8, you must explicitly define how to pick the IP address.
-    lmt.SetIPLookup(limiter.IPLookup{
-        Name:           "X-Real-IP",
-        IndexFromRight: 0,
-    })
+	// New in version >= 8, you must explicitly define how to pick the IP address.
+	lmt.SetIPLookup(limiter.IPLookup{
+		Name:           "X-Real-IP",
+		IndexFromRight: 0,
+	})
 
-    http.Handle("/", tollbooth.LimitFuncHandler(lmt, HelloHandler))
-    http.ListenAndServe(":12345", nil)
+	// New in version >= 8, HTTPMiddleware is a standard router compatible alternative to the previously used LimitFuncHandler.
+	http.Handle("/", tollbooth.HTTPMiddleware(lmt)(http.HandlerFunc(HelloHandler)))
+	// Old syntax:
+	// http.Handle("/", tollbooth.LimitFuncHandler(lmt, HelloHandler))
+
+	http.ListenAndServe(":12345", nil)
 }
+
 ```
 
 ## Features
 
 1. Rate-limit by request's remote IP, path, methods, custom headers, & basic auth usernames.
+
     ```go
     import (
         "time"
-    
+
         "github.com/didip/tollbooth/v8"
         "github.com/didip/tollbooth/v8/limiter"
     )
@@ -84,7 +88,7 @@ func main() {
         // The name of lookup method.
         // Possible options are: RemoteAddr, X-Forwarded-For, X-Real-IP, CF-Connecting-IP
         // All other headers are considered unknown and will be ignored.
-        Name:            "X-Real-IP",
+        Name: "X-Real-IP",
 
         // The index position to pick the ip address from a comma separated list.
         // The index goes from right to left.
@@ -122,7 +126,7 @@ func main() {
 
 2. Compose your own middleware by using `LimitByKeys()`.
 
-3. Header entries and basic auth users can expire over time (to conserve memory).
+3. Token buckets can expire over time (to conserve memory).
 
     ```go
     import "time"
@@ -131,13 +135,13 @@ func main() {
 
     // Set a custom expiration TTL for token bucket.
     lmt.SetTokenBucketExpirationTTL(time.Hour)
-
-    // Set a custom expiration TTL for basic auth users.
-    lmt.SetBasicAuthExpirationTTL(time.Hour)
-
-    // Set a custom expiration TTL for header entries.
-    lmt.SetHeaderEntryExpirationTTL(time.Hour)
     ```
+
+    A custom TTL counts from when the token bucket was created.
+    Without one, a token bucket is freed once it has been unused long enough to fully refill, which does not change rate limiting.
+
+    Basic auth users, header entries and context value entries never expire.
+    Remove them with `RemoveBasicAuthUsers`, `RemoveHeaderEntries` and `RemoveContextValuesEntries`.
 
 4. Upon rejection, the following HTTP response headers are available to users:
 

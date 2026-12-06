@@ -143,7 +143,7 @@ function main(): void {
   // translation:generate deletes from every catalogue whatever is missing here, so a key that goes missing
   // is stopped until the removal is confirmed rather than taken as one
   const english = JSON.parse(
-    readFileSync(join(app, '..', '..', '..', 'backend', 'app', 'webassets', 'assets', 'en.json'), 'utf8'),
+    readFileSync(join(app, '..', 'backend', 'app', 'webassets', 'assets', 'en.json'), 'utf8'),
   );
   const dropped = droppedKeys(messages, english);
 

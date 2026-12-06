@@ -38,17 +38,17 @@ A browser that refuses a cross-site `Set-Cookie` lacking `SameSite=None` refuses
 
 ### What each browser actually does
 
-Measured with Remark42 served over https on one registrable domain and the host page on another, signing in anonymously inside the widget, posting a comment, and reloading. Both hosts were local names under `localtest.me` and `nip.io` with a self-signed certificate the browsers were told to accept. Chrome 158 is the release build with its stock flags, "third-party cookies blocked" set in its settings; Firefox 161 is the release build, "block all third-party cookies" set through its cookie preference; WebKit is the build Playwright ships, which is not Safari. A cell works when the reader is still signed in after the reload and the comment is there. Email and Telegram sign-in are answered by the same server code as anonymous sign-in.
+Measured with Remark42 served over https on one registrable domain and the host page on another, signing in anonymously inside the widget, posting a comment, and reloading. Both hosts were local names under `localtest.me` and `nip.io` with a self-signed certificate the browsers were told to accept. Chrome 158 is the release build with its stock flags, "third-party cookies blocked" set in its settings; Firefox 161 is the release build, "block all third-party cookies" set through its cookie preference; WebKit is the build Playwright ships, which is not Safari; Safari 27.2 is the release build with its default settings, driven through its own automation. A cookie written inside the widget in Safari was kept when it was `Partitioned` and refused when it was not. A cell works when the reader is still signed in after the reload and the comment is there. Email and Telegram sign-in are answered by the same server code as anonymous sign-in.
 
 <!-- deno-fmt-ignore -->
 | configuration | Chrome, default | Chrome, third-party cookies blocked | Firefox, default | Firefox, "block all third-party" | WebKit build | Safari |
 | --- | --- | --- | --- | --- | --- | --- |
-| neither set | works | works | works | fails | works | not measured |
-| `AUTH_SAME_SITE=none` | works | works | works | fails | works | not measured |
+| neither set | works | works | works | fails | works | works |
+| `AUTH_SAME_SITE=none` | works | works | works | fails | works | works |
 
 The automated suite also signs in inside a frame on another site with `AUTH_SEND_JWT_HEADER` on and off, in Chromium with third-party cookies blocked, and the session survives a reload both ways.
 
-Which session the widget ends up with differs between the cells that work. In Chrome with third-party cookies blocked and in WebKit, the widget keeps its own pair. In Firefox with its default settings, which files Remark42's cookie under the embedding site's partition, and in Chrome with its default settings and `AUTH_SAME_SITE=none`, the widget sees Remark42's own session and uses that.
+Which session the widget ends up with differs between the cells that work. In Chrome with third-party cookies blocked, in WebKit and in Safari, the widget keeps its own pair. In Firefox with its default settings, which files Remark42's cookie under the embedding site's partition, and in Chrome with its default settings and `AUTH_SAME_SITE=none`, the widget sees Remark42's own session and uses that.
 
 With the host page on another subdomain of Remark42's registrable domain, every browser and mode above kept the reader signed in, the widget kept no pair of its own, Remark42's own page showed the same reader, and signing out there signed the widget out too.
 
@@ -56,15 +56,15 @@ With the host page on another subdomain of Remark42's registrable domain, every 
 partitioned cookies too, so the `Partitioned` escape hatch does not apply. A reader who has turned
 it on cannot stay signed in on an embedded widget, and nothing in Remark42 can change that.
 
-**OAuth has a table of its own.** OAuth was measured in the same arrangement, with a test provider on a third registrable domain behind the custom OAuth2 provider. A cell works when, after the popup sign-in, the widget shows the account that signed in, a comment posted through it appears, and both are still there after a reload. Chrome 158 also ran in an Incognito window, and Firefox 161 in a private window and with strict tracking protection. Safari 27.2, driven through its own automation, was measured on real domains with an earlier build of the handoff, with neither variable set.
+**OAuth has a table of its own.** OAuth was measured in the same arrangement, with a test provider on a third registrable domain behind the custom OAuth2 provider. A cell works when, after the popup sign-in, the widget shows the account that signed in, a comment posted through it appears, and both are still there after a reload. Chrome 158 also ran in an Incognito window, and Firefox 161 in a private window and with strict tracking protection. Safari 27.2 ran with its default settings.
 
 <!-- deno-fmt-ignore -->
 | configuration | Chrome, default | Chrome, third-party cookies blocked or Incognito | Firefox, default, private or strict | Firefox, "block all third-party" | WebKit build | Safari |
 | --- | --- | --- | --- | --- | --- | --- |
 | neither set | works | works | works | fails | works | works |
-| `AUTH_SAME_SITE=none` | works | works | works | fails | works | not measured |
+| `AUTH_SAME_SITE=none` | works | works | works | fails | works | works |
 
-A provider that cuts the sign-in window off from the page that opened it, with `Cross-Origin-Opener-Policy: same-origin`, changed no cell, and neither did `AUTH_SEND_JWT_HEADER` or serving Remark42 below a path, measured earlier on real domains. Which session the widget ends up with depends on the browser, as for the other methods: in Firefox, which lets a frame use its own site's cookies after a sign-in window the frame opened unless the provider cuts that window off, and in Chrome with its default settings and `AUTH_SAME_SITE=none`, the widget uses Remark42's own session; everywhere else it keeps its own pair. With one account signed in on Remark42's own page and another through the widget on another site, the two stayed apart wherever the widget kept its own pair, and signing the widget out left Remark42's page signed in. Where the widget uses Remark42's own session, the two are one session: signing in as somebody else on one signs the other in as them too, and signing out of one signs out of both.
+A provider that cuts the sign-in window off from the page that opened it, with `Cross-Origin-Opener-Policy: same-origin`, changed no cell, and neither did `AUTH_SEND_JWT_HEADER` or serving Remark42 below a path, measured earlier on real domains. In Safari only the provider that cuts the window off was run, not the header or the path. Which session the widget ends up with depends on the browser, as for the other methods: in Firefox, which lets a frame use its own site's cookies after a sign-in window the frame opened unless the provider cuts that window off, and in Chrome with its default settings and `AUTH_SAME_SITE=none`, the widget uses Remark42's own session; everywhere else it keeps its own pair. With one account signed in on Remark42's own page and another through the widget on another site, the two stayed apart wherever the widget kept its own pair, and signing the widget out left Remark42's page signed in. Where the widget uses Remark42's own session, the two are one session: signing in as somebody else on one signs the other in as them too, and signing out of one signs out of both.
 
 If the browser blocks the sign-in window, the widget says so and asks to allow pop-ups for the page.
 

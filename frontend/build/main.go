@@ -25,7 +25,7 @@ const (
 func main() {
 	log.SetFlags(0)
 
-	app := flag.String("app", "../apps/remark42", "the widget's directory, holding app and tsconfig.json")
+	app := flag.String("app", "..", "the widget's directory, holding app and tsconfig.json")
 	serving := flag.Bool("serve", false, "serve a development build on -addr, rebuilt on change: unminified, with source maps")
 	addr := flag.String("addr", "", "address the development server listens on (default 127.0.0.1:$PORT, port "+defaultPort+")")
 	apiBase := flag.String("api-base", "", "backend the development server proxies /api and /auth to (default $REMARK_API_BASE_URL, "+defaultAPIBase+")")
@@ -68,7 +68,7 @@ func main() {
 		log.Fatalf("-api-base %q is not an address like %s", *apiBase, defaultAPIBase)
 	}
 
-	assetsDir := filepath.Join(appDir, "..", "..", "..", "backend", "app", "webassets", "assets")
+	assetsDir := filepath.Join(appDir, "..", "backend", "app", "webassets", "assets")
 	if err = serve(appDir, assetsDir, *addr, backend); err != nil {
 		log.Fatal(fmt.Errorf("development server: %w", err))
 	}

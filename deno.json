@@ -1,7 +1,7 @@
 {
   // the whole repository is formatted from here; the widget is the one workspace member and keeps its tasks
   // and its own format settings, which differ from these in single quotes
-  "workspace": ["./frontend/apps/remark42"],
+  "workspace": ["./frontend"],
   "compilerOptions": {
     "lib": ["es2021", "dom"],
     "strict": true,
@@ -56,7 +56,7 @@
       "site/assets/styles.css",
       // a link to the frontend contributing page, which is formatted at its own path; the image's test
       // stage copies the link without the page
-      "frontend/apps/remark42/README.md"
+      "frontend/README.md"
     ]
   }
 }

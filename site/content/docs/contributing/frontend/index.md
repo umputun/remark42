@@ -17,7 +17,7 @@ While developing, we set up environment which imitates real world example. We se
 You must have at least 2GB RAM or swap enabled for building.
 
 - install [Go](https://go.dev/dl/), the release named in `frontend/build/go.mod` or a newer one: the widget is compiled by a Go program
-- install [Docker](https://docs.docker.com/get-docker/) for the checks, the tests and the translation scripts. They run on one [deno](https://deno.com) binary inside an image, so nothing else goes onto your machine. If you have deno installed, `deno task <name>` in `frontend/apps/remark42` runs the same tasks without Docker
+- install [Docker](https://docs.docker.com/get-docker/) for the checks, the tests and the translation scripts. They run on one [deno](https://deno.com) binary inside an image, so nothing else goes onto your machine. If you have deno installed, `deno task <name>` in `frontend` runs the same tasks without Docker
 
 No package is installed, on your machine or anywhere else: the widget has no `package.json`, and Node is not used. The checks are described under [Code Style](#code-style).
 
@@ -31,17 +31,17 @@ The repository installs no git hooks. A clone where an earlier `pnpm i` set them
 
 You can run frontend against demo instance of Remark42. This method of running Remark42 frontend code is preferred when you make a translation or visual adjustments that are easy to see without extensive testing. For this method we use our demo instance of Remark42 served on https://demo.remark42.com
 
-For local development, run `go -C ../../build run . -serve -api-base=https://demo.remark42.com` from the `frontend/apps/remark42` folder. It builds the widget, builds it again whenever a source file changes, and serves it on `127.0.0.1:9000`. By visiting <http://127.0.0.1:9000/web/>, you will get a page with the main comments' widget communicating with a demo server backend running on `https://demo.remark42.com`. But you will not be able to log in with any OAuth providers due to security reasons. Reload the page to see a change; there is no hot reloading.
+For local development, run `go -C build run . -serve -api-base=https://demo.remark42.com` from the `frontend` folder. It builds the widget, builds it again whenever a source file changes, and serves it on `127.0.0.1:9000`. By visiting <http://127.0.0.1:9000/web/>, you will get a page with the main comments' widget communicating with a demo server backend running on `https://demo.remark42.com`. But you will not be able to log in with any OAuth providers due to security reasons. Reload the page to see a change; there is no hot reloading.
 
-`go -C ../../build run . -serve`, run from the `frontend/apps/remark42` folder, attaches the frontend to a backend running locally on `http://127.0.0.1:8080`. To use another backend, pass its address:
+`go -C build run . -serve`, run from the `frontend` folder, attaches the frontend to a backend running locally on `http://127.0.0.1:8080`. To use another backend, pass its address:
 
 ```shell
-go -C ../../build run . -serve -api-base=http://127.0.0.1:8081
+go -C build run . -serve -api-base=http://127.0.0.1:8081
 ```
 
 The `REMARK_API_BASE_URL` environment variable sets the same address.
 
-> ℹ️ To serve on another port, pass the address, for example `go -C ../../build run . -serve -addr=127.0.0.1:9001`, or set the `PORT` environment variable. A flag takes precedence over its variable.
+> ℹ️ To serve on another port, pass the address, for example `go -C build run . -serve -addr=127.0.0.1:9001`, or set the `PORT` environment variable. A flag takes precedence over its variable.
 
 ### Run frontend with backend locally
 
@@ -62,8 +62,8 @@ It starts Remark42 backend on `127.0.0.1:8080` and adds local OAuth2 provider "D
 Then in the new terminal tab or window, run the following to start the frontend, which is built again on every change:
 
 ```shell
-cd frontend/apps/remark42
-go -C ../../build run . -serve
+cd frontend
+go -C build run . -serve
 ```
 
 To access the frontend served this way, go to <http://127.0.0.1:9000/web/>. The widget keeps its state in one plain object, `state` in `app/state/state.ts`, and every change of it goes through `change()` in the same file, so a breakpoint there stops on each one.
@@ -78,7 +78,7 @@ Frontend Docker Compose config (`compose-dev-frontend.yml`) by default skips run
 
 Remark42 frontend can be built statically, and that's how the production version works: frontend is built and then resulting files embedded into the backend, which serves them as-is. Nothing but the backend runs when a user starts Remark42: it is written in Go, and it also serves the pre-built frontend HTML, JS and CSS files.
 
-Run `go -C ../../build run .` inside `./frontend/apps/remark42`, and result files will be saved in `./frontend/apps/remark42/public`. The build is the Go program in `./frontend/build`, which compiles the widget with [esbuild](https://esbuild.github.io/); `go run .` in that directory does the same. The browsers the scripts and styles are written for are listed there, in `build.go`.
+Run `go -C build run .` inside `./frontend`, and result files will be saved in `./frontend/public`. The build is the Go program in `./frontend/build`, which compiles the widget with [esbuild](https://esbuild.github.io/); `go run .` in that directory does the same. The browsers the scripts and styles are written for are listed there, in `build.go`.
 
 `/web` is served from two sources. This build output comes first; anything it does not emit is served from `backend/app/webassets/assets`, embedded in the backend binary, which is where `privacy.html`, `markdown-help.html`, `400x400.jpeg`, the ghost avatar, the sign-in provider icons, the emoji table `emoji.json`, the message catalogues `<locale>.json`, the widget document `iframe.html`, the demo, counter, last-comments, deleteme and comments pages and the `counter.mjs` script live. A plain page or image the bundler does not process belongs there rather than here. Those files are not built. `deno fmt` formats them with the rest of the repository, apart from `emoji.json` and the SVG icons, and most are not checked otherwise. The exceptions: `counter.mjs` is type checked and linted with the widget, the message catalogues are read by the translation check and the unit tests, and `emoji.json` by a unit test.
 
@@ -86,11 +86,11 @@ Run `go -C ../../build run .` inside `./frontend/apps/remark42`, and result file
 
 - The project uses TypeScript to analyze code statically
 - The `last-comments` entry, `app/last-comments.ts` with `app/components/list-comments/list-comments.ts`, imports no package and builds its elements with the DOM API
-- The type check, the linter and the format check are all run by [deno](https://deno.com). Every command is a task in `frontend/apps/remark42/deno.json`, which also sets the widget's format; the type check and lint settings, and the format settings for the rest of the repository, are in the `deno.json` at the repository root, and the format check covers the whole repository, documentation and configuration included. `make frontend-checks` from the repository root builds an image from `frontend/apps/remark42/Dockerfile.checks`, which holds the deno binary, and runs the three, then the translation check, the unit tests and the snippet check; `make frontend-checks CHECKS="types lint"` runs some of them (`types`, `lint`, `format`, `translation:check`, `test`, `snippets:check`), or any other task. CI runs the same image on every pull request
+- The type check, the linter and the format check are all run by [deno](https://deno.com). Every command is a task in `frontend/deno.json`, which also sets the widget's format; the type check and lint settings, and the format settings for the rest of the repository, are in the `deno.json` at the repository root, and the format check covers the whole repository, documentation and configuration included. `make frontend-checks` from the repository root builds an image from `frontend/Dockerfile.checks`, which holds the deno binary, and runs the three, then the translation check, the unit tests and the snippet check; `make frontend-checks CHECKS="types lint"` runs some of them (`types`, `lint`, `format`, `translation:check`, `test`, `snippets:check`), or any other task. CI runs the same image on every pull request
 - The snippet check type-checks every `remark_config` object literal in the documentation, the demo pages and the pages of the e2e suite against the widget's own `RemarkConfig` type, so a misspelled or mistyped option in an example fails it
 - A Markdown table that would be wider than 120 columns once the formatter pads it to its widest cell has a `<!-- deno-fmt-ignore -->` line directly above it and is kept as written; a narrower table is formatted
 - `make frontend-format` runs `deno fmt` over the repository and `deno lint --fix` over the widget in the same image and writes the changed files back
-- If you want IDE integration, install deno and its editor extension and enable it for `frontend/apps/remark42`. Nothing in the project needs it on your machine
+- If you want IDE integration, install deno and its editor extension and enable it for `frontend`. Nothing in the project needs it on your machine
 
 ## CSS Styles
 
@@ -122,7 +122,7 @@ Anything that is a function over plain values -- a parser, a reducer, a decoder 
 make frontend-checks CHECKS=test
 ```
 
-from the repository root, or `deno task test` in `frontend/apps/remark42` if you have deno installed.
+from the repository root, or `deno task test` in `frontend` if you have deno installed.
 
 The `unit` job in `ci-frontend.yml` runs the same task, and `release.yml` runs it again as a second gate. The task refuses any import that would have to be fetched, which is the point: a test that starts needing a package fails instead of quietly acquiring a dependency. It also fails when it finds no test file, so a renamed suffix cannot pass as a green run.
 

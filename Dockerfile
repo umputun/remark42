@@ -6,9 +6,9 @@ FROM --platform=$BUILDPLATFORM denoland/deno:alpine-2.9.8 AS test-frontend
 ARG SKIP_FRONTEND_TEST
 ENV DENO_NO_PROMPT=1 NO_COLOR=1
 
-WORKDIR /srv/frontend/apps/remark42/
+WORKDIR /srv/frontend/
 
-COPY ./frontend/apps/remark42/ /srv/frontend/apps/remark42/
+COPY ./frontend/ /srv/frontend/
 # the type check and lint settings, and the format settings outside the widget, which the widget's
 # deno.json takes as a workspace member
 COPY ./deno.json /srv/deno.json
@@ -25,14 +25,13 @@ RUN \
   fi
 
 # the widget is compiled by a go program, so this stage has go and nothing else. It takes the sources
-# from the stage that tested them, which also puts the tests ahead of the build. No entry imports a
-# package, and the build fails if one does
+# from the stage that tested them, the program's own in frontend/build among them, which also puts
+# the tests ahead of the build. No entry imports a package, and the build fails if one does
 FROM --platform=$BUILDPLATFORM umputun/baseimage:buildgo-v1.21.1 AS build-frontend
 
 ARG SKIP_FRONTEND_BUILD
 
-COPY --from=test-frontend /srv/frontend/apps/remark42/ /srv/frontend/apps/remark42/
-COPY ./frontend/build/ /srv/frontend/build/
+COPY --from=test-frontend /srv/frontend/ /srv/frontend/
 
 WORKDIR /srv/frontend/build/
 
@@ -40,7 +39,7 @@ RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
   if [ -z "$SKIP_FRONTEND_BUILD" ]; then \
     go run .; \
   else \
-    mkdir -p /srv/frontend/apps/remark42/public; \
+    mkdir -p /srv/frontend/public; \
     echo 'Skip frontend build'; \
   fi
 
@@ -58,7 +57,7 @@ RUN apk --no-cache add gcc libc-dev
 
 ADD backend /build/backend
 # to embed the frontend files statically into Remark42 binary
-COPY --from=build-frontend /srv/frontend/apps/remark42/public/ /build/backend/app/cmd/web/
+COPY --from=build-frontend /srv/frontend/public/ /build/backend/app/cmd/web/
 WORKDIR /build/backend
 
 RUN echo go version: `go version`
@@ -112,7 +111,7 @@ ADD backend/scripts/healthcheck.sh /usr/local/bin/healthcheck
 RUN chmod +x /srv/init.sh /usr/local/bin/backup /usr/local/bin/restore /usr/local/bin/import /usr/local/bin/healthcheck
 
 COPY --from=build-backend /build/backend/remark42 /srv/remark42
-COPY --from=build-frontend /srv/frontend/apps/remark42/public/ /srv/web/
+COPY --from=build-frontend /srv/frontend/public/ /srv/web/
 RUN chown -R app:app /srv
 RUN ln -s /srv/remark42 /usr/bin/remark42
 

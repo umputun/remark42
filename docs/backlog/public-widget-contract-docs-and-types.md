@@ -1,6 +1,6 @@
 ---
 worth: yes
-where: site/content/docs/configuration/frontend/_index.md, frontend/apps/remark42/app/typings/global.d.ts
+where: site/content/docs/configuration/frontend/_index.md, frontend/app/typings/global.d.ts
 added: 2026-08-21
 ---
 

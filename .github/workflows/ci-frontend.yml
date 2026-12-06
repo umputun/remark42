@@ -39,7 +39,7 @@ on:
 jobs:
   # every job below but the builder's runs deno in the image `make frontend-checks` runs on a
   # developer's machine, with the repository mounted read-only. The image holds the deno binary
-  # and installs no packages; a task is one of those in frontend/apps/remark42/deno.json
+  # and installs no packages; a task is one of those in frontend/deno.json
   translations-check:
     name: Translations check
     runs-on: ubuntu-latest
@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the checks image
-        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
 
       - name: Translations check
         run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks translation:check
@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the checks image
-        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
 
       - name: Type check
         run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks types
@@ -100,11 +100,11 @@ jobs:
       # the budgets live in tasks/check-size.ts; the check prints each file's gzipped size against
       # its budget and fails when one is over or missing
       - name: Build the widget
-        run: go -C ../../build run .
-        working-directory: ./frontend/apps/remark42
+        run: go -C build run .
+        working-directory: ./frontend
 
       - name: Build the checks image
-        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
 
       - name: Check bundle size
         run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks size
@@ -151,7 +151,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the checks image
-        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
 
       # deliberately no package install: these tests import nothing but the module under test and
       # node:test, which deno provides, and the runtime strips the types itself. A test that
@@ -160,22 +160,22 @@ jobs:
       # green run.
       #
       # the coverage is written to a directory of its own, the one thing mounted writable, with
-      # the paths made relative to frontend/apps/remark42, as codecov.yml has them
+      # the paths made relative to frontend, as codecov.yml has them
       - name: Run unit tests
         run: |
-          mkdir -p frontend/apps/remark42/coverage
-          docker run --rm -v "$PWD:/repo:ro" -v "$PWD/frontend/apps/remark42/coverage:/coverage" \
+          mkdir -p frontend/coverage
+          docker run --rm -v "$PWD:/repo:ro" -v "$PWD/frontend/coverage:/coverage" \
             --entrypoint sh remark42-frontend-checks -c '
               deno task test --coverage=/coverage/raw &&
               deno coverage /coverage/raw --lcov --output=/coverage/lcov.info &&
-              sed -i "s|^SF:/repo/frontend/apps/remark42/|SF:|" /coverage/lcov.info'
+              sed -i "s|^SF:/repo/frontend/|SF:|" /coverage/lcov.info'
 
       # the frontend's only coverage report since the widget's tests are this layer and the e2e suite
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          working-directory: ./frontend/apps/remark42
+          working-directory: ./frontend
           # the path is resolved from working-directory above, so it must be relative to it:
           # repeating the prefix doubles it, the file is never found, and the upload survives only
           # on codecov's own search

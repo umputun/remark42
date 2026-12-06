@@ -59,7 +59,7 @@ Anything markdown here.
 {{< /note >}}
 ```
 
-Two documentation pages are symlinked into the repository as `backend/README.md` and `frontend/apps/remark42/README.md`, so moving or renaming `content/docs/contributing/backend/index.md` or `content/docs/contributing/frontend/index.md` means repointing those symlinks. GitHub renders those two as plain markdown, where a shortcode shows as raw text, so their callouts are blockquotes instead of the `note` shortcode.
+Two documentation pages are symlinked into the repository as `backend/README.md` and `frontend/README.md`, so moving or renaming `content/docs/contributing/backend/index.md` or `content/docs/contributing/frontend/index.md` means repointing those symlinks. GitHub renders those two as plain markdown, where a shortcode shows as raw text, so their callouts are blockquotes instead of the `note` shortcode.
 
 ## Styling
 

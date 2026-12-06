@@ -56,13 +56,13 @@ e2e-cover:
 # everything deno checks without a build: the widget's type check and linter, the format check of
 # the whole repository, the translation check, the unit tests and the remark_config snippets of
 # the docs and the example pages, all run by deno in an image built on the spot from
-# frontend/apps/remark42/Dockerfile.checks. Nothing is installed on the host.
-# CHECKS picks any of the tasks in frontend/apps/remark42/deno.json, for example
+# frontend/Dockerfile.checks. Nothing is installed on the host.
+# CHECKS picks any of the tasks in frontend/deno.json, for example
 # `make frontend-checks CHECKS="types lint"`, or `CHECKS=size` after a build
 CHECKS ?= check translation:check test snippets:check
 frontend-checks:
 	@[ -n "$(strip $(CHECKS))" ] || { echo "CHECKS names no task" >&2; exit 2; }
-	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
+	@id=$$(docker build -q -f frontend/Dockerfile.checks frontend) && \
 		for check in $(CHECKS); do \
 			docker run --rm -v "$(CURDIR):/repo:ro" "$$id" "$$check" || exit 1; \
 		done
@@ -77,14 +77,14 @@ FRONTEND_WRITE = docker run --rm \
 # applies what the formatter can fix anywhere in the repository and the linter in the widget, in
 # the same image, and writes the changed files back into the checkout
 frontend-format:
-	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
+	@id=$$(docker build -q -f frontend/Dockerfile.checks frontend) && \
 		$(FRONTEND_WRITE) "$$id" fix
 
 # reads the messages out of the widget's sources and writes them into every catalogue in
 # backend/app/webassets/assets, in the same image. It stops when a message of en.json is no
 # longer in the sources; ARGS=--allow-removal confirms the removal
 frontend-translations:
-	@id=$$(docker build -q -f frontend/apps/remark42/Dockerfile.checks frontend/apps/remark42) && \
+	@id=$$(docker build -q -f frontend/Dockerfile.checks frontend) && \
 		$(FRONTEND_WRITE) "$$id" translation:extract $(ARGS) && \
 		$(FRONTEND_WRITE) "$$id" translation:generate
 

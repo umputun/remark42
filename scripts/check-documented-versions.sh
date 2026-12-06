@@ -10,7 +10,7 @@ DOC="$ROOT/site/content/docs/getting-started/installation/index.md"
 GOMOD="$ROOT/backend/go.mod"
 # the image the widget's checks run in, which names the deno release, and the other images
 # that run deno
-DENO_SOURCE="frontend/apps/remark42/Dockerfile.checks"
+DENO_SOURCE="frontend/Dockerfile.checks"
 DENO_USERS=("Dockerfile" ".oss-scanner/Dockerfile")
 
 fail=0
