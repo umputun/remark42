@@ -27,17 +27,24 @@ func setResponseHeaders(lmt *limiter.Limiter, w http.ResponseWriter, r *http.Req
 
 // setRateLimitResponseHeaders configures RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset
 // as seen at https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-ratelimit-headers
+// When limiting is disabled, RateLimit-Limit and RateLimit-Remaining are 0.
 func setRateLimitResponseHeaders(lmt *limiter.Limiter, w http.ResponseWriter, tokensLeft int) {
-	w.Header().Add("RateLimit-Limit", fmt.Sprintf("%d", int(math.Round(lmt.GetMax()))))
+	limit := lmt.GetMax()
+	if !(limit > 0 && !math.IsInf(limit, 1)) {
+		limit = 0
+		tokensLeft = 0
+	}
+
+	w.Header().Add("RateLimit-Limit", fmt.Sprintf("%d", int(math.Round(limit))))
 	w.Header().Add("RateLimit-Reset", "1")
 	w.Header().Add("RateLimit-Remaining", fmt.Sprintf("%d", tokensLeft))
 }
 
 // NewLimiter is a convenience function to limiter.New.
-func NewLimiter(max float64, tbOptions *limiter.ExpirableOptions) *limiter.Limiter {
+func NewLimiter(maxRequests float64, tbOptions *limiter.ExpirableOptions) *limiter.Limiter {
 	return limiter.New(tbOptions).
-		SetMax(max).
-		SetBurst(int(math.Max(1, max)))
+		SetMax(maxRequests).
+		SetBurst(int(math.Max(1, maxRequests)))
 }
 
 // LimitByKeys keeps track number of request made by keys separated by pipe.
@@ -139,8 +146,7 @@ func ShouldSkipLimiter(lmt *limiter.Limiter, r *http.Request) bool {
 		requestContextValuesDefinedInLimiter := false
 
 		for contextKey := range lmtContextValues {
-			reqContextValue := fmt.Sprintf("%v", r.Context().Value(contextKey))
-			if reqContextValue != "" {
+			if r.Context().Value(contextKey) != nil {
 				requestContextValuesDefinedInLimiter = true
 				break
 			}
@@ -156,8 +162,12 @@ func ShouldSkipLimiter(lmt *limiter.Limiter, r *http.Request) bool {
 		requestContextValuesDefinedInLimiter = false
 
 		for contextKey, contextValues := range lmtContextValues {
+			if len(contextValues) == 0 && r.Context().Value(contextKey) != nil {
+				requestContextValuesDefinedInLimiter = true
+				continue
+			}
 			for _, contextValue := range contextValues {
-				if r.Header.Get(contextKey) == contextValue {
+				if fmt.Sprintf("%v", r.Context().Value(contextKey)) == contextValue {
 					requestContextValuesDefinedInLimiter = true
 					break
 				}
@@ -197,7 +207,7 @@ func BuildKeys(lmt *limiter.Limiter, r *http.Request) [][]string {
 	remoteIP := libstring.RemoteIPFromIPLookup(lmt.GetIPLookup(), r)
 	remoteIP = libstring.CanonicalizeIP(remoteIP)
 	path := r.URL.Path
-	sliceKeys := make([][]string, 0)
+	sliceKeys := make([][]string, 0, 1)
 
 	lmtMethods := lmt.GetMethods()
 	lmtHeaders := lmt.GetHeaders()
@@ -244,10 +254,10 @@ func BuildKeys(lmt *limiter.Limiter, r *http.Request) [][]string {
 	contextValuesToLimit := [][]string{}
 	if lmtContextValuesIsSet {
 		for contextKey, contextValues := range lmtContextValues {
-			reqContextValue := fmt.Sprintf("%v", r.Context().Value(contextKey))
-			if reqContextValue == "" {
+			if r.Context().Value(contextKey) == nil {
 				continue
 			}
+			reqContextValue := fmt.Sprintf("%v", r.Context().Value(contextKey))
 
 			if len(contextValues) == 0 {
 				// If context values are empty, rate-limit all request containing contextKey.
@@ -290,6 +300,11 @@ func BuildKeys(lmt *limiter.Limiter, r *http.Request) [][]string {
 // LimitByRequest builds keys based on http.Request struct,
 // loops through all the keys, and check if any one of them returns HTTPError.
 func LimitByRequest(lmt *limiter.Limiter, w http.ResponseWriter, r *http.Request) *errors.HTTPError {
+	// Apply the same default IP lookup as HTTPMiddleware does, so LimitHandler-based
+	// usage does not silently bypass the limiter when SetIPLookup was not called.
+	if lmt.GetIPLookup().Name == "" {
+		lmt.SetIPLookup(limiter.IPLookup{Name: "RemoteAddr"})
+	}
 	setResponseHeaders(lmt, w, r)
 
 	shouldSkip := ShouldSkipLimiter(lmt, r)
@@ -349,7 +364,7 @@ func LimitFuncHandler(lmt *limiter.Limiter, nextFunc func(http.ResponseWriter, *
 
 // HTTPMiddleware wraps http.Handler with tollbooth limiter
 func HTTPMiddleware(lmt *limiter.Limiter) func(http.Handler) http.Handler {
-	// // set IP lookup only if not set
+	// set IP lookup only if not set
 	if lmt.GetIPLookup().Name == "" {
 		lmt.SetIPLookup(limiter.IPLookup{Name: "RemoteAddr"})
 	}
@@ -363,6 +378,9 @@ func HTTPMiddleware(lmt *limiter.Limiter) func(http.Handler) http.Handler {
 			default:
 				if httpError := LimitByRequest(lmt, w, r); httpError != nil {
 					lmt.ExecOnLimitReached(w, r)
+					if lmt.GetOverrideDefaultResponseWriter() {
+						return
+					}
 					w.Header().Add("Content-Type", lmt.GetMessageContentType())
 					w.WriteHeader(httpError.StatusCode)
 					w.Write([]byte(httpError.Message)) //nolint:gosec // not much we can do here with failed write
