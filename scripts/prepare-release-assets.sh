@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-APP_DIR="$ROOT/frontend/apps/remark42"
+APP_DIR="$ROOT/frontend"
 PUBLIC_DIR="$APP_DIR/public"
 EMBED_DIR="$ROOT/backend/app/cmd/web"
 PREPARED_MARKER="$EMBED_DIR/.release-assets-prepared"
@@ -21,7 +21,7 @@ fi
 
 cleanup_on_error() {
   git -C "$ROOT" checkout -- backend/app/cmd/web
-  git -C "$ROOT" clean -fdX backend/app/cmd/web frontend/apps/remark42/public >/dev/null
+  git -C "$ROOT" clean -fdX backend/app/cmd/web frontend/public >/dev/null
 }
 
 cleanup_on_exit() {
@@ -54,7 +54,7 @@ fi
 
 # `//go:embed web` in app/cmd/server.go takes the default pattern rules, which skip every name
 # beginning with a dot or an underscore. A bundle emitted under such a name would be absent from
-# the binary while still present in frontend/apps/remark42/public, so it would serve correctly from
+# the binary while still present in frontend/public, so it would serve correctly from
 # --web-root and 404 from a released binary, which is the arrangement nobody tests. Nothing emits
 # one today; this fails the release if that ever changes, instead of shipping the hole.
 # The marker below is written after this check because it is itself such a name.

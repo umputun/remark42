@@ -17,7 +17,7 @@ comment:
   after_n_builds: 1
 
 # codecov reads its settings from this file only, so paths here are as the frontend uploads
-# report them, relative to frontend/apps/remark42: the stand-ins the unit tests load are not code
+# report them, relative to frontend: the stand-ins the unit tests load are not code
 # under test
 ignore:
   - app/__stubs__

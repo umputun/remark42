@@ -6,10 +6,10 @@ Non-obvious constraints in the frontend toolchain and widget. Read before changi
 
 The widget has no `package.json` and no lockfile, and nothing installs packages: not a developer's
 machine, not a CI runner, not an image. Go builds the widget and serves it in development
-(`frontend/build`). Everything else is one deno binary. `apps/remark42/deno.json` holds the
+(`frontend/build`). Everything else is one deno binary. `frontend/deno.json` holds the
 `tasks`, which are the commands, and the widget's format settings; the type check and lint
 settings, and the format settings for the rest of the repository, are in the `deno.json` at
-the repository root, which makes `apps/remark42` its one workspace member:
+the repository root, which makes `frontend` its one workspace member:
 
 <!-- deno-fmt-ignore -->
 | task | what it runs |
@@ -26,13 +26,13 @@ the repository root, which makes `apps/remark42` its one workspace member:
 
 Node is not used anywhere in the widget. `make frontend-checks` runs `check`, `translation:check`,
 `test` and `snippets:check`, which is everything that needs no build, in the image built from
-`apps/remark42/Dockerfile.checks`, which holds the deno binary, with the repository mounted
+`frontend/Dockerfile.checks`, which holds the deno binary, with the repository mounted
 read-only; `CHECKS="lint size"` picks tasks, `make frontend-format` runs `fix` and
 `make frontend-translations` runs the two translation tasks that write, both as the user who
 runs make, so that no file in the checkout ends up owned by root. CI runs the same
 image, and the production `Dockerfile` runs `check`, `translation:check` and `test` in its
 `test-frontend` stage, which copies the root `deno.json` beside the widget, so its format check
-covers only what that stage copies. With deno installed, `deno task <name>` in `apps/remark42` does the same
+covers only what that stage copies. With deno installed, `deno task <name>` in `frontend` does the same
 without Docker.
 
 The scripts and the tests keep node's module names (`node:test`, `node:fs`, `node:path`), which
@@ -49,7 +49,7 @@ tests, which run with `--no-npm`.
 
 ## The deno version is named in three images
 
-`apps/remark42/Dockerfile.checks`, the production `Dockerfile` and `.oss-scanner/Dockerfile` each
+`frontend/Dockerfile.checks`, the production `Dockerfile` and `.oss-scanner/Dockerfile` each
 name the deno release in their `FROM denoland/deno:…` line. `scripts/check-documented-versions.sh`,
 run by `ci-docs-versions.yml`, fails when the last two differ from the first. A new release can
 change what `deno fmt` writes and what the bundled TypeScript accepts, so move all three in one
@@ -66,7 +66,7 @@ change and run `make frontend-format` in it.
   set in its own `deno.json`, and the Markdown, YAML, JSON, HTML, CSS and XML elsewhere, with double
   quotes set in the root one. `fmt.exclude` in the root
   `deno.json` lists what it leaves out and why: `site/layouts/`, for one, since the formatter rewrites
-  `{{- end }}` as `{{ -end }}`, which Hugo cannot parse, and `apps/remark42/README.md`, a link the
+  `{{- end }}` as `{{ -end }}`, which Hugo cannot parse, and `frontend/README.md`, a link the
   image's test stage copies without its target. Go templates are not a type it knows. A `// deno-fmt-ignore` line keeps `site_id:"remark"` in the demo pages as the server's
   substitution needs it, and a `<!-- deno-fmt-ignore -->` line directly above a Markdown table that
   would be wider than 120 columns once padded keeps it as written; a narrower table is formatted. The root `.editorconfig` gives editors the same indentation.
@@ -92,7 +92,7 @@ change and run `make frontend-format` in it.
 ## The bundle is compiled by `frontend/build`
 
 The widget is built by the go program in `frontend/build`, which calls esbuild through its go API.
-It is run as `go -C ../../build run .` from `apps/remark42`, with `-serve` for the development
+It is run as `go -C build run .` from `frontend`, with `-serve` for the development
 server, which keeps its build in memory; the Dockerfile and `scripts/prepare-release-assets.sh` run
 the same program. There is no bundler configuration in JavaScript: the entries,
 the browser floor and the CSS handling are all in `build.go`, each with the reason beside it. The
@@ -262,7 +262,7 @@ parse as a classic script, is narrowed to the listed entry points.
 
 There's no automated build-output diff in CI. Before merging a change to the build tooling, such as a new esbuild in `frontend/build/go.mod`, manually diff the build output against a clean `master` checkout:
 
-- `apps/remark42`: expect minified identifiers to differ — that's normal churn from an esbuild bump. The stylesheets should be identical: class names, values and the order of the rules.
+- `frontend`: expect minified identifiers to differ — that's normal churn from an esbuild bump. The stylesheets should be identical: class names, values and the order of the rules.
 - `site`: asset URLs carry a content hash, so a stylesheet or script change moves the filename on every page referencing it. Anything else differing is a real regression.
 
 ## i18n is a hand-written binding, and extraction reads `id` and `defaultMessage` pairs
@@ -323,7 +323,7 @@ files, in `app/` and in `tasks/`, import nothing but the module under test, its 
 
 ```sh
 make frontend-checks CHECKS=test     # in the checks image, from the repository root
-deno task test                       # with deno installed, from frontend/apps/remark42
+deno task test                       # with deno installed, from frontend
 ```
 
 The `unit` job in `ci-frontend.yml` runs the `test` task in the same checks image, with

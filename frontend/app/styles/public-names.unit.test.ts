@@ -15,7 +15,7 @@ const LIST = 'app/styles/public-names.json';
 const DOCS_PATH = 'site/content/docs/configuration/frontend/custom-styles.md';
 // the documentation is outside the widget's directory, and an image built from that directory
 // alone has no copy of the site. Anywhere the site is, the page has to be
-const repo = join(app, '..', '..', '..', '..');
+const repo = join(app, '..', '..');
 const docsFile = join(repo, DOCS_PATH);
 const hasSite = existsSync(join(repo, 'site'));
 

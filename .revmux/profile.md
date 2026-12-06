@@ -3,7 +3,7 @@
 ## What it is
 
 - Self-hosted comment engine: one Go server (`backend/`, BoltDB storage by default, an RPC store
-  supported, go-pkgz auth and rest) plus a plain TypeScript widget (`frontend/apps/remark42`)
+  supported, go-pkgz auth and rest) plus a plain TypeScript widget (`frontend`)
   embedded on other sites through an iframe.
 - Open source, two maintainers, independent operators running released Docker images and binaries
   behind their own reverse proxies, upgrading in place.

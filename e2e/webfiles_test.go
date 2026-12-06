@@ -43,7 +43,7 @@ const (
 	// the message catalogs are plain files among the assets embedded in the binary, and the list of
 	// the ones the widget asks for lives with the translation tasks
 	catalogDir           = "../backend/app/webassets/assets"
-	supportedLocalesFile = "../frontend/apps/remark42/tasks/supportedLocales.json"
+	supportedLocalesFile = "../frontend/tasks/supportedLocales.json"
 )
 
 // the /web paths the documentation publishes, plus the legacy names of the same files. each is

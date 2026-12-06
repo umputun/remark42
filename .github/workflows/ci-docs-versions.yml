@@ -9,7 +9,7 @@ on:
       - "scripts/check-documented-versions.sh"
       - "site/content/docs/getting-started/installation/index.md"
       - "backend/go.mod"
-      - "frontend/apps/remark42/Dockerfile.checks"
+      - "frontend/Dockerfile.checks"
       - "Dockerfile"
       - ".oss-scanner/Dockerfile"
   pull_request:
@@ -18,7 +18,7 @@ on:
       - "scripts/check-documented-versions.sh"
       - "site/content/docs/getting-started/installation/index.md"
       - "backend/go.mod"
-      - "frontend/apps/remark42/Dockerfile.checks"
+      - "frontend/Dockerfile.checks"
       - "Dockerfile"
       - ".oss-scanner/Dockerfile"
 

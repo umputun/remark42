@@ -6,8 +6,8 @@ import { pathToFileURL } from 'node:url';
 
 import { app } from './translations.ts';
 
-/** The repository's root, three levels above the widget. */
-export const root = join(app, '..', '..', '..');
+/** The repository's root, one level above the widget. */
+export const root = join(app, '..');
 
 /** A `remark_config = { ... }` object literal as a page or the documentation writes it. */
 export type Snippet = { path: string; line: number; literal: string };

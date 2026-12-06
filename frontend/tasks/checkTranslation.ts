@@ -35,7 +35,7 @@ export function keyErrors(extraction: Extraction, catalogues: Record<string, Cat
     Object.keys(dict).forEach((key) => {
       if (!keys.includes(key) && !dropped.includes(key)) {
         errors.push(
-          `"${key}" key not found in "${locale}" locale dict. Please run "deno task translation:extract" and "deno task translation:generate" in frontend/apps/remark42 and commit changes.`,
+          `"${key}" key not found in "${locale}" locale dict. Please run "deno task translation:extract" and "deno task translation:generate" in frontend and commit changes.`,
         );
       }
     });

@@ -23,7 +23,7 @@ It starts Remark42 on `127.0.0.1:8080` and adds local OAuth2 provider "Dev". To 
 
 > 🚨 Please use `127.0.0.1` and not `localhost` to access the server; otherwise, CORS will prevent your browser from authentication to work correctly. You could alter the address for dev auth with the `REMARK_URL` environment variable.
 
-Backend Docker Compose config (`compose-dev-backend.yml`) by default skips running frontend related tests. Frontend Docker Compose config (`compose-dev-frontend.yml`) skips backend tests and the frontend build. Run the frontend separately with `go -C ../../build run . -serve` as described in the [frontend development guide](https://remark42.com/docs/contributing/frontend/#run-frontend-with-backend-locally).
+Backend Docker Compose config (`compose-dev-backend.yml`) by default skips running frontend related tests. Frontend Docker Compose config (`compose-dev-frontend.yml`) skips backend tests and the frontend build. Run the frontend separately with `go -C build run . -serve` from the `frontend` folder, as described in the [frontend development guide](https://remark42.com/docs/contributing/frontend/#run-frontend-with-backend-locally).
 
 ## Backend development
 

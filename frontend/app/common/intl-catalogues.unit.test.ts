@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { createIntl } from './intl.ts';
 
-const localesDir = join(import.meta.dirname!, '..', '..', '..', '..', '..', 'backend', 'app', 'webassets', 'assets');
+const localesDir = join(import.meta.dirname!, '..', '..', '..', 'backend', 'app', 'webassets', 'assets');
 const supportedLocales: string[] = JSON.parse(
   readFileSync(join(import.meta.dirname!, '..', '..', 'tasks', 'supportedLocales.json'), 'utf8'),
 );

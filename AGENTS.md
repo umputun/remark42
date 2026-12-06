@@ -19,13 +19,13 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
   - Run single test: `cd backend/app && go test -run TestName ./path/to/package`
   - **IMPORTANT**: Run example tests: `cd backend/_example/memory_store && go test -race ./... && go build -race ./...`
 - **Frontend**: the widget has no `package.json` and installs no packages, on the host or in an image.
-  Go builds it; one deno binary does the rest, as the tasks in `frontend/apps/remark42/deno.json`. Node is not used.
-  - Development: `cd frontend/apps/remark42 && go -C ../../build run . -serve`
-  - Build: `cd frontend/apps/remark42 && go -C ../../build run .`, the go program in `frontend/build`
+  Go builds it; one deno binary does the rest, as the tasks in `frontend/deno.json`. Node is not used.
+  - Development: `cd frontend && go -C build run . -serve`
+  - Build: `cd frontend && go -C build run .`, the go program in `frontend/build`
     (esbuild through its go API). Its own tests: `cd frontend/build && go test ./...`
   - Checks: `make frontend-checks` runs the type check, the linter, the format check, the translation
     check, the unit tests and the snippet check, in an image built on the spot from
-    `frontend/apps/remark42/Dockerfile.checks`, which holds the deno binary. `CHECKS="types lint"` picks some,
+    `frontend/Dockerfile.checks`, which holds the deno binary. `CHECKS="types lint"` picks some,
     or any other task; `make frontend-format` applies what the formatter and the linter can fix.
   - Formatting covers the whole repository, not only the widget: Markdown, YAML, JSON, HTML, CSS and XML,
     set up in the root `deno.json` with 120 columns and double quotes; the widget's own `deno.json` keeps
@@ -34,7 +34,7 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
     are not formatted. Run `make frontend-format` after editing any of those files. The server replaces `site_id:"remark"` in the demo pages as written, so the
     `// deno-fmt-ignore` line above it stays. A Markdown table wider than 120 columns once padded
     has a `<!-- deno-fmt-ignore -->` line directly above it and is kept as written; a narrower one is formatted.
-  - Tests alone: `make frontend-checks CHECKS=test`, or `deno task test` in `frontend/apps/remark42` with deno
+  - Tests alone: `make frontend-checks CHECKS=test`, or `deno task test` in `frontend` with deno
     installed. The widget's tests are these and the e2e suite. `*.unit.test.ts` files use `node:test`,
     which deno provides, and run straight from source; the task refuses any import that would have
     to be fetched, so a test that needs a package goes red. A test of a module that reads the
@@ -132,7 +132,7 @@ For local artifact runs, install GoReleaser and Go 1.27, then use `make release`
 - Backend: Go server using BoltDB for storage
 - Frontend: a plain TypeScript UI with its state in one plain object (`app/state/state.ts`) and iframe embedding
 - `/web` is served from two sources, in lookup order: the frontend build output
-  (`frontend/apps/remark42/public`, embedded at `backend/app/cmd/web` or read from `--web-root`),
+  (`frontend/public`, embedded at `backend/app/cmd/web` or read from `--web-root`),
   then `backend/app/webassets/assets`, embedded in the binary. Every HTML page is a plain file in
   `webassets`, the widget's own document `iframe.html` included, and so is any image the bundler does
   not process, the message catalogues `<locale>.json`, and `counter.mjs`, the comment counter,

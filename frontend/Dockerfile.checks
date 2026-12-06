@@ -24,7 +24,7 @@ FROM denoland/deno:alpine-2.9.8
 # no remote module. Without a prompt, a task that asks for a permission it was not given fails
 ENV DENO_DIR=/tmp/deno DENO_NO_PROMPT=1 NO_COLOR=1
 
-WORKDIR /repo/frontend/apps/remark42
+WORKDIR /repo/frontend
 
 # a run that names no task runs the source checks; `deno task` alone would list the tasks and
 # exit 0, which reads as a pass
