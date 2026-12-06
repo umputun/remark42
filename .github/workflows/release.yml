@@ -60,7 +60,7 @@ jobs:
       - name: check and test frontend
         if: github.event_name == 'push'
         run: |
-          docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+          docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
           docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks check
           docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks test
 

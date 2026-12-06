@@ -2,7 +2,7 @@
 
 ## What this project does and where untrusted input enters
 
-Remark42 is a self-hosted comment engine. A Go server (`backend/`) stores comments in BoltDB and serves a REST API; a widget written without a framework, in TypeScript (`frontend/apps/remark42/`) is embedded into third-party sites through an iframe and renders comments in the Remark42 origin. The pages that host the widget and the comment counter script `counter.mjs` are plain files in `backend/app/webassets/assets/`, embedded in the binary outside the widget build. One server can host several sites (`--site`), each with its own comments. With the default shared admin store (`--admin.type=shared`), the admin list and admin email are the same for every site (`store/admin/admin.go`); only the RPC admin store (`--admin.type=rpc`) can give each site its own admins.
+Remark42 is a self-hosted comment engine. A Go server (`backend/`) stores comments in BoltDB and serves a REST API; a widget written without a framework, in TypeScript (`frontend/`) is embedded into third-party sites through an iframe and renders comments in the Remark42 origin. The pages that host the widget and the comment counter script `counter.mjs` are plain files in `backend/app/webassets/assets/`, embedded in the binary outside the widget build. One server can host several sites (`--site`), each with its own comments. With the default shared admin store (`--admin.type=shared`), the admin list and admin email are the same for every site (`store/admin/admin.go`); only the RPC admin store (`--admin.type=rpc`) can give each site its own admins.
 
 Untrusted input comes from:
 
@@ -28,10 +28,10 @@ Lower priority: admin import, export and remap parsers (`rest/api/migrator.go`, 
 
 ## How to exercise it
 
-The image contains `/src/backend`, `/src/frontend/apps/remark42` and the git history in `/src/.git`; the docs, site and e2e directories are not in it. Go dependencies are vendored and work offline; the widget has no dependencies, and its tests run on the deno binary in the image.
+The image contains `/src/backend`, `/src/frontend` and the git history in `/src/.git`; the docs, site and e2e directories are not in it. Go dependencies are vendored and work offline; the widget has no dependencies, and its tests run on the deno binary in the image.
 
 - Backend tests: `cd /src/backend/app && go test ./...`. Tests in `rest/api` start the full server and are the easiest base for an end-to-end reproducer.
-- Widget tests: `cd /src/frontend/apps/remark42 && deno task test`.
+- Widget tests: `cd /src/frontend && deno task test`.
 - Running server: `/usr/local/bin/remark42` is built with the widget embedded. A minimal local instance: `SECRET=test REMARK_URL=http://127.0.0.1:8080 remark42 server --site=remark --auth.anon --admin-passwd=password --store.bolt.path=/tmp/r42 --backup=/tmp/r42`, then use the API with `curl`. Admin basic auth is user `admin` with that password.
 
 ## How to rate severity

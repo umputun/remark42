@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the checks image
-        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
 
       - name: Format check
         run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks format
@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the checks image
-        run: docker build -f frontend/apps/remark42/Dockerfile.checks -t remark42-frontend-checks frontend/apps/remark42
+        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
 
       - name: Check the remark_config snippets
         run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks snippets:check

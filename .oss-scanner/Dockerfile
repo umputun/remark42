@@ -1,8 +1,8 @@
 # image for anthropic's oss scanner. build from the repo root:
 #   docker build -f .oss-scanner/Dockerfile .
-# the root .dockerignore is a whitelist, so /src holds only backend/, frontend/apps/remark42/ and
-# frontend/build/; the scanner adds .git after the build. network is available during the build only; everything
-# a test needs must be fetched here.
+# the root .dockerignore is a whitelist, so /src holds only backend/ and frontend/; the scanner adds
+# .git after the build. network is available during the build only; everything a test needs must be
+# fetched here.
 FROM denoland/deno:bin-2.9.8 AS deno
 
 # go builds the backend and the widget; deno, one binary, runs the widget's unit tests
@@ -26,10 +26,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY . /src
 WORKDIR /src
 
-RUN cd frontend/apps/remark42 && go -C ../../build run .
+RUN cd frontend && go -C build run .
 
 # the backend embeds the built widget from app/cmd/web
-RUN cp -r frontend/apps/remark42/public/. backend/app/cmd/web/ \
+RUN cp -r frontend/public/. backend/app/cmd/web/ \
     && cd backend && go build -o /usr/local/bin/remark42 ./app
 
 # backend tests compare timestamps built with time.Local and expect a non-UTC zone, as CI sets
@@ -37,7 +37,7 @@ ENV TZ=America/Chicago
 
 RUN cd backend/app && (go test -short -count=1 -timeout=300s ./... \
     || echo 'WARNING: backend baseline tests failed')
-RUN cd frontend/apps/remark42 && (deno task test \
+RUN cd frontend && (deno task test \
     || echo 'WARNING: frontend baseline tests failed')
 
 # go builds and tests run offline: the backend from its committed vendor directory, which go uses

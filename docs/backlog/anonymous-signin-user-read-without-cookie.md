@@ -1,6 +1,6 @@
 ---
 worth: maybe
-where: frontend/apps/remark42/app/components/auth/auth.api.ts:signin
+where: frontend/app/components/auth/auth.api.ts:signin
 added: 2026-11-29
 ---
 

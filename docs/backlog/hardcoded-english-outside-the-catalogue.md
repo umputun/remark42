@@ -1,6 +1,6 @@
 ---
 worth: yes
-where: frontend/apps/remark42/app/components/auth/sign-in.ts
+where: frontend/app/components/auth/sign-in.ts
 added: 2026-10-17
 ---
 

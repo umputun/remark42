@@ -162,7 +162,7 @@ describe('the widget source', () => {
   it('yields exactly the messages of the English catalogue, with no errors', () => {
     const { messages, errors } = extractMessages(sourcesIn(new URL('../app', import.meta.url).pathname));
     const english = JSON.parse(
-      readFileSync(new URL('../../../../backend/app/webassets/assets/en.json', import.meta.url), 'utf8'),
+      readFileSync(new URL('../../backend/app/webassets/assets/en.json', import.meta.url), 'utf8'),
     );
 
     assert.deepEqual(errors, []);

@@ -53,19 +53,19 @@ below to have your translation available to all remark42 users and included in t
    git push
    ```
 
-1. Add the code of the language you want to translate into, normally its [two-letter ISO 639-1 code](https://en.wikipedia.org/wiki/List_of_ISO_639-1_codes), to the list in [frontend/apps/remark42/tasks/supportedLocales.json](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/tasks/supportedLocales.json)
+1. Add the code of the language you want to translate into, normally its [two-letter ISO 639-1 code](https://en.wikipedia.org/wiki/List_of_ISO_639-1_codes), to the list in [frontend/tasks/supportedLocales.json](https://github.com/umputun/remark42/blob/master/frontend/tasks/supportedLocales.json)
 
    {{< note "↔️" >}}
    If the language is written right-to-left (e.g. Arabic, Hebrew, Persian), also add its code to
-   `RTL_LOCALES` in [frontend/apps/remark42/app/common/direction.ts](https://github.com/umputun/remark42/blob/master/frontend/apps/remark42/app/common/direction.ts).
+   `RTL_LOCALES` in [frontend/app/common/direction.ts](https://github.com/umputun/remark42/blob/master/frontend/app/common/direction.ts).
    That is the only place direction is configured — once the code is listed there, the widget
    mirrors its layout for that locale automatically; no other change is needed.
    {{< /note >}}
 
-1. Run `make frontend-translations` in the root directory of your fork. It needs Docker and installs nothing: it reads the messages out of the widget's code and writes them into every catalogue, creating the file for the new language. It stops when a message in `en.json` is no longer in the code; if you removed that message on purpose, run `make frontend-translations ARGS=--allow-removal`. With [deno](https://deno.com) installed, `deno task translation:extract` and then `deno task translation:generate` in the `frontend/apps/remark42` folder do the same without Docker
+1. Run `make frontend-translations` in the root directory of your fork. It needs Docker and installs nothing: it reads the messages out of the widget's code and writes them into every catalogue, creating the file for the new language. It stops when a message in `en.json` is no longer in the code; if you removed that message on purpose, run `make frontend-translations ARGS=--allow-removal`. With [deno](https://deno.com) installed, `deno task translation:extract` and then `deno task translation:generate` in the `frontend` folder do the same without Docker
 1. Translate all values in the newly created JSON file in
    [backend/app/webassets/assets/](https://github.com/umputun/remark42/tree/master/backend/app/webassets/assets)
-1. Run `make frontend-checks CHECKS=translation:check` in the root directory of your fork (or `deno task translation:check` in `frontend/apps/remark42`) to validate the translation keys, tags and placeholders
+1. Run `make frontend-checks CHECKS=translation:check` in the root directory of your fork (or `deno task translation:check` in `frontend`) to validate the translation keys, tags and placeholders
 1. Update the [documented locale list](https://github.com/umputun/remark42/blob/master/site/content/docs/configuration/frontend/_index.md#locales) with the language name and code
 1. Commit all changes above in your fork
 1. Test your changes in the interface:
@@ -84,8 +84,8 @@ below to have your translation available to all remark42 users and included in t
    3. Start the frontend in another terminal:
 
       ```shell
-      cd frontend/apps/remark42
-      go -C ../../build run . -serve
+      cd frontend
+      go -C build run . -serve
       ```
 
    4. Open <http://127.0.0.1:9000/web/>, log in, make a comment, make a reply to a comment, and check your translation

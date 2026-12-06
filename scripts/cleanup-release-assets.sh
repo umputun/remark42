@@ -9,4 +9,4 @@ if [[ ! -e "$PREPARED_MARKER" ]]; then
 fi
 
 git -C "$ROOT" checkout -- backend/app/cmd/web
-git -C "$ROOT" clean -fdX backend/app/cmd/web frontend/apps/remark42/public >/dev/null
+git -C "$ROOT" clean -fdX backend/app/cmd/web frontend/public >/dev/null
