@@ -40,12 +40,19 @@ func (s *Slack) Send(ctx context.Context, req Request) error {
 	}
 	log.Printf("[DEBUG] send slack notification, comment id %s", req.Comment.ID)
 
+	return s.Slack.Send(ctx, s.destination(req), slackMessage(req))
+}
+
+// slackMessage is the text of the message, naming the author and the author of the parent comment
+func slackMessage(req Request) string {
 	user := req.Comment.User.Name
 	if req.Comment.ParentID != "" {
 		user += " → " + req.parent.User.Name
 	}
-
-	return s.Slack.Send(ctx, s.destination(req), "New comment from "+user)
+	if req.isEdit() {
+		return "Edited comment from " + user
+	}
+	return "New comment from " + user
 }
 
 // destination builds the slack: address carrying the attachment of the message. The attachment text is the

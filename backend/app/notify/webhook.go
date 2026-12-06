@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	webhookDefaultTemplate = `{"text": {{.Text | escapeJSONString}}}`
+	// an edit is announced with its text marked as edited
+	webhookDefaultTemplate = `{"text": {{if .Edit}}{{printf "edited: %s" .Text | escapeJSONString}}{{else}}{{.Text | escapeJSONString}}{{end}}}`
 )
 
 // WebhookParams contain settings for webhook notifications

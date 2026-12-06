@@ -1,0 +1,51 @@
+/* the question a comment asks under its actions when the site sets inline_confirm */
+.confirm-dialog {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 8px;
+  padding: 8px 12px;
+  border: 1px solid rgb(var(--primary-color), 0.2);
+  border-radius: 4px;
+  background: rgb(var(--primary-color), 0.08);
+  font-size: 13px;
+  color: rgb(var(--primary-text-color));
+  animation: confirm-dialog-appear 0.15s ease-out;
+}
+
+/* a long unbroken user name wraps, so it does not push the buttons out of a narrow frame */
+.confirm-dialog-message {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.confirm-dialog-button {
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm-dialog {
+    animation: none;
+  }
+}
+
+@keyframes confirm-dialog-appear {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

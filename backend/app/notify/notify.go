@@ -85,6 +85,10 @@ type Request struct {
 	emailUsers map[string]string // ID of the user each of Emails belongs to, set by Service.Submit
 }
 
+// isEdit reports whether the request announces an edit of a comment to the admins: a comment is announced with an
+// edit mark only when an edit of it is announced, as a new comment carries none
+func (r Request) isEdit() bool { return r.Comment.Edit != nil && r.Audience.includesAdmins() }
+
 // VerificationRequest notification for user
 type VerificationRequest struct {
 	SiteID string

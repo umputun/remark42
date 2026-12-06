@@ -2,13 +2,17 @@
 title: Notifications
 ---
 
-There are two types of notifications, "Admin" and "User" notifications. Admin notifications will forward every new comment on the site to your desired location, like email or Telegram channel. User notifications will allow users to subscribe to replies to their comments. Enabling user notifications doesn't enable them by default; for example, users need to click a button in the interface to subscribe to email notifications even if they are logged in by email.
+There are two types of notifications, "Admin" and "User" notifications. Admin notifications will forward every new comment on the site, and every edit of a published one, to your desired location, like email or Telegram channel. User notifications will allow users to subscribe to replies to their comments. Enabling user notifications doesn't enable them by default; for example, users need to click a button in the interface to subscribe to email notifications even if they are logged in by email.
 
 ### Comments held for premoderation
 
 With `PREMODERATION` set to anything but `none`, a comment may be held for approval. Its text is then not visible on the site, so a notification about it says "comment is pending approval" in place of the comment, and in place of a held comment it replies to, in Telegram, Slack and the webhook; a webhook template sees that note as both `Text` and `Orig`, an empty `PostTitle`, as the commenter can set the title, and an empty summary for an edit that held the comment again. Telegram and Slack leave out the post title of such a comment too. Such a comment is announced to admin destinations only, and its author and the authors of the comments above it are not notified. An edit that holds a published comment again announces it to admin destinations in the same way. The admin email marks the subject as pending and carries the text, as it is the one destination an admin reads in full.
 
 When an admin approves a held comment, its readers, i.e. the authors of the comments above it, are notified, and admin destinations are left alone as they were already told when the comment was created. Approving a comment that is already approved sends nothing, and a comment approved, rejected and approved again is announced at its first approval only. Under `PREMODERATION=first`, approving a held comment releases the other held comments of the same author, and each released comment is announced to its readers.
+
+### Edited comments
+
+An edit of a published comment is announced to admin destinations with the new text, marked as an edit: the admin email says "Edited comment" in its subject and heading, Telegram puts "edited" before the author, Slack says "Edited comment from", and the default webhook template puts "edited: " before the text. A webhook template sees the edit in `Edit`, which is empty for a new comment. The authors of the comments above it are not notified again, and deleting a comment sends nothing. An edit that holds a published comment again is announced once, as described above.
 
 [Email](https://remark42.com/docs/configuration/email/) and [Telegram](https://remark42.com/docs/configuration/telegram/) notifications are described on separate pages.
 
@@ -50,9 +54,9 @@ If all goes fine, you should be able to see the following message on your Slack 
 
 ## WebHook admin notifications
 
-You need to set `NOTIFY_ADMINS=webhook` to enable WebHook notifications on all new comments and set at least `NOTIFY_WEBHOOK_URL` for them to start working. Without the URL, or with a template that does not parse, the webhook is not created and the server logs `notifications are not fully set up` at start; the other notification types keep working.
+You need to set `NOTIFY_ADMINS=webhook` to enable WebHook notifications on all new and edited comments and set at least `NOTIFY_WEBHOOK_URL` for them to start working. Without the URL, or with a template that does not parse, the webhook is not created and the server logs `notifications are not fully set up` at start; the other notification types keep working.
 
-Additionally, you might want to set `NOTIFY_WEBHOOK_TEMPLATE` (which is Go Template, `{"text": {{.Text | escapeJSONString}}}` by default) and `NOTIFY_WEBHOOK_HEADERS`, which is HTTP header(s) in format `Header1:Value1,Header2:Value2,...`. `.Text` is the comment's rendered HTML with its links and images, so a receiver that displays it as HTML should filter it.
+Additionally, you might want to set `NOTIFY_WEBHOOK_TEMPLATE` (which is Go Template, `{"text": {{if .Edit}}{{printf "edited: %s" .Text | escapeJSONString}}{{else}}{{.Text | escapeJSONString}}{{end}}}` by default) and `NOTIFY_WEBHOOK_HEADERS`, which is HTTP header(s) in format `Header1:Value1,Header2:Value2,...`. `.Text` is the comment's rendered HTML with its links and images, so a receiver that displays it as HTML should filter it.
 
 Remark42 sends the rendered template as the body of a `POST` request to `NOTIFY_WEBHOOK_URL`. The request has no `Content-Type` header unless `NOTIFY_WEBHOOK_HEADERS` sets one, for example `Content-Type:application/json`. `NOTIFY_WEBHOOK_TIMEOUT` (`5s` by default) limits the whole request. A 307 or 308 redirect is followed, up to 10 times, with the same body and headers, when it points to the same host name, letter case included; the port may change, and so may the scheme from `http` to `https`, but not back. Any other redirect, a 301, 302 or 303 or one to another host, counts as a failure. A final status outside 2xx counts as a failure: Remark42 logs it and does not retry.
 

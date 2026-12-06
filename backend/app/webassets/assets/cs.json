@@ -89,6 +89,7 @@
   "commentsSort.oldest": "Nejstarší",
   "commentsSort.recently-updated": "Nedávno aktualizované",
   "commentsSort.worst": "Nejhorší",
+  "confirmDialog.confirm": "Potvrdit",
   "empty-state": "Zatím zde nejsou žádné komentáře.",
   "errors.0": "Něco se pokazilo. Zkuste provést akci později",
   "errors.1": "Komentář nelze nalézt. Obnovte prosím stránku a zkuste to znovu.",

@@ -66,6 +66,7 @@ const (
 	jwtHeaderURL = "http://remark42-jwtheader:8083"
 	noAuthURL    = "http://remark42-noauth:8085"
 	anonVoteURL  = "http://remark42-anonvote:8086"
+	noImagesURL  = "http://remark42-noimages:8088"
 
 	// telegram auth against a stub standing in for the bot api, see compose-e2e-test.yml
 	telegramURL = "http://remark42-telegram:8087"
@@ -446,8 +447,8 @@ func forwardedReaderIP(second byte, seq int64) string {
 // instances is every remark42 service in compose-e2e-test.yml, by the address the browser asks for.
 // The resolver rules, the authorities that get a reader address and the readiness probes all come
 // from it, so a new instance is one line here
-var instances = parseServices(baseURL, shortEditURL, adminEditURL, jwtHeaderURL, noAuthURL, anonVoteURL, telegramURL,
-	httpsURL, oauthURL, httpsCookieURL, httpsSharedURL)
+var instances = parseServices(baseURL, shortEditURL, adminEditURL, jwtHeaderURL, noAuthURL, anonVoteURL, noImagesURL,
+	telegramURL, httpsURL, oauthURL, httpsCookieURL, httpsSharedURL)
 
 // service is a compose service as the browser addresses it
 type service struct{ scheme, name, port string }

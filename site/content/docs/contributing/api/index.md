@@ -75,7 +75,7 @@ The authentication handler answers no other path under `/auth/` and returns 404 
 
 ## Commenting
 
-- `POST /api/v1/comment?site=site-id` - add a comment, _auth required_. A reply sets `pid` to the ID of the comment it answers, which must be a comment on the same post; otherwise the request is rejected with status 400. Replies are limited to 500 levels below a top-level comment, and a deeper reply is rejected with status 400. The body carries Markdown in `text`, the post's `locator`, and optionally `pid` and `title`; the server sets the other fields itself, `orig` included. Except for the Basic-auth admin, `locator.site` has to be the user's site. Returns status 201 with the stored `Comment`. A blocked user or a read-only post gets 403. The text gets 400 when it is empty, when its length in Unicode code points is outside `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE` (2048 when that is 0 or less), or when a non-empty Markdown link or image destination does not start with `http://`, `https://` or `mailto:`
+- `POST /api/v1/comment?site=site-id` - add a comment, _auth required_. A reply sets `pid` to the ID of the comment it answers, which must be a comment on the same post; otherwise the request is rejected with status 400. Replies are limited to 500 levels below a top-level comment, and a deeper reply is rejected with status 400. The body carries Markdown in `text`, the post's `locator`, and optionally `pid` and `title`; the server sets the other fields itself, `orig` included. Except for the Basic-auth admin, `locator.site` has to be the user's site. Returns status 201 with the stored `Comment`. A blocked user or a read-only post gets 403. The text gets 400 when it is empty, when its length in Unicode code points is outside `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE` (2048 when that is 0 or less), or when a non-empty Markdown link or image destination does not start with `http://`, `https://` or `mailto:`. With `IMAGE_DISABLE` set, images are removed from the text, and a text left with nothing but empty markup gets 400
 
 ```go
 type Comment struct {
@@ -108,7 +108,7 @@ type Edit struct {
 }
 ```
 
-- `POST /api/v1/preview?site=site-id` - preview comment in HTML, _auth required_. Body is `Comment` to render. The text gets the length, link and stored-picture checks of a new comment, but not the restricted-words check, and the answer is the sanitised HTML
+- `POST /api/v1/preview?site=site-id` - preview comment in HTML, _auth required_. Body is `Comment` to render. The text gets the length, link and stored-picture checks of a new comment, but not the restricted-words check, and the answer is the sanitised HTML. With `IMAGE_DISABLE` set, images are removed and a text left with nothing to show gets 400, as on creation
 - `GET /api/v1/find?site=site-id&url=post-url&sort=fld&format=tree|plain` - find all comments for given post
 
 This call returns the comments of a post. The plain format returns `{"comments": [...], "info": {...}}`, the sorted `Comment` list and the post's `PostInfo`. With `format=tree`, it returns this structure:
@@ -142,7 +142,7 @@ In the `tree` format, the first page of a request with `limit` (no `offset_id`) 
 
 Without `url`, the call returns up to 1000 latest comments of the site that are not deleted.
 
-- `PUT /api/v1/comment/{id}?site=site-id&url=post-url` - edit or delete own comment, _auth required_, any number of times within `EDIT_TIME` since creation (a duration, `5m` by default; `0` refuses every edit and delete) and only while the comment has no reply that is not deleted. With `ADMIN_EDIT` set, an admin edits own comments without these limits. Another user's comment gets 403, and a deleted comment cannot be edited. Body is `EditRequest` JSON; `delete` set deletes the comment. Returns the updated `Comment`. The new text is checked as a new comment's is: it must not be empty, must fit `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE`, and the destinations of its Markdown links and images must start with `http://`, `https://` or `mailto:`. A request with `delete` set skips this check, even when it carries text.
+- `PUT /api/v1/comment/{id}?site=site-id&url=post-url` - edit or delete own comment, _auth required_, any number of times within `EDIT_TIME` since creation (a duration, `5m` by default; `0` refuses every edit and delete) and only while the comment has no reply that is not deleted. With `ADMIN_EDIT` set, an admin edits own comments without these limits. Another user's comment gets 403, and a deleted comment cannot be edited. Body is `EditRequest` JSON; `delete` set deletes the comment. Returns the updated `Comment`. The new text is checked as a new comment's is: it must not be empty, must fit `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE`, and the destinations of its Markdown links and images must start with `http://`, `https://` or `mailto:`. With `IMAGE_DISABLE` set, images are removed from it, and a text left with nothing but empty markup gets 400. A request with `delete` set skips this check, even when it carries text.
 
 ```go
 type EditRequest struct {
@@ -201,7 +201,7 @@ type User struct {
 - `PUT /api/v1/vote/{id}?site=site-id&url=post-url&vote=1` - vote for comment, _auth required_. `vote=1` increases the score, and any other value, a missing one included, decreases it. A vote opposite to the user's earlier one cancels it, and a second one casts the opposite vote. Returns `{"id": "comment-id", "score": N}`. A vote for one's own comment, a repeated vote in the same direction, and a vote refused by `MAX_VOTES`, `POSITIVE_SCORE` or `VOTES_IP` get 400; a blocked user or a read-only post gets 403
 - `GET /api/v1/userdata?site=site-id` - export user data to gz stream, _auth required_. The document is `{"info": {...}, "details": {...}, "comments": [...]}`: user info, notification email and Telegram (`details` is left out when neither is stored), and up to 10,000 of the user's comments, newest first, the ones held for premoderation included. Deleted comments are left out
 - `POST /api/v1/deleteme?site=site-id` - request deletion of user data, _auth required_. The call deletes nothing itself. It returns `{"site": "site-id", "user_id": "user-id", "token": "token", "link": "url"}`, and the data is deleted when an admin opens `link` within three months
-- `GET /api/v1/config?site=site-id` - returns configuration (parameters) for given site. `edit_duration` is in seconds, and `premoderation` reports whether comments can be held for approval
+- `GET /api/v1/config?site=site-id` - returns configuration (parameters) for given site. `edit_duration` is in seconds, `premoderation` reports whether comments can be held for approval, and `image_disabled` whether `IMAGE_DISABLE` refuses images
 
 ```go
 type Config struct {
@@ -220,6 +220,7 @@ type Config struct {
     PositiveScore         bool     `json:"positive_score"`
     ReadOnlyAge           int      `json:"readonly_age"`
     MaxImageSize          int      `json:"max_image_size"`
+    ImageDisabled         bool     `json:"image_disabled"`
     EmailNotifications    bool     `json:"email_notifications"`
     TelegramNotifications bool     `json:"telegram_notifications"`
     EmojiEnabled          bool     `json:"emoji_enabled"`
@@ -279,7 +280,7 @@ data: {"url":"https://radio-t.com/blah1","count":9,"first_time":"2019-06-18T12:5
 ## Images Management
 
 - `GET /api/v1/picture/{user}/{id}` - load stored image. A malformed or unknown ID gets 400, and stored content that is not an image gets 415
-- `POST /api/v1/picture?site=site-id` - upload and store image, uses post form with `FormFile("file")`. Returns `{"id": "user/imgid"}`, _auth required_. Accepts GIF, JPEG, PNG and WebP. A file larger than `IMAGE_MAX_SIZE` bytes, reported as `max_image_size` in `/api/v1/config`, a file in another format, a malformed image or one over 16,777,216 pixels is rejected with 400; a form that cannot be parsed, a request over 32 MiB included, gets 500
+- `POST /api/v1/picture?site=site-id` - upload and store image, uses post form with `FormFile("file")`. Returns `{"id": "user/imgid"}`, _auth required_. Accepts GIF, JPEG, PNG and WebP. A file larger than `IMAGE_MAX_SIZE` bytes, reported as `max_image_size` in `/api/v1/config`, a file in another format, a malformed image or one over 16,777,216 pixels is rejected with 400; a form that cannot be parsed, a request over 32 MiB included, gets 500. With `IMAGE_DISABLE` set, every upload gets 403
 
 _returned ID should be appended to load image URL on the caller side_
 

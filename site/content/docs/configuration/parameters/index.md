@@ -74,6 +74,7 @@ services:
 | image.rpc.timeout              | IMAGE_RPC_TIMEOUT              | `5s`                    | http timeout |
 | image.rpc.auth_user            | IMAGE_RPC_AUTH_USER            |                         | basic auth user name                                     |
 | image.rpc.auth_passwd          | IMAGE_RPC_AUTH_PASSWD          |                         | basic auth user password                                 |
+| image.disable                  | IMAGE_DISABLE                  | `false`                 | disable image uploads and strip images from new and edited comments; see [Disabling images](#disabling-images) for what it leaves alone |
 | image.max-size                 | IMAGE_MAX_SIZE                 | `5000000`               | max size of image file                                   |
 | image.resize-width             | IMAGE_RESIZE_WIDTH             | `2400`                  | width of a resized image                                 |
 | image.resize-height            | IMAGE_RESIZE_HEIGHT            | `900`                   | height of a resized image                                |
@@ -128,7 +129,7 @@ services:
 | notify.slack.token             | NOTIFY_SLACK_TOKEN             |                         | Slack token                                              |
 | notify.slack.chan              | NOTIFY_SLACK_CHAN              | `general`               | Slack channel for admin notifications                    |
 | notify.webhook.url             | NOTIFY_WEBHOOK_URL             |                         | Webhook notification URL for admin notifications         |
-| notify.webhook.template        | NOTIFY_WEBHOOK_TEMPLATE        | `{"text": {{.Text \| escapeJSONString}}}` | Webhook payload template (Go text/template) |
+| notify.webhook.template        | NOTIFY_WEBHOOK_TEMPLATE        | see [WebHook](https://remark42.com/docs/configuration/notifications/#webhook-admin-notifications) | Webhook payload template (Go text/template) |
 | notify.webhook.headers         | NOTIFY_WEBHOOK_HEADERS         |                         | HTTP headers in format `Header1:Value1,Header2:Value2`; the flag takes one `Header:Value` per use, _multi_ |
 | notify.webhook.timeout         | NOTIFY_WEBHOOK_TIMEOUT         | `5s`                    | Webhook connection timeout                               |
 | notify.email.from_address      | NOTIFY_EMAIL_FROM              |                         | from email address, required to send email notifications (e.g. `john.doe@example.com` or `"John Doe"<john.doe@example.com>`) |
@@ -267,6 +268,24 @@ Caveats:
 - **More than one proxy.** Unless the last proxy is set up to restore the visitor's address, its `X-Real-IP` holds the address it accepted the connection from. Behind a CDN, a load balancer or a tunnel such as `cloudflared` that is the front hop's address, often a single private one, and every visitor arriving through the same front hop shares one rate limit, the per-IP vote restriction of `--votes-ip` and, under the same name, one anonymous user ID. Either make the last proxy restore the visitor's address (nginx: `set_real_ip_from` and `real_ip_header`), or have it send no `X-Real-IP` and append to `X-Forwarded-For`, and add the addresses of the proxies in front of it to `--trusted-proxy`.
 - **Trusted networks and `X-Forwarded-For`.** When the client IP comes from `X-Forwarded-For`, every entry inside `--trusted-proxy` is taken for a proxy that reported its own client. If a visitor's connection reaches your proxy from such an address, the entry before it is used, and that entry the visitor can write. The Docker gateway is such an address when Docker itself relays the connection, as it does for IPv6 visitors while the Docker network has no IPv6. A proxy that sets `X-Real-IP` is not affected; for one that does not, put the proxy's own address in `--trusted-proxy` instead of the whole Docker network.
 - **Private client addresses.** From a trusted proxy, a private, shared (`100.64.0.0/10`), link-local or loopback address is used like any other, so visitors on an intranet or behind a VPN are told apart. Without `--trusted-proxy` such an address is skipped and the next header is tried.
+
+## Disabling images
+
+`--image.disable` (`IMAGE_DISABLE`) keeps images posted from now on off the instance. It is a single setting for the whole instance: there is no per-site or per-user control, and uploads stay enabled unless you turn it on.
+
+With it on:
+
+- Uploading an image is refused by the server (`403`), so a direct API call fails the same way the widget would.
+- Images are removed from new, previewed and edited comments, whether they were uploaded or linked from another site. The rest of the comment is posted. A comment holding nothing but images, on their own or inside other markup such as emphasis, a list, a heading or a quote, has nothing left to post and is rejected as invalid.
+- The comment form drops its image button and ignores images pasted or dropped into it.
+
+What it does not do:
+
+- **Existing comments keep their images.** Comments posted before the setting was turned on are left as they are, and so are comments loaded by an import.
+- **Images already uploaded stay in the image storage.** Turning the setting on does not delete them.
+- **The image proxy and cache are unchanged.** `--image-proxy.http2https` and `--image-proxy.cache-external` still apply to images in comments that were posted earlier.
+- **The markdown you typed is stored as typed.** The rendered comment has no image, but the edit form still shows the markdown you wrote, image line included, and saving it again removes the image again.
+- **The help page is generic.** The markdown help page the form links to still describes image syntax, since it is a static page that does not know the setting.
 
 ## Outbound proxy
 

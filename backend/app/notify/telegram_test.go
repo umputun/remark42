@@ -2,10 +2,12 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	ntf "github.com/go-pkgz/notify"
@@ -195,4 +197,45 @@ func TestTelegram_SendAudience(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "admin telegram notification")
 	assert.Contains(t, err.Error(), "problem sending user telegram notification about comment ID 999 to \"test_user_channel\"")
+}
+
+// the admin channel is told that a comment was edited; a message to a user is not marked
+func TestTelegram_SendMarksEditForAdmins(t *testing.T) {
+	var mu sync.Mutex
+	sent := map[string][]string{} // texts by chat id
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/getMe") {
+			_, _ = w.Write([]byte(`{"ok": true, "result": {"username": "remark42_bot"}}`))
+			return
+		}
+		var msg struct {
+			Text string `json:"text"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&msg))
+		mu.Lock()
+		sent[r.URL.Query().Get("chat_id")] = append(sent[r.URL.Query().Get("chat_id")], msg.Text)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok": true, "result": {}}`))
+	}))
+	defer ts.Close()
+	tb, err := NewTelegram(TelegramParams{APIURL: ts.URL, Token: "tkn", AdminChannelID: "-1001", UserNotifications: true})
+	require.NoError(t, err)
+
+	c := store.Comment{ID: "999", Text: "<p>some text</p>", Locator: store.Locator{URL: "http://example.org/"},
+		User: store.User{Name: "from"}}
+	require.NoError(t, tb.Send(context.Background(), Request{Comment: c, Telegrams: []string{"42"}}))
+
+	c.Edit = &store.Edit{Summary: "fix"}
+	require.NoError(t, tb.Send(context.Background(), Request{Comment: c, Audience: AudienceAdmins}))
+	// a comment edited while held and then released goes to its readers with the edit mark on it
+	require.NoError(t, tb.Send(context.Background(), Request{Comment: c, Audience: AudienceUsers, Telegrams: []string{"42"}}))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, sent["-1001"], 2)
+	assert.False(t, strings.HasPrefix(sent["-1001"][0], "<i>edited</i>"), "a new comment is not marked")
+	assert.Equal(t, "<i>edited</i> "+sent["-1001"][0], sent["-1001"][1], "the edit is marked for the admins")
+	require.Len(t, sent["42"], 2)
+	assert.Equal(t, sent["42"][0], sent["42"][1], "a message to a reader is not marked")
+	assert.Equal(t, sent["-1001"][0], sent["42"][0])
 }

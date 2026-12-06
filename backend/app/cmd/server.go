@@ -209,6 +209,7 @@ type ImageGroup struct {
 	Bolt struct {
 		File string `long:"file" env:"FILE" default:"./var/pictures.db" description:"images bolt file location"`
 	} `group:"bolt" namespace:"bolt" env-namespace:"BOLT"`
+	Disable      bool     `long:"disable" env:"DISABLE" description:"disable image uploads and strip images from new and edited comments"`
 	MaxSize      int      `long:"max-size" env:"MAX_SIZE" default:"5000000" description:"max size of image file"`
 	ResizeWidth  int      `long:"resize-width" env:"RESIZE_WIDTH" default:"2400" description:"width of a resized image"`
 	ResizeHeight int      `long:"resize-height" env:"RESIZE_HEIGHT" default:"900" description:"height of a resized image"`
@@ -297,7 +298,7 @@ type NotifyGroup struct {
 	} `group:"slack" namespace:"slack" env-namespace:"SLACK"`
 	Webhook struct {
 		URL      string        `long:"url" env:"URL" description:"webhook URL for admin notifications"`
-		Template string        `long:"template" env:"TEMPLATE" description:"webhook payload template (Go text/template); falls back to {\"text\": {{.Text | escapeJSONString}}} when empty"`
+		Template string        `long:"template" env:"TEMPLATE" description:"webhook payload template (Go text/template); when empty, the comment text as {\"text\": ...}, marked \"edited: \" for an edit"`
 		Headers  []string      `long:"headers" description:"webhook header in format Header:Value, repeat the flag for each header; the env var takes Header1:Value1,Header2:Value2 [$NOTIFY_WEBHOOK_HEADERS]"` // env NOTIFY_WEBHOOK_HEADERS split in code below to allow , inside ""
 		Timeout  time.Duration `long:"timeout" env:"TIMEOUT" description:"webhook timeout" default:"5s"`
 	} `group:"webhook" namespace:"webhook" env-namespace:"WEBHOOK"`
@@ -786,6 +787,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		SubscribersOnly:            s.SubscribersOnly,
 		DisableSignature:           s.DisableSignature,
 		DisableFancyTextFormatting: s.DisableFancyTextFormatting,
+		DisableImages:              s.Image.Disable,
 		ExternalImageProxy:         s.ImageProxy.CacheExternal,
 		Premoderator:               premoderator,
 	}
@@ -1078,7 +1080,12 @@ func (s *ServerCommand) makeCommentFormatter(imageService *image.Service) (*prox
 		emojiFmt = newEmojiConverter(s.emojiTable())
 	}
 	// sizes go on after the proxy, which turns an external image into one the image store may hold
-	return imgProxy, store.NewCommentFormatter(imgProxy, store.CommentConverterFunc(imageService.SetSizes), emojiFmt)
+	converters := []store.CommentConverter{imgProxy, store.CommentConverterFunc(imageService.SetSizes), emojiFmt}
+	if s.Image.Disable {
+		// first in the chain, so an image dropped from the comment is never proxied or cached
+		converters = append([]store.CommentConverter{store.CommentConverterFunc(store.StripImages)}, converters...)
+	}
+	return imgProxy, store.NewCommentFormatter(converters...)
 }
 
 // sanitizedRemarkURL returns RemarkURL as the comment sanitizer writes it in a link or an image source, with a

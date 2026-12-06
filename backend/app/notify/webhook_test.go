@@ -166,3 +166,25 @@ func TestWebhook_HeldComment(t *testing.T) {
 	require.NoError(t, titled.Send(context.Background(), Request{Comment: tc, Audience: AudienceAdmins}))
 	assert.JSONEq(t, `{"title": "the title as sent"}`, got, "a published comment's title")
 }
+
+// the default template marks the text of an edit, and leaves that of a new comment as it is
+func TestWebhook_DefaultTemplateMarksEdit(t *testing.T) {
+	var got string
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		got = string(b)
+	}))
+	defer ts.Close()
+
+	wh, err := NewWebhook(WebhookParams{URL: ts.URL})
+	require.NoError(t, err)
+
+	c := store.Comment{ID: "999", Text: "<p>new \"text\"</p>"}
+	require.NoError(t, wh.Send(context.Background(), Request{Comment: c, Audience: AudienceAdmins}))
+	assert.JSONEq(t, `{"text": "<p>new \"text\"</p>"}`, got)
+
+	c.Edit = &store.Edit{Summary: "fix"}
+	require.NoError(t, wh.Send(context.Background(), Request{Comment: c, Audience: AudienceAdmins}))
+	assert.JSONEq(t, `{"text": "edited: <p>new \"text\"</p>"}`, got)
+}

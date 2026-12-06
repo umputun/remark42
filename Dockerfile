@@ -108,7 +108,8 @@ COPY docker-init.sh /srv/init.sh
 ADD backend/scripts/backup.sh /usr/local/bin/backup
 ADD backend/scripts/restore.sh /usr/local/bin/restore
 ADD backend/scripts/import.sh /usr/local/bin/import
-RUN chmod +x /srv/init.sh /usr/local/bin/backup /usr/local/bin/restore /usr/local/bin/import
+ADD backend/scripts/healthcheck.sh /usr/local/bin/healthcheck
+RUN chmod +x /srv/init.sh /usr/local/bin/backup /usr/local/bin/restore /usr/local/bin/import /usr/local/bin/healthcheck
 
 COPY --from=build-backend /build/backend/remark42 /srv/remark42
 COPY --from=build-frontend /srv/frontend/apps/remark42/public/ /srv/web/
@@ -116,6 +117,6 @@ RUN chown -R app:app /srv
 RUN ln -s /srv/remark42 /usr/bin/remark42
 
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD curl --fail "http://localhost:${REMARK_PORT:-8080}/ping" || exit 1
+HEALTHCHECK --interval=30s --timeout=3s CMD ["/usr/local/bin/healthcheck"]
 
 CMD ["/srv/remark42", "server"]

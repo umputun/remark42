@@ -24,6 +24,7 @@ import (
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/microcosm-cc/bluemonday"
 
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
@@ -46,6 +47,7 @@ type private struct {
 	telegramService            telegramService
 	remarkURL                  string
 	disableFancyTextFormatting bool // disables SmartyPants in the comment text rendering of the posted comments
+	disableImages              bool // refuses image uploads, the comment formatter strips images from the comment text
 	premoderator               Premoderator
 	userWebsite                bool // users may set a website shown in their profile
 }
@@ -96,6 +98,11 @@ func (s *private) previewCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	comment = s.commentFormatter.Format(comment, s.disableFancyTextFormatting)
+	if s.noTextLeft(comment.Text) {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
+			rest.ErrCommentValidation)
+		return
+	}
 	comment.Sanitize()
 
 	// check if images are valid, omit proxied images as they are lazy-loaded
@@ -163,6 +170,11 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	comment = s.commentFormatter.Format(comment, s.disableFancyTextFormatting)
+	if s.noTextLeft(comment.Text) {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
+			rest.ErrCommentValidation)
+		return
+	}
 
 	// check if images are valid, omit proxied images as they are lazy-loaded
 	for _, id := range s.imageService.ExtractNonProxiedPictures(comment.Text) {
@@ -316,6 +328,11 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	if !edit.Delete {
 		// a delete stores no text, so whatever text it carries is not rendered
 		editReq.Text = s.commentFormatter.FormatText(edit.Text, s.disableFancyTextFormatting)
+		if s.noTextLeft(editReq.Text) {
+			rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
+				rest.ErrCommentValidation)
+			return
+		}
 
 		edited := currComment
 		edited.Orig = edit.Text
@@ -362,6 +379,14 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't load updated comment", rest.ErrInternal)
 		return
 	}
+
+	// an edit of a published comment is told to the admins, so a text swapped in during the edit window does not
+	// pass unseen. Readers are not notified again, and a delete is not announced: mailing the removed text out
+	// would defeat the removal
+	if s.notifyService != nil && !edit.Delete && !heldAgain && !res.PendingApproval && !res.Deleted {
+		s.notifyService.Submit(notify.Request{Comment: res, Audience: notify.AudienceAdmins})
+	}
+
 	R.RenderJSON(w, res)
 }
 
@@ -1244,6 +1269,11 @@ func (s *private) deleteMeCtrl(w http.ResponseWriter, r *http.Request) {
 
 // POST /picture - saves the image from the "file" field of a multipart form and returns its id
 func (s *private) savePictureCtrl(w http.ResponseWriter, r *http.Request) {
+	if s.disableImages {
+		rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("rejected"), "image uploads are disabled", rest.ErrActionRejected)
+		return
+	}
+
 	user := rest.MustGetUserInfo(r)
 
 	// net/http removes the temp files of a parsed form only for the request it created, and the middlewares
@@ -1281,6 +1311,16 @@ func (s *private) savePictureCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	R.RenderJSON(w, R.JSON{"id": id})
+}
+
+// textOnlyPolicy keeps the text of a comment and drops every tag but a horizontal rule, which is content of its own
+var textOnlyPolicy = bluemonday.StrictPolicy().AllowElements("hr")
+
+// noTextLeft tells whether the formatted comment text holds nothing to read. With images disabled this means the
+// comment held nothing but images, and the markup that wrapped them, such as a link, emphasis, a list or a quote, is
+// left empty, so there is nothing to post
+func (s *private) noTextLeft(formattedText string) bool {
+	return s.disableImages && strings.TrimSpace(textOnlyPolicy.Sanitize(formattedText)) == ""
 }
 
 func (s *private) isReadOnly(locator store.Locator) bool {
