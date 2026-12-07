@@ -27,7 +27,7 @@ RUN \
 # the widget is compiled by a go program, so this stage has go and nothing else. It takes the sources
 # from the stage that tested them, the program's own in frontend/build among them, which also puts
 # the tests ahead of the build. No entry imports a package, and the build fails if one does
-FROM --platform=$BUILDPLATFORM umputun/baseimage:buildgo-v1.21.1 AS build-frontend
+FROM --platform=$BUILDPLATFORM umputun/baseimage:buildgo-v1.21.3 AS build-frontend
 
 ARG SKIP_FRONTEND_BUILD
 
@@ -43,7 +43,7 @@ RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
     echo 'Skip frontend build'; \
   fi
 
-FROM umputun/baseimage:buildgo-v1.21.1 AS build-backend
+FROM umputun/baseimage:buildgo-v1.21.3 AS build-backend
 
 ARG CI
 ARG GITHUB_REF
@@ -88,7 +88,7 @@ RUN \
         go build -o remark42 -ldflags "-X main.revision=${version} -s -w" ./app ; \
     fi
 
-FROM umputun/baseimage:app-v1.21.1
+FROM umputun/baseimage:app-v1.21.3
 
 ARG GITHUB_SHA
 
