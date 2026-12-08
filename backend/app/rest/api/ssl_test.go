@@ -2,12 +2,19 @@ package api
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,4 +104,58 @@ func TestSSL_ACME_HTTPChallengeRouter(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Equal(t, "token", string(body))
+}
+
+func TestSSL_MakeTLSConfigKeyExchanges(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+
+	srvCfg := (&Rest{}).makeTLSConfig()
+	srvCfg.Certificates = []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", srvCfg)
+	require.NoError(t, err)
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_ = conn.(*tls.Conn).Handshake()
+			}()
+		}
+	}()
+
+	tbl := []struct {
+		name   string
+		curves []tls.CurveID
+		want   tls.CurveID
+	}{
+		{name: "default client", curves: nil, want: tls.X25519MLKEM768},
+		{name: "X25519 only", curves: []tls.CurveID{tls.X25519}, want: tls.X25519},
+		{name: "P-256 only", curves: []tls.CurveID{tls.CurveP256}, want: tls.CurveP256},
+		{name: "P-384 only", curves: []tls.CurveID{tls.CurveP384}, want: tls.CurveP384},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			conn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{RootCAs: roots, CurvePreferences: tt.curves})
+			require.NoError(t, err)
+			defer conn.Close()
+			assert.Equal(t, tt.want, conn.ConnectionState().CurveID)
+		})
+	}
 }
