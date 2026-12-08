@@ -47,3 +47,15 @@ updates:
       "Site image updates":
         patterns:
           - "*"
+  - package-ecosystem: "docker"
+    directories:
+      - "/"
+      - "/backend/_example/memory_store"
+      - "/frontend"
+      - "/.oss-scanner"
+    schedule:
+      interval: "weekly"
+    groups:
+      "Docker image updates":
+        patterns:
+          - "*"
