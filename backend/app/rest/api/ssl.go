@@ -120,10 +120,7 @@ func (s *Rest) makeTLSConfig() *tls.Config {
 			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
 		},
 		MinVersion: tls.VersionTLS12,
-		CurvePreferences: []tls.CurveID{
-			tls.CurveP256,
-			tls.X25519,
-			tls.CurveP384,
-		},
+		// CurvePreferences stays unset, so key exchanges follow Go's defaults,
+		// including the hybrid post-quantum X25519MLKEM768
 	}
 }
