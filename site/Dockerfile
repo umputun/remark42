@@ -1,4 +1,4 @@
-FROM alpine:3.24 AS hugo
+FROM alpine:3.25 AS hugo
 
 ARG HUGO_VERSION=0.165.0
 ARG TARGETARCH
