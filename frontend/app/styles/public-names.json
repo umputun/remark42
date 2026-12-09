@@ -48,6 +48,7 @@
       "comment_useless",
       "comment_view-admin",
       "comment_view-user",
+      "comment_anonymous",
       "comment-title",
       "comment-title-link",
       "comment_highlighting"

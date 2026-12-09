@@ -970,3 +970,36 @@ func TestComment_UnchangedEditSendsNothing(t *testing.T) {
 	assert.Zero(t, edits.Load(), "saving an unchanged edit sent it to the server")
 	waitVisible(t, comment(frame, text))
 }
+
+// TestComment_AnonymousAuthorIsMarked checks the class a site's custom.css finds the comments of
+// anonymous readers by: on a comment of one, and not on a comment of a reader with an account
+func TestComment_AnonymousAuthorIsMarked(t *testing.T) {
+	t.Parallel()
+
+	url := threadURL(t)
+	registered := "registered " + runID
+	anonymous := "anonymous " + runID
+
+	page := newPage(t)
+	frame := openURL(t, page, url)
+	signInDev(t, page, frame)
+	postComment(t, frame, registered)
+
+	page = newPage(t)
+	frame = openURL(t, page, url)
+	signInAnon(t, page, frame, anonName("anonauthor"))
+	postComment(t, frame, anonymous)
+
+	// as a third reader, signed in as neither
+	page = newPage(t)
+	frame = openURL(t, page, url)
+	classOf := func(text string) []string {
+		loc := comment(frame, text)
+		waitVisible(t, loc)
+		class, err := loc.GetAttribute("class")
+		require.NoError(t, err)
+		return strings.Fields(class)
+	}
+	assert.Contains(t, classOf(anonymous), "comment_anonymous", "the comment of an anonymous reader is not marked")
+	assert.NotContains(t, classOf(registered), "comment_anonymous", "the comment of a reader with an account is marked")
+}

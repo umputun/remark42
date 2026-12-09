@@ -248,6 +248,10 @@
   color: rgb(var(--lighter-text-color));
 }
 
+/* the comment of a reader signed in without an account: no built-in style, a site's custom.css
+   marks it as it likes */
+.comment_anonymous {}
+
 /* over the color every comment's name has above, and under the dark theme's hover color */
 .comment.comment_view-admin .comment-username {
   color: rgb(var(--verified-color));
