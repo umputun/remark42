@@ -23,21 +23,29 @@ const (
 	PremoderationFirst Premoderation = "first"
 	// PremoderationAll requires all messages to be approved
 	PremoderationAll Premoderation = "all"
-	// PremoderationLinks requires all messages that contain links are not from admin or verified users need to be approved
+	// PremoderationLinks holds a message with links until its author has a published message with links
 	PremoderationLinks Premoderation = "links"
 )
 
+// trustPageSize is how many comments of a user are asked for at a time to find one that trusts them with links,
+// the most the bolt store returns for a page, and trustMaxComments bounds the search: each page is read from the
+// newest comment on, so the cost grows with the square of the comments read
+const (
+	trustPageSize    = 500
+	trustMaxComments = 2000
+)
+
 // newPremoderationStrategy matches the provided string with available premoderations strategies.
-// Defaults to PremoderationLinks
+// Defaults to PremoderationNone
 func newPremoderationStrategy(str string) (Premoderation, error) {
 	switch strings.ToLower(strings.TrimSpace(str)) {
-	case string(PremoderationLinks), "":
+	case string(PremoderationLinks):
 		return PremoderationLinks, nil
 	case string(PremoderationFirst):
 		return PremoderationFirst, nil
 	case string(PremoderationAll):
 		return PremoderationAll, nil
-	case string(PremoderationNone):
+	case string(PremoderationNone), "":
 		return PremoderationNone, nil
 	default:
 		return "", fmt.Errorf("unkwonwn value selected for premoderation: %s", str)
@@ -85,13 +93,19 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 	// if previous comments were approved and the strategy is "first" approve other comments by default
 	switch p.strategy {
 	case PremoderationLinks:
-
 		hasLink, err := comment.ContainsLinks()
 		if err != nil {
 			return store.Comment{}, err
 		}
-
-		comment.PendingApproval = hasLink
+		if !hasLink {
+			comment.PendingApproval = false
+			return comment, nil
+		}
+		trusted, err := p.trustedWithLinks(comment.Locator.SiteID, user.ID)
+		if err != nil {
+			return store.Comment{}, err
+		}
+		comment.PendingApproval = !trusted
 		return comment, nil
 
 	case PremoderationFirst:
@@ -114,6 +128,35 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 		comment.PendingApproval = false
 	}
 	return comment, nil
+}
+
+// trustedWithLinks reports whether the user has a published comment with a link on the site, one an admin
+// approved or one posted while it was not held. Such a user passed the check that links premoderation is for,
+// so their comments with links are not held again. Held and deleted comments do not count. The comments are
+// read as the user reads their own, the held ones included, so those take their place in the pages and in the
+// bound: read as a guest, a store would pass over every held comment to fill the first page
+func (p *Premoderator) trustedWithLinks(siteID, userID string) (bool, error) {
+	// a store may return fewer comments than asked for, so the next page starts after the comments returned
+	for skip := 0; skip < trustMaxComments; {
+		comments, err := p.store.User(siteID, userID, trustPageSize, skip, store.User{ID: userID})
+		if err != nil {
+			return false, fmt.Errorf("error accessing user's comments: %w", err)
+		}
+		if len(comments) == 0 {
+			return false, nil
+		}
+		skip += len(comments)
+		for _, c := range comments {
+			if c.PendingApproval || c.Deleted {
+				continue
+			}
+			hasLink, err := c.ContainsLinks()
+			if err == nil && hasLink {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // Active reports whether premoderation is enabled.
@@ -176,25 +219,32 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 		// else put it in pendingApproval
 		return true, nil
 	case PremoderationLinks:
+		// a held comment stays held whatever the edit does to its links
+		if currComment.PendingApproval {
+			return true, nil
+		}
 
-		// If not user or verififed we want to safeguard for links that are added/modified after the comment is approved.
-		newLinks, err := edited.Hrefs(false)
+		// a published comment that gains a link is held again, unless its author is trusted with links. A published
+		// comment with a link trusts its author by itself, so only a comment without links can be held here
+		hadLinks, err := currComment.ContainsLinks()
 		if err != nil {
 			return true, err
 		}
-
-		oldLinks, err := currComment.Hrefs(false)
+		if hadLinks {
+			return false, nil
+		}
+		hasLinks, err := edited.ContainsLinks()
 		if err != nil {
 			return true, err
 		}
-
-		// a link the comment did not have holds it again, while removing links, some or all, keeps it as it is
-		for link := range newLinks {
-			if !oldLinks[link] {
-				return true, nil
-			}
+		if !hasLinks {
+			return false, nil
 		}
-		return currComment.PendingApproval, nil
+		trusted, err := p.trustedWithLinks(siteID, edited.User.ID)
+		if err != nil {
+			return true, err
+		}
+		return !trusted, nil
 	default:
 		return currComment.PendingApproval, nil
 	}

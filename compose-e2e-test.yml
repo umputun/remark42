@@ -50,6 +50,9 @@ services:
     # host it reads out of REMARK_URL, and a loopback bind inside the container cannot be
     # published. the suite maps the name back to 127.0.0.1 in the browser, see e2e/
     environment:
+      # every instance runs with links premoderation, which the moderation cases assert on; the
+      # server default is none
+      - PREMODERATION=links
       - REMARK_URL=http://remark42:8080
       - SECRET=12345
       - DEBUG=true
@@ -104,6 +107,7 @@ services:
     # REMARK_URL hostname, so a second instance on the same host would register the
     # first one's provider
     environment:
+      - PREMODERATION=links
       - REMARK_URL=http://remark42-shortedit:8081
       - SECRET=12345
       - AUTH_ANON=true
@@ -132,6 +136,7 @@ services:
       - "127.0.0.1:8082:8080"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=http://remark42-adminedit:8082
       - SECRET=12345
       - ADMIN_EDIT=true
@@ -163,6 +168,7 @@ services:
       - "127.0.0.1:8083:8080"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=http://remark42-jwtheader:8083
       - SECRET=12345
       - AUTH_ANON=true
@@ -211,6 +217,7 @@ services:
       - "127.0.0.1:8087:8080"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=http://remark42-telegram:8087
       - SECRET=12345
       - AUTH_TELEGRAM=true
@@ -235,6 +242,7 @@ services:
       - "127.0.0.1:8085:8080"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=http://remark42-noauth:8085
       - SECRET=12345
       # its own address and nothing else, so this instance also serves as the negative case for
@@ -257,6 +265,7 @@ services:
       - "127.0.0.1:8086:8080"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=http://remark42-anonvote:8086
       - SECRET=12345
       - AUTH_ANON=true
@@ -291,6 +300,7 @@ services:
       - "127.0.0.1:8088:8080"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=http://remark42-noimages:8088
       - SECRET=12345
       - AUTH_ANON=true
@@ -337,6 +347,7 @@ services:
       - "127.0.0.1:8443:8443"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=https://remark42-https:8443
       - SECRET=12345
       - AUTH_ANON=true
@@ -382,6 +393,7 @@ services:
       - "127.0.0.1:8447:8447"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=https://remark42-https-cookie:8447
       - SECRET=12345
       - AUTH_ANON=true
@@ -412,6 +424,7 @@ services:
       - "127.0.0.1:8446:8446"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=https://remark42-https-shared:8446
       - SECRET=12345
       - AUTH_ANON=true
@@ -484,6 +497,7 @@ services:
       - "127.0.0.1:8445:8445"
 
     environment:
+      - PREMODERATION=links
       - REMARK_URL=https://remark42-oauth:8445
       - SECRET=12345
       - SSL_TYPE=static
