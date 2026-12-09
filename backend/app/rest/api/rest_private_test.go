@@ -868,23 +868,13 @@ func TestRest_UpdateSetPendingApproval(t *testing.T) {
 
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
 
-	// create a comment with a link — under the "links" strategy it starts pending
-	c1 := store.Comment{Text: "check [this](https://example.com) out", Locator: locator}
+	// a comment without a link is published on arrival, and its author has no published comment with a link yet
+	c1 := store.Comment{Text: "check this out", Locator: locator}
 	id := addComment(t, c1, ts)
 
-	// approve it via the admin endpoint
-	approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-	req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-	require.NoError(t, err)
-	resp, err := sendReq(req, adminUmputunToken)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NoError(t, resp.Body.Close())
-
-	// verify it's approved
-	approved := callJSON[store.Comment](t, http.MethodGet,
+	published := callJSON[store.Comment](t, http.MethodGet,
 		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah1", ts.URL, id), "", devToken)
-	assert.False(t, approved.PendingApproval, "comment is approved before the edit")
+	assert.False(t, published.PendingApproval, "comment is published before the edit")
 
 	t.Run("edit adding a link sets PendingApproval", func(t *testing.T) {
 		client := http.Client{}
@@ -903,7 +893,7 @@ func TestRest_UpdateSetPendingApproval(t *testing.T) {
 
 		updated := store.Comment{}
 		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.True(t, updated.PendingApproval, "adding a link to an approved comment sets PendingApproval")
+		assert.True(t, updated.PendingApproval, "adding a link to a published comment sets PendingApproval")
 	})
 
 	t.Run("edit without link change keeps PendingApproval false", func(t *testing.T) {
@@ -933,6 +923,17 @@ func TestRest_UpdateSetPendingApproval(t *testing.T) {
 		updated := store.Comment{}
 		require.NoError(t, json.Unmarshal(body, &updated))
 		assert.False(t, updated.PendingApproval, "no link change keeps PendingApproval false")
+	})
+
+	// the approved comment with links trusts its author, so a link added afterwards does not hold the comment
+	t.Run("edit adding a link after an approval keeps the comment published", func(t *testing.T) {
+		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
+			`{"text":"check [this](https://example.com), [that](https://other.com) and [more](https://more.com)", "summary":"more"}`,
+			devToken)
+		require.Equal(t, http.StatusOK, code, body)
+		updated := store.Comment{}
+		require.NoError(t, json.Unmarshal([]byte(body), &updated))
+		assert.False(t, updated.PendingApproval, "a link added by an author with an approved comment with links holds it")
 	})
 }
 
@@ -1193,8 +1194,9 @@ func TestRest_CreateDeletedMeanwhileNotAnnounced(t *testing.T) {
 	}
 }
 
-// TestRest_UpdatePremoderationLinks verifies the PremoderationLinks strategy on edit:
-// removing links auto-approves, verified/admin bypass link changes, and unchanged links keep status.
+// TestRest_UpdatePremoderationLinks verifies the PremoderationLinks strategy on edit: removing links keeps an
+// approved comment approved, verified users, admins and authors with an approved comment with a link bypass link
+// changes, and unchanged links keep status.
 func TestRest_UpdatePremoderationLinks(t *testing.T) {
 	// a rejection keeps the comment held whatever the author does to the text, and so does an edit of a comment
 	// that waits for its first approval
@@ -1221,12 +1223,11 @@ func TestRest_UpdatePremoderationLinks(t *testing.T) {
 		require.Contains(t, stored(id).Text, `<area href="https://example.com"`, "the sanitizer keeps the link")
 		assert.True(t, stored(id).PendingApproval, "a comment whose only link is in an image map is held")
 
-		_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
-		require.NoError(t, err)
-		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
+		plain := addComment(t, store.Comment{Text: "no links here", Locator: locator}, ts)
+		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+plain+"?site=remark42&url="+locator.URL,
 			`{"text":"`+imageMap("https://other.com")+`", "summary":"edit"}`, devToken)
 		require.Equal(t, http.StatusOK, code, body)
-		assert.True(t, stored(id).PendingApproval, "changing the image map link holds the comment again")
+		assert.True(t, stored(plain).PendingApproval, "adding an image map link holds the comment")
 	})
 
 	t.Run("held comments stay held after an edit without links", func(t *testing.T) {
@@ -1381,7 +1382,8 @@ func TestRest_UpdatePremoderationLinks(t *testing.T) {
 		assert.False(t, updated.PendingApproval, "admin changing links should stay approved")
 	})
 
-	t.Run("non-verified changes links becomes pending", func(t *testing.T) {
+	// the approval of a comment with a link trusts its author, so changing the link keeps the comment published
+	t.Run("non-verified author of an approved comment changes links stays approved", func(t *testing.T) {
 		ts, _ := startupT(t, func(srv *Rest) {
 			p, err := NewPremoderator("links", srv.DataService)
 			require.NoError(t, err)
@@ -1409,7 +1411,7 @@ func TestRest_UpdatePremoderationLinks(t *testing.T) {
 
 		updated := store.Comment{}
 		require.NoError(t, json.Unmarshal([]byte(body), &updated))
-		assert.True(t, updated.PendingApproval, "non-verified user changing links should become pending")
+		assert.False(t, updated.PendingApproval, "the author of an approved comment with a link is held for changing it")
 	})
 
 	t.Run("unchanged links on pending stays pending", func(t *testing.T) {
