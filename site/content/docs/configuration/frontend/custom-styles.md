@@ -193,6 +193,32 @@ Square buttons in the comment form:
 }
 ```
 
+This example hides the toolbar and makes the field for a new comment one line high while the field is empty and has not yet received focus. The buttons, Sign in and RSS remain visible. After the field first receives focus, the form stays open until the page is reloaded or the widget draws the form again, as it does after the settings view is closed. The `1e6`-second transition delay is what keeps it open, since a form that closed again would move the controls under the reader's pointer. The last rule reduces the space between the form and the sort order:
+
+```css
+.root-input:not(:has(.comment-form-field:focus)):has(.comment-form-field:placeholder-shown) {
+  border-top-width: 12px;
+  transition: border-top-width 0s 1e6s;
+
+  & .comment-form-control-panel {
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    transition: height 0s 1e6s, visibility 0s 1e6s;
+  }
+
+  & .comment-form-field {
+    min-height: 0;
+    max-height: calc(16px * 1.4 + 20px);
+    transition: min-height 0s 1e6s, max-height 0s 1e6s allow-discrete;
+  }
+}
+
+.root-sort-picker {
+  margin-top: 12px;
+}
+```
+
 ## Finding a name
 
 Open a page with comments, right-click the part of the widget you want to change and choose Inspect. The element is inside the widget's frame, and its `class` attribute holds the names below. The styles panel shows the built-in rules under the `remark42` layer and yours above them.
