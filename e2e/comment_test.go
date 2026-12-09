@@ -143,6 +143,12 @@ func TestComment_EditExpiresAfterTheDeadline(t *testing.T) {
 	require.NoError(t, editButton.WaitFor(expiry))
 	require.NoError(t, timer.WaitFor(expiry))
 
+	// with the edit window gone the author has no action past Reply left, and the block that
+	// holds the others, which draws a bullet before them, should be gone with them
+	n, err := actions(frame, text).Locator(".comment-actions-additional").Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "an empty block of further actions is left after Reply")
+
 	// the button going away is only the widget being polite. the deadline is enforced by the
 	// backend, and without asking it directly this test would still pass with that guard
 	// removed, so put the request in from the signed-in page itself
