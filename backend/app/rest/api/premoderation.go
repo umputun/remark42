@@ -28,16 +28,16 @@ const (
 )
 
 // newPremoderationStrategy matches the provided string with available premoderations strategies.
-// Defaults to PremoderationLinks
+// Defaults to PremoderationNone
 func newPremoderationStrategy(str string) (Premoderation, error) {
 	switch strings.ToLower(strings.TrimSpace(str)) {
-	case string(PremoderationLinks), "":
+	case string(PremoderationLinks):
 		return PremoderationLinks, nil
 	case string(PremoderationFirst):
 		return PremoderationFirst, nil
 	case string(PremoderationAll):
 		return PremoderationAll, nil
-	case string(PremoderationNone):
+	case string(PremoderationNone), "":
 		return PremoderationNone, nil
 	default:
 		return "", fmt.Errorf("unkwonwn value selected for premoderation: %s", str)

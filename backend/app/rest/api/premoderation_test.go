@@ -61,7 +61,7 @@ func TestNewPremoderationStrategy(t *testing.T) {
 		wantErr  bool
 	}{
 		{name: "links", input: "links", expected: PremoderationLinks},
-		{name: "empty defaults to links", input: "", expected: PremoderationLinks},
+		{name: "empty defaults to none", input: "", expected: PremoderationNone},
 		{name: "first", input: "first", expected: PremoderationFirst},
 		{name: "all", input: "all", expected: PremoderationAll},
 		{name: "none", input: "none", expected: PremoderationNone},

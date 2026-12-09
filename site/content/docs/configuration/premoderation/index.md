@@ -10,8 +10,8 @@ The parameter takes one of four values:
 
 | Value   | What is held                                                                                                        |
 | ------- | ------------------------------------------------------------------------------------------------------------------- |
-| `none`  | nothing, every comment is approved on arrival                                                                       |
-| `links` | a comment that contains a link, the default                                                                         |
+| `none`  | nothing, every comment is approved on arrival, the default                                                          |
+| `links` | a comment that contains a link                                                                                      |
 | `first` | every comment of a user until one of their comments is approved, after which their comments are approved on arrival |
 | `all`   | every comment                                                                                                       |
 
@@ -42,7 +42,7 @@ An instance can serve several sites, each with its own list of admins. A user wh
 
 ## Remote stores
 
-With `STORE_TYPE=rpc`, the remote store keeps the hold: it stores `pendingApproval` and `released` with the comment, leaves held comments out of the post counts, and returns them in the site's last comments and a user's comments only to requests marked as admin ones. A remote store built before premoderation drops the hold, so a held comment is shown to everyone at once. Remark42 logs an error when a comment it created held is stored without the hold, and announces it to admin destinations only, but it can't hide the comment again. As `PREMODERATION` defaults to `links`, update the remote store before upgrading Remark42.
+With `STORE_TYPE=rpc`, the remote store keeps the hold: it stores `pendingApproval` and `released` with the comment, leaves held comments out of the post counts, and returns them in the site's last comments and a user's comments only to requests marked as admin ones. A remote store built before premoderation drops the hold, so a held comment is shown to everyone at once. Remark42 logs an error when a comment it created held is stored without the hold, and announces it to admin destinations only, but it can't hide the comment again. Update the remote store before setting `PREMODERATION` to anything but `none`.
 
 ## Notifications
 

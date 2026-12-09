@@ -157,6 +157,25 @@ func TestServerApp_ImportersStoreAvatars(t *testing.T) {
 	assert.Same(t, proxy, commento.Avatars, "commento photos are stored by the avatar proxy")
 }
 
+// premoderation is off unless PREMODERATION turns it on, so a site with no admin keeps publishing comments
+func TestServerApp_PremoderationOffByDefault(t *testing.T) {
+	t.Setenv("PREMODERATION", "links") // restored after the test
+	require.NoError(t, os.Unsetenv("PREMODERATION"))
+	app := startServerApp(t, nil)
+	assert.Equal(t, "none", app.Premoderation)
+	assert.False(t, app.restSrv.Premoderator.Active(), "premoderation is on without PREMODERATION set")
+
+	t.Setenv("PREMODERATION", "")
+	app = startServerApp(t, nil)
+	assert.False(t, app.restSrv.Premoderator.Active(), "premoderation is on with PREMODERATION empty")
+
+	app = startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Premoderation = "links"
+		return o
+	})
+	assert.True(t, app.restSrv.Premoderator.Active(), "PREMODERATION=links leaves premoderation off")
+}
+
 func TestServerApp_AnonMode(t *testing.T) {
 	app := startServerApp(t, func(o ServerCommand) ServerCommand {
 		o.Auth.Anonymous = true
