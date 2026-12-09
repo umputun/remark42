@@ -152,7 +152,6 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
         top.push(timer);
       }
     }
-    top.push(additional);
 
     const more: Node[] = [];
     if (!currentUser) {
@@ -170,6 +169,10 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
     }
 
     placeChildren(additional, more);
+    // an empty block would still draw its bullet after Reply
+    if (more.length > 0) {
+      top.push(additional);
+    }
     placeChildren(root, top);
 
     // last, since reaching the deadline calls back into the caller
