@@ -159,6 +159,32 @@ Commenters' names in the dark theme only:
 }
 ```
 
+Comments of readers who signed in anonymously, with a gray avatar, the name in italics in another color and a label after it. The text in `content` is shown as written, whatever the reader's language:
+
+```css
+.comment_anonymous .comment-avatar {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.comment_anonymous .comment-username {
+  color: rgb(var(--secondary-text-color));
+  font-style: italic;
+}
+
+.comment_anonymous .comment-username::after {
+  content: "anonymous";
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgb(var(--secondary-background-color));
+  color: rgb(var(--primary-text-color));
+  font-size: 11px;
+  font-style: normal;
+  font-weight: normal;
+}
+```
+
 Square buttons in the comment form:
 
 ```css
@@ -197,7 +223,7 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Comments
 
-`comment-user`, `comment-verification-button`, `comment-verification-icon`, `comment-verification-icon_inactive`, `comment-thread-starter`, `comment`, `comment-avatar`, `comment-body`, `comment-info`, `comment-input`, `comment-status`, `comment-warning`, `comment-text`, `comment-time`, `comment-username`, `comment_collapsed`, `comment-hidden-note`, `comment_editing`, `comment_replying`, `comment_useless`, `comment_view-admin`, `comment_view-user`, `comment-title`, `comment-title-link`, `comment_highlighting`
+`comment-user`, `comment-verification-button`, `comment-verification-icon`, `comment-verification-icon_inactive`, `comment-thread-starter`, `comment`, `comment-avatar`, `comment-body`, `comment-info`, `comment-input`, `comment-status`, `comment-warning`, `comment-text`, `comment-time`, `comment-username`, `comment_collapsed`, `comment-hidden-note`, `comment_editing`, `comment_replying`, `comment_useless`, `comment_view-admin`, `comment_view-user`, `comment_anonymous`, `comment-title`, `comment-title-link`, `comment_highlighting`
 
 ### Comment text
 

@@ -626,6 +626,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     const rootClass = classes(
       'comment',
       viewClass,
+      isUserAnonymous(o.user) && 'comment_anonymous',
       isUseless && 'comment_useless',
       props.view === 'main' && isReplying && 'comment_replying',
       props.view === 'main' && isEditing && 'comment_editing',
