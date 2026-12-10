@@ -42,6 +42,7 @@ type DataStore struct {
 	ImageService           *image.Service
 	ImageURLSigner         ImageURLSigner // signs the image proxy urls of the comments read, none when nil
 	AdminEdits             bool           // let admins edit their own comments with no edit window
+	UserWebsite            bool           // users may set a website, shown in their profile
 
 	// granular locks
 	scopedLocks struct {
@@ -266,6 +267,43 @@ func (s *DataStore) userDetail(siteID, userID string, detail engine.UserDetail, 
 		return engine.UserDetailEntry{}, err
 	}
 	return res[0], nil
+}
+
+// GetUserWebsite gets user website
+func (s *DataStore) GetUserWebsite(siteID, userID string) (string, error) {
+	res, err := s.Engine.UserDetail(engine.UserDetailRequest{
+		Detail:  engine.UserWebsite,
+		Locator: store.Locator{SiteID: siteID},
+		UserID:  userID,
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(res) == 1 {
+		return res[0].Website, nil
+	}
+	return "", nil
+}
+
+// SetUserWebsite validates and sets user website, returning the normalized value
+func (s *DataStore) SetUserWebsite(siteID, userID, value string) (string, error) {
+	website, err := NormalizeWebsite(value)
+	if err != nil {
+		return "", err
+	}
+	res, err := s.Engine.UserDetail(engine.UserDetailRequest{
+		Detail:  engine.UserWebsite,
+		Locator: store.Locator{SiteID: siteID},
+		UserID:  userID,
+		Update:  website,
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(res) == 1 {
+		return res[0].Website, nil
+	}
+	return "", nil
 }
 
 // DeleteUserDetail deletes user detail
@@ -1422,6 +1460,12 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 			_, err := s.Engine.UserDetail(req)
 			errs = append(errs, err)
 		}
+		// website is restored even with USER_WEBSITE off, the option controls only showing and editing it
+		if um.Details.Website != "" {
+			if _, err := s.SetUserWebsite(siteID, um.ID, um.Details.Website); err != nil {
+				errs = append(errs, fmt.Errorf("can't restore website of %s: %w", um.ID, err))
+			}
+		}
 	}
 
 	return errors.Join(errs...)
@@ -1541,6 +1585,12 @@ func (s *DataStore) alterCommentCached(c store.Comment, user store.User, flags *
 		c.User.IP = ""
 	}
 
+	// user website comes from user details, never from the stored comment; blocked users lose it
+	c.User.Website = ""
+	if s.UserWebsite && !c.User.Blocked {
+		c.User.Website = flags.website(c.Locator.SiteID, c.User.ID)
+	}
+
 	c = s.prepVotes(c, user)
 	c.Released = false                             // bookkeeping for the release notifications, of no use to readers
 	c.Locator.URL = c.SanitizeAsURL(c.Locator.URL) // urls prior to #927
@@ -1560,13 +1610,15 @@ func (s *DataStore) alterCommentCached(c store.Comment, user store.User, flags *
 // a single listing, avoiding two engine.Flag calls per comment for repeated users.
 // It also keeps the viewer's admin status per site, see admin.
 type userFlagCache struct {
-	s      *DataStore
-	flags  map[engine.FlagRequest]bool // engine flag by flag, site and user
-	adminM map[string]bool             // viewer's admin status by site, for sites other than user.SiteID
+	s        *DataStore
+	flags    map[engine.FlagRequest]bool   // engine flag by flag, site and user
+	adminM   map[string]bool               // viewer's admin status by site, for sites other than user.SiteID
+	websiteM map[engine.FlagRequest]string // user website by site and user, the flag left empty
 }
 
 func (s *DataStore) newUserFlagCache() *userFlagCache {
-	return &userFlagCache{s: s, flags: map[engine.FlagRequest]bool{}, adminM: map[string]bool{}}
+	return &userFlagCache{s: s, flags: map[engine.FlagRequest]bool{}, adminM: map[string]bool{},
+		websiteM: map[engine.FlagRequest]string{}}
 }
 
 // admin reports whether the viewer counts as an admin for a comment on siteID. The admin flag of a
@@ -1603,6 +1655,19 @@ func (f *userFlagCache) flag(flag engine.Flag, siteID, userID string) bool {
 		return false
 	}
 	f.flags[req] = v
+	return v
+}
+
+func (f *userFlagCache) website(siteID, userID string) string {
+	key := engine.FlagRequest{Locator: store.Locator{SiteID: siteID}, UserID: userID}
+	if v, ok := f.websiteM[key]; ok {
+		return v
+	}
+	v, err := f.s.GetUserWebsite(siteID, userID)
+	if err != nil {
+		return "" // don't cache on error, retry on the next comment for this user
+	}
+	f.websiteM[key] = v
 	return v
 }
 

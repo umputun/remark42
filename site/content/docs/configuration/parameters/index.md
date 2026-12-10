@@ -167,6 +167,7 @@ services:
 | restricted-names               | RESTRICTED_NAMES               |                         | names that anonymous users and non-admin email users cannot take, compared with the whole name case-insensitively; a user with such a name is blocked. Names from other sign-in methods are not checked, _multi_ |
 | edit-time                      | EDIT_TIME                      | `5m`                    | how long the author can edit or delete a comment; `0` disables both, and staged image cleanup with them. Admins edit and delete their own comments at any time with `ADMIN_EDIT` |
 | admin-edit                     | ADMIN_EDIT                     | `false`                 | let admins edit and delete their own comments at any time, `EDIT_TIME=0` included |
+| user-website                   | USER_WEBSITE                   | `false`                 | let users set a website, shown in their profile          |
 | read-age                       | READONLY_AGE                   | `0`                     | read-only age of comments, days                          |
 | premoderation                  | PREMODERATION                  | `none`                  | hold comments for approval, see [Premoderation](https://remark42.com/docs/configuration/premoderation/). `none` approves every comment, `all` holds every comment, `first` holds a user's comments until one of them is approved, and `links` holds a comment that contains a link until its author has a published comment with a link. Admins and verified users are never held |
 | image-proxy.http2https         | IMAGE_PROXY_HTTP2HTTPS         | `false`                 | enable HTTP->HTTPS proxy for images; has no effect when `REMARK_URL` is http |
@@ -315,6 +316,16 @@ The following list of command-line options is deprecated and might be removed in
 | notify.telegram.api | telegram.api-url | NOTIFY_TELEGRAM_API | TELEGRAM_API_URL | `https://api.telegram.org/bot` | Telegram API prefix; used as `telegram.api-url` only when it ends in `/bot` and `telegram.api-url` is not set | 1.9.0 |
 
 </details>
+
+## User website
+
+With `USER_WEBSITE=true` a signed-in user can add a website from their own profile panel (click on your name, then «Add your website»). It is shown under the user id in the profile panel that opens when someone clicks the user's name, as a `rel="nofollow ugc"` link, so it carries no search ranking value for spammers.
+
+- Only absolute `http` and `https` URLs with a domain name are accepted: no credentials, `localhost` or IP addresses, including the forms browsers read as IPv4 such as `127.1` or `0x7f.0.0.1`. `example.com` is stored as `https://example.com` and an internationalized domain in punycode. The check is on the URL only: the domain is not resolved.
+- The website is part of the native backup and is restored with it, whether `USER_WEBSITE` is on or off.
+- The website is a user detail, like the subscription email: it is not part of the token or the stored comments, it is removed with the rest of the user data on a deletion request, and blocked users don't show it.
+- Admins can set or remove any user's website with `PUT /api/v1/admin/website/{userid}?site=…` (`{"website": "…"}`) and `DELETE /api/v1/admin/website/{userid}?site=…`.
+- The WordPress importer stores each comment's `comment_author_url` as the website of its author.
 
 ## Admin users
 

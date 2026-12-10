@@ -309,6 +309,17 @@ _returned ID should be appended to load image URL on the caller side_
 - `DELETE /api/v1/telegram?site=site-id` - removes user's Telegram subscription, _auth required_
 - `GET /api/v1/qr/telegram?url=https://t.me/...` - PNG with the QR code of a `https://t.me/` link, used for Telegram sign-in and subscription
 
+## User Website
+
+Available when the server runs with `USER_WEBSITE=true`; otherwise these return `403`. `/api/v1/config` reports the setting as `user_website`.
+
+- `GET /api/v1/website?site=site-id` - get the current user's website, _auth required_
+- `PUT /api/v1/website?site=site-id` - set the current user's website, _auth required_
+
+  Body `{"website": "https://example.com"}`. Only `http`/`https` URLs with a domain name are accepted, not IP addresses or `localhost` (`400` otherwise), and the normalized value is returned. An empty value removes the website.
+
+  The website is added as `user.website` to the comments of that user in every response, and shown in the user's profile panel.
+
 ## Admin
 
 - `DELETE /api/v1/admin/comment/{id}?site=site-id&url=post-url` - delete comment by `id`
@@ -340,6 +351,8 @@ http://oldsite.com/from-old-page/1 https://newsite.com/to-new-page/1
 - `DELETE /api/v1/admin/user/{userid}?site=site-id` - delete the user's comments and stored details; succeeds even if the user has no comments or is already absent. The comments stay as deleted placeholders without the text and the user's name. The pictures the user uploaded that the user's comments show are removed too, except those that another user's comment on the same posts shows. The avatar is kept, since every site of the instance shares it
 - `PUT /api/v1/admin/readonly?site=site-id&url=post-url&ro=1` - set (`ro=1`) or clear (any other value) read-only status. A post that is read-only by `READONLY_AGE` cannot be cleared and gets 403
 - `PUT /api/v1/admin/verify/{userid}?site=site-id&verified=1` - set (`verified=1`) or clear (any other value) verified status
+- `PUT /api/v1/admin/website/{userid}?site=site-id` - set a user's website, body `{"website": "https://example.com"}`; an empty value removes it
+- `DELETE /api/v1/admin/website/{userid}?site=site-id` - remove a user's website
 - `PUT /api/v1/admin/title/{id}?site=site-id&url=post-url` - set the comment's `title` to the title of the post page
 - `GET /api/v1/admin/deleteme?site=site-id&token=token` - process a user's deleteme request; a token older than three months gets 403, and already-deleted or dataless users return success (idempotent). Removes the comments, stored details and pictures as `DELETE /api/v1/admin/user/{userid}` does, and the avatar named in the token
 

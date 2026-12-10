@@ -260,3 +260,48 @@
   height: 35px;
   flex-shrink: 0;
 }
+
+/* the user's website under the id, and on one's own profile the form that changes it */
+.profile-website {
+  display: block;
+  max-width: 100%;
+  margin-block-start: 6px;
+  overflow: hidden;
+  color: rgb(var(--primary-color));
+  font-size: 13px;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &:hover,
+  &:focus-visible {
+    text-decoration: underline;
+  }
+}
+
+.profile-website-toggle {
+  margin-block-start: 6px;
+  padding: 0;
+}
+
+.profile-website-form {
+  margin-block-start: 8px;
+}
+
+.profile-website-input {
+  width: 100%;
+}
+
+.profile-website-error {
+  margin: 4px 0 0;
+  color: rgb(var(--error-color));
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.profile-website-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 6px;
+}
