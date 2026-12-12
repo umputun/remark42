@@ -1,14 +1,30 @@
+/* where the last column, the switches, does not fit beside the reader's name, it moves to a line of its own
+   under it */
 .auth-panel {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
+  row-gap: 4px;
   font-size: 14px;
   line-height: 16px;
   align-items: center;
 }
 
 .auth-panel-column:last-child {
-  margin-inline-start: 8px;
   text-align: end;
+}
+
+/* the space before the last column, kept on the column before it, since the switches start their space
+   early. An empty column keeps none */
+.auth-panel-column:not(:empty):has(+ .auth-panel-column:last-child) {
+  margin-inline-end: 8px;
+}
+
+/* a sentence between the two, such as the note on cookies, stays on the first line, wrapping within it,
+   and is no wider than its text */
+.auth-panel-column:not(:first-child, :last-child) {
+  flex: 1 1 0;
+  max-width: max-content;
 }
 
 /* a link inside a sentence of the panel's text: the underline marks it, as its color alone is
@@ -17,10 +33,29 @@
   text-decoration: underline;
 }
 
-.auth-panel-column_separated > * + * {
+/* every switch has a bullet in the space before it, and every line of them starts at the column's edge, so
+   the column starts that space early and clips it: the bullet that would open a line is cut off with it,
+   and the 4px left of the space before the switch is room for a focus ring */
+.auth-panel-column_separated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-inline-start: -20px;
+  clip-path: inset(-4px -4px -4px 16px);
+}
+
+[dir='rtl'] .auth-panel-column_separated {
+  clip-path: inset(-4px 16px -4px -4px);
+}
+
+.auth-panel-column_separated:empty {
+  margin-inline-start: 0;
+}
+
+.auth-panel-column_separated > * {
   position: relative;
-  display: inline-block;
   margin-inline-start: 20px;
+  white-space: nowrap;
 
   &::before {
     position: absolute;
