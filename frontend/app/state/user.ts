@@ -131,6 +131,24 @@ export function fetchHiddenUsers(): void {
   });
 }
 
+/**
+ * Makes this frame follow the hidden users another one changes: the reader's profile, a document of
+ * its own, or the widget in another tab. The browser tells every other frame of the origin when the
+ * record changes, and the comments are loaded again, since loading is what marks the hidden ones
+ */
+export function followHiddenUsersAcrossFrames(): void {
+  window.addEventListener('storage', (event) => {
+    // a key of null is the whole storage cleared
+    if (event.key !== LS_HIDDEN_USERS_KEY && event.key !== null) {
+      return;
+    }
+    fetchHiddenUsers();
+    reloadComments().catch((e: unknown) => {
+      console.error('Remark42: failed to reload comments', e);
+    });
+  });
+}
+
 export function hideUser(user: User): void {
   setItem(LS_HIDDEN_USERS_KEY, JSON.stringify({ ...getHiddenUsers(), [user.id]: user }));
   change((s) => {

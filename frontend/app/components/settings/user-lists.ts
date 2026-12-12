@@ -1,4 +1,5 @@
-// The settings page of the widget, with the hidden and blocked users, in plain TypeScript.
+// The settings page of the widget, with the hidden and blocked users, in plain TypeScript. The
+// reader's own profile shows the hidden users with it too.
 // mountSettings fills an element the caller owns; update() redraws it in place and destroy()
 // makes its buttons inert. Each button calls the handler of the latest props.
 //

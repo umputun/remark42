@@ -9,7 +9,7 @@ import { NODE_ID, THEMES } from './common/constants.ts';
 import type { Theme } from './common/types.ts';
 import { StaticStore } from './common/static-store.ts';
 import { getConfig } from './common/api.ts';
-import { fetchHiddenUsers, followReaderAcrossFrames, setTheme } from './state/user.ts';
+import { fetchHiddenUsers, followHiddenUsersAcrossFrames, followReaderAcrossFrames, setTheme } from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
 import { locale, rawParams, theme } from './common/settings.ts';
 
@@ -75,6 +75,7 @@ async function init(): Promise<void> {
   restoreCollapsedThreads();
   if (rawParams.page !== 'profile') {
     followReaderAcrossFrames();
+    followHiddenUsersAcrossFrames();
   }
 
   const config = await getConfig();
