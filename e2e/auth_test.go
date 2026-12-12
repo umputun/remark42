@@ -97,6 +97,34 @@ func TestAuth_AnonymousSignsIn(t *testing.T) {
 	assert.Contains(t, name, "anon.tester-1")
 }
 
+// TestAuth_PostsBesideTheSiteXSRFCookie posts as a reader whose browser lists another XSRF-TOKEN
+// cookie ahead of remark42's. A site that sets one on its parent domain hands it to remark42 on a
+// subdomain as well, and the older of the two comes first; sent alone, it fails every post with an
+// xsrf mismatch while the reader still appears signed in. The suite's hosts are single names that
+// cannot share a parent domain, so the cookie is set on the path of the widget's own document, which
+// a browser lists ahead of the root path whatever their age
+func TestAuth_PostsBesideTheSiteXSRFCookie(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+
+	body := frame.Locator("body")
+	_, err := body.Evaluate(`() => { document.cookie = 'XSRF-TOKEN=site-token; Path=/web'; }`, nil)
+	require.NoError(t, err)
+	signInAnon(t, page, frame, anonName("sitexsrf"))
+
+	// the site's cookie has to be listed first, or the case passes without the defect it is about
+	listed, err := body.Evaluate(`() => document.cookie.split('; ').filter((c) => c.startsWith('XSRF-TOKEN='))`, nil)
+	require.NoError(t, err)
+	values, ok := listed.([]any)
+	require.True(t, ok, "unexpected shape from the page: %#v", listed)
+	require.Len(t, values, 2, "both xsrf cookies are listed")
+	require.Equal(t, "XSRF-TOKEN=site-token", values[0], "the site's cookie is listed first")
+
+	postComment(t, frame, "posted beside a foreign xsrf cookie "+anonName("sitexsrf"))
+}
+
 // TestAuth_NameFieldAppliesItsPattern checks the browser compiles the name field's pattern. A
 // browser compiles it with the v flag, under which a bare hyphen in a class is a syntax error, and
 // a pattern that does not compile is ignored: every name is then valid, and the ones the server

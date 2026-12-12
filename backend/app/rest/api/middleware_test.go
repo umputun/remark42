@@ -1563,3 +1563,96 @@ func TestRest_makeHTTPServerWriteByteTimeout(t *testing.T) {
 	srv = (&Rest{writeStallTimeout: time.Second}).makeHTTPServer("127.0.0.1", 8080, http.NotFoundHandler())
 	assert.Equal(t, time.Second, srv.HTTP2.WriteByteTimeout)
 }
+
+// a site that sets its own XSRF-TOKEN on its parent domain gives the widget on a subdomain two
+// cookies of the name. The widget sends both, and the request is let in on the one that is its
+// session's, wherever it stands in the list, over http and https alike. A list without it, or a
+// single foreign token, is still refused
+func TestRest_XSRFTokenList(t *testing.T) {
+	for _, remarkURL := range []string{"https://demo.remark42.com", "http://demo.remark42.com"} {
+		t.Run(remarkURL, func(t *testing.T) {
+			ts, srv := startupT(t, func(srv *Rest) { srv.RemarkURL = remarkURL })
+			claims, err := srv.Authenticator.TokenService().Parse(devToken)
+			require.NoError(t, err)
+			id := claims.ID
+			require.NotEmpty(t, id)
+
+			client := http.Client{Timeout: 5 * time.Second}
+			defer client.CloseIdleConnections()
+			post := func(cookie, xsrf string) int {
+				body := `{"text": "test 123", "locator":{"url": "https://radio-t.com/xsrf-list", "site": "remark42"}}`
+				req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", strings.NewReader(body))
+				require.NoError(t, err)
+				req.Header.Set("Cookie", cookie)
+				req.Header.Set("X-XSRF-TOKEN", xsrf)
+				resp, err := client.Do(req)
+				require.NoError(t, err)
+				require.NoError(t, resp.Body.Close())
+				return resp.StatusCode
+			}
+
+			ours := "JWT=" + devToken
+			for _, tc := range []struct {
+				name, cookie, xsrf string
+				want               int
+			}{
+				{"the site's token first", "XSRF-TOKEN=site; " + ours + "; XSRF-TOKEN=" + id, "site, " + id, http.StatusCreated},
+				{"the site's token last", ours, id + ", site", http.StatusCreated},
+				{"without spaces", ours, "site," + id, http.StatusCreated},
+				{"the session's alone", ours, id, http.StatusCreated},
+				{"a list without the session's", ours, "site, other", http.StatusUnauthorized},
+				{"a foreign token alone", ours, "site", http.StatusUnauthorized},
+				{"commas only", ours, ", ,", http.StatusUnauthorized},
+			} {
+				assert.Equal(t, tc.want, post(tc.cookie, tc.xsrf), tc.name)
+			}
+		})
+	}
+}
+
+func TestPickXSRFToken(t *testing.T) {
+	tokens := token.NewService(token.Opts{SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+		TokenDuration: time.Hour, CookieDuration: time.Hour})
+	sign := func(id string) string {
+		tkn, err := tokens.Token(token.Claims{RegisteredClaims: jwt.RegisteredClaims{ID: id, Audience: jwt.ClaimStrings{"remark42"},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}, User: &token.User{ID: "u1", Name: "u"}})
+		require.NoError(t, err)
+		return tkn
+	}
+
+	var got []string
+	h := pickXSRFToken(tokens)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = r.Header.Values("X-XSRF-TOKEN")
+	}))
+	run := func(cookie, xsrf string) []string {
+		got = nil
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/comment", http.NoBody)
+		if cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+		if xsrf != "" {
+			req.Header.Set("X-XSRF-TOKEN", xsrf)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return got
+	}
+
+	ours, embedded := sign("id-ours"), sign("id-embedded")
+	assert.Equal(t, []string{"id-ours"}, run("JWT="+ours, "site, id-ours"))
+	assert.Equal(t, []string{"id-ours"}, run("JWT="+ours, "id-ours, site"))
+	assert.Equal(t, []string{"id-embedded"}, run(embeddedJWTCookie+"="+embedded, "site, id-embedded"),
+		"the embedded session's token counts as well")
+	assert.Equal(t, []string{"id-ours"}, run("JWT=garbage; JWT="+ours, "site, id-ours"),
+		"a JWT cookie that does not parse is passed over")
+	assert.Equal(t, []string{"site"}, run("JWT="+ours, "site, other"), "with no match the first is kept")
+	assert.Equal(t, []string{"site"}, run("", "site, id-ours"), "with no session the first is kept")
+	assert.Nil(t, run("JWT="+ours, " , "), "a list of nothing leaves no header")
+	assert.Equal(t, []string{"just-one"}, run("JWT="+ours, "just-one"), "a single token is left as it is")
+	assert.Nil(t, run("JWT="+ours, ""))
+
+	// the list and the cookies read are bounded
+	long := strings.Repeat("x, ", maxXSRFCandidates) + "id-ours"
+	assert.Equal(t, []string{"x"}, run("JWT="+ours, long), "a token past the bound is not looked at")
+	many := strings.Repeat("JWT=garbage; ", maxXSRFCandidates) + "JWT=" + ours
+	assert.Equal(t, []string{"site"}, run(many, "site, id-ours"), "a JWT cookie past the bound is not read")
+}

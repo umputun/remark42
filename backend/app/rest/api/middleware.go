@@ -452,6 +452,74 @@ func (p panicLog) Logf(format string, args ...any) {
 	rest.MaskedLog{L: p.l}.Logf(format, args...)
 }
 
+// maxXSRFCandidates bounds the xsrf tokens a request may offer, and the JWT cookies read to match them
+const maxXSRFCandidates = 8
+
+// pickXSRFToken narrows a request's list of xsrf tokens down to the token of its session. The widget
+// reads the token from the xsrf cookie, and a site that sets a cookie of the same name on its parent
+// domain gives a widget on a subdomain two of them, with nothing to tell which one is remark42's. It
+// sends them all then, joined with commas, and this keeps the one that is the id of a JWT cookie the
+// request carries, under the ordinary name or the embedded one, so everything after it sees a single
+// token as before. The token is the id of a session this server signed, which a page on another site
+// cannot read, so a list proves no less than a single token does. With no match the first is kept,
+// which fails the check as the widget's first pick used to.
+func pickXSRFToken(tokens *token.Service) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			offered := r.Header.Get(xsrfHeader)
+			if !strings.Contains(offered, ",") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			candidates := make([]string, 0, maxXSRFCandidates)
+			for v := range strings.SplitSeq(offered, ",") {
+				if v = strings.TrimSpace(v); v != "" {
+					candidates = append(candidates, v)
+				}
+				if len(candidates) == maxXSRFCandidates {
+					break
+				}
+			}
+			pick := ""
+			if len(candidates) > 0 {
+				pick = candidates[0]
+			}
+			ids := sessionIDs(r, tokens)
+			for _, c := range candidates {
+				if slices.Contains(ids, c) {
+					pick = c
+					break
+				}
+			}
+			r = r.Clone(r.Context())
+			r.Header.Del(xsrfHeader)
+			if pick != "" {
+				r.Header.Set(xsrfHeader, pick)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// sessionIDs returns the ids of the JWT cookies r carries that tokens accepts, ordinary and embedded
+func sessionIDs(r *http.Request, tokens *token.Service) []string {
+	var ids []string
+	seen := 0
+	for _, c := range r.Cookies() {
+		if c.Name != authJWTCookie && c.Name != embeddedJWTCookie {
+			continue
+		}
+		seen++
+		if seen > maxXSRFCandidates {
+			break
+		}
+		if claims, err := tokens.Parse(c.Value); err == nil && claims.ID != "" {
+			ids = append(ids, claims.ID)
+		}
+	}
+	return ids
+}
+
 // partitionedCookieHeader is what a client sends, with the value "1", to be given the cookies of a
 // framed widget, see handoffs.sessions. The widget sends it when the page framing it is on another host
 const partitionedCookieHeader = "X-Remark42-Partitioned-Cookie"
