@@ -1,6 +1,7 @@
 import { isJwtExpired } from '../../common/fetcher-core.ts';
 import { StaticStore } from '../../common/static-store.ts';
-import type { FormProvider, OAuthProvider } from '../../common/types.ts';
+import { sha1Hex } from '../../common/sha1.ts';
+import type { FormProvider, OAuthProvider, User } from '../../common/types.ts';
 
 import type { messages } from './auth.messages.ts';
 import { getItem, setItem } from '../../common/local-storage.ts';
@@ -47,6 +48,20 @@ export function persistEmail(email: string) {
 
 export function getPersistedEmail() {
   return getItem(LS_EMAIL_KEY) || '';
+}
+
+/**
+ * The address the reader signed in with, when this browser still holds it: the server names a
+ * reader signed in by email after the SHA-1 of the address, so an address left by another reader
+ * of the browser does not match. Empty for everyone else
+ */
+export function signInAddress(user: User | null): string {
+  const address = getPersistedEmail();
+  // the subscription refuses an address with "?" or "#", which sign-in takes, so one click would fail
+  if (!address || /[?#]/.test(address)) {
+    return '';
+  }
+  return user?.id === `email_${sha1Hex(address)}` ? address : '';
 }
 
 export function resetPersistedEmail() {

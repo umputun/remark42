@@ -17,6 +17,8 @@ export const defaultSort = parseSorting(rawParams.default_sort) ?? DEFAULT_SORT;
 export const maxShownComments = parseMaxShownComments(rawParams.max_shown_comments);
 export const isEmailSubscription = rawParams.show_email_subscription !== 'false';
 export const isTelegramSubscription = rawParams.show_telegram_subscription !== 'false';
+/** whether a reader without a subscription is offered one under the comment they have just posted */
+export const isSubscriptionOffer = rawParams.show_subscription_offer !== 'false';
 export const isRssSubscription = rawParams.show_rss_subscription === undefined ||
   rawParams.show_rss_subscription !== 'false';
 export const theme = (rawParams.theme = includes(THEMES, rawParams.theme) ? rawParams.theme : THEMES[0]);

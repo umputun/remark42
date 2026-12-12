@@ -6,10 +6,16 @@ import type { State } from './state.ts';
 
 type Lists = Pick<State, 'user' | 'bannedUsers' | 'hiddenUsers'>;
 
-/** whether the reader gets emails about new comments. Nobody signed in stays nobody */
-export function setSubscribed(s: Lists, subscribed: boolean): void {
-  if (s.user !== null) {
+/** whether replies to the reader come by the channel given. Nobody signed in stays nobody */
+export function setSubscribed(s: Lists, channel: 'email' | 'telegram', subscribed: boolean): void {
+  if (s.user === null) {
+    return;
+  }
+  // the same reader when nothing changes, so nothing is drawn again for it
+  if (channel === 'email' && Boolean(s.user.email_subscription) !== subscribed) {
     s.user = { ...s.user, email_subscription: subscribed };
+  } else if (channel === 'telegram' && Boolean(s.user.telegram_subscription) !== subscribed) {
+    s.user = { ...s.user, telegram_subscription: subscribed };
   }
 }
 

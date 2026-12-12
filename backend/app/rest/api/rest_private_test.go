@@ -2636,6 +2636,11 @@ func TestRest_TelegramNotification(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, code, body)
 	assert.Equal(t, `{"code":17,"details":"telegram notifications are not enabled","error":"not enabled"}`+"\n", body)
 
+	// get user information to verify lack of the subscription
+	user := callJSON[store.User](t, http.MethodGet, ts.URL+"/api/v1/user?site=remark42", "", devToken)
+	assert.Equal(t, store.User{Name: "developer one", ID: "provider1_dev", TelegramSubscription: false,
+		Picture: "http://example.com/pic.png", IP: "127.0.0.1", SiteID: "remark42"}, user)
+
 	mockTlgrm := &mockTelegram{notVerified: true, site: "unknown_site"}
 	srv.privRest.telegramService = mockTlgrm
 	// send confirmation token for telegram
@@ -2672,8 +2677,8 @@ func TestRest_TelegramNotification(t *testing.T) {
 	assert.Equal(t, `{"updated":true}`+"\n", body, "the answer does not name the chat the bot was started from")
 
 	// get user information to verify the subscription
-	user := callJSON[store.User](t, http.MethodGet, ts.URL+"/api/v1/user?site=remark42", "", devToken)
-	assert.Equal(t, store.User{Name: "developer one", ID: "provider1_dev",
+	user = callJSON[store.User](t, http.MethodGet, ts.URL+"/api/v1/user?site=remark42", "", devToken)
+	assert.Equal(t, store.User{Name: "developer one", ID: "provider1_dev", TelegramSubscription: true,
 		Picture: "http://example.com/pic.png", IP: "127.0.0.1", SiteID: "remark42"}, user)
 
 	// create child comment from another user, telegram notification expected
@@ -2686,6 +2691,8 @@ func TestRest_TelegramNotification(t *testing.T) {
 	// delete user's telegram
 	body, code = call(t, http.MethodDelete, ts.URL+"/api/v1/telegram?site=remark42", "", devToken)
 	assert.Equal(t, http.StatusOK, code, body)
+	user = callJSON[store.User](t, http.MethodGet, ts.URL+"/api/v1/user?site=remark42", "", devToken)
+	assert.False(t, user.TelegramSubscription, "the subscription is gone once deleted")
 
 	// create child comment from another user, no telegram notification
 	body, code = call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42",

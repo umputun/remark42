@@ -28,6 +28,8 @@ function showReader(user: User | null, closeForm: boolean) {
   change((s) => {
     s.user = user;
     if (closeForm) s.comments.activeComment = null;
+    // the offer was made to the reader who posted the comment
+    s.subscriptionOffer = null;
   });
   reloadComments().catch((e: unknown) => {
     console.error('Remark42: failed to reload comments', e);
@@ -80,8 +82,8 @@ export async function signout(): Promise<void> {
   readerSync.announce('signout');
 }
 
-export function setUserSubscribed(subscribed: boolean): void {
-  change((s) => setSubscribed(s, subscribed));
+export function setUserSubscribed(channel: 'email' | 'telegram', subscribed: boolean): void {
+  change((s) => setSubscribed(s, channel, subscribed));
 }
 
 export function setTheme(theme: Theme): void {

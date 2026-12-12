@@ -111,6 +111,20 @@
   line-height: 1;
 }
 
+.comment-form-replies,
+.comment-form-feed {
+  margin-bottom: 5px;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.comment-form-replies-icon {
+  margin-inline-end: 4px;
+  color: rgb(var(--primary-color));
+}
+
 .comment-form-preview-wrapper {
   overflow: hidden;
 }

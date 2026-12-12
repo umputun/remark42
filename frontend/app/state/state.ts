@@ -65,6 +65,8 @@ export interface State {
    */
   lastVisit: string | null;
   comments: CommentsState;
+  /** the comment the reader has just posted that holds the offer of a subscription to replies */
+  subscriptionOffer: Comment['id'] | null;
 }
 
 export function createState(): State {
@@ -88,6 +90,7 @@ export function createState(): State {
       pinnedComments: [],
       revision: 0,
     },
+    subscriptionOffer: null,
   };
 }
 

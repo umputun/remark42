@@ -24,6 +24,7 @@ aliases:
 - **`locale`** `: enum` (optional, `'en'` by default) – interface localization, [check possible localizations](#locales)
 - **`show_email_subscription`** `: boolean` (optional, `true` by default) – shows the email subscription control when email notifications for users are enabled on the backend; `false` hides it from readers and does not affect admin notifications
 - **`show_telegram_subscription`** `: boolean` (optional, `true` by default) – shows Telegram subscription controls when Telegram user notifications are enabled on the backend
+- **`show_subscription_offer`** `: boolean` (optional, `true` by default) – offers a registered reader with no email or Telegram subscription to subscribe to replies, in a box under the comment they have just posted, see [Notifications](/docs/configuration/notifications/); `false` turns the box off and leaves the subscription line under the comment form as it is
 - **`show_rss_subscription`** `: boolean` (optional, `true` by default) – enables RSS subscription feature in interface
 - **`simple_view`** `: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
 - **`no_footer`** `: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
@@ -47,6 +48,7 @@ var remark_config = {
   locale: "es",
   show_email_subscription: false,
   show_telegram_subscription: false,
+  show_subscription_offer: false,
   show_rss_subscription: false,
   simple_view: true,
   no_footer: false,

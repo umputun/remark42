@@ -4,11 +4,12 @@
 // The step and the link are kept in sessionStorage, per site and user, so closing and opening the
 // panel, or reloading the page, does not ask for a new link while the server still keeps the old one.
 
-import { readStored, writeStored } from '../../../hooks/session-storage.ts';
+import { readStored, type SessionStore, writeStored } from '../../../hooks/session-storage.ts';
 import { telegramCurrentSubscribtion, telegramSubscribe, telegramUnsubcribe } from '../../../common/api.ts';
 import { element, placeChildren } from '../../../common/dom.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
 import { siteId } from '../../../common/settings.ts';
+import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { buttonElement } from '../../button/button-element.ts';
 import { preloaderElement } from '../../preloader-element.ts';
@@ -39,7 +40,27 @@ export function mountSubscribeByTelegram(root: HTMLElement, initial: User | null
     buttonTitle: intl.formatMessage(messages.subscribeByTelegram),
     onlyRegistered: intl.formatMessage(messages.onlyRegisteredUsers),
   };
-  return subscriptionDropdown(root, initial, labels, (items, user) => telegramForm(items, user?.id ?? ''));
+  return subscriptionDropdown(root, initial, labels, (items, user) => telegramForm(items, user));
+}
+
+/** what the panel keeps for the page view where the browser refuses the frame its storage */
+const memory: Map<string, string> = new Map();
+const memoryStore: SessionStore = {
+  getItem: (key) => memory.get(key) ?? null,
+  setItem: (key, value) => {
+    memory.set(key, value);
+  },
+};
+
+/** sessionStorage, or a store for the page view where the browser refuses the frame its storage */
+function sessionStore(): SessionStore {
+  let store: SessionStore = memoryStore;
+  try {
+    store = window.sessionStorage;
+  } catch {
+    // reading the property throws where storage is refused; the store for the page view stays
+  }
+  return store;
 }
 
 /**
@@ -47,17 +68,30 @@ export function mountSubscribeByTelegram(root: HTMLElement, initial: User | null
  *
  * @param slot  the element whose children the form sets
  */
-function telegramForm(slot: HTMLElement, userId: string) {
+function telegramForm(slot: HTMLElement, user: User | null) {
+  const userId = user?.id ?? '';
   // sessionStorage outlives a sign-out, and the server issues a link to one user of one site, so
   // the state is kept per site and user and the next user of the tab gets a link of their own
   const owner = `${encodeURIComponent(siteId)}/${encodeURIComponent(userId)}`;
   const stepKey = `telegram-subscription-step/${owner}`;
   const linkKey = `telegram-subscription-telegram/${owner}`;
   // read once the panel opens: where the browser blocks storage in a frame, reading it throws, and
-  // the closed button must still draw
-  const storage = sessionStorage;
+  // the closed button must still draw. The panel then keeps its link for the page view, the
+  // subscription coming from the server
+  const storage = sessionStore();
   let step: Step = readStored(storage, stepKey, 'initial') as Step;
   let telegram: TelegramLinkState | null = readStored(storage, linkKey, null) as TelegramLinkState | null;
+  // the server knows the subscription, which the reader may have started or ended in another tab, so
+  // it decides between subscribed and not; the stored step keeps the link of a subscription under way.
+  // A link that ended in a subscription was used up, so it goes when the subscription has gone
+  if (user?.telegram_subscription) {
+    step = 'subscribed';
+  } else if (step === 'subscribed') {
+    step = 'initial';
+    writeStored(storage, stepKey, step);
+    telegram = null;
+    writeStored(storage, linkKey, null);
+  }
   let loading = false;
   let error: string | null = null;
   let destroyed = false;
@@ -83,6 +117,9 @@ function telegramForm(slot: HTMLElement, userId: string) {
   function setStep(next: Step) {
     step = next;
     writeStored(storage, stepKey, step);
+    if (next !== 'initial') {
+      setUserSubscribed('telegram', next === 'subscribed');
+    }
   }
 
   function setLink(next: TelegramLinkState | null) {

@@ -23,6 +23,9 @@ export const LS_SORT_KEY = '__remarkSort';
 /** localstorage key for email of logged in user */
 export const LS_EMAIL_KEY = '__remarkEmail';
 
+/** localstorage key for the sites where the reader pressed "Don't ask again" on the subscription offer */
+export const LS_NO_SUBSCRIPTION_OFFER_KEY = '__remarkNoSubscriptionOffer';
+
 export const THEMES: Theme[] = ['light', 'dark'];
 export const IS_MOBILE = /Android|webOS|iPhone|iPad|iPod|Opera Mini|Windows Phone/i.test(navigator.userAgent);
 

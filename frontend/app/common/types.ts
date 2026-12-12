@@ -6,7 +6,10 @@ export type User = {
   admin: boolean;
   block: boolean;
   verified: boolean;
+  /** replies to the reader come by email; set by GET /user with a site */
   email_subscription?: boolean;
+  /** replies to the reader come by Telegram; set by GET /user with a site */
+  telegram_subscription?: boolean;
   paid_sub?: boolean;
 };
 

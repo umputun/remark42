@@ -17,6 +17,7 @@ export function subscriptionDropdown<F extends { update(user: User | null): void
   openForm: (items: HTMLDivElement, user: User | null, control: DropdownControl) => F,
 ) {
   let user = initial;
+  let title = labels.title;
   let form: F | null = null;
 
   const dropdown = dropdownElement(root, dropdownProps(), (items, control) => {
@@ -32,15 +33,17 @@ export function subscriptionDropdown<F extends { update(user: User | null): void
   function dropdownProps() {
     const anonymous = isUserAnonymous(user);
     return {
-      title: labels.title,
+      title,
       disabled: anonymous,
       buttonTitle: anonymous ? labels.onlyRegistered : labels.buttonTitle,
     };
   }
 
   return {
-    update(next: User | null) {
+    /** @param nextTitle  the control's text, as the sentence around it words it */
+    update(next: User | null, nextTitle: string = title) {
       user = next;
+      title = nextTitle;
       dropdown.update(dropdownProps());
       form?.update(user);
     },

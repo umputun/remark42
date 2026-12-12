@@ -400,6 +400,12 @@ func (s *private) userInfoCtrl(w http.ResponseWriter, r *http.Request) {
 		if email != "" {
 			user.EmailSubscription = true
 		}
+
+		telegram, err := s.dataService.GetUserTelegram(siteID, user.ID)
+		if err != nil {
+			log.Printf("[WARN] can't read telegram for %s, %v", user.ID, err)
+		}
+		user.TelegramSubscription = telegram != ""
 	}
 
 	R.RenderJSON(w, user)

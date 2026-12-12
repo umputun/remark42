@@ -1,0 +1,106 @@
+/* the offer of a subscription to replies, under the comment the reader has just posted */
+.subscription-offer {
+  position: relative;
+  box-sizing: border-box;
+  max-width: 460px;
+  margin: 10px 0 4px;
+  padding: 12px;
+  border-radius: 4px;
+  background: rgb(var(--secondary-background-color));
+  color: rgb(var(--primary-text-color));
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.subscription-offer-title {
+  padding-inline-end: 24px;
+  font-weight: 600;
+}
+
+.subscription-offer-text {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.75;
+  overflow-wrap: anywhere;
+}
+
+.subscription-offer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.subscription-offer-address {
+  flex: 1 1 170px;
+  width: auto;
+  min-width: 0;
+}
+
+/* a long address wraps inside the button that carries it */
+.subscription-offer-button {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.subscription-offer-preloader {
+  margin: 0 auto;
+}
+
+.subscription-offer-telegram {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.subscription-offer-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.subscription-offer-decline {
+  margin-inline-start: auto;
+  font-weight: 400;
+}
+
+.subscription-offer-error {
+  margin-top: 8px;
+  padding: 6px 8px;
+  background: rgb(var(--error-background));
+  color: rgb(var(--error-color));
+  font-size: 12px;
+}
+
+.subscription-offer-close {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  padding: 0;
+  background: transparent;
+  color: rgb(var(--secondary-text-color));
+  cursor: pointer;
+
+  &:hover {
+    color: rgb(var(--primary-text-color));
+  }
+}

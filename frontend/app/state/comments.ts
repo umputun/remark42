@@ -11,6 +11,7 @@ import { createThreadLoading } from './loading.ts';
 import { change, state } from './state.ts';
 import type { CommentsState } from './state.ts';
 import { rememberVisit } from './visits.ts';
+import { offersAfterPosting } from './subscription-offer.ts';
 
 /**
  * how many comments the widget asks for at a time. The server answers with whole top-level threads,
@@ -43,7 +44,12 @@ export const { loadMoreComments, threadSettled } = loading;
 
 export async function addComment(text: string, title: string, pid?: Comment['id']): Promise<void> {
   const comment = await api.addComment({ text, title, pid });
-  change((s) => insertComment(s.comments, comment));
+  // a newer comment takes the offer over, and one posted after subscribing takes it away
+  const offer = offersAfterPosting(state.user);
+  change((s) => {
+    insertComment(s.comments, comment);
+    s.subscriptionOffer = offer ? comment.id : null;
+  });
 }
 
 export async function updateComment(id: Comment['id'], text: string): Promise<void> {

@@ -14,7 +14,7 @@ This documentation describes how to enable the email-related capabilities of Rem
 
 - email notifications for any users except anonymous:
 
-  GitHub or Google or any other kind of user gets the ability to get email notifications about new replies to their comments (and any of the responses down the tree):
+  GitHub or Google or any other kind of user gets the ability to get email notifications about new replies to their comments on the site (and any of the responses down the tree), from the line under the comment form or from the box offering it under a comment they have just posted, see [Notifications](/docs/configuration/notifications/):
 
   ![Email notifications subscription](images/email_notifications.png)
 
