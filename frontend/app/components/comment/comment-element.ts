@@ -29,6 +29,7 @@ import { verificationIcon } from '../icons.ts';
 import { type CommentFormProps, mountCommentForm } from '../comment-form/comment-form-element.ts';
 import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.ts';
+import { isSchemaItem, SCHEMA_COMMENT, SCHEMA_PERSON } from './schema-item.ts';
 import { type ActionsProps, mountActions } from './actions.ts';
 import { mountConfirmDialog } from '../confirm-dialog/confirm-dialog.ts';
 import { mountSubscriptionOffer } from '../subscription-offer/subscription-offer.ts';
@@ -66,6 +67,19 @@ export interface CommentProps {
   subscriptionOffer?: boolean;
   level?: number;
   mix?: string;
+  /** the ids of the direct replies drawn on the page, separated by spaces, which its schema.org item lists as its comments */
+  replyIds?: string;
+  /** the comment it replies to is a schema.org item, which lists this one among its comments */
+  parentItem?: boolean;
+}
+
+/** sets an attribute, or removes it for null, touching the node only when it changes */
+function setAttr(node: Element, name: string, value: string | null) {
+  if (value === null) {
+    node.removeAttribute(name);
+  } else if (node.getAttribute(name) !== value) {
+    node.setAttribute(name, value);
+  }
 }
 
 /** @param root  an empty article; its attributes and children are this component's */
@@ -675,6 +689,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       setId(id);
       destroyParts();
       placeChildren(root, [hiddenNote]);
+      describe(false, false);
       return;
     }
 
@@ -830,11 +845,38 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
     placeChildren(root, top);
     mountPlacedForm();
+    // the copies in the pinned block and in a profile are not described: the thread holds the
+    // comment itself
+    describe(props.view === 'main' && !props.disabled && isSchemaItem(o), bodyParts.includes(text));
     if (formClosedFrom !== undefined) {
       const opener = formClosedFrom;
       formClosedFrom = undefined;
       restoreFocus(opener);
     }
+  }
+
+  /**
+   * Describes the comment with schema.org microdata, or takes the description off: a Comment with
+   * its author, the time it was written, its address and its text. A reply stands beside the
+   * comment it answers, not inside it, so the comment answered names its replies by id
+   *
+   * @param withText  the text is on the page; a folded comment's is not
+   */
+  function describe(item: boolean, withText: boolean) {
+    const replies = item && props.replyIds
+      ? props.replyIds.split(' ').map((reply) => `${COMMENT_NODE_CLASSNAME_PREFIX}${reply}`)
+      : [];
+    setAttr(root, 'itemscope', item ? '' : null);
+    setAttr(root, 'itemtype', item ? SCHEMA_COMMENT : null);
+    setAttr(root, 'itemprop', item && props.parentItem ? 'comment' : null);
+    setAttr(root, 'itemref', replies.length > 0 ? replies.join(' ') : null);
+    setAttr(user, 'itemprop', item ? 'author' : null);
+    setAttr(user, 'itemscope', item ? '' : null);
+    setAttr(user, 'itemtype', item ? SCHEMA_PERSON : null);
+    setAttr(username, 'itemprop', item ? 'name' : null);
+    setAttr(time, 'itemprop', item ? 'url' : null);
+    setAttr(timeText, 'itemprop', item && timeText.hasAttribute('datetime') ? 'dateCreated' : null);
+    setAttr(text, 'itemprop', item && withText ? 'text' : null);
   }
 
   function setId(id: string | undefined) {
