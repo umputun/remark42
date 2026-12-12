@@ -75,6 +75,7 @@ services:
 | image.rpc.auth_user            | IMAGE_RPC_AUTH_USER            |                         | basic auth user name                                     |
 | image.rpc.auth_passwd          | IMAGE_RPC_AUTH_PASSWD          |                         | basic auth user password                                 |
 | image.disable                  | IMAGE_DISABLE                  | `false`                 | disable image uploads and strip images from new and edited comments; see [Disabling images](#disabling-images) for what it leaves alone |
+| image.hotlink-protection       | IMAGE_HOTLINK_PROTECTION       | `false`                 | refuse uploaded images to web pages on hosts other than the `REMARK_URL` host and `ALLOWED_HOSTS`; see [Hotlink protection](#hotlink-protection) |
 | image.max-size                 | IMAGE_MAX_SIZE                 | `5000000`               | max size of image file                                   |
 | image.resize-width             | IMAGE_RESIZE_WIDTH             | `2400`                  | width of a resized image                                 |
 | image.resize-height            | IMAGE_RESIZE_HEIGHT            | `900`                   | height of a resized image                                |
@@ -174,7 +175,7 @@ services:
 | emoji                          | EMOJI                          | `false`                 | enable emoji support; an `emoji.json` in the web root replaces the emoji table of both the comment form and the server |
 | simple-view                    | SIMPLE_VIEW                    | `false`                 | simplified comment form, without the formatting toolbar and preview |
 | proxy-cors                     | PROXY_CORS                     | `false`                 | disable internal CORS and delegate it to proxy; the proxy has to cover `/web/` as well as `/api/`, since a host page loads the widget scripts from there |
-| allowed-hosts                  | ALLOWED_HOSTS                  | enable all              | hosts allowed to embed comments, via CSP `frame-ancestors`, any host when empty, _multi_. Plain host entries, with the host of `REMARK_URL`, also limit the address a sign-in returns to; CSP keywords and entries with `*` do not count there. Page titles are fetched only from addresses on the listed domains and their subdomains and on the domain formed by the last two labels of the `REMARK_URL` host name and its subdomains; every redirect target is checked against the same domains |
+| allowed-hosts                  | ALLOWED_HOSTS                  | enable all              | hosts allowed to embed comments, via CSP `frame-ancestors`, any host when empty, _multi_. Plain host entries, with the host of `REMARK_URL`, also limit the address a sign-in returns to; CSP keywords and entries with `*` do not count there. Page titles are fetched only from addresses on the listed domains and their subdomains and on the domain formed by the last two labels of the `REMARK_URL` host name and its subdomains; every redirect target is checked against the same domains. With `IMAGE_HOTLINK_PROTECTION` set, pages on the listed hosts also get uploaded images |
 | address                        | REMARK_ADDRESS                 | all interfaces          | web server listening address                             |
 | port                           | REMARK_PORT                    | `8080`                  | web server port                                          |
 | web-root                       | REMARK_WEB_ROOT                | `./web`                 | web server root, supplies the frontend when it exists    |
@@ -285,6 +286,12 @@ What it does not do:
 - **The image proxy and cache are unchanged.** `--image-proxy.http2https` and `--image-proxy.cache-external` still apply to images in comments that were posted earlier.
 - **The markdown you typed is stored as typed.** The rendered comment has no image, but the edit form still shows the markdown you wrote, image line included, and saving it again removes the image again.
 - **The help page is generic.** The markdown help page the form links to still describes image syntax, since it is a static page that does not know the setting.
+
+## Hotlink protection
+
+`--image.hotlink-protection` (`IMAGE_HOTLINK_PROTECTION`) keeps other sites from embedding the images readers uploaded to Remark42. Uploaded images are shown only in the comments frame, which Remark42 serves from the `REMARK_URL` host: the last comments widget shows the text of comments, and notifications leave images out. With the setting on, a request for an uploaded image (`/api/v1/picture/...`) whose `Referer` is a web page on any other host gets `403`, other hosts of the same domain included, unless `ALLOWED_HOSTS` lists that host; an entry of the form `*.example.com` covers the subdomains of `example.com`, and keywords such as `'self'` add nothing.
+
+A request without a `Referer`, or with one that is not a web page, such as a mobile app's, is served as before. That covers an image opened on its own and readers whose browser or extension hides the referer. A web feed reader that shows the [RSS feeds](https://remark42.com/docs/contributing/api/#rss-feeds) on its own page sends that page as the referer, so it gets `403` for uploaded images in comments; desktop and mobile feed readers usually send none. A site determined to hotlink can hide its referer too, so this stops casual embedding on forums and social networks, not deliberate copying. Images linked from other sites through the image proxy are not covered.
 
 ## Outbound proxy
 

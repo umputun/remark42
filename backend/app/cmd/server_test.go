@@ -3080,3 +3080,13 @@ func (f *fakeStagingSince) StagingImagesSince() (time.Time, error) {
 	}
 	return f.since, f.err
 }
+
+func TestServerApp_HotlinkProtection(t *testing.T) {
+	app := startServerApp(t, nil)
+	assert.False(t, app.restSrv.HotlinkProtection, "off by default")
+	app = startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Image.HotlinkProtection = true
+		return o
+	})
+	assert.True(t, app.restSrv.HotlinkProtection)
+}

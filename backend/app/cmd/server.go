@@ -209,11 +209,12 @@ type ImageGroup struct {
 	Bolt struct {
 		File string `long:"file" env:"FILE" default:"./var/pictures.db" description:"images bolt file location"`
 	} `group:"bolt" namespace:"bolt" env-namespace:"BOLT"`
-	Disable      bool     `long:"disable" env:"DISABLE" description:"disable image uploads and strip images from new and edited comments"`
-	MaxSize      int      `long:"max-size" env:"MAX_SIZE" default:"5000000" description:"max size of image file"`
-	ResizeWidth  int      `long:"resize-width" env:"RESIZE_WIDTH" default:"2400" description:"width of a resized image"`
-	ResizeHeight int      `long:"resize-height" env:"RESIZE_HEIGHT" default:"900" description:"height of a resized image"`
-	RPC          RPCGroup `group:"rpc" namespace:"rpc" env-namespace:"RPC"`
+	Disable           bool     `long:"disable" env:"DISABLE" description:"disable image uploads and strip images from new and edited comments"`
+	HotlinkProtection bool     `long:"hotlink-protection" env:"HOTLINK_PROTECTION" description:"refuse uploaded images to web pages on hosts other than the REMARK_URL host and ALLOWED_HOSTS"`
+	MaxSize           int      `long:"max-size" env:"MAX_SIZE" default:"5000000" description:"max size of image file"`
+	ResizeWidth       int      `long:"resize-width" env:"RESIZE_WIDTH" default:"2400" description:"width of a resized image"`
+	ResizeHeight      int      `long:"resize-height" env:"RESIZE_HEIGHT" default:"900" description:"height of a resized image"`
+	RPC               RPCGroup `group:"rpc" namespace:"rpc" env-namespace:"RPC"`
 }
 
 // AvatarGroup defines options group for avatar params
@@ -782,6 +783,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		SimpleView:                 s.SimpleView,
 		ProxyCORS:                  s.ProxyCORS,
 		AllowedAncestors:           s.AllowedHosts,
+		HotlinkProtection:          s.Image.HotlinkProtection,
 		SendJWTHeader:              s.Auth.SendJWTHeader,
 		SubscribersOnly:            s.SubscribersOnly,
 		DisableSignature:           s.DisableSignature,

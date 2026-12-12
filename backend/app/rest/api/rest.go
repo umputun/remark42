@@ -69,6 +69,7 @@ type Rest struct {
 	DisableFancyTextFormatting bool // disables SmartyPants in the comment text rendering of the posted comments
 	DisableImages              bool // refuses image uploads. the comment formatter is expected to strip images from the comment text
 	ExternalImageProxy         bool
+	HotlinkProtection          bool // serve uploaded pictures to pages on the RemarkURL and AllowedAncestors hosts and to requests without a web page referer only
 	Premoderator               Premoderator
 
 	SSLConfig         SSLConfig
@@ -489,7 +490,7 @@ func (s *Rest) routes() http.Handler {
 		ropen.Use(rateLimiter(10))
 		ropen.Use(authMiddleware.Trace, logInfoWithBody)
 		ropen.HandleFunc("GET /img", s.ImageProxy.Handler)
-		ropen.HandleFunc("GET /picture/{user}/{id}", s.pubRest.loadPictureCtrl)
+		ropen.With(refuseHotlinks(s.HotlinkProtection, s.RemarkURL, s.AllowedAncestors)).HandleFunc("GET /picture/{user}/{id}", s.pubRest.loadPictureCtrl)
 		ropen.HandleFunc("GET /qr/telegram", s.pubRest.telegramQrCtrl)
 	})
 
