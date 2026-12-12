@@ -88,8 +88,8 @@ The variables and their built-in values:
 | `--chroma-07`                  | `#00aee2`                                                                                  | `#a1e6fb`                                                                                  |
 | `--primary-color`              | `0, 117, 117`                                                                              | `0, 153, 153`                                                                              |
 | `--primary-brighter-color`     | `0, 92, 92`                                                                                | `0, 170, 170`                                                                              |
-| `--link-color`                 | `0, 117, 117`                                                                              | `0, 170, 170`                                                                              |
-| `--link-hover-color`           | `0, 92, 92`                                                                                | `0, 197, 197`                                                                              |
+| `--link-color`                 | `0, 117, 117`                                                                              | `0, 197, 197`                                                                              |
+| `--link-hover-color`           | `0, 92, 92`                                                                                | `64, 224, 224`                                                                             |
 | `--primary-text-color`         | `38, 38, 38`                                                                               | `241, 245, 249`                                                                            |
 | `--secondary-text-color`       | `100, 116, 139`                                                                            | `209, 213, 219`                                                                            |
 | `--inverse-text-color`         | `255, 255, 255`                                                                            | `255, 255, 255`                                                                            |
@@ -102,7 +102,7 @@ The variables and their built-in values:
 | `--shadow-color`               | `27, 31, 35, 0.15`                                                                         | `27, 31, 35, 0.15`                                                                         |
 | `--downvote-color`             | `204, 6, 6`                                                                                | `204, 6, 6`                                                                                |
 | `--upvote-color`               | `37, 158, 6`                                                                               | `37, 158, 6`                                                                               |
-| `--verified-color`             | `14, 126, 157`                                                                             | `14, 126, 157`                                                                             |
+| `--verified-color`             | `14, 116, 145`                                                                             | `90, 190, 220`                                                                             |
 | `--ghost-color`                | `156, 221, 219`                                                                            | `156, 221, 219`                                                                            |
 | `--white-color`                | `255, 255, 255`                                                                            | `255, 255, 255`                                                                            |
 | `--error-color`                | `185, 28, 28`                                                                              | `255, 160, 160`                                                                            |
@@ -306,11 +306,11 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Page layout
 
-`root`, `root-input`, `root-pinned-comment`, `root-pinned-comments`, `root-preloader`, `root-threads`, `root-copyright`, `root-sort-picker`, `root-more-comments`, `root-copyright-link`, `sort-picker`
+`root`, `root-input`, `root-pinned-comment`, `root-pinned-comments`, `root-preloader`, `root-threads`, `root-copyright`, `root-sort-picker`, `root-more-comments`, `root-copyright-link`, `root-title`, `root-announcement`, `sort-picker`
 
 ### Threads
 
-`thread`, `thread_indented`, `thread-collapse`, `thread-collapse_collapsed`
+`thread`, `thread_indented`, `thread-collapse`, `thread-collapse_collapsed`, `thread-collapse-button`, `thread-collapse-button_collapsed`
 
 ### Comments
 
@@ -330,7 +330,7 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Comment form
 
-`comment-form`, `comment-form_simple`, `comment-form_reply`, `comment-form-control-panel`, `comment-form-field-wrapper`, `comment-form-field`, `comment-form-counter`, `comment-form-error`, `comment-form-actions`, `comment-form-button`, `comment-form-rss`, `comment-form-replies`, `comment-form-replies-icon`, `comment-form-feed`, `comment-form-preview-wrapper`, `comment-form-preview`, `comment-form-markdown`, `comment-form-markdown-link`, `markdown-toolbar`, `markdown-toolbar-file-input`, `markdown-toolbar-item`, `markdown-toolbar-icon`, `markdown-toolbar-group`, `text-expander`, `text-expander-item`, `text-expander-emoji`
+`comment-form`, `comment-form_simple`, `comment-form_reply`, `comment-form-control-panel`, `comment-form-field-wrapper`, `comment-form-field`, `comment-form-label`, `comment-form-counter`, `comment-form-error`, `comment-form-actions`, `comment-form-button`, `comment-form-rss`, `comment-form-replies`, `comment-form-replies-icon`, `comment-form-feed`, `comment-form-preview-wrapper`, `comment-form-preview`, `comment-form-markdown`, `comment-form-markdown-link`, `markdown-toolbar`, `markdown-toolbar-file-input`, `markdown-toolbar-item`, `markdown-toolbar-icon`, `markdown-toolbar-group`, `text-expander`, `text-expander-item`, `text-expander-emoji`
 
 ### Subscriptions
 

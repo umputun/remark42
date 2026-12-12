@@ -88,7 +88,7 @@ func TestFocus_KeyboardShowsItAndAClickDoesNot(t *testing.T) {
 			// each target has to show its focus. The comment action and the sort picker draw a ring
 			// of their own, which they did before the outline came back too
 			targets := []map[string]string{
-				{"name": "the footer link", "selector": `[role="contentinfo"] a`},
+				{"name": "the footer link", "selector": `.root-copyright a`},
 				{"name": "a comment action", "selector": `.comment-actions > button`},
 				{"name": "a comment action shown on hover", "selector": `.comment-actions-additional button`},
 				{"name": "the sort picker", "selector": `.sort-picker select`},
@@ -146,12 +146,16 @@ func TestFocus_KeyboardShowsItAndAClickDoesNot(t *testing.T) {
 			assert.True(t, ring.Ring && !ring.Outline, "the sign-out button has to show its own ring alone, got outline %v and ring %v",
 				ring.Outline, ring.Ring)
 
-			// a click puts the focus on the toggle too, and leaves no outline there
+			// a click leaves no outline on the toggle. Chromium and Firefox put the focus on a button
+			// that is clicked, which is the case this is about; Safari does not, so there the click
+			// leaves it unfocused and with no outline either way
 			toggle := frame.Locator(collapseToggleSel).First()
 			require.NoError(t, toggle.Click())
 			focused, err := toggle.Evaluate(`el => el === document.activeElement`, nil)
 			require.NoError(t, err)
-			require.Equal(t, true, focused, "the click did not focus the collapse toggle, so the check below proves nothing")
+			if engine != "webkit" {
+				require.Equal(t, true, focused, "the click did not focus the collapse toggle, so the check below proves nothing")
+			}
 			outline, err := toggle.Evaluate(`el => getComputedStyle(el).outlineStyle`, nil)
 			require.NoError(t, err)
 			assert.Equal(t, "none", outline, "a click with the mouse left an outline on the collapse toggle")
@@ -159,9 +163,9 @@ func TestFocus_KeyboardShowsItAndAClickDoesNot(t *testing.T) {
 	}
 }
 
-// collapseToggleSel is the control that collapses a thread: a direct child of its list item, by
-// role, which is what makes it the collapse toggle whatever its class
-const collapseToggleSel = `[role="listitem"] > [role="button"]`
+// collapseToggleSel is the control that collapses a thread: a button that says whether the thread
+// is open, a direct child of its list item, whatever its class
+const collapseToggleSel = `[role="listitem"] > button[aria-expanded]`
 
 // tabKey is the key that moves the focus to the next control. WebKit on macOS skips links on a
 // plain Tab, as Safari does unless the reader turns that on, and Option-Tab is how its readers reach

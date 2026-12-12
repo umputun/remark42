@@ -32,6 +32,16 @@
   position: relative;
 }
 
+/* the field's name, for a screen reader: the placeholder says the same to the eye */
+.comment-form-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .comment-form-field {
   /* font-size * line-height * lines * vertical-padding */
   --height: calc(16px * 1.4 * 4 + 10px * 2);

@@ -8,6 +8,8 @@
   --link-hover-color: 0, 92, 92;
   --lighter-text-color: 106, 106, 106;
   --deactivated-color: 106, 106, 106;
+  /* the admin's name, at 4.5:1 on the pinned comments' background too */
+  --verified-color: 14, 116, 145;
 }
 
 body {
@@ -100,6 +102,17 @@ a {
 
 .preloader::after {
   transform: translate3d(15px, 0, 0);
+}
+
+/* a reader who asked for less motion sees the three dots hold still; the progress bar's name still
+   says the widget is loading */
+@media (prefers-reduced-motion: reduce) {
+  .preloader,
+  .preloader::before,
+  .preloader::after {
+    animation: none;
+    box-shadow: 0 10px 0 0;
+  }
 }
 
 .preloader_view_iframe {

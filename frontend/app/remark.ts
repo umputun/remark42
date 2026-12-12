@@ -12,6 +12,7 @@ import { getConfig } from './common/api.ts';
 import { fetchHiddenUsers, followHiddenUsersAcrossFrames, followReaderAcrossFrames, setTheme } from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
 import { locale, rawParams, theme } from './common/settings.ts';
+import { markSiteFills, passedNames } from './common/site-fills.ts';
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);
@@ -24,6 +25,15 @@ function isTheme(value: unknown): value is Theme {
   return THEMES.includes(value as Theme);
 }
 
+/** marks the button fills a site set, read from the widget's node, which the buttons are inside */
+function markFills() {
+  markSiteFills(
+    document.documentElement,
+    document.getElementById(NODE_ID) ?? document.body,
+    passedNames(window.name),
+  );
+}
+
 function applyTheme(next: Theme) {
   document.body.classList.toggle('dark', next === 'dark');
   // global.css and custom-properties.css key each theme's own colors on these classes, on the
@@ -31,12 +41,17 @@ function applyTheme(next: Theme) {
   document.documentElement.classList.toggle('light', next === 'light');
   document.documentElement.classList.toggle('dark', next === 'dark');
   document.documentElement.style.colorScheme = next;
+  markFills();
   // the widget draws from the state, whose initial theme is the URL's
   setTheme(next);
 }
 
 async function init(): Promise<void> {
   const node = document.getElementById(NODE_ID);
+
+  markFills();
+  // a value custom.css gives the fills applies once that stylesheet has loaded
+  window.addEventListener('load', () => markFills(), { once: true });
 
   if (!node) {
     throw new Error("Remark42: Can't find root node.");

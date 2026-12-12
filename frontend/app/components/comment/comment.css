@@ -28,10 +28,13 @@
   }
 }
 
+/* 24 pixels a side, the smallest target a finger or a shaky hand is sure to hit; the margin keeps
+   the arrow where it stood when the link was 16 */
 .comment-thread-starter {
   display: inline-flex;
-  height: 1rem;
-  width: 1rem;
+  height: 24px;
+  width: 24px;
+  margin-inline: -4px;
   color: rgb(var(--lighter-text-color));
   justify-content: center;
   align-items: center;

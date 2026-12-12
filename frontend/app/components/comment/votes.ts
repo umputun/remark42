@@ -8,6 +8,7 @@ import { classes, element, placeChildren } from '../../common/dom.ts';
 import { StaticStore } from '../../common/static-store.ts';
 import { patchComment } from '../../state/comments.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
+import { announce } from '../../utils/announce.ts';
 import { arrowIcon } from '../icons.ts';
 import { isDownvoteOff } from './vote-rules.ts';
 
@@ -78,6 +79,8 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
         return;
       }
       error = extractErrorMessageFromResponse(err, intl);
+      // the tooltip shows it beside the score; a screen reader hears it from the widget's live region
+      announce(error);
       loading = null;
       clearTimeout(errorTimer);
       errorTimer = setTimeout(hideError, ERROR_MS);

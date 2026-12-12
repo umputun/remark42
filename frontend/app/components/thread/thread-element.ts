@@ -13,6 +13,10 @@ export const MAX_LEVEL = 6;
 
 const noReplies: string[] = [];
 
+// the controls of a comment the focus can be moved to
+const FOCUSABLE =
+  'button:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled), input:not(:disabled)';
+
 const messages = defineMessages({
   toggleThread: {
     id: 'thread.toggle',
@@ -75,19 +79,19 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     (reply) => reply.update(),
   );
 
-  const toggle = element(
-    'div',
-    { class: 'thread-collapse', role: 'button', tabindex: 0, 'aria-label': intl.formatMessage(messages.toggleThread) },
-    [element('div')],
-  );
+  // the control that folds the thread is a button of 24 pixels a side, placed after the comment and
+  // before its replies, which is where a screen reader and the keyboard meet it. The line drawn
+  // along the replies, and the box drawn in place of a folded thread, do the same for the pointer:
+  // they are what the page shows, and the button lies over their top
+  const toggle = element('button', {
+    type: 'button',
+    class: 'thread-collapse-button',
+    'aria-label': intl.formatMessage(messages.toggleThread),
+  });
+  const line = element('div', { class: 'thread-collapse', 'aria-hidden': 'true' }, [element('div')]);
   const collapse = () => setCollapse(id, !isThreadCollapsed(state, state.comments.allComments[id]));
   toggle.addEventListener('click', collapse);
-  toggle.addEventListener('keypress', (event) => {
-    if (event.key === ' ' || event.key === 'Enter') {
-      event.preventDefault();
-      collapse();
-    }
-  });
+  line.addEventListener('click', collapse);
 
   const own = (): OwnProps => ({
     view: 'main' as const,
@@ -113,19 +117,36 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     const drawn = Array.from(new Set(shown.filter((replyId) => state.comments.allComments[replyId])));
 
     const children: Node[] = [article];
+    // a comment folds what is under it: one with no replies has the control only once it is folded,
+    // as a comment under the critical score comes, so that it can be opened. The comment of an author
+    // the reader hid shows one line folded or not, so with no replies it has nothing to open
+    const hasReplies = (state.comments.childComments[id]?.length ?? 0) > 0;
+    const foldable = level < MAX_LEVEL && (drawn.length > 0 || (collapsed && (hasReplies || !data.hidden)));
+    if (foldable) {
+      toggle.className = collapsed
+        ? 'thread-collapse-button thread-collapse-button_collapsed'
+        : 'thread-collapse-button';
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      children.push(toggle);
+    }
     // the replies are items of a list of their own, which this item contains; a list must not be
     // left without items
     if (drawn.length > 0) {
       children.push(list);
     }
-    if (level < MAX_LEVEL) {
-      toggle.className = collapsed ? 'thread-collapse thread-collapse_collapsed' : 'thread-collapse';
-      toggle.setAttribute('aria-expanded', String(!collapsed));
-      children.push(toggle);
+    if (foldable) {
+      line.className = collapsed ? 'thread-collapse thread-collapse_collapsed' : 'thread-collapse';
+      children.push(line);
     }
+    // a folded comment with no replies loses its toggle once it is opened: the focus the toggle
+    // had goes to the first control of the comment it opened, not to the top of the document
+    const toggleFocused = !foldable && toggle.isConnected && toggle.ownerDocument.activeElement === toggle;
     // the list is on the page before the replies in it are drawn
     placeChildren(root, children);
     replies.update(drawn);
+    if (toggleFocused) {
+      article.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    }
   }
 
   render();

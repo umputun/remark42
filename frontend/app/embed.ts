@@ -248,7 +248,7 @@ function createInstance(config: typeof window.remark_config, auto = false): Hand
         closeProfile();
       } else {
         profileOpener = iframe;
-        openProfile({ ...params(), ...data.profile });
+        openProfile({ ...params(), ...data.profile }, () => profileOpener);
       }
     }
 

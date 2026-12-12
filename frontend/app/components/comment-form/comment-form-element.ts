@@ -15,6 +15,7 @@ import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { mountSignIn } from '../auth/sign-in.ts';
 import { buttonElement } from '../button/button-element.ts';
 import { textareaElement } from '../textarea-element.ts';
+import { announce } from '../../utils/announce.ts';
 import { mountSubscribeByEmail } from './__subscribe-by-email/subscribe-by-email-element.ts';
 import { mountSubscribeByRss } from './__subscribe-by-rss/subscribe-by-rss-element.ts';
 import { mountSubscribeByTelegram } from './__subscribe-by-telegram/subscribe-by-telegram-element.ts';
@@ -30,6 +31,9 @@ const IMAGE_MIME = /image\//i;
 const UPLOAD_DELAY = 5000;
 /** a wait for the field to show new text before its caret is placed in it */
 const SETTLE_DELAY = 100;
+
+/** numbers the fields, so each label names its own; the reply form and the main one can be on the page at once */
+let fieldCount = 0;
 
 export interface CommentFormProps {
   /** the comment, reply or page the text is kept under while it is a draft */
@@ -89,8 +93,8 @@ function mounted<T extends { update: (...args: never[]) => void; destroy: () => 
 }
 
 interface CommentFormHandlers {
-  /** sends the text */
-  onSubmit: (text: string, pageTitle: string) => Promise<void>;
+  /** sends the text; a new comment comes back as the server took it */
+  onSubmit: (text: string, pageTitle: string) => Promise<{ pendingApproval?: boolean } | void>;
   /** closes a reply or an edit */
   onCancel?: () => void;
 }
@@ -156,6 +160,10 @@ export function mountCommentForm(
     { onInput, controlled: true },
   );
   const field = area.textarea;
+  field.id = `remark42-comment-field-${++fieldCount}`;
+  // the field's name, read out where the placeholder would be all a screen reader has, and kept
+  // once the reader has typed
+  const fieldLabel = element('label', { class: 'comment-form-label', for: field.id });
   field.addEventListener('keydown', onKeyDown);
   field.addEventListener('paste', onPaste);
   // the text the field was last sized for
@@ -308,8 +316,9 @@ export function mountCommentForm(
     // a string only: until iframe.html sets the global, the name resolves to an element of the
     // document with that id, which a comment's markup can carry
     const hostPageTitle = typeof window.remark42HostPageTitle === 'string' ? window.remark42HostPageTitle : '';
+    let sent: { pendingApproval?: boolean } | void;
     try {
-      await onSubmit(text, pageTitle || hostPageTitle);
+      sent = await onSubmit(text, pageTitle || hostPageTitle);
     } catch (err) {
       setState({
         isDisabled: false,
@@ -320,6 +329,13 @@ export function mountCommentForm(
     }
     removePersistedComment(props.id);
     setState({ isDisabled: false, preview: null, text: '' });
+    // the comment appears where the reader is not looking, and a reply's form goes with the reply
+    const held = Boolean(sent && sent.pendingApproval);
+    if (props.mode === 'edit') {
+      announce(intl.formatMessage(held ? messages.savedHeld : messages.saved));
+    } else {
+      announce(intl.formatMessage(held ? messages.postedHeld : messages.posted));
+    }
   }
 
   function getPreview() {
@@ -598,6 +614,12 @@ export function mountCommentForm(
     // top-level comment or a reply, so its placeholder matches whichever one it already is
     const replyPlaceholder = mode === 'reply' || (mode === 'edit' && props.isReply);
     field.placeholder = intl.formatMessage(replyPlaceholder ? messages.replyPlaceholder : messages.placeholder);
+    fieldLabel.textContent = intl.formatMessage(replyPlaceholder ? messages.replyFieldLabel : messages.fieldLabel);
+    // each form on the page has a name of its own
+    form.setAttribute(
+      'aria-label',
+      intl.formatMessage(mode === 'reply' ? messages.reply : mode === 'edit' ? messages.editForm : messages.newComment),
+    );
     if (!cutPending && field.value !== state.text) {
       field.value = state.text;
     }
@@ -611,7 +633,12 @@ export function mountCommentForm(
     const charactersLeft = config.max_comment_size - state.text.length;
     counter.textContent = String(charactersLeft);
     const emojiList = completion?.openList();
-    placeChildren(fieldWrapper, [field, ...(emojiList ? [emojiList] : []), ...(charactersLeft < 100 ? [counter] : [])]);
+    placeChildren(fieldWrapper, [
+      fieldLabel,
+      field,
+      ...(emojiList ? [emojiList] : []),
+      ...(charactersLeft < 100 ? [counter] : []),
+    ]);
 
     // the buttons, or the sign-in form for a guest
     const signInRoot = signIn.place(!user, (part) => part.update());

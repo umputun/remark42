@@ -466,7 +466,7 @@ func TestVote_ScoreThresholdsDimAndCollapseAComment(t *testing.T) {
 		return -1
 	}
 	toggleSel := func(id string) string {
-		return fmt.Sprintf(`[role="listitem"]:has(> article#%s) > [role="button"]`, id)
+		return fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, id)
 	}
 
 	t.Run("low score", func(t *testing.T) {
@@ -511,9 +511,11 @@ func TestVote_ScoreThresholdsDimAndCollapseAComment(t *testing.T) {
 			n, cerr := frame.Locator("#" + lowID).Locator(".raw-content").Count()
 			require.NoError(t, cerr)
 			assert.Zero(t, n, "a collapsed comment showed its text")
-			expanded, aerr := pollAttr(frame.Locator(toggleSel(levelID)), "aria-expanded")
-			require.NoError(t, aerr)
-			assert.Equal(t, "true", expanded, "a comment over the critical score came collapsed")
+			// whole, and with nothing under it, so it has no control that folds it: only a folded
+			// comment with no replies has one, to be opened with
+			folds, cerr := frame.Locator(toggleSel(levelID)).Count()
+			require.NoError(t, cerr)
+			assert.Zero(t, folds, "a comment over the critical score came collapsed")
 
 			// put away, not gone: the reader opens it and gets the text and the reply
 			require.NoError(t, toggle.Click())

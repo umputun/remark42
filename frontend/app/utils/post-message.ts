@@ -11,6 +11,8 @@ type ParentMessage = {
 
 type ChildMessage = {
   clickOutside?: true;
+  /** the profile closed: the focus goes back to the control that opened it */
+  profileClosed?: true;
   hash?: string;
   title?: string;
   theme?: Theme;

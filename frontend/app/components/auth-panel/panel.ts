@@ -9,6 +9,7 @@ import { defineMessages, intl } from '../../common/intl.ts';
 import { setCommentsReadOnlyState } from '../../state/comments.ts';
 import { signout } from '../../state/user.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
+import { rememberProfileOpener } from '../../utils/profile-opener.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
@@ -51,6 +52,7 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   profileButton.addEventListener('click', () => {
     // the page embedding the widget receives this message, so it names nobody: the profile frame
     // asks this frame who the reader is
+    rememberProfileOpener(profileButton);
     postMessageToParent({ profile: { token: issueReaderToken() } });
   });
   const signOut = iconButtonElement();

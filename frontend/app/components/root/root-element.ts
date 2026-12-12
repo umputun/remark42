@@ -14,6 +14,8 @@ import { showNewSince, startVisit } from '../../state/visits.ts';
 import { addComment, fetchComments, loadMoreComments, threadSettled } from '../../state/comments.ts';
 import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
+import { announce, setAnnouncer } from '../../utils/announce.ts';
+import { focusProfileOpener } from '../../utils/profile-opener.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
 import { mountAuthPanel } from '../auth-panel/panel.ts';
@@ -36,6 +38,14 @@ const messages = defineMessages({
   poweredBy: {
     id: 'root.powered-by',
     defaultMessage: 'Powered by <a>Remark42</a>',
+  },
+  heading: {
+    id: 'root.heading',
+    defaultMessage: 'Comments: {count}',
+  },
+  moreShown: {
+    id: 'root.more-shown',
+    defaultMessage: 'More comments are shown.',
   },
   // the profile's, for the same failure: a list that did not load and a way to ask again
   retry: { id: 'retry', defaultMessage: 'Retry' },
@@ -113,6 +123,15 @@ export function mountRoot(node: HTMLElement) {
 
   const widget = element('div');
   node.append(widget);
+
+  // the count heads the widget for a screen reader, which lists the headings of a page and jumps
+  // between them; the page shows the count its own way, if at all
+  const heading = element('h2', { class: 'root-title' });
+  // what changed out of the reader's sight is said here, politely: a comment posted, a vote the
+  // server refused, more comments shown. It stays on the page from the start, since a region
+  // added with its text in it is not read out
+  const announcements = element('div', { class: 'root-announcement', role: 'status' });
+  setAnnouncer(announcements);
 
   const preloader = preloaderElement('root-preloader');
 
@@ -193,7 +212,8 @@ export function mountRoot(node: HTMLElement) {
   });
 
   const footerText = element('span', { 'data-nosnippet': 'true' });
-  const footer = element('p', { class: 'root-copyright', role: 'contentinfo' }, [footerText]);
+  // a line of the widget, not the footer of the page it is on, so it claims no landmark
+  const footer = element('p', { class: 'root-copyright' }, [footerText]);
   const powered = intl.formatMessage(messages.poweredBy, {
     a: (title: string) => element('a', { class: 'root-copyright-link', href: 'https://remark42.com/' }, [title]),
   });
@@ -257,8 +277,10 @@ export function mountRoot(node: HTMLElement) {
     widget.setAttribute('dir', getDirection(intl.locale));
     widget.className = classes('root', state.theme);
 
+    heading.textContent = intl.formatMessage(messages.heading, { count: String(state.info.count) });
+
     // the elements go on the page first, and the parts are drawn into them after
-    const children: Node[] = [];
+    const children: Node[] = [heading];
     const inMain: Node[] = [];
     let pinnedComments: ReturnType<typeof pinnedShown> = [];
     let mainShown = false;
@@ -295,6 +317,7 @@ export function mountRoot(node: HTMLElement) {
     if (!noFooter) {
       children.push(footer);
     }
+    children.push(announcements);
     placeChildren(widget, children);
 
     authPanel.settle((panel) => panel.update(authPanelProps()));
@@ -358,6 +381,7 @@ export function mountRoot(node: HTMLElement) {
     if (shown < loaded) {
       commentsShown = shown + MAX_SHOWN_ROOT_COMMENTS;
       render();
+      announce(intl.formatMessage(messages.moreShown));
       return;
     }
 
@@ -365,9 +389,13 @@ export function mountRoot(node: HTMLElement) {
     render();
     loadMoreComments()
       .then(
-        () => {
+        (added) => {
           commentsShown = Math.max(shown, loaded) + MAX_SHOWN_ROOT_COMMENTS;
           render();
+          // a page a change of sort overtook is dropped, and the thread starts again from the top
+          if (added) {
+            announce(intl.formatMessage(messages.moreShown));
+          }
         },
         // the button stays for another try
         (err) => console.error('Remark42: failed to load more comments', err),
@@ -450,6 +478,11 @@ export function mountRoot(node: HTMLElement) {
     // request is made here
     if (data.signout === true) {
       signout();
+    }
+    // the page has given the focus back to this frame: it goes to the control the profile was
+    // opened with
+    if (data.profileClosed === true) {
+      focusProfileOpener();
     }
   }
 

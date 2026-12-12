@@ -1,12 +1,48 @@
 import type { StylesDeclaration } from './utils/set-dom-props.ts';
 import { setAttributes, setStyles } from './utils/set-dom-props.ts';
 import { createIframe } from './utils/create-iframe.ts';
+import { postMessageToIframe } from './utils/post-message.ts';
 import type { ProfileRequest } from './common/types.ts';
 
 const PROFILE_TITLE = 'Profile | Remark42';
 
 let root: HTMLDivElement | null = null;
 let iframe: HTMLIFrameElement | null = null;
+/** the widget's frame the profile was opened from, where the focus goes back to */
+let opener: () => HTMLIFrameElement | null = () => null;
+/** the elements of the page this module made inert, and only those, to give back */
+let madeInert: Element[] = [];
+
+/**
+ * Takes the page behind the profile out of reach while the profile is open: the keyboard, a
+ * screen reader's cursor and the pointer stay in the dialog, as they do with a modal dialog of the
+ * browser's own. An element the page made inert itself is left as it is
+ */
+function makePageInert() {
+  restorePage();
+  madeInert = Array.from(document.body.children).filter((el) => el !== root && !(el as HTMLElement).inert);
+  madeInert.forEach((el) => ((el as HTMLElement).inert = true));
+}
+
+function restorePage() {
+  madeInert.forEach((el) => ((el as HTMLElement).inert = false));
+  madeInert = [];
+}
+
+/** puts the focus back in the widget, on the control the profile was opened with */
+function returnFocus() {
+  const target = opener();
+  if (!target?.isConnected) {
+    return;
+  }
+  target.focus();
+  postMessageToIframe(target, { profileClosed: true });
+}
+
+/** whether the reader asked for less motion, so the profile neither fades in nor out */
+function reducedMotion() {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
 
 function removeIframe() {
   iframe?.parentNode?.removeChild(iframe);
@@ -38,12 +74,13 @@ function createFragment(params: ProfileRequest & Record<string, string | unknown
   iframe = created;
 
   if (!root) {
-    root = createElement('div', styles.root, { role: 'dialog', 'aria-label': PROFILE_TITLE });
+    root = createElement('div', styles.root, { role: 'dialog', 'aria-modal': 'true', 'aria-label': PROFILE_TITLE });
     document.body.appendChild(root);
   }
 
   root.appendChild(iframe);
-  setStyles(root, styles.rootShown);
+  setStyles(root, { ...styles.rootShown, transition: reducedMotion() ? 'none' : styles.root.transition });
+  makePageInert();
 }
 
 function animateAppear(): void {
@@ -55,25 +92,47 @@ function animateAppear(): void {
   });
 }
 
-function animateDisappear(): Promise<void> {
-  return new Promise((resolve) => {
-    function handleTransitionEnd() {
-      resolve();
+/** the fade of a profile closing, which an open or a removal of the profile cancels */
+let closing: (() => void) | null = null;
 
-      if (!root) {
-        return;
-      }
+/** stops a fade under way, so it neither hides the overlay nor removes a frame opened since */
+function cancelClosing() {
+  closing?.();
+  closing = null;
+}
+
+/** fades the overlay out, then hides it and calls done; at once under reduced motion */
+function animateDisappear(done: () => void) {
+  cancelClosing();
+  const finish = () => {
+    closing = null;
+    if (root) {
       setStyles(root, styles.rootHidden);
-      root.removeEventListener('transitionend', handleTransitionEnd);
     }
-    window.requestAnimationFrame(() => {
-      if (!root || !iframe) {
-        return;
-      }
-      setStyles(root, styles.rootDisappear);
-      root.addEventListener('transitionend', handleTransitionEnd);
-    });
+    done();
+  };
+  if (reducedMotion()) {
+    finish();
+    return;
+  }
+  function handleTransitionEnd(evt: TransitionEvent) {
+    if (evt.target !== root) {
+      return;
+    }
+    root?.removeEventListener('transitionend', handleTransitionEnd);
+    finish();
+  }
+  const frame = window.requestAnimationFrame(() => {
+    if (!root || !iframe) {
+      return;
+    }
+    setStyles(root, styles.rootDisappear);
+    root.addEventListener('transitionend', handleTransitionEnd);
   });
+  closing = () => {
+    window.cancelAnimationFrame(frame);
+    root?.removeEventListener('transitionend', handleTransitionEnd);
+  };
 }
 
 function handleKeydown(evt: KeyboardEvent) {
@@ -83,7 +142,17 @@ function handleKeydown(evt: KeyboardEvent) {
   closeProfile();
 }
 
-export function openProfile(params: ProfileRequest & Record<string, string | unknown>) {
+/**
+ * @param from  the widget's frame that asked for the profile, as it is when the profile closes: a
+ *   widget that takes another's place takes over its profile
+ */
+export function openProfile(
+  params: ProfileRequest & Record<string, string | unknown>,
+  from: () => HTMLIFrameElement | null = () => null,
+) {
+  opener = from;
+  // a profile opened again while the last one fades: the fade must not take the new one away
+  cancelClosing();
   setStyles(document.body, { overflow: 'hidden' });
   createFragment(params);
   animateAppear();
@@ -99,8 +168,15 @@ export function ownsWindow(source: MessageEventSource | null): boolean {
 
 export function closeProfile() {
   window.removeEventListener('keydown', handleKeydown);
-  animateDisappear().then(() => {
-    removeIframe();
+  // the page is back at once, so the focus can go back to it while the profile fades
+  restorePage();
+  returnFocus();
+  // the frame that closes, and not one opened while it fades
+  const fading = iframe;
+  animateDisappear(() => {
+    if (iframe === fading) {
+      removeIframe();
+    }
     document.body.style.removeProperty('overflow');
   });
 }
@@ -111,6 +187,8 @@ export function closeProfile() {
  */
 export function removeProfile() {
   window.removeEventListener('keydown', handleKeydown);
+  cancelClosing();
+  restorePage();
 
   if (!iframe?.isConnected) {
     return;

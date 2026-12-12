@@ -22,6 +22,7 @@ import * as comments from '../../state/comments.ts';
 import * as users from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
+import { rememberProfileOpener } from '../../utils/profile-opener.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
 import { verificationIcon } from '../icons.ts';
@@ -91,7 +92,10 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const titleLink = element('a', { class: 'comment-title-link' });
   const title = element('div', { class: 'comment-title' }, [titleLink]);
 
+  // the author, the time and the score, in the comment's header. data-nosnippet keeps them out of
+  // search snippets, and search engines read it on a div, a span or a section only
   const info = element('div', { class: 'comment-info', 'data-nosnippet': 'true' });
+  const header = element('header', {}, [info]);
 
   const avatarBox = element('div', { class: 'comment-avatar' });
   // made when it is first shown: a collapsed comment or one in a profile shows none
@@ -139,7 +143,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const text = element('div', { class: 'comment-text raw-content', dir: 'auto' });
   let textHtml: string | undefined;
 
-  let votes: { root: HTMLSpanElement; votes: ReturnType<typeof mountVotes> } | undefined;
+  let votes: { root: HTMLDivElement; votes: ReturnType<typeof mountVotes> } | undefined;
   let actions: { root: HTMLDivElement; actions: ReturnType<typeof mountActions> } | undefined;
   /** the question asked inline, with the action it guards and the control the reader asked it from */
   let confirmation: { message: string; action: () => unknown; opener: HTMLElement | null } | undefined;
@@ -212,6 +216,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     // shows and nothing else of the record, which for an admin holds the commenter's IP hash. Nor
     // does it say whether the author is the reader: the profile frame asks this frame that itself
     const { id, name, picture } = props.data.user;
+    rememberProfileOpener(username);
     postMessageToParent({ profile: { id, name, picture, token: issueReaderToken() } });
   }
 
@@ -435,15 +440,17 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     return mode === CommentMode.Reply
       ? {
         onSubmit: async (value: string, pageTitle: string) => {
-          await comments.addComment(value, pageTitle, props.data.id);
+          const added = await comments.addComment(value, pageTitle, props.data.id);
           setReplyEditState(CommentMode.None);
+          return added;
         },
         onCancel: toggleReplying,
       }
       : {
         onSubmit: async (value: string) => {
-          await comments.updateComment(props.data.id, value);
+          const saved = await comments.updateComment(props.data.id, value);
           setReplyEditState(CommentMode.None);
+          return saved;
         },
         onCancel: toggleEditing,
       };
@@ -527,7 +534,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       votes.votes.update(votesProps);
       return;
     }
-    const votesRoot = element('span');
+    // the buttons and the score are blocks, which a span may not hold
+    const votesRoot = element('div');
     votes = { root: votesRoot, votes: mountVotes(votesRoot, votesProps) };
   }
 
@@ -758,7 +766,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       infoParts.push(votes.root);
     }
     placeChildren(info, infoParts);
-    top.push(info);
+    top.push(header);
 
     const bodyParts: Node[] = [];
     if (!props.collapsed || props.view === 'pinned') {

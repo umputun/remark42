@@ -209,30 +209,41 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
    *
    * A reload whose answer lands while a call waits for its page moves the end of the loaded part,
    * and the call then asks again from where the reload ended.
+   *
+   * @returns whether the call added threads; it adds none when nothing is left to load or when a
+   *   request of the thread from its start dropped what it got
    */
-  const loadMoreComments = ({ rest = false } = {}): Promise<void> => {
-    const call = moreComments.then(() => requestMoreComments(rest));
-    moreComments = call.catch(() => undefined);
+  const loadMoreComments = ({ rest = false } = {}): Promise<boolean> => {
+    const call = moreComments.then(async () => {
+      const before = new Set(comments.topComments);
+      const went = await requestMoreComments(rest);
+      // a page can come back empty, as when the last thread was deleted meanwhile
+      return went && comments.topComments.some((id) => !before.has(id));
+    });
+    moreComments = call.then(
+      () => undefined,
+      () => undefined,
+    );
     return call;
   };
 
-  const requestMoreComments = async (rest: boolean): Promise<void> => {
+  const requestMoreComments = async (rest: boolean): Promise<boolean> => {
     for (;;) {
       const { page, sort } = comments;
-      if (page.countLeft === 0) return;
+      if (page.countLeft === 0) return false;
       const request = threadRequests;
       const data = await getPostComments(sort, {
         limit: rest ? 0 : pageSize,
         offsetId: page.lastComment,
       });
-      if (request !== threadRequests) return;
+      if (request !== threadRequests) return false;
       if (comments.page !== page) continue;
 
       const added = dropLoadedThreads(data.comments, comments.topComments);
       const countLeft = data.info.count_left || 0;
       if (added.length === 0 && countLeft > 0) {
         await requestComments(false, () => page.loaded + pageSize);
-        return;
+        return true;
       }
 
       const marked = hideInTree(added, state);
@@ -251,7 +262,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
       if (countLeft === 0 && data.info.count > next.undeleted) {
         await requestComments(false, () => 0);
       }
-      return;
+      return true;
     }
   };
 
