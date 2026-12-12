@@ -131,7 +131,10 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
     readOnly.textContent = say(isCommentsDisabled ? 'enableComments' : 'disableComments');
 
     const shown: Node[] = [];
-    if (Object.keys(hiddenUsers).length > 0 || admin || settingsShown) {
+    // a signed-in reader finds the users they hid in their profile, which reads them from the
+    // browser's storage; an admin comes here for the blocked ones, and a reader who is not signed
+    // in has no profile. Without storage the list lives in this page alone, and only here
+    if (((!user || !IS_STORAGE_AVAILABLE) && Object.keys(hiddenUsers).length > 0) || admin || settingsShown) {
       shown.push(settingsBox);
     }
     if (admin) {

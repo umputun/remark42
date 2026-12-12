@@ -1,5 +1,5 @@
 // The profile page in plain TypeScript: the user, their comments a page at a time, and for the
-// reader's own profile the sign-out and the request to delete their data. mountProfile places the
+// reader's own profile the users they hid, the sign-out and the request to delete their data. mountProfile places the
 // profile after a node the caller owns once there is somebody to show and keeps it current. It
 // lives as long as its frame: the page closes the profile by removing the frame.
 
@@ -11,12 +11,15 @@ import { requestDeletion } from '../../utils/email.ts';
 import { parseQuery } from '../../utils/parse-query.ts';
 import { setStyles } from '../../utils/set-dom-props.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
+import { getHiddenUsers } from '../../utils/hidden-users.ts';
+import { IS_STORAGE_AVAILABLE } from '../../common/constants.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { askReader } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
 import { type CommentProps, mountComment } from '../comment/comment-element.ts';
 import { preloaderElement } from '../preloader-element.ts';
 import { spinnerElement } from '../spinner/spinner-element.ts';
+import { mountSettings } from '../settings/user-lists.ts';
 import { crossIcon, signOutIcon } from '../icons.ts';
 import { iconButtonElement } from '../icon-button/icon-button-element.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
@@ -62,6 +65,8 @@ export function mountProfile(anchor: Node) {
   let deletionFailed = false;
 
   let root: HTMLDivElement | undefined;
+  // the users the reader hid, on their own profile only, as the settings of the widget list them
+  let hiddenUsers: HTMLElement | undefined;
   const mounted: Array<{ article: HTMLElement; comment: ReturnType<typeof mountComment> }> = [];
 
   const say = (name: keyof typeof messages) => intl.formatMessage(messages[name]);
@@ -274,6 +279,10 @@ export function mountProfile(anchor: Node) {
         contentParts.push(emptyState);
       }
     }
+    // after the comments, in the part that scrolls
+    if (isCurrent && hiddenUsers) {
+      contentParts.push(hiddenUsers);
+    }
     placeChildren(content, contentParts);
     sidebarParts.push(content);
 
@@ -283,6 +292,26 @@ export function mountProfile(anchor: Node) {
     }
     placeChildren(sidebar, sidebarParts);
     placeChildren(root, [closeWrapper, sidebar]);
+  }
+
+  /**
+   * Lists the users the reader hid, once their own profile is shown and when there are any. The
+   * list is the one the profile opened with: a user shown again stays in it, dimmed, with the action
+   * that hides them again. The widget follows each change through the browser's storage
+   */
+  function listHiddenUsers() {
+    if (hiddenUsers || !IS_STORAGE_AVAILABLE) {
+      return;
+    }
+    // an entry written by something else may be no user at all, and the list would throw on it
+    const hidden = Object.fromEntries(
+      Object.entries(getHiddenUsers()).filter(([, user]) => typeof user === 'object' && user !== null),
+    );
+    if (Object.keys(hidden).length === 0) {
+      return;
+    }
+    hiddenUsers = element('div');
+    mountSettings(hiddenUsers, { user: null, blockedUsers: [], hiddenUsers: hidden, onUnblockSomeone: () => {} });
   }
 
   /** draws the profile for the first time, then lets it fade in */
@@ -309,6 +338,7 @@ export function mountProfile(anchor: Node) {
         if (reader) {
           user = reader;
           isCurrent = true;
+          listHiddenUsers();
           appear();
           fetchComments();
         } else {
@@ -318,6 +348,9 @@ export function mountProfile(anchor: Node) {
         return;
       }
       isCurrent = reader?.id === query.id;
+      if (isCurrent) {
+        listHiddenUsers();
+      }
       render();
     });
   }

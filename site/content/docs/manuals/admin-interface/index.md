@@ -8,7 +8,7 @@ Administrators are defined by `admin.shared.id` / `$ADMIN_SHARED_ID` and get the
 
 ![Admin interface](images/admin-primary.png)
 
-1. **Show settings: lists of hidden and blocked users.** A blocked user can be unblocked from the list. Hidden users are every reader's own: any reader can hide a user with **Hide user** under a comment, and the list is kept in that reader's browser. Each comment of a hidden user is shown to that reader as the line "Comment by a user you have hidden", and the replies to it stay in the thread.
+1. **Show settings: lists of hidden and blocked users.** A blocked user can be unblocked from the list. Hidden users are every reader's own: any reader can hide a user with **Hide user** under a comment, and the list is kept in that reader's browser. A signed-in reader who is not an administrator finds the list in their profile, opened with their name above the comment form. A reader who is not signed in, or whose browser keeps the widget from storing anything, finds it under **Show settings**. Each comment of a hidden user is shown to that reader as the line "Comment by a user you have hidden", and the replies to it stay in the thread.
    ![Hidden and blocked users](images/admin-settings.png)
 
 2. **Disable comments for the post.** Nobody can comment or vote on a disabled post, administrators included. **Enable comments** turns them back on, unless `READONLY_AGE` is set and the post's first comment is older than that many days.

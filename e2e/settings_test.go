@@ -157,3 +157,68 @@ func TestSettings_ClosingAfterAnUnblockLoadsTheThreadAgain(t *testing.T) {
 		return cerr == nil && n == 2
 	})
 }
+
+// TestSettings_SignedOutReaderKeepsTheHiddenUsersInTheSettings covers a reader who hides a user
+// without signing in. They have no profile, so the widget's settings stay where they find the list
+func TestSettings_SignedOutReaderKeepsTheHiddenUsersInTheSettings(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	text := "hidden while signed out " + runID
+	authorName := anonName("hiddenbyguest")
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, authorName)
+	postComment(t, authorFrame, text)
+
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	waitVisible(t, comment(frame, text))
+
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Hide user")`).Click())
+	waitHidden(t, comment(frame, text), "the comment of the user just hidden is still shown")
+
+	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Click())
+	hidden := frame.Locator(`[role="region"][aria-label="Hidden users"]`)
+	waitVisible(t, hidden.GetByText(authorName, playwright.LocatorGetByTextOptions{Exact: new(true)}))
+}
+
+// TestSettings_SignedInReaderWithoutStorageKeepsTheHiddenUsersInTheSettings covers a signed-in
+// reader whose browser refuses the widget its storage, as Firefox does with every third-party cookie
+// blocked. The users they hide live in the page alone, the profile cannot read them, and the
+// settings stay the place to show one again. The reader signs in with storage, and the reload that
+// takes it away keeps the session, which is a cookie
+func TestSettings_SignedInReaderWithoutStorageKeepsTheHiddenUsersInTheSettings(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	text := "hidden without storage " + runID
+	authorName := anonName("hiddennostorage")
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, authorName)
+	postComment(t, authorFrame, text)
+
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	signInAnon(t, page, frame, anonName("nostorage"))
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		if (location.pathname.startsWith('/web/') && window !== window.top) {
+			Object.defineProperty(window, 'localStorage', {
+				get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+			});
+		}
+	`)}))
+	frame = reload(t, page)
+	waitVisible(t, frame.Locator(`[title="Open your profile"]`))
+	waitVisible(t, comment(frame, text))
+
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Hide user")`).Click())
+	waitHidden(t, comment(frame, text), "the comment of the user just hidden is still shown")
+
+	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Click())
+	hidden := frame.Locator(`[role="region"][aria-label="Hidden users"]`)
+	waitVisible(t, hidden.GetByText(authorName, playwright.LocatorGetByTextOptions{Exact: new(true)}))
+}
