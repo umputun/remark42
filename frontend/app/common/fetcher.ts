@@ -1,7 +1,7 @@
 import { asApiError, backendErrorCode, errorMessages, RequestError } from '../utils/errorUtils.ts';
 
 import { siteId } from './settings.ts';
-import { clearAuthCookie, getCookie } from './cookies.ts';
+import { clearAuthCookie, getCookie, getCookies } from './cookies.ts';
 import { StaticStore } from './static-store.ts';
 import { API_BASE, BASE_URL, IS_THIRD_PARTY, MAX_CLOCK_SKEW_MS } from './constants.ts';
 import {
@@ -17,6 +17,7 @@ import {
   requestURL,
   sameOrigin,
   XSRF_HEADER,
+  xsrfToken,
 } from './fetcher-core.ts';
 
 export { JWT_HEADER, XSRF_HEADER };
@@ -34,6 +35,11 @@ export const XSRF_COOKIE = 'XSRF-TOKEN';
  * ordinary one
  */
 export const EMBEDDED_XSRF_COOKIE = '__Host-XSRF-TOKEN-EMBEDDED';
+
+/** The xsrf token of the named cookie a request carries, see xsrfToken */
+export function readXsrfToken(name: string): string | undefined {
+  return xsrfToken(getCookies(name));
+}
 
 /**
  * Whether this widget is framed by another host over https and calls its own origin: such a frame
@@ -112,7 +118,7 @@ const createFetcher = (baseUrl: string = ''): Methods => {
     // an embedded session has its own XSRF cookie, and no token in memory: the backend sends none
     // for it and would not read one
     const embedded = isEmbeddedSession();
-    const xsrf = getCookie(embedded ? EMBEDDED_XSRF_COOKIE : XSRF_COOKIE);
+    const xsrf = readXsrfToken(embedded ? EMBEDDED_XSRF_COOKIE : XSRF_COOKIE);
     const jwt = embedded || (xsrf && Date.now() >= activeJwtStaleAt) ? undefined : activeJwtToken;
     const headers = {
       ...framedHeaders(),
@@ -261,7 +267,7 @@ export function clearSessionCookies(bothForms = false, session: SessionKind = 'b
  */
 export async function probeSignedInUser<T>(): Promise<{ status: number; user?: T }> {
   const embedded = isEmbeddedSession();
-  const xsrf = getCookie(embedded ? EMBEDDED_XSRF_COOKIE : XSRF_COOKIE);
+  const xsrf = readXsrfToken(embedded ? EMBEDDED_XSRF_COOKIE : XSRF_COOKIE);
   const headers = {
     ...framedHeaders(),
     ...authHeaders(undefined, xsrf),

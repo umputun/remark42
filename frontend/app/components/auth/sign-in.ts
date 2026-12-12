@@ -8,8 +8,7 @@
 
 import { getSignedInUser, getUser } from '../../common/api.ts';
 import { element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
-import { getCookie } from '../../common/cookies.ts';
-import { XSRF_COOKIE } from '../../common/fetcher.ts';
+import { readXsrfToken, XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';
 import { signin } from '../../state/user.ts';
 import { RequestError } from '../../utils/errorUtils.ts';
@@ -418,10 +417,10 @@ export function mountSignIn(root: HTMLElement) {
       return;
     }
 
-    let seen = getCookie(XSRF_COOKIE);
+    let seen = readXsrfToken(XSRF_COOKIE);
 
     async function check() {
-      const current = getCookie(XSRF_COOKIE);
+      const current = readXsrfToken(XSRF_COOKIE);
 
       if (!current || current === seen || verifying || signedIn) {
         return;
