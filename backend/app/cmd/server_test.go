@@ -155,6 +155,9 @@ func TestServerApp_ImportersStoreAvatars(t *testing.T) {
 	commento, ok := app.restSrv.Migrator.CommentoImporter.(*migrator.Commento)
 	require.True(t, ok)
 	assert.Same(t, proxy, commento.Avatars, "commento photos are stored by the avatar proxy")
+	wordpress, ok := app.restSrv.Migrator.WordPressImporter.(*migrator.WordPress)
+	require.True(t, ok)
+	assert.Same(t, proxy, wordpress.Avatars, "gravatar pictures of wordpress commenters are stored by the avatar proxy")
 }
 
 // premoderation is off unless PREMODERATION turns it on, so a site with no admin keeps publishing comments

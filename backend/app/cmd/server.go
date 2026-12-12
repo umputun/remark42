@@ -720,17 +720,19 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	exporter := &migrator.Native{DataStore: dataService}
 	disqusImporter := &migrator.Disqus{DataStore: dataService}
 	commentoImporter := &migrator.Commento{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting}
+	wordpressImporter := &migrator.WordPress{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting}
 	if avatarProxy := authenticator.AvatarProxy(); avatarProxy != nil {
 		// imported avatars are stored and served the same way as the ones from login
 		disqusImporter.Avatars = avatarProxy
 		commentoImporter.Avatars = avatarProxy
+		wordpressImporter.Avatars = avatarProxy
 	}
 
 	migr := &api.Migrator{
 		Cache:             loadingCache,
 		NativeImporter:    &migrator.Native{DataStore: dataService},
 		DisqusImporter:    disqusImporter,
-		WordPressImporter: &migrator.WordPress{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting},
+		WordPressImporter: wordpressImporter,
 		CommentoImporter:  commentoImporter,
 		NativeExporter:    &migrator.Native{DataStore: dataService},
 		URLMapperMaker:    migrator.NewURLMapper,
