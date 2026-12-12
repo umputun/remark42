@@ -1,13 +1,46 @@
+/* the actions wrap: when the further ones do not all fit beside Reply, they go to lines of their own under
+   it, starting at its edge. Every action keeps the space before it, where the bullet goes before the
+   further ones, and the row starts that space early and clips it, so a line never starts with a bullet.
+   The clip stops 5px short of the actions, leaving room for a focus ring */
 .comment-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  row-gap: 4px;
+  margin-inline-start: -1.46em;
+  clip-path: inset(-8px -8px -8px calc(1.46em - 5px));
   font-size: 14px;
   color: rgb(var(--primary-color));
 }
 
-.comment-actions > * + *,
-.comment-actions-additional > * + * {
-  margin-inline-start: 0.5em;
+[dir='rtl'] .comment-actions {
+  clip-path: inset(-8px calc(1.46em - 5px) -8px -8px);
+}
+
+.comment-actions > * {
+  margin-inline-start: 1.46em;
+}
+
+/* takes the space back between two actions, so they stand 0.5em apart where no bullet goes */
+.comment-actions > :not(:last-child, :has(+ .comment-actions-additional)) {
+  margin-inline-end: -0.96em;
+}
+
+/* Edit can end a line when its countdown moves to the next one, and then reaches as far past the line as
+   it took back. The last action gives the space back, so a row that fits on one line still does */
+.comment-actions:has(> .comment-actions-countdown) {
+  padding-inline-end: 0.96em;
+
+  & > :last-child {
+    margin-inline-end: -0.96em;
+  }
+}
+
+.comment-actions-additional {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0.5em;
 }
 
 .comment-actions-countdown {
@@ -27,8 +60,11 @@
   }
 }
 
+/* in the space before the block, taking none of its own */
 .comment-actions-additional::before {
+  width: 1.46em;
+  margin-inline: -1.46em -0.5em;
+  text-align: center;
   content: '•';
   color: rgb(var(--secondary-text-color));
-  margin-inline-end: 0.5em;
 }
