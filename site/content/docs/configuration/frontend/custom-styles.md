@@ -185,6 +185,54 @@ Comments of readers who signed in anonymously, with a gray avatar, the name in i
 }
 ```
 
+A comment form that lets your page's background show through. Code blocks in comments already have a semitransparent background, and these rules give one to the form's frame and its text field, keeping the frame set apart from the field in both themes as the built-in colors do. The dropdowns that open over the form keep their solid backgrounds:
+
+```css
+.comment-form {
+  border-color: rgb(0 0 0 / 6%);
+  background: transparent;
+}
+
+.comment-form-control-panel,
+.comment-form .comment-form-actions,
+.comment-form .comment-form-preview-wrapper {
+  background: rgb(0 0 0 / 6%);
+}
+
+.comment-form .comment-form-field,
+.comment-form .comment-form-preview {
+  background: rgb(255 255 255 / 60%);
+}
+
+.comment-form .comment-form-preview {
+  border-color: transparent;
+}
+
+.comment-form .comment-form-error {
+  border-top-color: rgb(0 0 0 / 6%);
+  background-clip: padding-box;
+}
+
+.dark .comment-form {
+  border-color: rgb(255 255 255 / 8%);
+}
+
+.dark .comment-form-control-panel,
+.dark .comment-form .comment-form-actions,
+.dark .comment-form .comment-form-preview-wrapper {
+  background: rgb(255 255 255 / 8%);
+}
+
+.dark .comment-form .comment-form-field,
+.dark .comment-form .comment-form-preview {
+  background: rgb(0 0 0 / 25%);
+}
+
+.dark .comment-form .comment-form-error {
+  border-top-color: rgb(255 255 255 / 8%);
+}
+```
+
 Square buttons in the comment form:
 
 ```css
