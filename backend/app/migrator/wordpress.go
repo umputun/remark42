@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"strings"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
@@ -19,6 +20,9 @@ const wpTimeLayout = "2006-01-02 15:04:05"
 type WordPress struct {
 	DataStore                  Store
 	DisableFancyTextFormatting bool
+	Avatars                    AvatarSaver // stores the Gravatar pictures of commenters; without it they are imported without avatars
+
+	gravatars *gravatarAvatars // set up from Avatars on import, tests replace it
 }
 
 type wpItem struct {
@@ -66,11 +70,76 @@ func (w *WordPress) Convert(text string) string {
 
 // Import comments from WP and save to store
 func (w *WordPress) Import(r io.Reader, siteID string) (size int, err error) {
-	return importComments(w.DataStore, r, siteID, w.convert)
+	pictures := map[string]string{}
+	if w.Avatars != nil {
+		// the export is read twice, avatars first, so the site keeps its comments while they are fetched
+		rs, start, cleanup, e := seekable(r)
+		if e != nil {
+			return 0, e
+		}
+		defer cleanup()
+		pictures = w.fetchAvatars(rs, siteID)
+		if _, e = rs.Seek(start, io.SeekStart); e != nil {
+			return 0, fmt.Errorf("can't rewind wordpress export: %w", e)
+		}
+		r = rs
+	}
+	return importComments(w.DataStore, r, siteID, func(r io.Reader, siteID string, emit func(store.Comment) error) error {
+		return w.read(r, siteID, func(c store.Comment, _ string) error {
+			c.User.Picture = pictures[c.User.ID]
+			return emit(c)
+		})
+	})
+}
+
+// fetchAvatars stores the Gravatar pictures of the commenters whose comments the import keeps, found by the
+// email of their first such comment, and returns their URLs by user id. A commenter without an email gets
+// none. An export that can't be read gets no avatars, and the import itself reports what is wrong with it.
+//
+// A WordPress user id comes from the display name alone, so two sites of an instance can each have their
+// own "John" under one id, while the avatar store is shared by every site. The picture is therefore stored
+// under the site and the user id together, and an import on one site never replaces another site's.
+func (w *WordPress) fetchAvatars(r io.Reader, siteID string) map[string]string {
+	var users []gravatarJob
+	seen := map[string]bool{}
+	err := w.read(r, siteID, func(c store.Comment, email string) error {
+		if !seen[c.User.ID] && strings.Contains(email, "@") {
+			seen[c.User.ID] = true
+			users = append(users, gravatarJob{key: wpAvatarKey(siteID, c.User.ID), userID: c.User.ID, email: email})
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("[WARN] can't read wordpress export for avatars, %v", err)
+		return map[string]string{}
+	}
+	gravatars := w.gravatars
+	if gravatars == nil {
+		gravatars = newGravatarAvatars(w.Avatars)
+	}
+	stored := gravatars.fetch(users)
+	pictures := make(map[string]string, len(stored))
+	for _, u := range users {
+		if pic, ok := stored[u.key]; ok {
+			pictures[u.userID] = pic
+		}
+	}
+	return pictures
+}
+
+// wpAvatarKey is the key the picture of a WordPress commenter is stored under, see fetchAvatars
+func wpAvatarKey(siteID, userID string) string {
+	return siteID + "/" + userID
 }
 
 // convert reads WordPress export (xml) from r and passes each approved comment to emit
 func (w *WordPress) convert(r io.Reader, siteID string, emit func(store.Comment) error) error {
+	return w.read(r, siteID, func(c store.Comment, _ string) error { return emit(c) })
+}
+
+// read reads WordPress export (xml) from r and passes each approved comment to emit, with the email its
+// author left
+func (w *WordPress) read(r io.Reader, siteID string, emit func(c store.Comment, email string) error) error {
 	decoder := xml.NewDecoder(r)
 
 	stats := struct {
@@ -144,7 +213,7 @@ func (w *WordPress) convert(r io.Reader, siteID string, emit func(store.Comment)
 							ParentID:  comment.PID,
 							Imported:  true,
 						}
-						if err := emit(c); err != nil {
+						if err := emit(c, comment.AuthorEmail); err != nil {
 							return err
 						}
 						stats.inpComments++
