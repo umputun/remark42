@@ -3,9 +3,12 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"maps"
 	"net/http"
 	neturl "net/url"
@@ -719,6 +722,96 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 	// write succeeded or threw
 	require.NoError(t, additional.Locator(`button:has-text("Copy")`).Click())
 	waitVisible(t, additional.Locator(`button:has-text("Copied!")`))
+}
+
+// TestComment_AdminViewWrapsCleanlyOnAPhone covers #746: on a 320px phone the moderation actions do not
+// fit beside Reply, and they wrapped into a block of their own beside it, with Reply centered against the
+// block and the bullet before its first line; the admin's switches above the form broke the same way, the
+// second one starting its line with a bullet. Now the actions take lines of their own from Reply's edge,
+// the switches move as one under the reader's name, and the bullet that would start a line is clipped.
+// The switches' bullet is not looked for on the screen: their line starts at the frame's edge, which
+// would hide it whether the widget clips it or not
+//
+// Touch emulation matters: a pointer that hovers hides the actions until it hovers over them, and the
+// bullet checks would then pass on a blank row
+func TestComment_AdminViewWrapsCleanlyOnAPhone(t *testing.T) {
+	t.Parallel()
+
+	text := "admin view on a phone " + runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("phone"))
+	postComment(t, authorFrame, text)
+
+	admin := newPageInContext(t, browser, playwright.BrowserNewContextOptions{
+		Viewport: &playwright.Size{Width: 320, Height: 800},
+		IsMobile: new(true),
+		HasTouch: new(true),
+	})
+	adminFrame := openURL(t, admin, threadURL(t))
+	signInDev(t, admin, adminFrame)
+
+	row := actions(adminFrame, text)
+	first := row.Locator(".comment-actions-additional > *").First()
+	waitVisible(t, first)
+	// boxes and the screen are read in the viewport, which the comment sits below
+	require.NoError(t, row.ScrollIntoViewIfNeeded())
+	reply := box(t, row.Locator("> button").First())
+	moved := box(t, first)
+	assert.GreaterOrEqual(t, moved.Y, reply.Y+reply.Height,
+		"the moderation actions should start a line under Reply on a 320px phone, Reply %+v, first action %+v",
+		reply, moved)
+	assert.InDelta(t, reply.X, moved.X, 1,
+		"the line of moderation actions should start at Reply's edge, not indented beside it")
+	assert.True(t, blank(t, admin, moved.X-14, moved.Y, 12, moved.Height),
+		"a bullet is drawn before the line of moderation actions")
+
+	panel := adminFrame.Locator(".auth-panel")
+	require.NoError(t, panel.ScrollIntoViewIfNeeded())
+	user := box(t, panel.Locator(".auth-panel-user"))
+	switches := panel.Locator(".auth-panel-column_separated > *")
+	waitVisible(t, switches.Nth(1))
+	settings, readOnly := box(t, switches.Nth(0)), box(t, switches.Nth(1))
+	assert.GreaterOrEqual(t, settings.Y, user.Y+user.Height,
+		"the admin's switches should move under the reader's name when they do not fit beside it")
+	assert.InDelta(t, settings.Y, readOnly.Y, 1,
+		"the two switches should share a line, the second one at %+v broke away from the first at %+v",
+		readOnly, settings)
+}
+
+// box is the element's place in the viewport, failing the test where it has none
+func box(t *testing.T, loc playwright.Locator) playwright.Rect {
+	t.Helper()
+	b, err := loc.BoundingBox()
+	require.NoError(t, err)
+	require.NotNil(t, b, "the element is not laid out")
+	return *b
+}
+
+// blank reports whether the page draws a single color across the rectangle, so nothing such as a bullet
+// is drawn there. It reads the screen, since a bullet drawn in CSS has no element to find
+func blank(t *testing.T, page playwright.Page, x, y, width, height float64) bool {
+	t.Helper()
+	shot, err := page.Screenshot(playwright.PageScreenshotOptions{
+		Clip: &playwright.Rect{X: x, Y: y, Width: width, Height: height},
+	})
+	require.NoError(t, err)
+	img, err := png.Decode(bytes.NewReader(shot))
+	require.NoError(t, err)
+	return uniform(img)
+}
+
+func uniform(img image.Image) bool {
+	b := img.Bounds()
+	r0, g0, b0, _ := img.At(b.Min.X, b.Min.Y).RGBA()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if r, g, bl, _ := img.At(x, y).RGBA(); r != r0 || g != g0 || bl != b0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // TestComment_HeldCommentWithPremoderationOff covers a comment held before PREMODERATION was set to none,
