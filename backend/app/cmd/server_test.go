@@ -2254,6 +2254,39 @@ func TestServerApp_ClearSecretEnv(t *testing.T) {
 	assert.Empty(t, blank.Notify.Webhook.Headers)
 }
 
+// the redis_pub_sub cache owns its event bus: closing the cache closes the bus, and so does a failed cache setup
+func TestServerApp_MakeCacheClosesRedisBus(t *testing.T) {
+	var buses []*fakeRedisBus
+	orig := newRedisBus
+	newRedisBus = func(string, string) (redisBus, error) {
+		bus := &fakeRedisBus{}
+		buses = append(buses, bus)
+		return bus, nil
+	}
+	t.Cleanup(func() { newRedisBus = orig })
+
+	opts := ServerCommand{}
+	parseCmd(t, &opts, "https://demo.remark42.com", "--cache.type=redis_pub_sub")
+	c, err := opts.makeCache()
+	require.NoError(t, err)
+	require.Len(t, buses, 1)
+	assert.False(t, buses[0].closed)
+	require.NoError(t, c.Close())
+	assert.True(t, buses[0].closed, "closing the cache closes its bus")
+
+	opts.Cache.Max.Items = -1 // refused by the cache
+	_, err = opts.makeCache()
+	require.Error(t, err)
+	require.Len(t, buses, 2)
+	assert.True(t, buses[1].closed, "a failed setup closes the bus it opened")
+}
+
+type fakeRedisBus struct{ closed bool }
+
+func (b *fakeRedisBus) Publish(string, string) error         { return nil }
+func (b *fakeRedisBus) Subscribe(func(string, string)) error { return nil }
+func (b *fakeRedisBus) Close() error                         { b.closed = true; return nil }
+
 func TestServerApp_MakeCacheKeepsLargeValuesByDefault(t *testing.T) {
 	// the test is about the defaults, so the caller's environment must not supply cache options
 	for _, name := range []string{"CACHE_TYPE", "CACHE_MAX_ITEMS", "CACHE_MAX_VALUE", "CACHE_MAX_SIZE"} {
@@ -2313,7 +2346,7 @@ func TestServerCommand_identiconSize(t *testing.T) {
 			require.NoError(t, err)
 
 			avatars := avatar.NewLocalFS(t.TempDir())
-			authenticator := cmd.getAuthenticator(nil, avatars, nil, nil)
+			authenticator := cmd.getAuthenticator(nil, avatars, nil, nil, nil)
 			avatarURL, err := authenticator.AvatarProxy().Put(token.User{ID: "anonymous_1", Name: "anon"}, nil)
 			require.NoError(t, err)
 
@@ -2515,7 +2548,7 @@ func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	cmd := ServerCommand{RemarkURL: "https://remark42.example.com/"} // a picture URL has no double slash
 	cmd.Notify.Users = []string{"email"}
 	cmd.Notify.Email.From = "notify@example.com"
-	authenticator := cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil)
+	authenticator := cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil, nil)
 
 	destinations, err := cmd.makeNotifyDestinations(authenticator)
 	require.NoError(t, err)
@@ -2534,7 +2567,7 @@ func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	cmd = ServerCommand{RemarkURL: "https://комменты.example.com"}
 	cmd.Notify.Users = []string{"email"}
 	cmd.Notify.Email.From = "notify@example.com"
-	authenticator = cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil)
+	authenticator = cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil, nil)
 	destinations, err = cmd.makeNotifyDestinations(authenticator)
 	require.NoError(t, err)
 	require.Len(t, destinations, 1)

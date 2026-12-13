@@ -15,7 +15,9 @@ import (
 // ExpirableCache implements LoadingCache with TTL.
 type ExpirableCache[V any] struct {
 	Workers[V]
-	CacheStat
+	CacheStat // not updated, Stat reports the statistics
+	counters
+	flushRelay
 	currentSize atomic.Int64
 	id          string
 	backend     *expirable.LRU[string, V]
@@ -47,10 +49,6 @@ func NewExpirableCache[V any](opts ...Option[V]) (*ExpirableCache[V], error) {
 		}
 	}
 
-	if err := res.eventBus.Subscribe(res.onBusEvent); err != nil {
-		return nil, fmt.Errorf("can't subscribe to event bus: %w", err)
-	}
-
 	res.backend = expirable.NewLRU[string, V](res.maxKeys, func(key string, value V) {
 		// read before OnEvicted: Close sets the flag without the backend lock, and a Close that starts while the
 		// handler runs must not stop this removal from being published. The callbacks of Close's own purge read true
@@ -73,13 +71,17 @@ func NewExpirableCache[V any](opts ...Option[V]) (*ExpirableCache[V], error) {
 		_ = res.eventBus.Publish(res.id, key)
 	}, res.ttl)
 
+	// subscribed once the backend exists, as the bus can deliver an event from another instance right away
+	if err := res.eventBus.Subscribe(res.onBusEvent); err != nil {
+		return nil, fmt.Errorf("can't subscribe to event bus: %w", err)
+	}
 	return &res, nil
 }
 
 // Get gets value by key or load with fn if not found in cache
 func (c *ExpirableCache[V]) Get(key string, fn func() (V, error)) (data V, err error) {
 	if v, ok := c.backend.Get(key); ok {
-		atomic.AddInt64(&c.Hits, 1)
+		c.hits.Add(1)
 		return v, nil
 	}
 
@@ -87,16 +89,16 @@ func (c *ExpirableCache[V]) Get(key string, fn func() (V, error)) (data V, err e
 	// otherwise each of them would add the value and count its size again
 	return c.loads.do(key, func() (V, error) {
 		if v, ok := c.backend.Get(key); ok { // filled by the load we were waiting for
-			atomic.AddInt64(&c.Hits, 1)
+			c.hits.Add(1)
 			return v, nil
 		}
 
 		data, err := fn()
 		if err != nil {
-			atomic.AddInt64(&c.Errors, 1)
+			c.errors.Add(1)
 			return data, err
 		}
-		atomic.AddInt64(&c.Misses, 1)
+		c.misses.Add(1)
 
 		c.store(key, data)
 		return data, nil
@@ -187,13 +189,12 @@ func (c *ExpirableCache[V]) Keys() (res []string) {
 
 // Stat returns cache statistics
 func (c *ExpirableCache[V]) Stat() CacheStat {
-	return CacheStat{
-		Hits:   c.Hits,
-		Misses: c.Misses,
-		Size:   c.size(),
-		Keys:   c.keys(),
-		Errors: c.Errors,
-	}
+	return c.stat(c.size(), c.keys())
+}
+
+// String formats the hits, misses and errors, with no call to the backend, so it is safe in an OnEvicted handler
+func (c *ExpirableCache[V]) String() string {
+	return c.stat(0, 0).String()
 }
 
 // Close removes all entries, calling OnEvicted for each of them, and publishes none of them on the event bus.
@@ -207,9 +208,21 @@ func (c *ExpirableCache[V]) Close() error {
 
 // onBusEvent reacts on invalidation message triggered by event bus from another cache instance
 func (c *ExpirableCache[V]) onBusEvent(id, key string) {
-	if id != c.id {
-		c.backend.Remove(key)
+	if id == c.id {
+		return
 	}
+	if c.relayFlush(key) {
+		return
+	}
+	c.backend.Remove(key)
+}
+
+// publishFlush sends a Scache Flush event to the other instances, unless the cache is closed
+func (c *ExpirableCache[V]) publishFlush(event string) {
+	if c.closed.Load() {
+		return
+	}
+	_ = c.eventBus.Publish(c.id, event)
 }
 
 func (c *ExpirableCache[V]) size() int64 {

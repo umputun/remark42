@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -33,7 +34,7 @@ type DevAuthServer struct {
 	Provider   Oauth2Handler
 	Automatic  bool
 	GetEmailFn func(string) string
-	username   string // unsafe, but fine for dev
+	username   string // the user of automatic mode, set by Run
 	httpServer *http.Server
 	lock       sync.Mutex
 }
@@ -50,11 +51,10 @@ func (d *DevAuthServer) Run(ctx context.Context) { // nolint (gocyclo)
 	d.username = "dev_user"
 	d.Logf("[INFO] run local oauth2 dev server on %d, redirect url=%s", d.Provider.Port, d.Provider.conf.RedirectURL)
 	d.lock.Lock()
-	var err error
 
-	userFormTmpl, err := template.New("page").Parse(devUserFormTmpl)
-	if err != nil {
-		d.Logf("[WARN] can't parse user form template, %s", err)
+	userFormTmpl, tmplErr := template.New("page").Parse(devUserFormTmpl)
+	if tmplErr != nil {
+		d.Logf("[WARN] can't parse user form template, %s", tmplErr)
 		return
 	}
 
@@ -70,47 +70,55 @@ func (d *DevAuthServer) Run(ctx context.Context) { // nolint (gocyclo)
 				// first time it will be called without username and will ask for one
 				if !d.Automatic && (r.ParseForm() != nil || r.Form.Get("username") == "") {
 					formData := struct{ Query template.URL }{Query: template.URL(r.URL.RawQuery)} //nolint:gosec // query is safe
-					if err = userFormTmpl.Execute(w, formData); err != nil {
+					if err := userFormTmpl.Execute(w, formData); err != nil {
 						d.Logf("[WARN] can't write, %s", err)
 					}
 					return
 				}
 
+				username := d.username
 				if !d.Automatic {
-					d.username = r.Form.Get("username")
+					username = r.Form.Get("username")
 				}
 
+				// the name travels in the code, then in the access token, so overlapping logins keep their own names
 				state := r.URL.Query().Get("state")
-				callbackURL := fmt.Sprintf("%s?code=g0ZGZmNjVmOWI&state=%s", d.Provider.conf.RedirectURL, state)
+				callbackURL := fmt.Sprintf("%s?code=%s&state=%s", d.Provider.conf.RedirectURL, devCode(username), state)
 				d.Logf("[DEBUG] callback url=%s", callbackURL)
 				w.Header().Add("Location", callbackURL)
 				w.WriteHeader(http.StatusFound)
 
 			case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
-				res := `{
-					"access_token":"MTQ0NjJkZmQ5OTM2NDE1ZTZjNGZmZjI3",
-					"token_type":"bearer",
-					"expires_in":3600,
-					"refresh_token":"IwOGYzYTlmM2YxOTQ5MGE3YmNmMDFkNTVk",
-					"scope":"create",
-					"state":"12345678"
-					}`
+				_ = r.ParseForm() // a code that can't be read gives the automatic mode user
+				//nolint:gosec // the fake server's own token, carrying the user name
+				res, _ := json.Marshal(map[string]any{ // a map of strings and a number always marshals
+					"access_token":  r.Form.Get("code"),
+					"token_type":    "bearer",
+					"expires_in":    3600,
+					"refresh_token": "IwOGYzYTlmM2YxOTQ5MGE3YmNmMDFkNTVk",
+					"scope":         "create",
+					"state":         "12345678",
+				})
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
-				if _, err = w.Write([]byte(res)); err != nil {
+				if _, err := w.Write(res); err != nil {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
 
 			case strings.HasPrefix(r.URL.Path, "/user"):
-				ava := fmt.Sprintf("http://%s:%d/avatar?user=%s", d.Provider.Host, d.Provider.Port, url.QueryEscape(d.username))
-				info := map[string]string{"id": d.username, "name": d.username, "picture": ava}
+				username, ok := devUsername(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+				if !ok {
+					username = d.username
+				}
+				ava := fmt.Sprintf("http://%s:%d/avatar?user=%s", d.Provider.Host, d.Provider.Port, url.QueryEscape(username))
+				info := map[string]string{"id": username, "name": username, "picture": ava}
 				if d.GetEmailFn != nil {
-					info["email"] = d.GetEmailFn(d.username)
+					info["email"] = d.GetEmailFn(username)
 				}
 				res, _ := json.Marshal(info) // a map of strings always marshals
 
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
-				if _, err = w.Write(res); err != nil {
+				if _, err := w.Write(res); err != nil {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
@@ -123,7 +131,7 @@ func (d *DevAuthServer) Run(ctx context.Context) { // nolint (gocyclo)
 					return
 				}
 				w.Header().Set("Content-Type", "image/png")
-				if _, err = w.Write(b); err != nil { //nolint:gosec // generated identicon png, not reflected markup
+				if _, err := w.Write(b); err != nil { //nolint:gosec // generated identicon png, not reflected markup
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
@@ -141,8 +149,26 @@ func (d *DevAuthServer) Run(ctx context.Context) { // nolint (gocyclo)
 		d.Shutdown()
 	}()
 
-	err = d.httpServer.ListenAndServe()
+	err := d.httpServer.ListenAndServe()
 	d.Logf("[WARN] dev oauth2 server terminated, %s", err)
+}
+
+// devCode makes the authorization code of a dev login, which carries the user name
+func devCode(username string) string {
+	return "dev-" + base64.RawURLEncoding.EncodeToString([]byte(username))
+}
+
+// devUsername returns the user name a dev login's code or access token carries
+func devUsername(code string) (string, bool) {
+	enc, ok := strings.CutPrefix(code, "dev-")
+	if !ok {
+		return "", false
+	}
+	name, err := base64.RawURLEncoding.DecodeString(enc)
+	if err != nil {
+		return "", false
+	}
+	return string(name), true
 }
 
 // Shutdown oauth2 dev server

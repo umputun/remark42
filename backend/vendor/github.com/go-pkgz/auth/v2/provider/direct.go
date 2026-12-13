@@ -111,7 +111,7 @@ func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		Name: creds.User,
 		ID:   userID,
 	}
-	u, err = setAvatar(p.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second})
+	u, err = setAvatar(r.Context(), p.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second})
 	if err != nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 		return

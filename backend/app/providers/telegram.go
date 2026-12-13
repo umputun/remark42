@@ -11,7 +11,6 @@ import (
 	"time"
 
 	log "github.com/go-pkgz/lgr"
-	ntf "github.com/go-pkgz/notify"
 )
 
 type tgRequester interface {
@@ -44,26 +43,34 @@ func DispatchTelegramUpdates(ctx context.Context, requester tgRequester, receive
 				url += fmt.Sprintf("&offset=%d", updateOffset)
 			}
 
-			var update ntf.TelegramUpdate
-
-			err := requester.Request(ctx, url, nil, &update)
+			var batch json.RawMessage
+			err := requester.Request(ctx, url, nil, &batch)
 			if err != nil {
 				log.Printf("[WARN] failed to fetch updates: %v", err)
 				continue
 			}
 
-			for _, u := range update.Result {
+			// only the update ids are read here, and the receivers get the batch as it came: a chat id can need
+			// more than 32 bits, so decoding whole updates into int fields fails on a 32-bit platform
+			var ids struct {
+				Result []struct {
+					UpdateID int `json:"update_id"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(batch, &ids); err != nil {
+				log.Printf("[WARN] failed to decode updates: %v", err)
+				continue
+			}
+			for _, u := range ids.Result {
 				if u.UpdateID >= updateOffset {
 					updateOffset = u.UpdateID + 1
 				}
 			}
 
-			if raw, err := json.Marshal(update); err == nil {
-				for _, r := range receivers {
-					e := r.ProcessUpdate(ctx, string(raw))
-					if e != nil {
-						log.Printf("[ERROR] failure from destination %s on processing telegram update %v", r, e)
-					}
+			for _, r := range receivers {
+				e := r.ProcessUpdate(ctx, string(batch))
+				if e != nil {
+					log.Printf("[ERROR] failure from destination %s on processing telegram update %v", r, e)
 				}
 			}
 		}

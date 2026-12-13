@@ -8,6 +8,8 @@ package lcw
 
 import (
 	"fmt"
+	"strings"
+	"sync/atomic"
 )
 
 // Sizer allows to perform size-based restrictions, optional.
@@ -50,6 +52,46 @@ type CacheStat struct {
 	Keys   int
 	Size   int64
 	Errors int64
+}
+
+// flushPrefix starts the key of a bus event that carries a Scache Flush to the other cache instances.
+// A Scache key never starts with @ followed by anything but @, so it can't be taken for one.
+const flushPrefix = "@flush@"
+
+// flushRelay passes a Scache Flush between the cache instances sharing an event bus.
+// The cache Scache wraps embeds it, and Scache sets the handler that applies a Flush coming from another instance.
+type flushRelay struct {
+	handler atomic.Pointer[func(event string)]
+}
+
+// setFlushHandler sets the func that applies a Flush event from another instance; the bus may already deliver events
+func (f *flushRelay) setFlushHandler(fn func(event string)) {
+	f.handler.Store(&fn)
+}
+
+// relayFlush hands a Flush event to the handler and reports whether the key was one it took
+func (f *flushRelay) relayFlush(key string) bool {
+	if !strings.HasPrefix(key, flushPrefix) {
+		return false
+	}
+	fn := f.handler.Load()
+	if fn == nil { // no Scache on this cache, the key is handled as any other
+		return false
+	}
+	(*fn)(key)
+	return true
+}
+
+// counters hold the hits, misses and errors of a cache. The caches embed CacheStat, but don't count in its fields:
+// a 64-bit atomic operation on them panics on 32-bit platforms, where they are not always 8-byte aligned, and the
+// fields can't be read without a race. Stat reports the counters.
+type counters struct {
+	hits, misses, errors atomic.Int64
+}
+
+// stat returns the counters with the size and the number of keys of the cache
+func (c *counters) stat(size int64, keys int) CacheStat {
+	return CacheStat{Hits: c.hits.Load(), Misses: c.misses.Load(), Keys: keys, Size: size, Errors: c.errors.Load()}
 }
 
 // String formats cache stats

@@ -870,6 +870,11 @@ func (s *private) redeemEmailLogin(w http.ResponseWriter, r *http.Request, tkn s
 	if resp.status >= http.StatusInternalServerError {
 		return false, fmt.Errorf("email login failed with status %d", resp.status)
 	}
+	// the provider refuses with a 403 also when its store of used confirmations fails, as the Redis one does
+	// while Redis is unreachable or refuses the write; that is no used link either
+	if resp.status == http.StatusForbidden && resp.errorMessage() == confirmationStoreUnavailable {
+		return false, errors.New("email login failed: the store of used confirmations is unavailable")
+	}
 	// a confirmation made with a "from" address answers with a redirect to it, which this page replaces
 	if resp.status != http.StatusOK && resp.status != http.StatusSeeOther {
 		return false, nil
@@ -898,6 +903,22 @@ func (s *private) redeemEmailLogin(w http.ResponseWriter, r *http.Request, tkn s
 type capturedResponse struct {
 	header http.Header
 	status int
+	body   []byte // the start of the body, enough for an error message
+}
+
+// confirmationStoreUnavailable is the error the email provider answers with when its store of used
+// confirmations fails
+const confirmationStoreUnavailable = "confirmation token store unavailable"
+
+// errorMessage is the error of a JSON error response, empty for any other body
+func (c *capturedResponse) errorMessage() string {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(c.body, &e) != nil {
+		return ""
+	}
+	return e.Error
 }
 
 func (c *capturedResponse) Header() http.Header { return c.header }
@@ -910,6 +931,9 @@ func (c *capturedResponse) WriteHeader(code int) {
 
 func (c *capturedResponse) Write(b []byte) (int, error) {
 	c.WriteHeader(http.StatusOK)
+	if room := 4096 - len(c.body); room > 0 {
+		c.body = append(c.body, b[:min(room, len(b))]...)
+	}
 	return len(b), nil
 }
 

@@ -337,7 +337,7 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var resp appleVerificationResponse
-	err = ah.exchange(context.Background(), code, ah.makeRedirURL(r.URL.Path), &resp)
+	err = ah.exchange(r.Context(), code, ah.makeRedirURL(r.URL.Path), &resp)
 	if err != nil {
 		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "exchange failed")
 		return
@@ -381,7 +381,7 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 		u.Picture = "" // reset picture on no avatar request
 	}
 
-	u, err = setAvatar(ah.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second})
+	u, err = setAvatar(r.Context(), ah.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second})
 	if err != nil {
 		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 		return

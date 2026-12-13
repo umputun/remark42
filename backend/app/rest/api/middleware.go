@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -395,11 +396,31 @@ func rateLimiter(maxReq float64) func(http.Handler) http.Handler {
 	}
 	lmt.SetOnLimitReached(dropClientAddr)
 	limit := tollbooth.HTTPMiddleware(lmt)
+	// the buckets of clients gone quiet expire, but tollbooth reclaims an expired one only now and then as it adds a
+	// new client, so after a spike of distinct clients they would stay in memory; the requests sweep them instead
+	sweep := atMostEvery(bucketSweepInterval, lmt.DeleteExpiredTokenBuckets)
 	return func(next http.Handler) http.Handler {
 		return limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sweep()
 			dropClientAddr(w, r)
 			next.ServeHTTP(w, r)
 		}))
+	}
+}
+
+// bucketSweepInterval is how often a rate limiter removes the expired buckets of its clients
+const bucketSweepInterval = time.Minute
+
+// atMostEvery returns a func that calls fn, unless fn was called less than interval ago, by this or a concurrent call
+func atMostEvery(interval time.Duration, fn func()) func() {
+	var last atomic.Int64 // unix nanoseconds of the last call of fn
+	last.Store(time.Now().UnixNano())
+	return func() {
+		now, prev := time.Now().UnixNano(), last.Load()
+		if now-prev < interval.Nanoseconds() || !last.CompareAndSwap(prev, now) {
+			return
+		}
+		fn()
 	}
 }
 

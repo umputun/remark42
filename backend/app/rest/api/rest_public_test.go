@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -458,7 +457,7 @@ func TestRest_LastVoteIsPerUser(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, body)
 	}
 	feed()
-	feedMisses := atomic.LoadInt64(&lru.Misses)
+	feedMisses := lru.Stat().Misses
 
 	_, code := call(t, http.MethodPut,
 		fmt.Sprintf("%s/api/v1/vote/%s?site=remark42&url=%s&vote=1", ts.URL, id, postURL), "", dev2Token)
@@ -475,9 +474,9 @@ func TestRest_LastVoteIsPerUser(t *testing.T) {
 	vote, _ = voteSeenBy(dev2Token)
 	assert.Equal(t, 1, vote, "the voter still sees their vote")
 
-	misses := atomic.LoadInt64(&lru.Misses)
+	misses := lru.Stat().Misses
 	feed()
-	assert.Equal(t, misses, atomic.LoadInt64(&lru.Misses), "the site feed is served from the cache after a vote")
+	assert.Equal(t, misses, lru.Stat().Misses, "the site feed is served from the cache after a vote")
 	assert.Greater(t, misses, feedMisses, "misses are counted, so the check above is not vacuous")
 
 	// a new comment still refreshes the cached last comments of every user

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math/big"
 	"net"
@@ -349,6 +350,7 @@ type serverApp struct {
 	terminated    chan struct{}
 
 	authRefreshCache *authRefreshCache // stored only to close it properly on shutdown
+	confirmations    io.Closer         // the redis connection of the email confirmations, nil without one
 }
 
 // clearSecretEnv removes secrets from the environment once the flags are parsed. The webhook headers,
@@ -679,28 +681,25 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	dataService.RestrictSameIPVotes.Duration = s.DurationVoteIP
 
 	// from here on a failed setup closes what it has opened
-	var refreshCache *authRefreshCache
-	defer func() {
-		if err == nil {
-			return
-		}
-		_ = dataService.Close()
-		if refreshCache != nil {
-			_ = refreshCache.Close()
-		}
-	}()
+	opened := []io.Closer{dataService}
+	defer func() { closeIfFailed(err, opened) }()
 
 	loadingCache, err := s.makeCache()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make cache: %w", err)
 	}
+	opened = append(opened, loadingCache) // closes the redis connection of the redis_pub_sub cache
 
 	avatarStore, err := s.makeAvatarStore()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make avatar store: %w", err)
 	}
-	refreshCache = newAuthRefreshCache()
-	authenticator := s.getAuthenticator(dataService, avatarStore, adminStore, refreshCache)
+	opened = append(opened, avatarStore)
+	refreshCache := newAuthRefreshCache()
+	opened = append(opened, refreshCache)
+	confirmations, confirmationsCloser := s.makeConfirmations()
+	opened = append(opened, confirmationsCloser)
+	authenticator := s.getAuthenticator(dataService, avatarStore, adminStore, refreshCache, confirmations)
 
 	// telegram auth requires the TelegramAPI listener started below
 	telegramAuth, err := s.makeTelegramAuth(authenticator)
@@ -828,6 +827,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		authenticator:    authenticator,
 		terminated:       make(chan struct{}),
 		authRefreshCache: refreshCache,
+		confirmations:    confirmationsCloser,
 	}, nil
 }
 
@@ -962,6 +962,11 @@ func (a *serverApp) run(ctx context.Context) error {
 	}
 	if e := a.authRefreshCache.Close(); e != nil {
 		log.Printf("[WARN] failed to close auth authRefreshCache, %s", e)
+	}
+	if a.confirmations != nil {
+		if e := a.confirmations.Close(); e != nil {
+			log.Printf("[WARN] failed to close the email confirmations store, %s", e)
+		}
 	}
 	a.notifyService.Close()
 
@@ -1265,21 +1270,54 @@ func (s *ServerCommand) makeAdminStore() (admin.Store, error) {
 	}
 }
 
+// closeIfFailed closes the opened resources, skipping nil ones, when the setup has failed
+func closeIfFailed(err error, opened []io.Closer) {
+	if err == nil {
+		return
+	}
+	for _, c := range opened {
+		if c != nil {
+			_ = c.Close()
+		}
+	}
+}
+
+// redisBus is the event bus of the redis_pub_sub cache, which the cache doesn't close
+type redisBus interface {
+	eventbus.PubSub
+	Close() error
+}
+
+// newRedisBus connects the event bus of the redis_pub_sub cache, changed in tests
+var newRedisBus = func(addr, channel string) (redisBus, error) { return eventbus.NewRedisPubSub(addr, channel) }
+
+// busCache is a cache on an event bus it owns, and closes the bus with itself
+type busCache struct {
+	*cache.Scache[[]byte]
+	bus io.Closer
+}
+
+// Close closes the cache, then its event bus
+func (c busCache) Close() error {
+	return errors.Join(c.Scache.Close(), c.bus.Close())
+}
+
 func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 	log.Printf("[INFO] make cache, type=%s", s.Cache.Type)
 	o := cache.NewOpts[[]byte]()
 	switch s.Cache.Type {
 	case "redis_pub_sub":
-		redisPubSub, err := eventbus.NewRedisPubSub(s.Cache.RedisAddr, "remark42-cache")
+		redisPubSub, err := newRedisBus(s.Cache.RedisAddr, "remark42-cache")
 		if err != nil {
 			return nil, fmt.Errorf("cache backend initialization, redis PubSub initialisation: %w", err)
 		}
 		backend, err := cache.NewLruCache(o.MaxCacheSize(s.Cache.Max.Size), o.MaxValSize(s.Cache.Max.Value),
 			o.MaxKeys(s.Cache.Max.Items), o.EventBus(redisPubSub))
 		if err != nil {
+			_ = redisPubSub.Close()
 			return nil, fmt.Errorf("cache backend initialization: %w", err)
 		}
-		return cache.NewScache[[]byte](backend), nil
+		return busCache{Scache: cache.NewScache[[]byte](backend), bus: redisPubSub}, nil
 	case "mem":
 		backend, err := cache.NewLruCache(o.MaxCacheSize(s.Cache.Max.Size), o.MaxValSize(s.Cache.Max.Value),
 			o.MaxKeys(s.Cache.Max.Items))
@@ -1738,7 +1776,10 @@ func authLogger() rest.MaskedLog {
 }
 
 // getAuthenticator creates new authenticator service, which doesn't have any auth providers enabled
-func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Store, admns admin.Store, authRefreshCache *authRefreshCache) *auth.Service {
+// getAuthenticator makes the auth service. confirmations, when not nil, records the redeemed email confirmations,
+// otherwise the service keeps its own record in memory.
+func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Store, admns admin.Store, authRefreshCache *authRefreshCache,
+	confirmations provider.VerifConfirmationStore) *auth.Service {
 	// claimsUpd sets what the store and the options say about a user, on a new token and on a refresh
 	claimsUpd := func(c token.Claims) token.Claims {
 		if c.User == nil {
@@ -1792,9 +1833,10 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 		SecretReader: token.SecretFunc(func(aud string) (string, error) { // get secret per site
 			return admns.Key(aud)
 		}),
-		AudienceReader: s.tokenAudiences(),
-		ClaimsUpd:      token.ClaimsUpdFunc(claimsUpd),
-		AdminPasswd:    s.AdminPasswd,
+		AudienceReader:         s.tokenAudiences(),
+		VerifConfirmationStore: confirmations,
+		ClaimsUpd:              token.ClaimsUpdFunc(claimsUpd),
+		AdminPasswd:            s.AdminPasswd,
 		Validator: token.ValidatorFunc(func(_ string, claims token.Claims) bool { // check on each auth call (in middleware)
 			if claims.User == nil {
 				return false

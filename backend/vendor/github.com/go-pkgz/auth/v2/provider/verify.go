@@ -309,12 +309,12 @@ func (e VerifyHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// try to get gravatar for email
 	if e.UseGravatar && strings.Contains(address, "@") { // TODO: better email check to avoid silly hits to gravatar api
-		if picURL, e := avatar.GetGravatarURL(address); e == nil {
+		if picURL, e := avatar.GetGravatarURLContext(r.Context(), address); e == nil {
 			u.Picture = picURL
 		}
 	}
 
-	if u, err = setAvatar(e.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second}); err != nil {
+	if u, err = setAvatar(r.Context(), e.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second}); err != nil {
 		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 		return
 	}

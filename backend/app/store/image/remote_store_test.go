@@ -2,6 +2,7 @@ package image
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,10 +55,14 @@ func TestRemote_Load(t *testing.T) {
 
 // a remote that answers null or nothing to a call that has to return a value gives an error, not a panic
 func TestRemote_NoResult(t *testing.T) {
-	for _, resp := range []string{`{"result":null,"id":1}`, `{"id":1}`} {
+	for _, resp := range []string{`{"result":null,"id":%d}`, `{"id":%d}`} {
 		t.Run(resp, func(t *testing.T) {
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = fmt.Fprint(w, resp)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					ID uint64 `json:"id"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				_, _ = fmt.Fprintf(w, resp, req.ID)
 			}))
 			defer ts.Close()
 			c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
