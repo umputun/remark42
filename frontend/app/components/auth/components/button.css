@@ -36,17 +36,20 @@
 
 /* the dark theme's own teal, taken 30% towards the background, under which white text reads at
    4.5:1 and more, as it does on the light theme's teal. Only while the site has not set the color:
-   the widget marks the root when it has (common/site-fills.ts), and a site's fill is used as it is */
-:root.dark:not([data-primary-color]) {
-  --action-button-fill: color-mix(in srgb, rgb(var(--primary-color)) 70%, rgb(var(--primary-background-color)));
-}
+   the widget marks the root when it has (common/site-fills.ts), and a site's fill is used as it is.
+   A browser that cannot mix colors keeps the teal itself, since a fill it cannot parse would leave none */
+@supports (color: color-mix(in srgb, red, blue)) {
+  :root.dark:not([data-primary-color]) {
+    --action-button-fill: color-mix(in srgb, rgb(var(--primary-color)) 70%, rgb(var(--primary-background-color)));
+  }
 
-:root.dark:not([data-primary-brighter-color]) {
-  --action-button-fill-hover: color-mix(
-    in srgb,
-    rgb(var(--primary-brighter-color)) 70%,
-    rgb(var(--primary-background-color))
-  );
+  :root.dark:not([data-primary-brighter-color]) {
+    --action-button-fill-hover: color-mix(
+      in srgb,
+      rgb(var(--primary-brighter-color)) 70%,
+      rgb(var(--primary-background-color))
+    );
+  }
 }
 
 .action-button-suffix {

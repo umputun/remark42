@@ -69,13 +69,20 @@
 }
 
 /* the dark theme's own teal taken 30% towards the background, as the sign-in button's is, so
-   white text on it reads at 4.5:1 and more; a fill the site set is used as it is */
-:root.dark:not([data-primary-color]) {
-  --form-button-fill: color-mix(in srgb, rgb(var(--primary-color)) 70%, rgb(var(--primary-background-color)));
-}
+   white text on it reads at 4.5:1 and more; a fill the site set is used as it is. A browser that
+   cannot mix colors keeps the teal itself, since a fill it cannot parse would leave none */
+@supports (color: color-mix(in srgb, red, blue)) {
+  :root.dark:not([data-primary-color]) {
+    --form-button-fill: color-mix(in srgb, rgb(var(--primary-color)) 70%, rgb(var(--primary-background-color)));
+  }
 
-:root.dark:not([data-primary-brighter-color]) {
-  --form-button-fill-hover: color-mix(in srgb, rgb(var(--primary-brighter-color)) 70%, rgb(var(--primary-background-color)));
+  :root.dark:not([data-primary-brighter-color]) {
+    --form-button-fill-hover: color-mix(
+      in srgb,
+      rgb(var(--primary-brighter-color)) 70%,
+      rgb(var(--primary-background-color))
+    );
+  }
 }
 
 /* the comment form's preview is the one secondary button */
