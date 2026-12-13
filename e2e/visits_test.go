@@ -124,3 +124,49 @@ func TestVisits_MarksANewCommentOnALaterPage(t *testing.T) {
 	require.True(t, isMarkedNew(t, frame, newer), "the new comment on the second page was not marked")
 	require.False(t, isMarkedNew(t, frame, text(100)), "the old comment on the second page was marked")
 }
+
+// TestVisits_ShowMoreKeepsTheMarkOfTheFirstLoad covers a reply posted while the reader pages through
+// a long thread. The thread has 201 top-level comments, oldest first, so Show more brings the second
+// page with one comment still to come. A reply to the first comment, posted after the first page was
+// drawn, is newer than every comment of the second page, and the widget does not draw it. The page
+// Show more brings tells the post's newest comment, the reply; storing that would make the reply read
+// on the next visit. It has to be marked there
+func TestVisits_ShowMoreKeepsTheMarkOfTheFirstLoad(t *testing.T) {
+	t.Parallel()
+
+	url := threadURL(t)
+	text := func(i int) string { return fmt.Sprintf("long visit %d %s", i, runID) }
+	first := ""
+	for i := range 201 {
+		id := seedComment(t, url, text(i), "")
+		if i == 0 {
+			first = id
+		}
+	}
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	open := func() playwright.FrameLocator {
+		embedConfig(t, page, map[string]any{"url": url, "default_sort": sortOldestFirst})
+		return widget(t, page)
+	}
+	frame := open()
+	waitVisible(t, comment(frame, text(0)))
+	waitForVisit(t, page, url)
+
+	reply := "a reply while the reader pages through " + runID
+	seedComment(t, url, reply, first)
+
+	more := frame.GetByRole(*playwright.AriaRoleButton, playwright.FrameLocatorGetByRoleOptions{Name: "Show more"})
+	waitVisible(t, more)
+	require.NoError(t, more.Click())
+	waitVisible(t, comment(frame, text(150)))
+	n, err := comment(frame, reply).Count()
+	require.NoError(t, err)
+	require.Zero(t, n, "the reply was drawn on this visit, so the case is not the one covered")
+
+	frame = open()
+	waitVisible(t, frame.Locator(".auth-button"))
+	require.True(t, isMarkedNew(t, frame, reply), "the reply posted while the reader paged through was not marked")
+	require.False(t, isMarkedNew(t, frame, text(0)), "a comment read on the last visit was marked")
+}

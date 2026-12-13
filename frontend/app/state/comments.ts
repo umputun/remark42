@@ -4,7 +4,7 @@
 import * as api from '../common/api.ts';
 import { LS_SORT_KEY } from '../common/constants.ts';
 import { setItem } from '../common/local-storage.ts';
-import type { Comment, Sorting } from '../common/types.ts';
+import type { Comment, Sorting, Tree } from '../common/types.ts';
 import { CommentMode } from '../common/types.ts';
 import { insertComment, patchComment as patch, replaceComment } from './comments-data.ts';
 import { createThreadLoading } from './loading.ts';
@@ -26,10 +26,10 @@ const loading = createThreadLoading({
   change,
 });
 
-/** a load of the thread that succeeded moves the reader's visit to the post's info it brought */
-function seen<T>(value: T): T {
-  rememberVisit();
-  return value;
+/** a load of fetchComments or reloadComments that succeeded moves the reader's visit to the post's info it brought */
+function seen(data: Tree): Tree {
+  rememberVisit(data.info.last_time);
+  return data;
 }
 
 /** the first page; a preloader takes the place of the list until it arrives. With `keepLoaded`, the part of the thread that is loaded already */
@@ -39,10 +39,7 @@ export const fetchComments: typeof loading.fetchComments = (options) => loading.
 export const reloadComments: typeof loading.reloadComments = () => loading.reloadComments().then(seen);
 
 /** the threads after the loaded ones: a page of them, or with `rest` all that are left */
-export const loadMoreComments: typeof loading.loadMoreComments = (options) =>
-  loading.loadMoreComments(options).then(seen);
-
-export const { threadSettled } = loading;
+export const { loadMoreComments, threadSettled } = loading;
 
 export async function addComment(text: string, title: string, pid?: Comment['id']): Promise<void> {
   const comment = await api.addComment({ text, title, pid });

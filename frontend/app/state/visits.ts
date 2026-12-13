@@ -108,8 +108,8 @@ const stored = () => normalizeVisits(getJsonItem<unknown>(LS_LAST_VISIT_KEY));
 
 /**
  * Takes the time the reader's last visit to this page left, once, before the thread's first load
- * moves it; from then on every load of the thread moves it. Null on the first visit, and when the
- * browser keeps the widget from storing anything.
+ * moves it; from then on fetchComments and reloadComments move it, and nothing Show more loads does.
+ * Null on the first visit, and when the browser keeps the widget from storing anything.
  */
 export function startVisit(): string | null {
   if (!IS_STORAGE_AVAILABLE) return null;
@@ -125,11 +125,12 @@ export function showNewSince(since: string | null): void {
 }
 
 /**
- * Stores the newest comment's time the post has by now, after a load of the thread. A post with no
- * comment yet gives the zero time, so its first comments are new on the next visit.
+ * Stores the newest comment's time a load of fetchComments or reloadComments brought with it. A post
+ * with no comment yet gives the zero time, so its first comments are new on the next visit. Nothing
+ * Show more loads moves it: its time is the post's newest comment, which can be a reply to a thread
+ * loaded before and never drawn.
  */
-export function rememberVisit(): void {
-  const time = state.info.last_time;
+export function rememberVisit(time: string | undefined): void {
   if (!visiting || !time || time === written) return;
   setJsonItem(LS_LAST_VISIT_KEY, withVisit(stored(), siteId, url, time));
   written = time;

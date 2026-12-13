@@ -314,10 +314,23 @@ func TestThread_WidgetDocumentServesItsOwnChunks(t *testing.T) {
 }
 
 // seedComment posts a comment as the admin through the API, for a case that needs more comments
-// than it is worth typing, and returns its id. pid makes it a reply. Two tests seeding a hundred
-// comments each at once go past the instance's limit on posts, so a post the limiter refuses is
-// sent again until waitTimeout runs out
+// than it is worth typing, and returns its id. pid makes it a reply
 func seedComment(t *testing.T, url, text, pid string) string {
+	t.Helper()
+	return seedPosted(t, url, text, pid).ID
+}
+
+// seeded is what the server answers a post with, as far as the tests read it
+type seeded struct {
+	ID   string `json:"id"`
+	Time string `json:"time"`
+}
+
+// seedPosted posts a comment as seedComment does and returns the server's id and time for it. All
+// the posts the tests send through the API come from one address and share the instance's limit on
+// posts, which two tests seeding a hundred comments each at once go past, so a post the limiter
+// refuses is sent again until waitTimeout runs out
+func seedPosted(t *testing.T, url, text, pid string) seeded {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"text": text, "pid": pid, "locator": map[string]string{"site": "remark", "url": url}})
 	require.NoError(t, err)
@@ -338,11 +351,9 @@ func seedComment(t *testing.T, url, text, pid string) string {
 	}
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode, "could not post %q", text)
-	var posted struct {
-		ID string `json:"id"`
-	}
+	var posted seeded
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&posted))
-	return posted.ID
+	return posted
 }
 
 // TestThread_LoadsInPages covers the paging of /find behind the thread (#782). The widget asks for
