@@ -394,15 +394,17 @@ func (s *Rest) routes() http.Handler {
 		waiters: make(chan struct{}, handoffMaxWaiters)}
 	s.handoffs = ho
 
-	// on the groups where the auth library writes its cookies: sign-in and sign-out under /auth,
-	// renewal and reset by the auth middleware under /api/v1, and the handoff's redeem
-	authCookies := func(next http.Handler) http.Handler { return next }
+	// on the groups where the auth library reads and writes its cookies: sign-in and sign-out under
+	// /auth, renewal and reset by the auth middleware under /api/v1, and the handoff's redeem. The
+	// xsrf token is narrowed to one first, over http as well, see pickXSRFToken
+	pickXSRF := pickXSRFToken(s.Authenticator.TokenService())
+	authCookies := pickXSRF
 	if strings.HasPrefix(s.RemarkURL, "https://") {
 		// a partitioned cookie has to be Secure, so over http a framed widget has no session of its
 		// own. With AUTH_SEND_JWT_HEADER on or off: the header only adds a copy of the token for
 		// script. The names are the auth library's defaults, which the server does not override
 		authCookies = func(next http.Handler) http.Handler {
-			return partitionedAuthCookies(authJWTCookie, authXSRFCookie)(ho.sessions(next))
+			return pickXSRF(partitionedAuthCookies(authJWTCookie, authXSRFCookie)(ho.sessions(next)))
 		}
 	}
 

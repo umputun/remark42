@@ -173,6 +173,40 @@ export function requestBody(
 }
 
 /**
+ * The xsrf token a request carries, out of every value of the xsrf cookie the page can read.
+ *
+ * There is usually one. A site that sets a cookie of the same name on its parent domain, as web
+ * frameworks using the name `XSRF-TOKEN` do when told to share it across subdomains, gives a widget
+ * on a subdomain two of them, and the browser lists the site's first when it is older. Sent alone, it
+ * fails every request the backend checks with an xsrf mismatch, while the reader still appears signed
+ * in. The widget cannot tell the two apart, so it sends them all, joined into a list, and the backend
+ * keeps the one that belongs to the session the request carries. The backend's token is printable
+ * ASCII without a comma, so any other value is left out of a list: a comma would split it in two there,
+ * a character above U+00FF, NUL, CR or LF makes `fetch` throw, and any other control character makes
+ * the backend answer 400, on every request. An empty value counts as absent, see authHeaders.
+ */
+export function xsrfToken(values: string[]): string | undefined {
+  const tokens = [...new Set(values.filter((value) => value !== ''))];
+
+  if (tokens.length <= 1) {
+    return tokens[0];
+  }
+
+  return tokens.filter(listable).join(', ') || undefined;
+}
+
+/** Whether a value can go into the list of xsrf tokens, see xsrfToken: printable ASCII without a comma */
+function listable(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (char === ',' || code < 0x20 || code > 0x7e) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * The auth headers a request carries, omitting either when there is nothing to send.
  *
  * An HTTP header cannot be empty. Some servers allow it (nginx, Apache), others answer 400 Bad

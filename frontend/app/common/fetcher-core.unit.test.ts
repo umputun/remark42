@@ -12,6 +12,7 @@ import {
   requestBody,
   requestURL,
   sameOrigin,
+  xsrfToken,
 } from './fetcher-core.ts';
 
 /**
@@ -333,5 +334,46 @@ describe('sameOrigin', () => {
 
   it('is false for a url that cannot be parsed', () => {
     assert.equal(sameOrigin('not a url', 'https://remark42.example.com'), false);
+  });
+});
+
+describe('xsrfToken', () => {
+  it('sends the one value there usually is as it is', () => {
+    assert.equal(xsrfToken(['ours']), 'ours');
+  });
+
+  it('sends nothing for no cookie or an empty one', () => {
+    assert.equal(xsrfToken([]), undefined);
+    assert.equal(xsrfToken(['']), undefined);
+  });
+
+  // a site's own XSRF-TOKEN on the parent domain is listed ahead of remark42's when it is older,
+  // and the widget cannot tell which is which: the backend picks the one of the session
+  it('sends every value of the name as a list when there are more', () => {
+    assert.equal(xsrfToken(['site', 'ours']), 'site, ours');
+  });
+
+  it('lists each value once and drops empty ones', () => {
+    assert.equal(xsrfToken(['ours', '', 'ours']), 'ours');
+    assert.equal(xsrfToken(['site', '', 'ours', 'site']), 'site, ours');
+  });
+
+  // a comma would split one value in two on the backend, and the backend's token has none
+  it('leaves a value with a comma in it out of a list', () => {
+    assert.equal(xsrfToken(['a,b', 'ours']), 'ours');
+    assert.equal(xsrfToken(['a,b', 'c,d']), undefined);
+  });
+
+  // fetch throws on a header value with NUL, CR, LF or a character above U+00FF, and the backend
+  // answers 400 to any other control character; the list goes out with every request
+  it('leaves a value that is not printable ASCII out of a list', () => {
+    assert.equal(xsrfToken(['ours', 'a\nb']), 'ours');
+    assert.equal(xsrfToken(['ours', 'a\rb', 'a\u0000b', 'a\u0001b', 'a\tb', 'a\u007fb']), 'ours');
+    assert.equal(xsrfToken(['\u2713', 'ours']), 'ours');
+    assert.equal(xsrfToken(['caf\u00e9', 'ours']), 'ours');
+    assert.equal(xsrfToken(['site token=1', 'ours']), 'site token=1, ours');
+    assert.doesNotThrow(() =>
+      new Headers({ 'X-XSRF-TOKEN': xsrfToken(['ours', 'caf\u00e9', '\u2713', 'a\nb']) ?? '' })
+    );
   });
 });

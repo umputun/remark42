@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { authCookieOptions, readCookie, serializeCookie } from './cookie-format.ts';
+import { authCookieOptions, readCookie, readCookies, serializeCookie } from './cookie-format.ts';
 
 /**
  * The attributes decide whether the cookie is delivered at all, and the arrangement they exist for
@@ -147,5 +147,29 @@ describe('readCookie', () => {
     const cookie = serializeCookie('XSRF-TOKEN', 'jti;value');
 
     assert.equal(readCookie(cookie.split(';')[0], 'XSRF-TOKEN'), 'jti;value');
+  });
+});
+
+describe('readCookies', () => {
+  // a site's own cookie on the parent domain comes first when it is older than remark42's
+  it('reads every cookie of the name, in the order listed', () => {
+    assert.deepEqual(readCookies('XSRF-TOKEN=site; a=1; XSRF-TOKEN=ours', 'XSRF-TOKEN'), ['site', 'ours']);
+  });
+
+  it('returns nothing when the cookie is absent', () => {
+    assert.deepEqual(readCookies('a=1', 'XSRF-TOKEN'), []);
+    assert.deepEqual(readCookies('', 'XSRF-TOKEN'), []);
+  });
+
+  it('does not let a name suffix or prefix match another cookie', () => {
+    assert.deepEqual(readCookies('MY-XSRF-TOKEN=a; XSRF-TOKEN-2=b; __Host-XSRF-TOKEN-EMBEDDED=c', 'XSRF-TOKEN'), []);
+  });
+
+  it('decodes each value and hands a malformed one back raw', () => {
+    assert.deepEqual(readCookies('JWT=a%3Bb; JWT=%E0%A4%A; JWT=', 'JWT'), ['a;b', '%E0%A4%A', '']);
+  });
+
+  it('keeps an equals sign inside the value', () => {
+    assert.deepEqual(readCookies('JWT=a=b', 'JWT'), ['a=b']);
   });
 });

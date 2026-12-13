@@ -108,3 +108,30 @@ export function readCookie(cookies: string, name: string): string | undefined {
     return matches[1];
   }
 }
+
+/**
+ * Reads every cookie of a name out of a `document.cookie` string, decoded as `readCookie` decodes
+ * one, in the order the browser lists them.
+ *
+ * A page is given every cookie whose domain and path cover it, and two of them can share a name: a
+ * site that sets a cookie on its parent domain hands it to a page on any of its subdomains as well,
+ * listed beside that host's own cookie of the same name and, when it is older, ahead of it.
+ */
+export function readCookies(cookies: string, name: string): string[] {
+  const values: string[] = [];
+
+  for (const pair of cookies.split('; ')) {
+    const eq = pair.indexOf('=');
+    if (eq < 0 || pair.slice(0, eq) !== name) {
+      continue;
+    }
+    const raw = pair.slice(eq + 1);
+    try {
+      values.push(decodeURIComponent(raw));
+    } catch {
+      values.push(raw);
+    }
+  }
+
+  return values;
+}
