@@ -39,6 +39,8 @@
   "comment.blocked-user": "Блокиран",
   "comment.blocking-period": "Период на блокирање",
   "comment.cancel": "Откажи",
+  "comment.collapsed": "Collapsed. Show the comment",
+  "comment.collapsed-thread": "Collapsed. Show the comment and its replies ({count})",
   "comment.copied": "Копирано!",
   "comment.copy": "Копирај",
   "comment.delete": "Избриши",

@@ -39,6 +39,8 @@
   "comment.blocked-user": "محظور",
   "comment.blocking-period": "فترة الحظر",
   "comment.cancel": "إلغاء",
+  "comment.collapsed": "Collapsed. Show the comment",
+  "comment.collapsed-thread": "Collapsed. Show the comment and its replies ({count})",
   "comment.copied": "نُسِخ!",
   "comment.copy": "نسخ",
   "comment.delete": "حذف",

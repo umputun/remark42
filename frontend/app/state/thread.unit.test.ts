@@ -8,6 +8,7 @@ import type { Comment } from '../common/types.ts';
 import { setRedraw, state } from './state.ts';
 import {
   collapsedFrom,
+  countReplies,
   isThreadCollapsed,
   normalizeCollapsed,
   readCollapsed,
@@ -196,5 +197,22 @@ describe('writeCollapsed', () => {
     const stored = { site: { '/one': ['a', 'b'] } };
 
     assert.deepEqual(writeCollapsed(stored, 'site', '/one', ['c']), { site: { '/one': ['c'] } });
+  });
+});
+
+describe('replies a folded thread hides', () => {
+  it('counts the replies at every depth', () => {
+    const childComments = { a: ['b', 'c'], b: ['d'], d: ['e'], x: ['y'] };
+    assert.equal(countReplies(childComments, 'a'), 4);
+    assert.equal(countReplies(childComments, 'b'), 2);
+  });
+
+  it('counts none for a comment without replies', () => {
+    assert.equal(countReplies({ a: ['b'] }, 'b'), 0);
+    assert.equal(countReplies({}, 'a'), 0);
+  });
+
+  it('counts a reply the state holds twice once, and stops at a loop', () => {
+    assert.equal(countReplies({ a: ['b', 'b'], b: ['a'] }, 'a'), 1);
   });
 });

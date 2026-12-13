@@ -46,6 +46,7 @@
       "comment-time",
       "comment-username",
       "comment_collapsed",
+      "comment-collapsed-note",
       "comment-hidden-note",
       "comment_editing",
       "comment_replying",

@@ -2,7 +2,7 @@ import type { Comment } from '../../common/types.ts';
 import { CommentMode } from '../../common/types.ts';
 import { shallowEqual } from '../../state/shallow-equal.ts';
 import { state } from '../../state/state.ts';
-import { isThreadCollapsed } from '../../state/thread.ts';
+import { countReplies, isThreadCollapsed } from '../../state/thread.ts';
 import { isNewComment } from '../../state/visits.ts';
 
 import { mountComment } from './comment-element.ts';
@@ -18,12 +18,14 @@ export type OwnProps = Pick<
 /** what a comment takes from the state */
 function provided(data: Comment) {
   const active = state.comments.activeComment;
+  const collapsed = isThreadCollapsed(state, data);
   return {
     editMode: active !== null && active.id === data.id ? active.state : CommentMode.None,
     user: state.user,
     isUserBanned: data.user.block || state.bannedUsers.find((u) => u.id === data.user.id) !== undefined,
     post_info: state.info,
-    collapsed: isThreadCollapsed(state, data),
+    collapsed,
+    collapsedReplies: collapsed ? countReplies(state.comments.childComments, data.id) : 0,
     isNew: isNewComment(data),
     subscriptionOffer: state.subscriptionOffer === data.id,
   };

@@ -130,6 +130,72 @@ func TestThread_CollapsePersistsAcrossReload(t *testing.T) {
 	assert.Equal(t, 1, articleCount(t, frame), "a collapsed thread should not render its replies after reload")
 }
 
+// TestThread_FoldedCommentSaysItIsFolded covers what a folded comment shows in place of its text.
+// Its text is hidden, and without a line saying so a folded comment with no replies reads as an
+// empty one. The line counts the replies the fold hides and opens the thread on a click.
+func TestThread_FoldedCommentSaysItIsFolded(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	parent := "folded parent " + runID
+	postComment(t, frame, parent)
+	require.NoError(t, actions(frame, parent).Locator(`button:has-text("Reply")`).Click())
+	reply := "folded reply " + runID
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+	single := "folded single " + runID
+	postComment(t, frame, single)
+
+	parentID, err := comment(frame, parent).GetAttribute("id")
+	require.NoError(t, err)
+	singleID, err := comment(frame, single).GetAttribute("id")
+	require.NoError(t, err)
+	parentNote := frame.Locator("article#" + parentID + " .comment-collapsed-note")
+	folded, err := frame.Locator(".comment-collapsed-note").Count()
+	require.NoError(t, err)
+	assert.Equal(t, 0, folded, "no comment is folded yet")
+
+	control := frame.Locator(fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, parentID))
+	require.NoError(t, control.Click())
+	waitVisible(t, parentNote)
+	text, err := pollText(parentNote)
+	require.NoError(t, err)
+	assert.Equal(t, "Collapsed. Show the comment and its replies (1)", text)
+	hidden, err := parentNote.GetAttribute("aria-hidden")
+	require.NoError(t, err)
+	assert.Equal(t, "true", hidden, "the thread's button speaks for the fold, the line is for the pointer")
+
+	// a comment with no replies has no fold control until it is folded, which a stored fold does,
+	// as one made in an earlier version of the widget did
+	_, err = frame.Locator("body").Evaluate(`(_body, id) => {
+		const stored = JSON.parse(localStorage.getItem('__remarkCollapsed'));
+		const site = Object.keys(stored)[0];
+		const url = Object.keys(stored[site])[0];
+		stored[site][url].push(id);
+		localStorage.setItem('__remarkCollapsed', JSON.stringify(stored));
+	}`, strings.TrimPrefix(singleID, "remark42__comment-"))
+	require.NoError(t, err)
+	frame = reload(t, page)
+	parentNote = frame.Locator("article#" + parentID + " .comment-collapsed-note")
+	singleNote := frame.Locator("article#" + singleID + " .comment-collapsed-note")
+	waitVisible(t, singleNote)
+	text, err = pollText(singleNote)
+	require.NoError(t, err)
+	assert.Equal(t, "Collapsed. Show the comment", text)
+	waitVisible(t, parentNote)
+
+	require.NoError(t, singleNote.Click())
+	waitVisible(t, comment(frame, single))
+	waitHidden(t, singleNote, "the line stays after the comment is opened")
+
+	require.NoError(t, parentNote.Click())
+	waitVisible(t, comment(frame, reply))
+	waitHidden(t, parentNote, "the line stays after the thread is opened")
+}
+
 // TestThread_HideUserLeavesALineAndTheReplies covers hiding an author, which is a reader-side
 // setting and not a moderator action. Each comment of theirs becomes one line saying so, with
 // nothing of the comment in it, and a reply someone else wrote under it stays where it was. That

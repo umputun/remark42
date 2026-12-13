@@ -39,6 +39,8 @@
   "comment.blocked-user": "Заблокирован",
   "comment.blocking-period": "Период блокировки",
   "comment.cancel": "Отменить",
+  "comment.collapsed": "Свёрнуто. Показать комментарий",
+  "comment.collapsed-thread": "Свёрнуто. Показать комментарий и ответы ({count})",
   "comment.copied": "Скопировано!",
   "comment.copy": "Копировать",
   "comment.delete": "Удалить",

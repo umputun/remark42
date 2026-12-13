@@ -39,6 +39,8 @@
   "comment.blocked-user": "Заблокований",
   "comment.blocking-period": "Період блокування",
   "comment.cancel": "Відмінити",
+  "comment.collapsed": "Згорнуто. Показати коментар",
+  "comment.collapsed-thread": "Згорнуто. Показати коментар і відповіді ({count})",
   "comment.copied": "Скопійовано!",
   "comment.copy": "Скопіювати",
   "comment.delete": "Видалити",
