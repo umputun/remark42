@@ -73,7 +73,8 @@ function createFragment(params: ProfileRequest & Record<string, string | unknown
   setAttributes(created, { title: PROFILE_TITLE });
   iframe = created;
 
-  if (!root) {
+  // a site's router that replaces the body takes the dialog with it
+  if (!root?.isConnected) {
     root = createElement('div', styles.root, { role: 'dialog', 'aria-modal': 'true', 'aria-label': PROFILE_TITLE });
     document.body.appendChild(root);
   }

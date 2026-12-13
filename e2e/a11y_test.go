@@ -296,6 +296,69 @@ func TestA11y_ProfileOpenedAgainWhileItFadesStaysOpen(t *testing.T) {
 	t.Logf("the overlay once settled: %s", last)
 }
 
+// TestA11y_ProfileOpensAgainAfterItsDialogLeftThePage covers a site whose router replaces the
+// page's body while the embed script stays, as Astro's ClientRouter and Turbo do: the dialog the
+// profile was shown in goes with the old body. Removing the dialog stands for that here. The
+// profile opened next used to go into the detached dialog, so nothing appeared, while the whole
+// page was made inert
+func TestA11y_ProfileOpensAgainAfterItsDialogLeftThePage(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("a11ydetached"))
+	opener := frame.Locator(`[title="Open your profile"]`)
+	profile := page.FrameLocator(`iframe[src*="page=profile"]`)
+	// the profile listens for Escape once it has loaded, which is when it focuses its close button
+	closeFocused := func(msg string) {
+		eventually(t, waitTimeout, msg, func() bool {
+			v, ferr := profile.Locator("body").Evaluate(`() => document.activeElement && document.activeElement.title`, nil)
+			return ferr == nil && v == "Close profile"
+		})
+	}
+	require.NoError(t, opener.Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`).First())
+	closeFocused("the focus did not start on the profile's close button")
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+
+	removed, err := page.Evaluate(`() => {
+		const dialog = document.querySelector('[role="dialog"]');
+		dialog?.remove();
+		return dialog !== null;
+	}`)
+	require.NoError(t, err)
+	require.Equal(t, true, removed, "the profile left no dialog behind, so there is nothing to take away")
+
+	eventually(t, waitTimeout, "the focus did not come back to the control that opened the profile", func() bool {
+		v, ferr := opener.Evaluate(`el => el === document.activeElement`, nil)
+		return ferr == nil && v == true
+	})
+	require.NoError(t, page.Keyboard().Press("Enter"))
+	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`).First())
+
+	state, err := page.Evaluate(`() => {
+		const dialog = document.querySelector('[role="dialog"]');
+		return {
+			inDialog: dialog !== null && dialog.querySelector('iframe[src*="page=profile"]') !== null,
+			notInert: Array.from(document.body.children).filter((el) => el !== dialog && !el.inert).map((el) => el.tagName),
+			dialogInert: dialog !== null && dialog.inert,
+		};
+	}`)
+	require.NoError(t, err)
+	got, _ := json.Marshal(state)
+	assert.JSONEq(t, `{"inDialog":true,"notInert":[],"dialogInert":false}`, string(got),
+		"the profile opened after its dialog left the page is not a working dialog")
+
+	closeFocused("the focus did not start on the close button of the profile opened again")
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile opened again")
+	inert, err := page.Evaluate(`() => document.querySelectorAll('[inert]').length`)
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, inert, "the page stayed inert after the profile closed")
+}
+
 // TestA11y_ProfileClosesAtOnceUnderReducedMotion covers a reader who asked for less motion: the
 // profile neither slides nor fades, so no transition ends, and its close button has to close it
 // all the same, both in the profile, which used to wait for the slide, and on the page, which
