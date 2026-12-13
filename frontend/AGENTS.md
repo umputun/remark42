@@ -248,8 +248,9 @@ directory replaces the embedded frontend outright when it exists, so an override
 populated one. These files are not built, and they are served unminified; deno formats them with the
 rest of the repository, apart from `emoji.json` and the SVG icons. Three kinds
 are checked all the same: `counter.mjs` by the type check and the linter, the catalogues by
-`translation:check` and the unit tests, and `emoji.json` by a unit test. `devServer.static` lists the build output first and that
-directory second, matching the backend's order, so links to them resolve on the dev port too.
+`translation:check` and the unit tests, and `emoji.json` by a unit test. The development server
+(`devHandler` in `frontend/build/serve.go`) serves the build output first and `backend/app/webassets/assets`
+second, matching the backend's order, so links to them resolve on the dev port too.
 
 The published entry scripts, `embed`, `counter` and `last-comments`, stay classic scripts under
 both suffixes: old pages load `embed.js` with a plain script tag, and the server answers a `.js`
