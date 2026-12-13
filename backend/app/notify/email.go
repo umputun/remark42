@@ -415,17 +415,18 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 	// a reply notifies the authors of every comment above it, so the link names the user the address
 	// belongs to; the unsubscribe handler accepts a link only with the address stored for the user in it.
 	// A request not made by Service.Submit has no such users and names the author of the parent comment
-	userID := req.parent.User.ID
-	if id, ok := req.emailUsers[email]; ok {
-		userID = id
-	}
-	token, err := e.TokenGenFn(userID, email, req.Comment.Locator.SiteID)
-	if err != nil {
-		return commentMessage{}, fmt.Errorf("error creating token for unsubscribe link: %w", err)
-	}
-	unsubscribeLink := e.UnsubscribeURL + "?site=" + req.Comment.Locator.SiteID + "&tkn=" + token
-	if forAdmin {
-		unsubscribeLink = ""
+	// Admin mail has no unsubscribe link, so it signs no token, and a failure to sign one can't stop it
+	unsubscribeLink := ""
+	if !forAdmin {
+		userID := req.parent.User.ID
+		if id, ok := req.emailUsers[email]; ok {
+			userID = id
+		}
+		token, err := e.TokenGenFn(userID, email, req.Comment.Locator.SiteID)
+		if err != nil {
+			return commentMessage{}, fmt.Errorf("error creating token for unsubscribe link: %w", err)
+		}
+		unsubscribeLink = e.UnsubscribeURL + "?site=" + req.Comment.Locator.SiteID + "&tkn=" + token
 	}
 
 	// a user is notified only about a page that user commented on, so the address is linked as it is;
@@ -469,15 +470,14 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 		tmplData.ParentCommentLink = commentLink(req.parent.ID)
 		tmplData.ParentCommentDate = req.parent.Timestamp
 	}
-	err = e.msgTmpl.Execute(&msg, tmplData)
-	if err != nil {
+	if err := e.msgTmpl.Execute(&msg, tmplData); err != nil {
 		return commentMessage{}, fmt.Errorf("error executing template to build comment reply message: %w", err)
 	}
 	return commentMessage{
 		subject:         subject,
 		body:            msg.String(),
 		unsubscribeLink: unsubscribeLink,
-	}, err
+	}, nil
 }
 
 // storedAvatar returns the user picture when it is an avatar stored by this instance, and an empty string
