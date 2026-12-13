@@ -19,8 +19,19 @@ type AutoBackup struct {
 	Exporter       Exporter
 	BackupLocation string
 	SiteID         string
-	KeepMax        int
+	KeepMax        int // backups of the site to keep; a negative value keeps all of them
 	Duration       time.Duration
+	Guard          SiteGuard // optional, keeps a backup from reading the site while an import replaces it
+}
+
+// guardWait is how long a backup waits for an import or remap of its site to end before it gives up
+const guardWait = time.Hour
+
+// SiteGuard keeps an export of a site from running while an import or a remap replaces the site's comments
+type SiteGuard interface {
+	// StartExport waits until no import or remap of the site runs and keeps one from starting until done is called.
+	// It returns ctx's error if ctx ends first.
+	StartExport(ctx context.Context, siteID string) (done func(), err error)
 }
 
 // Do writes a backup at start when the site has none for the current day, then one every Duration, and
@@ -61,6 +72,19 @@ func (ab AutoBackup) backup(ctx context.Context, now time.Time, atStart bool) {
 // At start, an export with no comments is thrown away when keeping it would push an existing backup out: a server
 // started on an empty store, as it is before a restore, must not replace its recovery points with empty archives
 func (ab AutoBackup) makeBackup(ctx context.Context, now time.Time, atStart bool) (string, error) {
+	if ab.Guard != nil {
+		// an import clears the site before it writes the comments, and an export of that moment would replace
+		// a good backup with an empty or partial one
+		// the wait is bounded, as an upload that stalls holds the site as long as its connection lives; the
+		// backup is tried again at its next time
+		waitCtx, cancel := context.WithTimeout(ctx, guardWait)
+		done, err := ab.Guard.StartExport(waitCtx, ab.SiteID)
+		cancel()
+		if err != nil {
+			return "", fmt.Errorf("backup of %s not started, an import or remap of the site is in progress: %w", ab.SiteID, err)
+		}
+		defer done()
+	}
 	tmpFile, comments, err := ab.exportToTemp(ctx, now)
 	if err != nil {
 		return "", err
@@ -154,8 +178,12 @@ func (ab AutoBackup) backupFiles() []string {
 	return backFiles
 }
 
-// removeOldBackupFiles keeps the newest KeepMax backups of the site and removes the rest
+// removeOldBackupFiles keeps the newest KeepMax backups of the site and removes the rest. A negative KeepMax,
+// which the server refuses at start, removes nothing
 func (ab AutoBackup) removeOldBackupFiles() {
+	if ab.KeepMax < 0 {
+		return
+	}
 	backFiles := ab.backupFiles()
 	for i := 0; i < len(backFiles)-ab.KeepMax; i++ {
 		fpath := ab.BackupLocation + "/" + backFiles[i]

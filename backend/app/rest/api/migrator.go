@@ -34,8 +34,10 @@ type Migrator struct {
 	NativeExporter    migrator.Exporter
 	URLMapperMaker    migrator.MapperMaker
 
-	busy map[string]bool
-	lock sync.Mutex
+	busy     map[string]bool // sites an import or a remap is replacing
+	exports  map[string]int  // exports in progress per site
+	released chan struct{}   // closed and replaced whenever an import or a remap ends
+	lock     sync.Mutex
 }
 
 // POST /import?site=siteID&provider=native|disqus|wordpress|commento - saves the request body, starts the
@@ -155,6 +157,13 @@ func (m *Migrator) waitCtrl(w http.ResponseWriter, r *http.Request) {
 // attachment, any other mode streams them uncompressed
 func (m *Migrator) exportCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
+	done, ok := m.tryStartExport(siteID)
+	if !ok {
+		rest.SendErrorJSONFromHelper(w, r, http.StatusConflict, fmt.Errorf("import or remap in progress"),
+			"export rejected, retry once the import or remap of the site ends", rest.ErrActionRejected)
+		return
+	}
+	defer done()
 
 	if r.URL.Query().Get("mode") == "file" {
 		// buffer to memory to handle errors before committing to response
@@ -262,9 +271,9 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "convert request accepted"})
 }
 
-// checkBackupSite refuses a native backup made from a site other than siteID, or one whose header names no site
-// and whose first comment can't be read for one, so the request gets the answer the background import would
-// only log. Anything else about the file is left for the import to report.
+// checkBackupSite refuses a native backup the import would refuse: input that is not a native backup, a backup made
+// from a site other than siteID or one whose header names no site and whose first comment can't be read for one, and
+// one that can't be read to its end. The request gets the answer the background import would only log.
 func checkBackupSite(provider, siteID, tmpfile string) error {
 	if !nativeProvider(provider) {
 		return nil
@@ -274,11 +283,7 @@ func checkBackupSite(provider, siteID, tmpfile string) error {
 		return nil // the import reports it
 	}
 	defer fh.Close()
-	err = migrator.CheckNativeSite(fh, siteID)
-	if errors.Is(err, migrator.ErrSiteMismatch) || errors.Is(err, migrator.ErrSiteUnknown) {
-		return err
-	}
-	return nil
+	return migrator.CheckNativeBackup(fh, siteID)
 }
 
 // nativeProvider reports whether the provider query parameter names the native backup format
@@ -386,12 +391,13 @@ func (m *Migrator) saveTemp(r io.Reader) (string, error) {
 }
 
 // claim takes a site's migration slot for a handler, answering 409 with details when another
-// operation holds it
+// operation holds it or an export of the site is in progress
 func (m *Migrator) claim(w http.ResponseWriter, r *http.Request, siteID, details string) bool {
 	if m.setBusyIfFree(siteID) {
 		return true
 	}
-	rest.SendErrorJSONFromHelper(w, r, http.StatusConflict, fmt.Errorf("already running"), details, rest.ErrActionRejected)
+	rest.SendErrorJSONFromHelper(w, r, http.StatusConflict, fmt.Errorf("already running: an import, remap or export of the site is in progress"),
+		details, rest.ErrActionRejected)
 	return false
 }
 
@@ -403,11 +409,68 @@ func (m *Migrator) setBusyIfFree(siteID string) bool {
 	if m.busy == nil {
 		m.busy = map[string]bool{}
 	}
-	if m.busy[siteID] {
+	if m.busy[siteID] || m.exports[siteID] > 0 {
 		return false
 	}
 	m.busy[siteID] = true
 	return true
+}
+
+// StartExport waits until no import or remap of the site runs, then counts an export of it as in progress until done
+// is called, which keeps an import or a remap from starting meanwhile. It returns ctx's error if ctx ends first.
+// The automatic backup uses it, so it never saves a site an import has cleared and not yet filled.
+func (m *Migrator) StartExport(ctx context.Context, siteID string) (done func(), err error) {
+	for {
+		done, ok := m.tryStartExport(siteID)
+		if ok {
+			return done, nil
+		}
+		m.lock.Lock()
+		released := m.releasedLocked()
+		busy := m.busy[siteID]
+		m.lock.Unlock()
+		if !busy {
+			continue // released between the two locks
+		}
+		select {
+		case <-released:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// tryStartExport counts an export of the site as in progress and returns the function that ends it, or reports
+// false when an import or a remap of the site runs
+func (m *Migrator) tryStartExport(siteID string) (done func(), ok bool) {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	if m.busy[siteID] {
+		return nil, false
+	}
+	if m.exports == nil {
+		m.exports = map[string]int{}
+	}
+	m.exports[siteID]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.lock.Lock()
+			defer m.lock.Unlock()
+			m.exports[siteID]--
+			if m.exports[siteID] <= 0 {
+				delete(m.exports, siteID)
+			}
+		})
+	}, true
+}
+
+// releasedLocked returns the channel closed when the next import or remap ends; m.lock must be held
+func (m *Migrator) releasedLocked() chan struct{} {
+	if m.released == nil {
+		m.released = make(chan struct{})
+	}
+	return m.released
 }
 
 // isBusy checks busy flag from the map by siteID as key
@@ -422,4 +485,8 @@ func (m *Migrator) clearBusy(siteID string) {
 	m.lock.Lock()
 	defer m.lock.Unlock()
 	delete(m.busy, siteID)
+	if m.released != nil {
+		close(m.released)
+		m.released = nil
+	}
 }

@@ -43,7 +43,7 @@ Outside the container, set `REMARK_URL` and `SECRET` in the environment, or pass
 remark42 remap --url <REMARK_URL> --secret <SECRET> --admin-passwd <password> -s <your site ID> -f var/rules
 ```
 
-The command above sends a _request_ to start the remap job and exits before the job is done. `docker logs remark42` shows `imported N comments from M records` when it is done, or a line with `import failed`.
+The command above sends a _request_ to start the remap job and exits before the job is done. `docker logs remark42` shows `imported N comments from M records` when it is done, or a line with `remap for site={site ID} failed` and the error. A remap is refused with 409 while an import, another remap or a backup of the site runs.
 
 ## Threads stored under an escaped address
 

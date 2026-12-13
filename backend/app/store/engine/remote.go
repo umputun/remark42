@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/go-pkgz/jrpc"
@@ -61,14 +62,20 @@ func (r *RPC) ListFlags(req FlagRequest) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// try []store.BlockedUser
-	list, err := unmarshalList[store.BlockedUser](rpccall.ListJSON(resp))
-	if err == nil {
-		return list, nil
+	// blocked users come as records, verified users as ids; no other flag is listable
+	var list []any
+	switch req.Flag {
+	case Blocked:
+		list, err = unmarshalList[store.BlockedUser](rpccall.ListJSON(resp))
+	case Verified:
+		list, err = unmarshalList[string](rpccall.ListJSON(resp))
+	default:
+		return nil, fmt.Errorf("flag %s not listable", req.Flag)
 	}
-
-	// try []strings
-	return unmarshalList[string](rpccall.ListJSON(resp))
+	if err != nil {
+		return nil, fmt.Errorf("can't decode the list of flag %s: %w", req.Flag, err)
+	}
+	return list, nil
 }
 
 // UserDetail sets or gets single detail value, or gets all details for requested site.

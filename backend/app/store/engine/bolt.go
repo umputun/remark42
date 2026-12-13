@@ -393,6 +393,18 @@ func (b *BoltDB) ListFlags(req FlagRequest) (res []any, err error) {
 	return res, nil
 }
 
+// ReadOnlyURLs returns the urls of the site's posts set read-only, posts without comments included.
+// It is not part of Interface, where read-only is not a listable flag; the backup uses it when the engine has it
+func (b *BoltDB) ReadOnlyURLs(siteID string) (urls []string, err error) {
+	err = b.view(siteID, func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(readonlyBucketName)).ForEach(func(k, _ []byte) error {
+			urls = append(urls, string(k))
+			return nil
+		})
+	})
+	return urls, err
+}
+
 // Delete post(s), user, comment, user details, or everything
 func (b *BoltDB) Delete(req DeleteRequest) error {
 	bdb, e := b.db(req.Locator.SiteID)

@@ -338,6 +338,7 @@ type serverApp struct {
 	*ServerCommand
 	restSrv       *api.Rest
 	exporter      migrator.Exporter
+	backupGuard   migrator.SiteGuard // keeps automatic backups from running during an import or remap
 	devAuth       *provider.DevAuthServer
 	dataService   *service.DataStore
 	avatarStore   avatar.Store
@@ -611,8 +612,8 @@ func (c CustomAuthGroup) missingRequired() []string {
 // newServerApp prepares application and return it with all active parts
 // doesn't start anything
 func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err error) {
-	if err = makeDirs(s.BackupLocation); err != nil {
-		return nil, fmt.Errorf("failed to create backup store: %w", err)
+	if backupErr := s.prepareBackups(); backupErr != nil {
+		return nil, backupErr
 	}
 
 	if !strings.HasPrefix(s.RemarkURL, "http://") && !strings.HasPrefix(s.RemarkURL, "https://") {
@@ -816,6 +817,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		ServerCommand:    s,
 		restSrv:          srv,
 		exporter:         exporter,
+		backupGuard:      migr,
 		devAuth:          devAuth,
 		dataService:      dataService,
 		avatarStore:      avatarStore,
@@ -970,6 +972,18 @@ func (a *serverApp) Wait() {
 	<-a.terminated
 }
 
+// prepareBackups checks the automatic backup options and makes the backup directory
+func (s *ServerCommand) prepareBackups() error {
+	if s.MaxBackupFiles < 0 {
+		return fmt.Errorf("invalid --max-back (MAX_BACKUP_FILES) %d, set the number of automatic backups to keep, 0 or more",
+			s.MaxBackupFiles)
+	}
+	if err := makeDirs(s.BackupLocation); err != nil {
+		return fmt.Errorf("failed to create backup store: %w", err)
+	}
+	return nil
+}
+
 // activateBackup runs background backups for each site. The returned function stops them and waits,
 // for up to backupStopWait, for an export in progress to end
 func (a *serverApp) activateBackup(ctx context.Context) (stop func()) {
@@ -982,6 +996,7 @@ func (a *serverApp) activateBackup(ctx context.Context) (stop func()) {
 			SiteID:         siteID,
 			KeepMax:        a.MaxBackupFiles,
 			Duration:       24 * time.Hour,
+			Guard:          a.backupGuard,
 		}
 		wg.Go(func() { backup.Do(ctx) })
 	}
