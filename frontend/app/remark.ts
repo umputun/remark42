@@ -1,8 +1,8 @@
-import { setIntl } from './common/intl.ts';
+import { defineMessages, intl, setIntl } from './common/intl.ts';
 import { getDirection } from './common/direction.ts';
 import { getDocumentLang } from './common/document-lang.ts';
 import { loadLocale } from './utils/loadLocale.ts';
-import { isFromParent, parseMessage } from './utils/post-message.ts';
+import { isFromParent, parseMessage, postMessageToParent } from './utils/post-message.ts';
 import { mountRoot } from './components/root/root-element.ts';
 import { mountProfile } from './components/profile/profile-element.ts';
 import { NODE_ID, THEMES } from './common/constants.ts';
@@ -100,6 +100,13 @@ async function init(): Promise<void> {
   };
 
   setIntl(locale, messages);
+  // the page embedding the widget names this frame for a screen reader; only the document knows the
+  // reader's language
+  postMessageToParent({
+    frameTitle: `${
+      intl.formatMessage(rawParams.page === 'profile' ? frameNames.profile : frameNames.comments)
+    } | Remark42`,
+  });
   if (rawParams.page === 'profile') {
     drawProfile(node);
   } else {
@@ -113,3 +120,8 @@ function drawProfile(node: HTMLElement) {
   node.append(anchor);
   mountProfile(anchor);
 }
+
+const frameNames = defineMessages({
+  comments: { id: 'user.comments', defaultMessage: 'Comments' },
+  profile: { id: 'profile.title', defaultMessage: 'Profile' },
+});

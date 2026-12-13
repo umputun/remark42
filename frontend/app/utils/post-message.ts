@@ -3,6 +3,8 @@ import type { ProfileRequest, Theme } from '../common/types.ts';
 type ParentMessage = {
   /** the iframe document bootstrapped: drives placeholder removal and iframe reveal */
   inited?: true;
+  /** the frame's title in the reader's language, which the host page puts on the iframe */
+  frameTitle?: string;
   scrollTo?: number;
   height?: number;
   signout?: true;

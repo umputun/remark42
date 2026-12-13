@@ -396,3 +396,36 @@ func TestA11y_EmailSubscriptionKeepsTheFocus(t *testing.T) {
 	waitVisible(t, frame.Locator(`button:text-is("Back")`))
 	waitFocused(t, frame, "textarea:", "the token step did not take the focus the address field had")
 }
+
+// TestA11y_FramesAreNamedInTheReadersLanguage covers the titles of the two frames, which a screen
+// reader announces as the reader enters them: the page embedding the widget sets them, and only the
+// document inside knows the reader's language. The heading and the live region speak it too
+func TestA11y_FramesAreNamedInTheReadersLanguage(t *testing.T) {
+	t.Parallel()
+
+	url := threadURL(t)
+	text := "a comment whose author has a profile " + runID
+	seedComment(t, url, text, "")
+	page := newPage(t)
+	stubSignedOut(t, page)
+	embedConfig(t, page, map[string]any{"url": url, "locale": "ru"})
+	frame := widget(t, page)
+	iframe := page.Locator("#remark42 iframe")
+	eventually(t, waitTimeout, "the comments frame is not named in the reader's language", func() bool {
+		v, err := pollAttr(iframe, "title")
+		return err == nil && v == "Комментарии | Remark42"
+	})
+	waitText(t, frame.Locator("h2.root-title"), "Комментарии: 1", "the heading is not in the reader's language")
+
+	require.NoError(t, comment(frame, text).Locator(".comment-username").Click())
+	profileFrame := page.Locator(`iframe[src*="page=profile"]`)
+	waitVisible(t, profileFrame)
+	eventually(t, waitTimeout, "the profile frame and its dialog are not named in the reader's language", func() bool {
+		title, err := pollAttr(profileFrame, "title")
+		if err != nil || title != "Профиль | Remark42" {
+			return false
+		}
+		label, err := pollAttr(page.Locator(`[role="dialog"]`), "aria-label")
+		return err == nil && label == "Профиль | Remark42"
+	})
+}

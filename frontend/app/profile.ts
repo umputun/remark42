@@ -69,7 +69,8 @@ function createFragment(params: ProfileRequest & Record<string, string | unknown
     styles: styles.iframe,
     onReveal: () => created.isConnected && created.focus(),
   });
-  // the comments iframe carries the generic title; this one is told apart from it
+  // the comments iframe carries the generic title; this one is told apart from it until its document
+  // names it in the reader's language
   setAttributes(created, { title: PROFILE_TITLE });
   iframe = created;
 
@@ -78,6 +79,8 @@ function createFragment(params: ProfileRequest & Record<string, string | unknown
     root = createElement('div', styles.root, { role: 'dialog', 'aria-modal': 'true', 'aria-label': PROFILE_TITLE });
     document.body.appendChild(root);
   }
+  // a dialog used again keeps no name from the widget that opened it last, until the new frame gives its own
+  root.setAttribute('aria-label', PROFILE_TITLE);
 
   root.appendChild(iframe);
   setStyles(root, { ...styles.rootShown, transition: reducedMotion() ? 'none' : styles.root.transition });
@@ -158,6 +161,12 @@ export function openProfile(
   createFragment(params);
   animateAppear();
   window.addEventListener('keydown', handleKeydown);
+}
+
+/** names the profile frame and its dialog in the reader's language, as the frame reports it */
+export function nameProfile(title: string) {
+  iframe?.setAttribute('title', title);
+  root?.setAttribute('aria-label', title);
 }
 
 // ownsWindow reports whether the message came from the profile frame this module created. The
