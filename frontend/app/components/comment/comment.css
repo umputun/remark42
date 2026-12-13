@@ -79,6 +79,11 @@
     }
   }
 
+  /* posted since the reader's last visit. Before the link's highlight, which wins over it while it lasts */
+  &.comment_new {
+    background: rgb(var(--primary-color), 0.07);
+  }
+
   &.comment_highlighting {
     background: rgb(var(--highlight-color));
   }
@@ -303,5 +308,11 @@
 
   & .comment-user .comment-username:hover {
     color: rgb(var(--link-hover-color));
+  }
+
+  /* a tint that shows on the dark background, and still not over the link's highlight. Any more of
+     it takes Reply, in the primary color, further below the 4.3:1 it has on the plain background */
+  & .comment_new:not(.comment_highlighting) {
+    background: rgb(var(--primary-color), 0.1);
   }
 }

@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -286,20 +285,7 @@ func TestConfig_LocaleCodesUseTheStandardTag(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			url := threadURL(t)
-			body, err := json.Marshal(map[string]any{"text": "dated " + runID, "locator": map[string]string{"site": "remark", "url": url}})
-			require.NoError(t, err)
-			req, err := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
-			require.NoError(t, err)
-			req.Header.Set("Content-Type", "application/json")
-			req.SetBasicAuth("admin", "password")
-			resp, err := probeClient.Do(req)
-			require.NoError(t, err)
-			var posted struct {
-				Time string `json:"time"`
-			}
-			require.NoError(t, json.NewDecoder(resp.Body).Decode(&posted))
-			require.NoError(t, resp.Body.Close())
-			require.Equal(t, http.StatusCreated, resp.StatusCode, "could not post the comment")
+			posted := seedPosted(t, url, "dated "+runID, "")
 
 			// a code the browser does not know falls back to the browser's own language, so that is
 			// pinned: under an en-GB default a raw bp would already read 28/11/2026

@@ -11,6 +11,7 @@ Remark42 is a self-hosted, lightweight and simple (yet functional) comment engin
 - Moderator can remove comments and block users
 - Voting, pinning and verification system
 - Sortable comments
+- Comments posted since the reader's last visit are highlighted
 - Images upload with drag-and-drop
 - Extractor for recent comments, cross-post
 - RSS for all comments and each post

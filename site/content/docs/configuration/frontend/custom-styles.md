@@ -159,6 +159,23 @@ Commenters' names in the dark theme only:
 }
 ```
 
+Comments posted since the reader's last visit, marked with a stripe at their start in place of the tint. The first rule alone turns the marking off; the comment a link points at keeps its highlight either way:
+
+```css
+.comment_new:not(.comment_highlighting) {
+  background: none;
+}
+
+.comment_new {
+  border-inline-start: 3px solid rgb(var(--primary-color));
+}
+
+/* a collapsed comment keeps its own padding, which leaves room for the expand button */
+.comment_new:not(.comment_collapsed) {
+  padding-inline-start: 8px;
+}
+```
+
 Comments of readers who signed in anonymously, with a gray avatar, the name in italics in another color and a label after it. The text in `content` is shown as written, whatever the reader's language:
 
 ```css
@@ -297,7 +314,7 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Comments
 
-`comment-user`, `comment-verification-button`, `comment-verification-icon`, `comment-verification-icon_inactive`, `comment-thread-starter`, `comment`, `comment-avatar`, `comment-body`, `comment-info`, `comment-input`, `comment-status`, `comment-warning`, `comment-text`, `comment-time`, `comment-username`, `comment_collapsed`, `comment-hidden-note`, `comment_editing`, `comment_replying`, `comment_useless`, `comment_view-admin`, `comment_view-user`, `comment_anonymous`, `comment-title`, `comment-title-link`, `comment_highlighting`
+`comment-user`, `comment-verification-button`, `comment-verification-icon`, `comment-verification-icon_inactive`, `comment-thread-starter`, `comment`, `comment-avatar`, `comment-body`, `comment-info`, `comment-input`, `comment-status`, `comment-warning`, `comment-text`, `comment-time`, `comment-username`, `comment_collapsed`, `comment-hidden-note`, `comment_editing`, `comment_replying`, `comment_useless`, `comment_view-admin`, `comment_view-user`, `comment_anonymous`, `comment_new`, `comment-title`, `comment-title-link`, `comment_highlighting`
 
 ### Comment text
 

@@ -12,6 +12,7 @@ import { getHiddenUsers } from '../utils/hidden-users.ts';
 import { ttlToTime } from '../utils/ttl-to-time.ts';
 import { reloadComments } from './comments.ts';
 import { patchComments } from './comments-data.ts';
+import { noteReader } from './visits.ts';
 import { createReaderSync } from './reader-sync.ts';
 import { change, state } from './state.ts';
 import type { State } from './state.ts';
@@ -23,6 +24,7 @@ import { addBlocked, addHidden, removeBlocked, removeHidden, setSubscribed } fro
  * a failed request leaves the comments loaded before it on screen
  */
 function showReader(user: User | null, closeForm: boolean) {
+  noteReader(user);
   change((s) => {
     s.user = user;
     if (closeForm) s.comments.activeComment = null;
@@ -41,6 +43,7 @@ const readerSync = createReaderSync({
     if (changed) {
       showReader(user, true);
     } else {
+      noteReader(user);
       change((s) => {
         s.user = user;
       });
@@ -53,6 +56,7 @@ export const followReaderAcrossFrames = readerSync.follow;
 
 export async function fetchUser(): Promise<User | null> {
   const user = await api.getUser();
+  noteReader(user);
   change((s) => {
     s.user = user;
   });
