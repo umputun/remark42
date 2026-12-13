@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/go-pkgz/lgr"
 	ntf "github.com/go-pkgz/notify"
@@ -496,5 +497,35 @@ func TestService_ReadsEachAuthorOnce(t *testing.T) {
 		assert.Equal(t, []string{"u1@example.com", "u2@example.com"}, got.Telegrams)
 		assert.Equal(t, int32(2), ds.emails.Load(), "one email read per author")
 		assert.Equal(t, int32(2), ds.telegrams.Load(), "one Telegram read per author")
+	})
+}
+
+// stalledDest never finishes a delivery by itself, as an smtp server that accepted the connection and went quiet
+type stalledDest struct{ noVerification }
+
+func (stalledDest) Send(ctx context.Context, _ Request) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (stalledDest) String() string { return "stalled" }
+
+// a destination that doesn't answer holds a delivery for deliveryTimeout only, so the notifications behind it
+// still reach the destinations that work
+func TestService_StalledDestinationReleasedByDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		healthy := &MockDest{id: 1}
+		s := NewService(nil, 10, stalledDest{}, healthy)
+		s.Submit(Request{Comment: store.Comment{ID: "1"}})
+		s.Submit(Request{Comment: store.Comment{ID: "2"}})
+
+		time.Sleep(deliveryTimeout - time.Second)
+		synctest.Wait()
+		assert.Len(t, healthy.Get(), 1, "the second waits for the stalled delivery of the first")
+
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		assert.Len(t, healthy.Get(), 2, "the deadline released the first delivery")
+		s.Close()
 	})
 }

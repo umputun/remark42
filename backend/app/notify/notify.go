@@ -341,19 +341,19 @@ func (s *Service) do() {
 				queue = nil
 				continue
 			}
-			s.deliver(func(d Destination) error { return d.Send(s.ctx, c) })
+			s.deliver(func(ctx context.Context, d Destination) error { return d.Send(ctx, c) })
 		case v, ok := <-verificationQueue:
 			if !ok {
 				verificationQueue = nil
 				continue
 			}
-			s.deliver(func(d Destination) error { return d.SendVerification(s.ctx, v) })
+			s.deliver(func(ctx context.Context, d Destination) error { return d.SendVerification(ctx, v) })
 		case <-s.backlogReady:
 			if s.closed.Load() != 0 {
 				continue // the backlog is dropped once the service closes, the queues are still drained
 			}
 			if req, ok := s.nextFromBacklog(); ok && !s.heldSince(req) {
-				s.deliver(func(d Destination) error { return d.Send(s.ctx, req) })
+				s.deliver(func(ctx context.Context, d Destination) error { return d.Send(ctx, req) })
 			}
 		case <-s.ctx.Done():
 			return
@@ -361,12 +361,19 @@ func (s *Service) do() {
 	}
 }
 
-// deliver calls send for every destination in parallel and waits for all of them
-func (s *Service) deliver(send func(Destination) error) {
+// deliveryTimeout is how long one destination has for one notification, its retries included. Deliveries run one
+// after another, so a destination that accepted the connection and went quiet would otherwise hold every later
+// notification and verification until the service closes
+const deliveryTimeout = time.Minute
+
+// deliver calls send for every destination in parallel and waits for all of them, each for deliveryTimeout at most
+func (s *Service) deliver(send func(context.Context, Destination) error) {
 	var wg sync.WaitGroup
 	for _, dest := range s.destinations {
 		wg.Go(func() {
-			if err := send(dest); err != nil {
+			ctx, cancel := context.WithTimeout(s.ctx, deliveryTimeout)
+			defer cancel()
+			if err := send(ctx, dest); err != nil {
 				// the error can name the recipient, an smtp server's reply often does
 				log.Printf("[WARN] failed to send to %s, %s", dest, store.MaskForLog(err.Error()))
 			}
