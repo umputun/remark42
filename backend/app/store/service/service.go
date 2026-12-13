@@ -1124,7 +1124,11 @@ func (s *DataStore) BlockedUsers(siteID string) (res []store.BlockedUser, err er
 		return nil, fmt.Errorf("can't get list of blocked users for %s: %w", siteID, e)
 	}
 	for _, v := range blocked {
-		res = append(res, v.(store.BlockedUser))
+		b, ok := v.(store.BlockedUser)
+		if !ok {
+			return nil, fmt.Errorf("can't get list of blocked users for %s: unexpected entry %T", siteID, v)
+		}
+		res = append(res, b)
 	}
 	return res, nil
 }
@@ -1349,6 +1353,11 @@ func (s *DataStore) Count(locator store.Locator) (int, error) {
 	return s.Engine.Count(req)
 }
 
+// readOnlyLister is an engine that lists the read-only posts of a site, as the bolt engine does
+type readOnlyLister interface {
+	ReadOnlyURLs(siteID string) ([]string, error)
+}
+
 // Metas returns metadata for users and posts
 func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMetaData, err error) {
 	umetas = []UserMetaData{}
@@ -1363,6 +1372,24 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 	for _, p := range posts {
 		if s.IsReadOnly(store.Locator{SiteID: siteID, URL: p.URL}) {
 			pmetas = append(pmetas, PostMetaData{URL: p.URL, ReadOnly: true})
+		}
+	}
+	// a post set read-only before it has comments is not among the posts listed above. The bolt engine lists
+	// the read-only posts themselves; with other engines such a post stays out of the backup
+	if lister, ok := s.Engine.(readOnlyLister); ok {
+		urls, e := lister.ReadOnlyURLs(siteID)
+		if e != nil {
+			return nil, nil, fmt.Errorf("can't get list of read-only posts for %s: %w", siteID, e)
+		}
+		listed := map[string]bool{}
+		for _, p := range pmetas {
+			listed[p.URL] = true
+		}
+		for _, postURL := range urls {
+			if !listed[postURL] {
+				pmetas = append(pmetas, PostMetaData{URL: postURL, ReadOnly: true})
+				listed[postURL] = true
+			}
 		}
 	}
 
@@ -1390,7 +1417,10 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 		return nil, nil, fmt.Errorf("can't get list of verified users for %s: %w", siteID, err)
 	}
 	for _, vi := range verified {
-		v := vi.(string)
+		v, isID := vi.(string)
+		if !isID {
+			return nil, nil, fmt.Errorf("can't get list of verified users for %s: unexpected entry %T", siteID, vi)
+		}
 		val, ok := m[v]
 		if !ok {
 			val = UserMetaData{ID: v}

@@ -460,6 +460,8 @@ func TestServerApp_Failed(t *testing.T) {
 			err: "failed to create backup store: can't make directory /dev/null/not-writable: mkdir /dev/null: not a directory"},
 		{name: "invalid url", url: "demo.remark42.com", args: []string{"--backup=" + tmp, "--store.bolt.path=" + tmp},
 			err: "invalid remark42 url demo.remark42.com"},
+		{name: "negative number of backups to keep", args: []string{"--backup=" + tmp, "--max-back=-1"},
+			err: "invalid --max-back (MAX_BACKUP_FILES) -1, set the number of automatic backups to keep, 0 or more"},
 		{name: "invalid trusted proxy fails before any resource is created", args: []string{"--backup=" + tmp, "--trusted-proxy=nonsense"},
 			err: `invalid --trusted-proxy: invalid trusted proxy "nonsense"`},
 		{name: "wrong store type", args: []string{"--backup=" + tmp}, storeType: "blah",

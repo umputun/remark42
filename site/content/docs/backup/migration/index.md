@@ -6,7 +6,7 @@ Remark42 supports importing comments from Disqus, WordPress, Commento, or native
 
 In `docker exec -it remark42 remark42 ...`, the first `remark42` is the container name and the second is the Remark42 binary inside it. The command sends the file to the server over HTTP at `REMARK_URL`, the public address in the container's environment, so the request goes through your reverse proxy and its request size limit. To send it to the server directly, add `--url=http://127.0.0.1:8080`, using the port the server listens on inside the container.
 
-The import command only submits the job: it prints `completed, status=202` and exits while the server imports in the background. The result is in the server's log (`docker logs remark42`): `import request completed` with the number of comments, or a line with `import failed`. A second import for the same site is refused with 409 while one is running.
+The import command only submits the job: it prints `accepted, the server runs it in the background and logs how it ends, status=202` and exits while the server imports in the background. The result is in the server's log (`docker logs remark42`): `import for site={site ID}, provider={provider} completed, comments={number}`, or a line with `failed` and the error. A second import for the same site is refused with 409 while one is running, and so is one started while a backup of the site is being made.
 
 On Linux, the container makes its own `app` user the owner of `./var` at every start, which can stop a host user other than root from writing there. Copy a file into the container with `docker cp <file> remark42:/srv/var/<file>`, or set `APP_UID` to your host user's ID to keep `./var` writable for you.
 

@@ -5086,3 +5086,44 @@ func resubmitStagingImages(s *DataStore, sites []string) error {
 	}
 	return s.ResubmitStagingImagesSince(sites, since)
 }
+
+func TestService_MetasKeepsReadOnlyPostWithoutComments(t *testing.T) {
+	eng := prepStoreEngine(t)
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	empty := store.Locator{SiteID: "radio-t", URL: "https://radio-t.com/closed-before-comments"}
+	require.NoError(t, b.SetReadOnly(empty, true))
+	require.NoError(t, b.SetReadOnly(store.Locator{SiteID: "radio-t", URL: "https://radio-t.com"}, true))
+
+	_, pmetas, err := b.Metas("radio-t")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []PostMetaData{{URL: "https://radio-t.com", ReadOnly: true}, {URL: empty.URL, ReadOnly: true}}, pmetas,
+		"both read-only posts, each once, the one without comments too")
+}
+
+func TestService_ListedFlagsOfAnotherType(t *testing.T) {
+	eng := &engine.InterfaceMock{
+		ListFlagsFunc: func(req engine.FlagRequest) ([]any, error) {
+			if req.Flag == engine.Blocked {
+				return []any{"user1"}, nil // a remote store answering with ids
+			}
+			return []any{store.BlockedUser{ID: "user1"}}, nil
+		},
+		InfoFunc: func(engine.InfoRequest) ([]store.PostInfo, error) { return nil, nil },
+	}
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123")}
+	require.NotPanics(t, func() {
+		_, err := b.BlockedUsers("radio-t")
+		require.Error(t, err, "an entry of the wrong type is an error")
+	})
+
+	eng.ListFlagsFunc = func(req engine.FlagRequest) ([]any, error) {
+		if req.Flag == engine.Blocked {
+			return []any{}, nil
+		}
+		return []any{store.BlockedUser{ID: "user1"}}, nil // records for verified users
+	}
+	require.NotPanics(t, func() {
+		_, _, err := b.Metas("radio-t")
+		require.Error(t, err, "an entry of the wrong type is an error")
+	})
+}

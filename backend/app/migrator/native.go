@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -50,6 +51,16 @@ var ErrSiteMismatch = errors.New("site mismatch")
 // ErrSiteUnknown is returned for a backup whose header names no site and whose first comment can't be read
 // for one, so the site it was made from can't be checked
 var ErrSiteUnknown = errors.New("unknown backup site")
+
+// ErrNotNativeBackup is returned for input that is not a Remark42 backup, such as an export of another
+// comment system given to restore
+var ErrNotNativeBackup = errors.New("not a remark42 backup")
+
+// ErrBackupDamaged is returned for a backup that can't be read to its end, such as a truncated one
+var ErrBackupDamaged = errors.New("damaged backup")
+
+// nativeHeaderKeys are the fields the header of a native backup can have; version 0 headers have no version
+var nativeHeaderKeys = map[string]bool{"version": true, "site": true, "users": true, "posts": true}
 
 // Export all comments to writer as json strings. Each comment is one string, separated by "\n"
 // The final file is a valid json
@@ -163,25 +174,55 @@ type nativeHead struct {
 }
 
 // readNativeHead reads the header of a native backup and the first record after it from dec, and checks
-// the backup can be restored into siteID. It returns an error wrapping ErrSiteMismatch for a backup made
-// from another site, and one wrapping ErrSiteUnknown for a backup whose header names no site and whose first
-// comment can't be read for one.
+// the backup can be restored into siteID. It returns an error wrapping ErrNotNativeBackup for input whose header
+// is not a native backup's, ErrSiteMismatch for a backup made from another site, and ErrSiteUnknown for a backup
+// whose header names no site and whose first comment can't be read for one.
 func readNativeHead(dec *json.Decoder, siteID string) (h nativeHead, err error) {
-	if err = dec.Decode(&h.meta); err != nil {
+	var raw json.RawMessage
+	if err = dec.Decode(&raw); err != nil {
+		return h, fmt.Errorf("failed to import meta for site %s: %w", siteID, err)
+	}
+	var header map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &header); err != nil {
+		return h, fmt.Errorf("failed to import meta for site %s: %w", siteID, err)
+	}
+	if _, ok := header["locator"]; ok {
+		// a version 0 backup, as written before the metadata line was added, is the comments alone
+		h.first = raw
+		return h, h.checkSite(siteID)
+	}
+	for key := range header {
+		if !nativeHeaderKeys[key] {
+			// a Commento export, for one, is a single object with "version" and "comments"
+			return h, fmt.Errorf("%w: its first object has the field %q, which a remark42 backup doesn't have; "+
+				"to import an export of another comment system, use the import command with its provider", ErrNotNativeBackup, key)
+		}
+	}
+	if err = json.Unmarshal(raw, &h.meta); err != nil {
 		return h, fmt.Errorf("failed to import meta for site %s: %w", siteID, err)
 	}
 	if h.meta.Version != nativeVersion && h.meta.Version != 0 { // this version allows back compatibility with 0 version
 		return h, fmt.Errorf("unexpected import file version %d", h.meta.Version)
 	}
 	h.firstErr = dec.Decode(&h.first)
+	if h.firstErr == io.EOF && header["users"] == nil && header["posts"] == nil && header["site"] == nil {
+		// nothing to restore and nothing that marks it as a backup: restoring it would only clear the site
+		return h, fmt.Errorf("%w: it has neither comments nor users and posts", ErrNotNativeBackup)
+	}
+	return h, h.checkSite(siteID)
+}
+
+// checkSite returns an error wrapping ErrSiteMismatch for a backup made from a site other than siteID, and the error
+// of source for one whose site can't be told
+func (h nativeHead) checkSite(siteID string) error {
 	source, err := h.source()
 	if err != nil {
-		return h, err
+		return err
 	}
 	if source != "" && source != siteID {
-		return h, fmt.Errorf("%w: the backup is of site %q, not %q", ErrSiteMismatch, source, siteID)
+		return fmt.Errorf("%w: the backup is of site %q, not %q", ErrSiteMismatch, source, siteID)
 	}
-	return h, nil
+	return nil
 }
 
 // source returns the site the backup was made from: the one named in the header or, where the header names
@@ -208,28 +249,79 @@ func (h nativeHead) source() (string, error) {
 	return rec.Locator.SiteID, nil
 }
 
-// CheckNativeSite reads the start of a native backup from r and makes the checks Import makes before it
-// changes anything. Its error wraps ErrSiteMismatch for a backup made from a site other than siteID,
-// and ErrSiteUnknown for one whose header names no site and whose first comment can't be read for one.
-func CheckNativeSite(r io.Reader, siteID string) error {
-	_, err := readNativeHead(json.NewDecoder(r), siteID)
-	return err
+// CheckNativeBackup reads the whole native backup from r and returns the error Import would return before
+// changing anything: one wrapping ErrNotNativeBackup for input that is not a native backup, ErrSiteMismatch for a
+// backup made from a site other than siteID, ErrSiteUnknown for one whose header names no site and whose first
+// comment can't be read for one, and ErrBackupDamaged for a backup the decoder can't read to its end or that ends
+// with the error of a failed export. A well-formed record that is not a valid comment passes: Import skips it and
+// restores the rest.
+func CheckNativeBackup(r io.Reader, siteID string) error {
+	dec := json.NewDecoder(r)
+	head, err := readNativeHead(dec, siteID)
+	if err != nil {
+		return err
+	}
+	rec, err := head.first, head.firstErr
+	for records := 0; ; records++ {
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%w: can't decode comment after %d records: %w", ErrBackupDamaged, records, err)
+		}
+		if failure := exportFailure(rec); failure != nil {
+			return failure
+		}
+		rec = nil
+		err = dec.Decode(&rec)
+	}
 }
 
-// Import comments from json strings produced by Remark.Export. A backup made from another site, or one whose
-// header names no site and whose first comment can't be read for one, is refused before anything is written.
+// exportFailure returns an error wrapping ErrBackupDamaged for the error record a streamed export ends with when it
+// fails part way, as the response had started already
+func exportFailure(rec json.RawMessage) error {
+	var failed struct {
+		ID      string `json:"id"`
+		Error   string `json:"error"`
+		Details string `json:"details"`
+	}
+	if json.Unmarshal(rec, &failed) != nil || failed.ID != "" || failed.Error == "" || failed.Details == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: the export that wrote it failed part way, %s: %s", ErrBackupDamaged, failed.Details, failed.Error)
+}
+
+// Import comments from json strings produced by Remark.Export. The whole backup is read before anything is
+// written: input that is not a native backup, a backup made from another site, one whose header names no site
+// and whose first comment can't be read for one, and one the decoder can't read to its end are refused, and
+// the site keeps its comments. A reader that can't seek is copied to a temporary file for this.
 func (n *Native) Import(reader io.Reader, siteID string) (size int, err error) {
-	dec := json.NewDecoder(reader)
+	src, cleanup, err := rereadable(reader)
+	if err != nil {
+		return 0, err
+	}
+	defer cleanup()
+	if checkErr := CheckNativeBackup(src, siteID); checkErr != nil {
+		return 0, checkErr
+	}
+	if rewindErr := src.rewind(); rewindErr != nil {
+		return 0, rewindErr
+	}
+
+	dec := json.NewDecoder(src)
 	head, err := readNativeHead(dec, siteID)
 	if err != nil {
 		return 0, err
 	}
-	m := head.meta
-
 	if e := n.DataStore.DeleteAll(siteID); e != nil {
 		return 0, e
 	}
+	return n.restore(dec, head, siteID)
+}
 
+// restore writes the comments of a backup, whose head is read from dec, into the cleared site, then its users and
+// posts metadata, and returns the number of comments written
+func (n *Native) restore(dec *json.Decoder, head nativeHead, siteID string) (size int, err error) {
 	var failed, total, comments int64
 	var decodeErr error
 
@@ -309,6 +401,49 @@ func (n *Native) Import(reader io.Reader, siteID string) (size int, err error) {
 	if failed > 0 {
 		errs = append(errs, fmt.Errorf("failed to save %d comments", failed))
 	}
-	errs = append(errs, n.DataStore.SetMetas(siteID, m.Users, m.Posts))
+	errs = append(errs, n.DataStore.SetMetas(siteID, head.meta.Users, head.meta.Posts))
 	return int(comments), errors.Join(errs...)
+}
+
+// rereadableReader is a reader that can go back to where it started
+type rereadableReader struct {
+	io.ReadSeeker
+	start int64
+}
+
+// rewind goes back to the position the reader was at when it was made
+func (r rereadableReader) rewind() error {
+	if _, err := r.Seek(r.start, io.SeekStart); err != nil {
+		return fmt.Errorf("can't read the backup again: %w", err)
+	}
+	return nil
+}
+
+// rereadable returns reader itself when it can seek, and otherwise a temporary file with everything read from it,
+// with the function that removes that file
+func rereadable(reader io.Reader) (rereadableReader, func(), error) {
+	if rs, ok := reader.(io.ReadSeeker); ok {
+		if start, err := rs.Seek(0, io.SeekCurrent); err == nil { // a pipe is an *os.File that can't seek
+			return rereadableReader{ReadSeeker: rs, start: start}, func() {}, nil
+		}
+	}
+	fh, err := os.CreateTemp("", "remark42_restore")
+	if err != nil {
+		return rereadableReader{}, nil, fmt.Errorf("can't make temp file for the backup: %w", err)
+	}
+	cleanup := func() {
+		_ = fh.Close()
+		if e := os.Remove(fh.Name()); e != nil {
+			log.Printf("[WARN] failed to remove temp file %s, %v", fh.Name(), e)
+		}
+	}
+	if _, err = io.Copy(fh, reader); err != nil {
+		cleanup()
+		return rereadableReader{}, nil, fmt.Errorf("can't read the backup: %w", err)
+	}
+	if _, err = fh.Seek(0, io.SeekStart); err != nil {
+		cleanup()
+		return rereadableReader{}, nil, fmt.Errorf("can't read the backup again: %w", err)
+	}
+	return rereadableReader{ReadSeeker: fh}, cleanup, nil
 }
