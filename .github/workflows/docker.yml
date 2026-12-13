@@ -6,21 +6,24 @@ on:
     types: [completed]
 
 # the event is part of the key: a pull request from a fork whose branch is called master would
-# otherwise share the group of master pushes and cancel an image build in flight
+# otherwise share the group of master pushes. Runs of a group wait for each other, all of them,
+# instead of canceling: a re-run of an older commit, or one that finished late, would otherwise
+# cancel the build of a newer one, running or waiting
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
+  cancel-in-progress: false
+  queue: max
 
 jobs:
   # a push touching both backend and frontend completes two workflows, and each completion starts
   # this one. Build only once the other workflow has finished green for the same commit, or never
   # ran for it: when it is still running, its own completion starts the build again
   #
-  # images are published for master and for release tags only. head_branch is the tag name for a tag
+  # images are built for master and for release tags only. head_branch is the tag name for a tag
   # push and the branch name for a branch push, and the event has no field telling the two apart, so
-  # a release is recognised by its vX.Y.Z name. The job condition cannot match a pattern and only
-  # drops what is certainly not published; the step decides, and its release output is what gives
-  # an image the latest tag
+  # a release is recognised here by its vX.Y.Z name. The job condition cannot match a pattern and only
+  # drops what is certainly not published; the step decides. Which tags the image moves is decided
+  # again right before they move, in the merge job
   gate:
     name: Check the other workflow
     if: >-
@@ -33,7 +36,6 @@ jobs:
       actions: read
     outputs:
       build: ${{ steps.sibling.outputs.build }}
-      release: ${{ steps.sibling.outputs.release }}
     steps:
       - name: read the other workflow's run for this commit
         id: sibling
@@ -45,12 +47,7 @@ jobs:
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           EVENT: ${{ github.event.workflow_run.event }}
         run: |
-          release=false
-          if [[ "$HEAD_BRANCH" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            release=true
-          fi
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          if [[ "$HEAD_BRANCH" != master && "$release" != true ]]; then
+          if [[ "$HEAD_BRANCH" != master && ! "$HEAD_BRANCH" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "$HEAD_BRANCH is neither master nor a release tag, no image"
             echo "build=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -143,13 +140,22 @@ jobs:
           path: /tmp/digests/ghcr/*
           retention-days: 1
 
+  # one run at a time moves the tags of a branch or release, and each run checks right before it moves
+  # them that its commit is still the one they belong to: runs finish out of order and can be re-run
+  # much later. Two releases may run at once, as only the latest release moves latest
   merge:
     name: Create multi-arch manifest
     runs-on: ubuntu-latest
     needs: [gate, build]
+    concurrency:
+      group: ${{ github.workflow }}-promotion-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       packages: write
+    outputs:
+      master: ${{ steps.tags.outputs.master }}
 
     steps:
       - name: download ghcr digests
@@ -186,44 +192,83 @@ jobs:
           username: umputun
           password: ${{ secrets.DOCKER_HUB_TOKEN }}
 
+      - name: checkout the tag rules
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/docker-tags.sh
+          sparse-checkout-cone-mode: false
+          path: rules
+          persist-credentials: false
+
+      # the commit of the image master points at now, from the revision label the Dockerfile sets; empty when
+      # there is no such image or it has no label, and then master moves as it did before the check. Any other
+      # failure to read it stops the run, as moving master without the check could move it back
+      - name: read the commit of the published master image
+        id: published
+        if: github.event.workflow_run.head_branch == 'master'
+        run: |
+          sha=""
+          if image=$(docker buildx imagetools inspect ghcr.io/umputun/remark42:master --format '{{json .Image}}' 2>/tmp/inspect.err); then
+            sha=$(jq -r 'if has("config") then . else (to_entries | first | .value) end
+              | .config.Labels["org.opencontainers.image.revision"] // empty' <<< "$image")
+          elif grep -qF "ghcr.io/umputun/remark42:master: not found" /tmp/inspect.err; then # the tag, not a part of it
+            echo "no published master image"
+          else
+            cat /tmp/inspect.err >&2
+            exit 1
+          fi
+          echo "published master image: ${sha:-unknown}"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: decide the tags to move
+        id: tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PUBLISHED_SHA: ${{ steps.published.outputs.sha }}
+        run: |
+          tags=$(./rules/scripts/docker-tags.sh)
+          echo "tags to move: ${tags:-none}"
+          {
+            echo "tags<<EOF"
+            echo "$tags"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          if grep -qx master <<< "$tags"; then
+            echo "master=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: create ghcr.io manifest and push
+        if: steps.tags.outputs.tags != ''
         working-directory: /tmp/digests/ghcr
         env:
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          RELEASE: ${{ needs.gate.outputs.release }}
+          TAGS: ${{ steps.tags.outputs.tags }}
         run: |
-          # anything but true or false means the gate's output did not arrive; reading that as
-          # false would publish a release without latest and stay green
-          case "$RELEASE" in
-            true) latest=(-t ghcr.io/umputun/remark42:latest) ;;
-            false) latest=() ;;
-            *) echo "unexpected release flag: '$RELEASE'" >&2; exit 1 ;;
-          esac
-          docker buildx imagetools create \
-            -t ghcr.io/umputun/remark42:${HEAD_BRANCH} "${latest[@]}" \
-            $(printf 'ghcr.io/umputun/remark42@sha256:%s ' *)
+          args=()
+          while read -r tag; do args+=(-t "ghcr.io/umputun/remark42:$tag"); done <<< "$TAGS"
+          for digest in *; do args+=("ghcr.io/umputun/remark42@sha256:$digest"); done
+          docker buildx imagetools create "${args[@]}"
 
       # the per-platform images were pushed to ghcr only; imagetools copies them to DockerHub
       - name: create DockerHub manifest and push
+        if: steps.tags.outputs.tags != ''
         working-directory: /tmp/digests/ghcr
         env:
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          RELEASE: ${{ needs.gate.outputs.release }}
+          TAGS: ${{ steps.tags.outputs.tags }}
         run: |
-          case "$RELEASE" in
-            true) latest=(-t umputun/remark42:latest) ;;
-            false) latest=() ;;
-            *) echo "unexpected release flag: '$RELEASE'" >&2; exit 1 ;;
-          esac
-          docker buildx imagetools create \
-            -t umputun/remark42:${HEAD_BRANCH} "${latest[@]}" \
-            $(printf 'ghcr.io/umputun/remark42@sha256:%s ' *)
+          args=()
+          while read -r tag; do args+=(-t "umputun/remark42:$tag"); done <<< "$TAGS"
+          for digest in *; do args+=("ghcr.io/umputun/remark42@sha256:$digest"); done
+          docker buildx imagetools create "${args[@]}"
 
   deploy:
     name: Deploy to remark42.com
     runs-on: ubuntu-latest
     needs: merge
-    if: github.event.workflow_run.head_branch == 'master'
+    if: needs.merge.outputs.master == 'true' # only an image that moved the master tag is deployed
     permissions: {} # only calls an external URL via curl, no GitHub API access needed
 
     steps:
