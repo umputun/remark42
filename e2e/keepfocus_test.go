@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -427,5 +428,71 @@ func TestA11y_FramesAreNamedInTheReadersLanguage(t *testing.T) {
 		}
 		label, err := pollAttr(page.Locator(`[role="dialog"]`), "aria-label")
 		return err == nil && label == "Профиль | Remark42"
+	})
+}
+
+// TestA11y_FoldedCommentAtTheDeepestLevelOpens covers a comment folded at the deepest level of the
+// thread, where the thread above draws its replies after it: it had no control to open it from the
+// keyboard, as the control was kept for the levels above. Opened, it loses the control, and the focus
+// moves into the comment, or to the comment itself when the reader hid its author and it has no
+// control of its own
+func TestA11y_FoldedCommentAtTheDeepestLevelOpens(t *testing.T) {
+	t.Parallel()
+
+	url := threadURL(t)
+	pid := ""
+	ids := make([]string, 8)
+	text := func(i int) string { return fmt.Sprintf("level %d %s", i, runID) }
+	for i := range ids {
+		pid = seedComment(t, url, text(i), pid)
+		ids[i] = pid
+	}
+	article := func(f playwright.FrameLocator, i int) playwright.Locator {
+		return f.Locator("article#remark42__comment-" + ids[i])
+	}
+	toggle := func(f playwright.FrameLocator) playwright.Locator {
+		return f.Locator(`[role="listitem"]:has(> article#remark42__comment-` + ids[6] + `) > button.thread-collapse-button`)
+	}
+	// the fold as the reader left it on an earlier visit, in the widget's storage, before the widget loads
+	open := func(page playwright.Page) playwright.FrameLocator {
+		t.Helper()
+		_, err := page.Goto(baseURL + "/web/privacy.html")
+		require.NoError(t, err)
+		folds, err := json.Marshal(map[string]map[string][]string{"remark": {url: {ids[6]}}})
+		require.NoError(t, err)
+		_, err = page.Evaluate(`(value) => localStorage.setItem('__remarkCollapsed', value)`, string(folds))
+		require.NoError(t, err)
+		embedConfig(t, page, map[string]any{"url": url})
+		frame := widget(t, page)
+		// by id: the comments of a hidden author show no text to find them by
+		waitVisible(t, article(frame, 5))
+		v, err := pollAttr(toggle(frame), "aria-expanded")
+		require.NoError(t, err, "the comment folded at the deepest level has no control to open it")
+		require.Equal(t, "false", v, "the comment at the deepest level is not folded, so there is nothing to open")
+		n, err := article(frame, 7).Count()
+		require.NoError(t, err)
+		require.Zero(t, n, "the folded comment's reply is drawn")
+		require.NoError(t, toggle(frame).Focus())
+		require.NoError(t, page.Keyboard().Press("Enter"))
+		waitVisible(t, article(frame, 7))
+		return frame
+	}
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	frame := open(page)
+	eventually(t, waitTimeout, "the focus left the comment that was opened", func() bool {
+		v, err := article(frame, 6).Evaluate(`el => el.contains(el.ownerDocument.activeElement)`, nil)
+		return err == nil && v == true
+	})
+
+	// the author hidden, the comment is one line with no control, and the comment itself takes the focus
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	require.NoError(t, actions(frame, text(0)).Locator(`button:has-text("Hide")`).Click())
+	waitVisible(t, article(frame, 6).GetByText("Comment by a user you have hidden"))
+	frame = open(page)
+	eventually(t, waitTimeout, "the focus did not go to the opened comment of the hidden author", func() bool {
+		v, err := article(frame, 6).Evaluate(`el => el === el.ownerDocument.activeElement`, nil)
+		return err == nil && v == true
 	})
 }

@@ -1,7 +1,7 @@
 // A thread in plain TypeScript: a comment, the replies drawn under it and the control that folds
 // them, drawn from the state.
 
-import { classes, element, FOCUSABLE, placeChildren } from '../../common/dom.ts';
+import { classes, element, focusInto, placeChildren } from '../../common/dom.ts';
 import { keyedParts } from '../../common/list.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
@@ -115,9 +115,11 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     const children: Node[] = [article];
     // a comment folds what is under it: one with no replies has the control only once it is folded,
     // as a comment under the critical score comes, so that it can be opened. The comment of an author
-    // the reader hid shows one line folded or not, so with no replies it has nothing to open
+    // the reader hid shows one line folded or not, so with no replies it has nothing to open. At the
+    // deepest level the replies are drawn beside the comment by the thread above it, which leaves out
+    // those of a folded one, so there the control only opens a folded comment
     const hasReplies = (state.comments.childComments[id]?.length ?? 0) > 0;
-    const foldable = level < MAX_LEVEL && (drawn.length > 0 || (collapsed && (hasReplies || !data.hidden)));
+    const foldable = (level < MAX_LEVEL && drawn.length > 0) || (collapsed && (hasReplies || !data.hidden));
     if (foldable) {
       toggle.className = collapsed
         ? 'thread-collapse-button thread-collapse-button_collapsed'
@@ -140,8 +142,9 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     // the list is on the page before the replies in it are drawn
     placeChildren(root, children);
     replies.update(drawn);
+    // the comment of an author the reader hid has no control of its own, and then the comment takes it
     if (toggleFocused) {
-      article.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+      focusInto(article);
     }
   }
 
