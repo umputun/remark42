@@ -59,6 +59,11 @@ export interface State {
   info: PostInfo;
   /** threads the reader collapsed (true) or expanded (false) by hand */
   collapsedThreads: Record<Comment['id'], boolean>;
+  /**
+   * the newest comment's time the post had when the reader last read its thread on this device;
+   * the comments after it are new. Null on the first visit and until the reader is known
+   */
+  lastVisit: string | null;
   comments: CommentsState;
 }
 
@@ -70,6 +75,7 @@ export function createState(): State {
     theme,
     info: { url: '', count: 0, read_only: false, first_time: '', last_time: '' },
     collapsedThreads: {},
+    lastVisit: null,
     comments: {
       sort: (getItem(LS_SORT_KEY) as Sorting) || defaultSort,
       isFetching: false,

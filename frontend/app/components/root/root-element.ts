@@ -10,6 +10,7 @@ import { maxShownComments, noFooter, siteId, url } from '../../common/settings.t
 import { getComment } from '../../common/api.ts';
 import { setRedraw, state } from '../../state/state.ts';
 import { fetchBlockedUsers, fetchUser, signout } from '../../state/user.ts';
+import { showNewSince, startVisit } from '../../state/visits.ts';
 import { addComment, fetchComments, loadMoreComments, threadSettled } from '../../state/comments.ts';
 import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
@@ -460,8 +461,12 @@ export function mountRoot(node: HTMLElement) {
   // left with an unbounded frame
   window.setTimeout(startHeightReporting, 5000);
 
+  // read before the thread's first load moves it. The comments are marked once the reader is known,
+  // so a signed-in reader's own comments are never marked on the way
+  const lastVisit = startVisit();
   const userLoading = fetchUser().finally(() => {
     isUserLoading = false;
+    showNewSince(lastVisit);
     render();
     startHeightReporting();
   });

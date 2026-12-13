@@ -14,6 +14,9 @@ export const LS_SAVED_COMMENT_VALUE = '__remark_comment_value';
 /** locastorage key for hidden users */
 export const LS_HIDDEN_USERS_KEY = '__remarkHiddenUsers';
 
+/** localstorage key for the newest comment's time each page had when its thread last loaded */
+export const LS_LAST_VISIT_KEY = '__remarkLastVisit';
+
 /** localstorage key under which sort preference resides */
 export const LS_SORT_KEY = '__remarkSort';
 

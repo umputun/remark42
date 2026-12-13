@@ -314,17 +314,28 @@ func TestThread_WidgetDocumentServesItsOwnChunks(t *testing.T) {
 }
 
 // seedComment posts a comment as the admin through the API, for a case that needs more comments
-// than it is worth typing, and returns its id. pid makes it a reply
+// than it is worth typing, and returns its id. pid makes it a reply. Two tests seeding a hundred
+// comments each at once go past the instance's limit on posts, so a post the limiter refuses is
+// sent again until waitTimeout runs out
 func seedComment(t *testing.T, url, text, pid string) string {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"text": text, "pid": pid, "locator": map[string]string{"site": "remark", "url": url}})
 	require.NoError(t, err)
-	req, err := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	req.SetBasicAuth("admin", "password")
-	resp, err := probeClient.Do(req)
-	require.NoError(t, err)
+	post := func() *http.Response {
+		req, rerr := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
+		require.NoError(t, rerr)
+		req.Header.Set("Content-Type", "application/json")
+		req.SetBasicAuth("admin", "password")
+		resp, rerr := probeClient.Do(req)
+		require.NoError(t, rerr)
+		return resp
+	}
+	resp := post()
+	for deadline := time.Now().Add(waitTimeout); resp.StatusCode == http.StatusTooManyRequests && time.Now().Before(deadline); {
+		_ = resp.Body.Close()
+		time.Sleep(100 * time.Millisecond)
+		resp = post()
+	}
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode, "could not post %q", text)
 	var posted struct {

@@ -57,6 +57,8 @@ export interface CommentProps {
   /** a copy shown outside the thread, with no id of its own */
   disabled?: boolean;
   collapsed?: boolean;
+  /** posted since the reader last read the thread on this device */
+  isNew?: boolean;
   level?: number;
   mix?: string;
 }
@@ -628,6 +630,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       viewClass,
       isUserAnonymous(o.user) && 'comment_anonymous',
       isUseless && 'comment_useless',
+      props.view === 'main' && props.isNew && 'comment_new',
       props.view === 'main' && isReplying && 'comment_replying',
       props.view === 'main' && isEditing && 'comment_editing',
       props.collapsed && 'comment_collapsed',

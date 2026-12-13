@@ -3,6 +3,7 @@ import { CommentMode } from '../../common/types.ts';
 import { shallowEqual } from '../../state/shallow-equal.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed } from '../../state/thread.ts';
+import { isNewComment } from '../../state/visits.ts';
 
 import { mountComment } from './comment-element.ts';
 
@@ -20,6 +21,7 @@ function provided(data: Comment) {
     isUserBanned: data.user.block || state.bannedUsers.find((u) => u.id === data.user.id) !== undefined,
     post_info: state.info,
     collapsed: isThreadCollapsed(state, data),
+    isNew: isNewComment(data),
   };
 }
 

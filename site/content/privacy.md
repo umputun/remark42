@@ -20,7 +20,7 @@ We want to inform you that whenever you visit our Service, we collect informatio
 
 ## Cookies
 
-Cookies are files with a small amount of data that is commonly used as an anonymous unique identifier. These are sent to your browser from the website that you visit and are stored on your computer’s hard drive. Our website uses these “cookies” to confirm user identity. You have the option to either accept or refuse these cookies, and know when a cookie is being sent to your computer. If you choose to refuse our cookies, you may not be able to use some portions of our Service. The comment widget also keeps some data in your browser’s local storage: the email address you signed in with, until you sign out, your unsent comment, and display settings such as sort order and hidden users.
+Cookies are files with a small amount of data that is commonly used as an anonymous unique identifier. These are sent to your browser from the website that you visit and are stored on your computer’s hard drive. Our website uses these “cookies” to confirm user identity. You have the option to either accept or refuse these cookies, and know when a cookie is being sent to your computer. If you choose to refuse our cookies, you may not be able to use some portions of our Service. The comment widget also keeps some data in your browser’s local storage: the email address you signed in with, until you sign out, your unsent comment, display settings such as sort order and hidden users, and, for each page you open with the comment widget on it, the time of its newest comment, to highlight the ones posted after it on your next visit.
 
 ## Service Providers
 

@@ -10,6 +10,7 @@ import { insertComment, patchComment as patch, replaceComment } from './comments
 import { createThreadLoading } from './loading.ts';
 import { change, state } from './state.ts';
 import type { CommentsState } from './state.ts';
+import { rememberVisit } from './visits.ts';
 
 /**
  * how many comments the widget asks for at a time. The server answers with whole top-level threads,
@@ -18,18 +19,30 @@ import type { CommentsState } from './state.ts';
  */
 export const COMMENTS_PAGE_SIZE = 100;
 
-/**
- * - fetchComments: the first page; a preloader takes the place of the list until it arrives. With
- *   `keepLoaded`, the part of the thread that is loaded already
- * - reloadComments: the loaded part again, kept on screen until the new tree replaces it
- * - loadMoreComments: the threads after the loaded ones: a page of them, or with `rest` all that are left
- */
-export const { fetchComments, reloadComments, loadMoreComments, threadSettled } = createThreadLoading({
+const loading = createThreadLoading({
   getPostComments: (sort, params) => api.getPostComments(sort, params),
   pageSize: COMMENTS_PAGE_SIZE,
   state,
   change,
 });
+
+/** a load of the thread that succeeded moves the reader's visit to the post's info it brought */
+function seen<T>(value: T): T {
+  rememberVisit();
+  return value;
+}
+
+/** the first page; a preloader takes the place of the list until it arrives. With `keepLoaded`, the part of the thread that is loaded already */
+export const fetchComments: typeof loading.fetchComments = (options) => loading.fetchComments(options).then(seen);
+
+/** the loaded part again, kept on screen until the new tree replaces it */
+export const reloadComments: typeof loading.reloadComments = () => loading.reloadComments().then(seen);
+
+/** the threads after the loaded ones: a page of them, or with `rest` all that are left */
+export const loadMoreComments: typeof loading.loadMoreComments = (options) =>
+  loading.loadMoreComments(options).then(seen);
+
+export const { threadSettled } = loading;
 
 export async function addComment(text: string, title: string, pid?: Comment['id']): Promise<void> {
   const comment = await api.addComment({ text, title, pid });
