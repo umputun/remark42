@@ -684,14 +684,38 @@ func resize(data []byte, limitW, limitH int) []byte {
 		return nil
 	}
 
-	if limitW <= 0 || limitH <= 0 || (cfg.Width <= limitW && cfg.Height <= limitH) {
-		return data
+	// a jpeg's EXIF orientation turns or mirrors it as shown, which the png made below has no place for: the
+	// fit is checked on the picture as shown, and a resized one is turned upright first
+	orientation := 1
+	if format == "jpeg" {
+		if tiff, readable := jpegExif(data); readable {
+			if o := readExif(tiff).orientation; o >= 2 && o <= 8 {
+				orientation = o
+			}
+		}
+	}
+	shownW, shownH := cfg.Width, cfg.Height
+	if orientation >= 5 { // 5 to 8 turn the picture by a quarter
+		shownW, shownH = shownH, shownW
+	}
+	if limitW <= 0 || limitH <= 0 || (shownW <= limitW && shownH <= limitH) {
+		return data // the original keeps its EXIF, so it is shown turned as before
 	}
 
+	// scaled as stored to the size it is shown at, turned by a quarter when the orientation does, and then turned
+	// upright, which is cheap at the new size. The size is the decoded picture's, as a gif's first frame can be
+	// smaller than its screen
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	if orientation >= 5 {
+		w, h = h, w
+	}
 	newW, newH := getProportionalSizes(w, h, limitW, limitH)
+	if orientation >= 5 {
+		newW, newH = newH, newW
+	}
 	m := image.NewRGBA(image.Rect(0, 0, newW, newH))
 	draw.CatmullRom.Scale(m, m.Bounds(), src, src.Bounds(), draw.Src, nil)
+	m = orient(m, orientation)
 
 	var out bytes.Buffer
 	if err = png.Encode(&out, m); err != nil {
@@ -699,6 +723,45 @@ func resize(data []byte, limitW, limitH int) []byte {
 		return data // fall back to the validated original
 	}
 	return out.Bytes()
+}
+
+// orient returns the picture as its EXIF orientation shows it: 2 to 8 mirror it, turn it, or both, and 1 or any
+// other value returns it as it is
+func orient(in *image.RGBA, orientation int) *image.RGBA {
+	if orientation < 2 || orientation > 8 {
+		return in
+	}
+	w, h := in.Bounds().Dx(), in.Bounds().Dy()
+
+	dw, dh := w, h
+	if orientation >= 5 {
+		dw, dh = h, w
+	}
+	out := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	for y := range dh {
+		for x := range dw {
+			var sx, sy int // the source pixel shown at x, y
+			switch orientation {
+			case 2: // mirrored left to right
+				sx, sy = w-1-x, y
+			case 3: // turned half a turn
+				sx, sy = w-1-x, h-1-y
+			case 4: // mirrored top to bottom
+				sx, sy = x, h-1-y
+			case 5: // mirrored along the main diagonal
+				sx, sy = y, x
+			case 6: // turned a quarter clockwise
+				sx, sy = y, h-1-x
+			case 7: // mirrored along the other diagonal
+				sx, sy = w-1-y, h-1-x
+			case 8: // turned a quarter counterclockwise
+				sx, sy = w-1-y, x
+			}
+			si, di := in.PixOffset(sx, sy), out.PixOffset(x, y)
+			copy(out.Pix[di:di+4], in.Pix[si:si+4])
+		}
+	}
+	return out
 }
 
 // jpegScans returns the number of scans (SOS segments) image.Decode would process in a
