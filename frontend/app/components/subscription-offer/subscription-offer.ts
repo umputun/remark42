@@ -47,10 +47,10 @@ export interface SubscriptionOfferProps {
 }
 
 interface SubscriptionOfferHandlers {
-  /** the cross: the box goes until the reader posts again */
-  onClose: () => void;
-  /** "Don't ask again" */
-  onDecline: () => void;
+  /** the cross: the box goes until the reader posts again; `keyboard` when it was pressed from the keyboard */
+  onClose: (keyboard: boolean) => void;
+  /** "Don't ask again", with `keyboard` as for the cross */
+  onDecline: (keyboard: boolean) => void;
 }
 
 /** @param root  an empty div; its attributes and children are this component's */
@@ -68,7 +68,10 @@ export function mountSubscriptionOffer(
   if (box.step === 'telegram') {
     box.step = 'offer';
   }
+  /** an email subscription or a Check on its way */
   let loading = false;
+  /** the link to the bot on its way */
+  let starting = false;
   let error: string | null = null;
   let destroyed = false;
   let telegram: { token: string; bot: string; expires: number } | null = null;
@@ -81,6 +84,21 @@ export function mountSubscriptionOffer(
   root.setAttribute('role', 'group');
   root.setAttribute('aria-label', say('label'));
   root.dataset.testid = 'subscription-offer';
+  // how the reader last used the box: a key, or a click with no pointer behind it, as a screen reader
+  // makes, hands the keyboard on when a step takes the control away; a mouse or a touch leaves it be
+  let byKeyboard = false;
+  // keyup as well: a Tab that brings the keyboard in from outside is pressed outside and let go inside
+  for (const type of ['keydown', 'keyup']) {
+    root.addEventListener(type, () => {
+      byKeyboard = true;
+    }, true);
+  }
+  root.addEventListener('pointerdown', () => {
+    byKeyboard = false;
+  }, true);
+  root.addEventListener('click', (evt) => {
+    byKeyboard = evt.detail === 0;
+  }, true);
 
   const close = element('button', { class: 'subscription-offer-close', type: 'button', title: say('notNow') }, [
     svgElement('svg', { width: '12', height: '12', viewBox: '0 0 12 12', xmlns: SVG_NS, 'aria-hidden': 'true' }, [
@@ -93,10 +111,12 @@ export function mountSubscriptionOffer(
     ]),
   ]);
   close.setAttribute('aria-label', say('notNow'));
-  close.addEventListener('click', () => onClose());
+  close.addEventListener('click', () => onClose(byKeyboard));
 
   const title = element('div', { class: 'subscription-offer-title' });
   const text = element('div', { class: 'subscription-offer-text' });
+  // a screen reader reads the title and the text again whenever a step changes them
+  const state = element('div', { 'aria-live': 'polite', 'aria-atomic': 'true' }, [title, text]);
 
   const form = element('form', { class: 'subscription-offer-row' });
   form.addEventListener('submit', (evt) => {
@@ -146,7 +166,8 @@ export function mountSubscriptionOffer(
   );
   toTelegram.addEventListener('click', () => void openTelegram());
   const startTelegram = buttonElement({ kind: 'primary', size: 'large', className: 'subscription-offer-button' });
-  startTelegram.textContent = say('startTelegram');
+  const startLabel = document.createTextNode(say('startTelegram'));
+  startTelegram.append(startLabel);
   startTelegram.addEventListener('click', () => void openTelegram());
   const telegramRow = element('div', { class: 'subscription-offer-row' });
   const telegramBox = element('div', { class: 'subscription-offer-telegram' });
@@ -154,6 +175,10 @@ export function mountSubscriptionOffer(
   const back = buttonElement({ kind: 'link' });
   back.textContent = intl.formatMessage(emailMessages.back);
   back.addEventListener('click', () => {
+    // a Check or a new link on its way finishes first, so nothing is left waiting behind the offer
+    if (loading || starting) {
+      return;
+    }
     error = null;
     telegram = null;
     link = null;
@@ -168,11 +193,18 @@ export function mountSubscriptionOffer(
 
   const decline = buttonElement({ kind: 'link', className: 'subscription-offer-decline' });
   decline.textContent = say('decline');
-  decline.addEventListener('click', () => onDecline());
+  decline.addEventListener('click', () => onDecline(byKeyboard));
   const more = element('div', { class: 'subscription-offer-more' });
   const errorBox = element('div', { class: 'subscription-offer-error', role: 'alert' });
 
   render();
+
+  /** writes a text of the live region only when it changes, so a redraw the reader did not see is not read out */
+  function setText(el: HTMLElement, value: string) {
+    if (el.textContent !== value) {
+      el.textContent = value;
+    }
+  }
 
   function goTo(step: Step) {
     box.step = step;
@@ -183,6 +215,35 @@ export function mountSubscriptionOffer(
     if (destroyed) {
       return;
     }
+    // only the keyboard is handed on: a click leaves the focus where the browser puts it, and no ring shows
+    const hadFocus = byKeyboard && root.contains(root.ownerDocument.activeElement);
+    draw();
+    if (hadFocus && !root.hidden && !root.contains(root.ownerDocument.activeElement)) {
+      nextControl().focus();
+    }
+  }
+
+  /**
+   * where the keyboard goes when a step took away the control it was on: to what the reader does next in the
+   * step now shown, or to the cross where the step only says something
+   */
+  function nextControl(): HTMLElement {
+    if (box.step === 'offer') {
+      if (!replyChannels().email) {
+        return startTelegram;
+      }
+      return addressField.isConnected ? addressField : notify;
+    }
+    if (box.step === 'telegram') {
+      return telegramBox.querySelector<HTMLElement>('a') ?? back;
+    }
+    if (box.step === 'sent') {
+      return changeAddress;
+    }
+    return close;
+  }
+
+  function draw() {
     const { email, telegram: byTelegram } = replyChannels();
     const { user } = props;
     const subscribedBy = (channel: 'email' | 'telegram') =>
@@ -199,26 +260,29 @@ export function mountSubscriptionOffer(
       return;
     }
 
-    const children: Node[] = [close, title, text];
+    const children: Node[] = [close, state];
 
     if (box.step === 'offer' && email) {
-      title.textContent = say('emailTitle');
-      text.textContent = say('emailText');
+      setText(title, say('emailTitle'));
+      setText(text, say('emailText'));
       const known = signInAddress(user);
       const rowParts: Node[] = [];
       if (known && !box.typing) {
         notifyLabel.data = say('notifyAt', { address: known });
-        notify.disabled = loading;
+        notify.disabled = false;
         rowParts.push(notify, otherAddress);
       } else {
         if (addressField.value !== box.address) {
           addressField.value = box.address;
         }
-        addressField.disabled = loading;
+        addressField.readOnly = loading;
         notifyLabel.data = say('notify');
-        notify.disabled = loading || !EMAIL.test(box.address);
+        // off for an address that cannot be sent, when nothing is pressed; a request on its way leaves
+        // the button where the keyboard is, only marked
+        notify.disabled = !EMAIL.test(box.address);
         rowParts.push(addressField, notify);
       }
+      markBusy(notify, loading);
       placeChildren(notify, [loading ? preloader : notifyLabel]);
       placeChildren(form, rowParts);
       children.push(form);
@@ -226,12 +290,15 @@ export function mountSubscriptionOffer(
         errorBox.textContent = error;
         children.push(errorBox);
       }
-      placeChildren(more, byTelegram ? [orTelegram, decline] : [decline]);
+      markBusy(toTelegram, loading || starting);
+      placeChildren(more, byTelegram ? [orTelegram, ...(starting ? [preloader] : []), decline] : [decline]);
       children.push(more);
     } else if (box.step === 'offer') {
-      title.textContent = say('telegramTitle');
-      text.textContent = say('telegramText');
-      startTelegram.disabled = loading;
+      setText(title, say('telegramTitle'));
+      setText(text, say('telegramText'));
+      // the button stays where the keyboard is until the link arrives, and the step with the link takes it over
+      markBusy(startTelegram, loading || starting);
+      placeChildren(startTelegram, [starting ? preloader : startLabel]);
       placeChildren(telegramRow, [startTelegram]);
       children.push(telegramRow);
       if (error !== null) {
@@ -241,19 +308,26 @@ export function mountSubscriptionOffer(
       placeChildren(more, [decline]);
       children.push(more);
     } else if (box.step === 'telegram') {
-      title.textContent = say('telegramTitle');
-      text.textContent = say('telegramText');
+      setText(title, say('telegramTitle'));
+      setText(text, say('telegramText'));
       const parts: Node[] = [];
-      if (loading) {
-        parts.push(preloader);
-      } else if (telegram) {
+      if (telegram) {
         const linkProps = { bot: telegram.bot, token: telegram.token, errorMessage: error, onSubmit: checkTelegram };
         if (link) {
           link.update(linkProps);
         } else {
           link = telegramLink(linkProps);
         }
-        parts.push(...link.nodes());
+        // a Check, or a new link for an expired one, on its way keeps the link and its button, where the keyboard is
+        const nodes = link.nodes();
+        const check = nodes.find((node): node is HTMLButtonElement => node instanceof HTMLButtonElement);
+        if (check) {
+          markBusy(check, loading || starting);
+        }
+        parts.push(...nodes);
+      }
+      if (loading || starting) {
+        parts.push(preloader);
       }
       if (!telegram && error !== null) {
         errorBox.textContent = error;
@@ -262,16 +336,17 @@ export function mountSubscriptionOffer(
       placeChildren(telegramBox, parts);
       children.push(telegramBox);
       // the way back to the offer, from where a failed or expired link is asked for again
+      markBusy(back, loading || starting);
       placeChildren(more, [back, decline]);
       children.push(more);
     } else if (box.step === 'sent') {
-      title.textContent = say('sentTitle');
-      text.textContent = say('sentText', { address: box.address });
+      setText(title, say('sentTitle'));
+      setText(text, say('sentText', { address: box.address }));
       placeChildren(more, [changeAddress, decline]);
       children.push(more);
     } else {
-      title.textContent = say(box.channel === 'email' ? 'doneEmailTitle' : 'doneTelegramTitle');
-      text.textContent = say(box.channel === 'email' ? 'doneEmailText' : 'doneTelegramText');
+      setText(title, say(box.channel === 'email' ? 'doneEmailTitle' : 'doneTelegramTitle'));
+      setText(text, say(box.channel === 'email' ? 'doneEmailText' : 'doneTelegramText'));
     }
     placeChildren(root, children);
   }
@@ -290,7 +365,7 @@ export function mountSubscriptionOffer(
     const address = oneClick ? known : box.address.trim();
     // an address the reader signed in with passed the server's own check, which takes a local
     // domain with no dot that the pattern for a typed one refuses
-    if ((!oneClick && !EMAIL.test(address)) || loading) {
+    if ((!oneClick && !EMAIL.test(address)) || loading || starting) {
       return;
     }
     box.address = address;
@@ -333,12 +408,16 @@ export function mountSubscriptionOffer(
     }
   }
 
+  /** asks for a link to the bot, from the offer or in place of an expired one, and shows it once it is there */
   async function openTelegram() {
+    if (loading || starting) {
+      return;
+    }
     error = null;
-    telegram = null;
-    link = null;
-    loading = true;
-    goTo('telegram');
+    starting = true;
+    render();
+    // the reader can leave the step meanwhile, by Back from an expired link, and a late answer then changes nothing
+    const from = box.step;
     try {
       // counted from before the request, so the link is never used past the server's own deadline
       const expires = Date.now() + TELEGRAM_LINK_LIFETIME;
@@ -346,7 +425,13 @@ export function mountSubscriptionOffer(
       if (destroyed) {
         return;
       }
+      if (box.step !== from) {
+        starting = false;
+        render();
+        return;
+      }
       telegram = { token, bot, expires };
+      box.step = 'telegram';
     } catch (err) {
       // a 409 means the reader is subscribed already, whatever code picks its message
       const refusal = err as { error?: string; status?: number };
@@ -358,18 +443,20 @@ export function mountSubscriptionOffer(
         return;
       }
       if (subscribed) {
-        loading = false;
+        starting = false;
         done('telegram');
         return;
       }
-      error = extractErrorMessageFromResponse(err, intl);
+      if (box.step === from) {
+        error = extractErrorMessageFromResponse(err, intl);
+      }
     }
-    loading = false;
+    starting = false;
     render();
   }
 
   function checkTelegram() {
-    if (!telegram || loading) {
+    if (!telegram || loading || starting) {
       return;
     }
     // the server has forgotten the link: a new one, which the reader starts the bot with again
@@ -406,6 +493,15 @@ export function mountSubscriptionOffer(
       destroyed = true;
     },
   };
+}
+
+/** a button whose request is on its way: it keeps the keyboard, which a disabled one drops, and says it is unavailable */
+function markBusy(button: HTMLButtonElement, busy: boolean) {
+  if (busy) {
+    button.setAttribute('aria-disabled', 'true');
+  } else {
+    button.removeAttribute('aria-disabled');
+  }
 }
 
 const messages = defineMessages({

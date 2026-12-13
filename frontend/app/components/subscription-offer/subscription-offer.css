@@ -104,3 +104,14 @@
     color: rgb(var(--primary-text-color));
   }
 }
+
+/* a request on its way: the pressed button keeps the keyboard, so it is not disabled, only shown so */
+.subscription-offer button[aria-disabled='true'] {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.subscription-offer-address:read-only {
+  background-color: rgb(var(--highlight-color));
+  border-color: rgb(var(--line-color));
+}

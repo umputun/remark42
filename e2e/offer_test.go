@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,6 +114,16 @@ func TestOffer_TypedAddressConfirmedByTheLink(t *testing.T) {
 	waitVisible(t, offer.Locator(`text=Check your inbox`))
 	waitVisible(t, offer.Locator(fmt.Sprintf(`text=%s`, address)))
 
+	// the reader comes back into the box from the keyboard, from the control after it, after sending with the mouse
+	_, err = offer.Evaluate(`(box) => {
+		const all = Array.from(box.ownerDocument.querySelectorAll('button, a[href], input, textarea, select, [tabindex]:not([tabindex="-1"])'));
+		const after = all.find((el) => !box.contains(el) && (box.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+		after.focus();
+	}`, nil)
+	require.NoError(t, err)
+	require.NoError(t, page.Keyboard().Press("Shift+Tab"))
+	require.Equal(t, "in", focusIn(t, offer.Locator(`button:text-is("Don't ask again")`)), "Shift+Tab did not come back into the box")
+
 	link := regexp.MustCompile(regexp.QuoteMeta(baseURL) + `/email/subscribe\.html\?tkn=[A-Za-z0-9._-]+`).
 		FindString(mailpitMessage(t, address))
 	require.NotEmpty(t, link, "no confirmation link in the message")
@@ -124,6 +136,8 @@ func TestOffer_TypedAddressConfirmedByTheLink(t *testing.T) {
 	require.NoError(t, offer.Locator(`text=You will get replies by email`).WaitFor(playwright.LocatorWaitForOptions{
 		State: playwright.WaitForSelectorStateVisible, Timeout: new(float64(confirmWait)),
 	}), "the box did not notice the link in the email being opened")
+	assert.Equal(t, "in", focusIn(t, offer.Locator(`button[title="Not now"]`)),
+		"the confirmation took the keyboard's control away and handed the keyboard nowhere")
 	waitText(t, frame.Locator(".comment-form-replies").First(), "Replies to your comments come by email",
 		"the line did not take the subscription the box noticed")
 }
@@ -142,6 +156,9 @@ func TestOffer_CloseAndDecline(t *testing.T) {
 	waitVisible(t, first.Locator(offerSel))
 	require.NoError(t, first.Locator(offerSel+` button[title="Not now"]`).Click())
 	waitHidden(t, frame.Locator(offerSel), "the cross left the box in place")
+	// a click hands nothing on, so no focus ring appears and the actions shown on hover stay hidden
+	assert.NotEqual(t, "in", focusIn(t, actions(frame, "the first comment")),
+		"a click on the cross moved the focus to the comment's actions")
 
 	second := postCommentMatching(t, frame, "the second comment", "the second comment")
 	waitVisible(t, second.Locator(offerSel))
@@ -211,14 +228,33 @@ func TestOffer_TelegramOnly(t *testing.T) {
 	waitVisible(t, offer.Locator(`text=Get a Telegram message when someone replies?`))
 	assert.Zero(t, countIn(t, offer.Locator(`input[type="email"]`)), "a Telegram-only site asked for an address")
 
-	require.NoError(t, offer.Locator(`button:text-is("Get replies in Telegram")`).Click())
+	// from the keyboard, which each step hands on when it replaces the button pressed
+	asksLink := func(url string) bool { return !strings.Contains(url, "tkn=") }
+	checks := func(url string) bool { return strings.Contains(url, "tkn=") }
+	start := offer.Locator(`button:text-is("Get replies in Telegram")`)
+	release := holdRequests(t, page, "**/api/v1/telegram/subscribe**", asksLink)
+	require.NoError(t, start.Focus())
+	require.NoError(t, start.Press("Enter"))
+	busy := offer.Locator(`button[aria-disabled="true"]`)
+	waitVisible(t, busy)
+	assert.Equal(t, "in", focusIn(t, busy), "the button dropped the keyboard while the link was asked for")
+	release()
 	link := offer.Locator(`.telegram a`).First()
 	waitVisible(t, link)
+	assert.Equal(t, "in", focusIn(t, link), "the step with the link to the bot did not hand the keyboard to the link")
 	href, err := link.GetAttribute("href")
 	require.NoError(t, err)
 	tgSendSubscriptionToken(t, telegramStartToken(t, href), readerID, "Offer Reader")
-	require.NoError(t, offer.Locator(`button:text-is("Check")`).Click())
+	check := offer.Locator(`button:text-is("Check")`)
+	release = holdRequests(t, page, "**/api/v1/telegram/subscribe**", checks)
+	require.NoError(t, check.Focus())
+	require.NoError(t, check.Press("Enter"))
+	waitVisible(t, offer.Locator(`button:text-is("Check")[aria-disabled="true"]`))
+	assert.Equal(t, "in", focusIn(t, check), "Check dropped the keyboard while its request ran")
+	release()
 	waitVisible(t, offer.Locator(`text=You will get replies in Telegram`))
+	assert.Equal(t, "in", focusIn(t, offer.Locator(`button[title="Not now"]`)),
+		"the step that says the reader is subscribed did not hand the keyboard to the cross")
 
 	replies := frame.Locator(".comment-form-replies").First()
 	waitText(t, replies, "Replies to your comments come by Telegram", "the line does not say replies come by Telegram")
@@ -306,4 +342,135 @@ func TestOffer_LinkOpenedAfterTheBoxClosed(t *testing.T) {
 	next := postCommentMatching(t, frame, "a comment after the link", "a comment after the link")
 	waitVisible(t, next)
 	assert.Zero(t, countIn(t, frame.Locator(offerSel)), "a subscribed reader was offered a subscription")
+}
+
+// focusIn says where the keyboard is, seen from the element the locator finds: "body" when the
+// widget's document lost it, "in" when it is on the element or inside it, "out" when it is elsewhere
+func focusIn(t *testing.T, loc playwright.Locator) string {
+	t.Helper()
+	res, err := loc.Evaluate(`(el) => {
+		const active = el.ownerDocument.activeElement;
+		if (!active || active === el.ownerDocument.body) return 'body';
+		return el.contains(active) ? 'in' : 'out';
+	}`, nil, playwright.LocatorEvaluateOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	return fmt.Sprint(res)
+}
+
+// holdRequests keeps the requests matching the pattern, and the filter when one is given, from the
+// server until the returned function runs, so a test can look at the widget while one is on its way
+func holdRequests(t *testing.T, page playwright.Page, pattern string, filter ...func(url string) bool) func() {
+	t.Helper()
+	held := make(chan struct{})
+	handler := func(route playwright.Route) {
+		if len(filter) > 0 && !filter[0](route.Request().URL()) {
+			_ = route.Continue()
+			return
+		}
+		go func() {
+			<-held
+			_ = route.Continue()
+		}()
+	}
+	require.NoError(t, page.Route(pattern, handler))
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			close(held)
+			_ = page.Unroute(pattern, handler)
+		})
+	}
+	t.Cleanup(release)
+	return release
+}
+
+// TestOffer_KeyboardStaysInTheBox covers a reader who uses the box from the keyboard, in every engine.
+// A button keeps the keyboard while its request is on its way; when a step replaces the control the
+// keyboard was on, it goes to what the reader does next in the new step, or to the cross where the
+// step only says something, while a screen reader reads the step's title and text from a live region;
+// and when the cross or "Don't ask again" takes the box away, it goes to the comment's actions. Each
+// of these once left it on the frame's body, from where a screen reader starts at the top of the page.
+func TestOffer_KeyboardStaysInTheBox(t *testing.T) {
+	t.Parallel()
+
+	for _, engine := range engines() {
+		t.Run(engine, func(t *testing.T) {
+			page := newPageOn(t, browserFor(t, engine))
+			// the address itself, which every engine reaches; the mapped hostname is a flag of chromium's
+			frame := openURL(t, page, renderURL(t))
+			address := offerAddress("keyboard-" + engine)
+			signInEmail(t, page, frame, anonName("keyboard"+engine), address)
+			press := func(loc playwright.Locator) {
+				t.Helper()
+				require.NoError(t, loc.Focus())
+				require.NoError(t, loc.Press("Enter"))
+			}
+
+			// the cross
+			first := postCommentMatching(t, frame, "keyboard first "+engine, "keyboard first "+engine)
+			press(first.Locator(offerSel + ` button[title="Not now"]`))
+			waitHidden(t, frame.Locator(offerSel), "the cross left the box in place")
+			assert.Equal(t, "in", focusIn(t, actions(frame, "keyboard first "+engine)),
+				"the cross did not hand the keyboard to the comment's actions")
+
+			// a typed address: the field and the button keep the keyboard while the request is on its way,
+			// and the step that asks to check the inbox takes it
+			second := postCommentMatching(t, frame, "keyboard second "+engine, "keyboard second "+engine)
+			offer := second.Locator(offerSel)
+			press(offer.Locator(`button:text-is("Use another address")`))
+			field := offer.Locator(`input[type="email"]`)
+			waitVisible(t, field)
+			// typing changes nothing a screen reader reads out
+			_, err := offer.Locator(`[aria-live="polite"]`).Evaluate(`(el) => {
+				window.__liveChanges = 0;
+				new MutationObserver((records) => { window.__liveChanges += records.length; })
+					.observe(el, { childList: true, subtree: true, characterData: true });
+			}`, nil)
+			require.NoError(t, err)
+			require.NoError(t, field.PressSequentially(offerAddress("keyboard-typed-"+engine)))
+			changes, err := field.Evaluate(`() => window.__liveChanges`, nil)
+			require.NoError(t, err)
+			assert.EqualValues(t, 0, changes, "typing the address rewrote the live region")
+			// Enter in the field sends it, and the field keeps the keyboard while the request runs
+			release := holdRequests(t, page, "**/api/v1/email/subscribe**")
+			require.NoError(t, field.Press("Enter"))
+			waitVisible(t, offer.Locator(`button[type="submit"][aria-disabled="true"]`))
+			assert.Equal(t, "in", focusIn(t, field), "the address field dropped the keyboard while its request ran")
+			release()
+			waitVisible(t, offer.Locator(`text=Check your inbox`))
+			change := offer.Locator(`button:text-is("Change the address")`)
+			assert.Equal(t, "in", focusIn(t, change), "the inbox step did not hand the keyboard to Change the address")
+			live, err := offer.Locator(".subscription-offer-title").Evaluate(
+				`(el) => el.closest('[aria-live="polite"]') !== null`, nil)
+			require.NoError(t, err)
+			assert.Equal(t, true, live, "the title of a step is not read from a live region")
+
+			// back to the offer, then "Don't ask again"
+			press(change)
+			waitVisible(t, field)
+			assert.Equal(t, "in", focusIn(t, field), "going back to the offer did not hand the keyboard to the address")
+			press(offer.Locator(`button:text-is("Don't ask again")`))
+			waitHidden(t, frame.Locator(offerSel), "Don't ask again left the box in place")
+			assert.Equal(t, "in", focusIn(t, actions(frame, "keyboard second "+engine)),
+				"Don't ask again did not hand the keyboard to the comment's actions")
+
+			// one click for the address the reader signed in with, asked again after the browser forgets the answer
+			_, err = page.FrameLocator("#remark42 iframe").Locator("body").Evaluate(
+				`() => localStorage.removeItem('__remarkNoSubscriptionOffer')`, nil)
+			require.NoError(t, err)
+			frame = reload(t, page)
+			third := postCommentMatching(t, frame, "keyboard third "+engine, "keyboard third "+engine)
+			offer = third.Locator(offerSel)
+			notify := offer.Locator(`button[type="submit"]`)
+			waitText(t, notify, "Notify me at "+address, "the box does not offer the address the reader signed in with")
+			release = holdRequests(t, page, "**/api/v1/email/subscribe**")
+			press(notify)
+			waitVisible(t, offer.Locator(`button[type="submit"][aria-disabled="true"]`))
+			assert.Equal(t, "in", focusIn(t, notify), "the one-click button dropped the keyboard while its request ran")
+			release()
+			waitVisible(t, offer.Locator(`text=You will get replies by email`))
+			assert.Equal(t, "in", focusIn(t, offer.Locator(`button[title="Not now"]`)),
+				"the step that says the reader is subscribed did not hand the keyboard to the cross")
+		})
+	}
 }

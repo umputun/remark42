@@ -492,9 +492,20 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     const offerRoot = element('div');
     offer = {
       root: offerRoot,
+      // the box leaves with the control the keyboard was on, which then goes to the comment's actions
       offer: mountSubscriptionOffer(offerRoot, offerProps, {
-        onClose: closeSubscriptionOffer,
-        onDecline: declineSubscriptionOffer,
+        onClose: (keyboard) => {
+          closeSubscriptionOffer();
+          if (keyboard) {
+            restoreFocus(null);
+          }
+        },
+        onDecline: (keyboard) => {
+          declineSubscriptionOffer();
+          if (keyboard) {
+            restoreFocus(null);
+          }
+        },
       }),
     };
   }
