@@ -10,6 +10,7 @@
   "auth.or": "または",
   "auth.signin": "サインイン",
   "auth.signout": "ログアウト",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "確認",
   "auth.symbols-restriction": "名前は3〜64文字で、使用できるのは文字、数字、アンダースコア、ピリオド、ハイフン、スペースのみです",
   "auth.telegram-check": "チェック",

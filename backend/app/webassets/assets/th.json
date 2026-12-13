@@ -10,6 +10,7 @@
   "auth.or": "หรือ",
   "auth.signin": "เข้าสู่ระบบ",
   "auth.signout": "ออกจากระบบ",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "ยืนยัน",
   "auth.symbols-restriction": "ชื่อต้องมีความยาว 3 ถึง 64 อักขระ และมีได้เฉพาะตัวอักษร ตัวเลข ขีดล่าง จุด ยัติภังค์ และช่องว่าง",
   "auth.telegram-check": "ตรวจสอบ",

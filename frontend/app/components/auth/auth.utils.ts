@@ -1,4 +1,4 @@
-import { isJwtExpired } from '../../common/fetcher-core.ts';
+import { isJwtExpired, jwtPayload } from '../../common/fetcher-core.ts';
 import { StaticStore } from '../../common/static-store.ts';
 import { sha1Hex } from '../../common/sha1.ts';
 import type { FormProvider, OAuthProvider, User } from '../../common/types.ts';
@@ -40,6 +40,17 @@ export function getTokenInvalidReason(token: string): null | keyof typeof messag
  */
 export function isCompleteToken(token: string): boolean {
   return /^[\w-]+\.[\w-]+\.[\w-]{43,}$/.test(token);
+}
+
+/**
+ * Whether the confirmation token was asked for with the reader staying signed in. The server keeps
+ * the choice of the email request in the token, `sess_only`, and the link in the same email signs
+ * in with it, so the token pasted from that email does too, whatever the form shows by then. A token
+ * this widget cannot read gets session cookies
+ */
+export function tokenStaysSignedIn(token: string): boolean {
+  const payload = jwtPayload(token);
+  return payload !== null && payload.sess_only !== true;
 }
 
 export function persistEmail(email: string) {

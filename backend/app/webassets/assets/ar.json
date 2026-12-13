@@ -10,6 +10,7 @@
   "auth.or": "أو",
   "auth.signin": "دخول",
   "auth.signout": "خروج",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "تأكيد",
   "auth.symbols-restriction": "يجب أن يتكون الاسم من 3 إلى 64 حرفًا، ويمكن أن يحتوي على حروف وأرقام وشرطات سفلية ونقاط وشرطات ومسافات فقط",
   "auth.telegram-check": "تأكد",

@@ -10,6 +10,7 @@
   "auth.or": "або",
   "auth.signin": "Увійти",
   "auth.signout": "Вийти",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "Підтвердити",
   "auth.symbols-restriction": "Ім’я має містити від 3 до 64 символів: лише літери, цифри, знаки підкреслення, крапки, дефіси та пробіли",
   "auth.telegram-check": "Перевірити",
