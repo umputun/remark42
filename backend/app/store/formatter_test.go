@@ -66,6 +66,12 @@ func TestFormatter_FormatText(t *testing.T) {
 			"address with an ampersand and quotes, escaped",
 		},
 		{
+			"https://console.example.com/ec2?tab=1&region=us-east-1&copy=2",
+			"<p><a href=\"https://console.example.com/ec2?tab=1®ion=us-east-1©=2\" rel=\"nofollow\">" +
+				"https://console.example.com/ec2?tab=1&amp;region=us-east-1&amp;copy=2</a></p>\n!converted",
+			"address with query parameters that read as entities without a semicolon",
+		},
+		{
 			"<john--doe@example.com>",
 			"<p><a href=\"mailto:john--doe@example.com\" rel=\"nofollow\">john--doe@example.com</a></p>\n!converted",
 			"email address",

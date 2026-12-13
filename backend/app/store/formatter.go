@@ -201,7 +201,7 @@ func GetMdExtensionsAndRenderer(raw bool) (bf.Extensions, *bfchroma.Renderer) {
 // addressAsWritten renders the text of a link that shows its own address, such as a URL typed on its own,
 // without SmartyPants: an address is not prose, and the typography would change what it reads. The digits
 // around a slash, as in ".../2026/78844", would become a fraction, and two hyphens a dash. Such text is
-// rendered as SmartyPants leaves it with raw=true, and it stays equal to the link's address, which is how
+// rendered as written, escaped as other text is, and it stays equal to the link's address, which is how
 // shortenAutoLinks finds the links to shorten.
 //
 // SmartyPants still reads the address, its output dropped: it decides whether a quote opens or closes by
@@ -220,7 +220,11 @@ func (r addressAsWritten) RenderNode(w io.Writer, node *bf.Node, entering bool) 
 		return r.Renderer.RenderNode(w, node, entering)
 	}
 	r.Renderer.RenderNode(io.Discard, node, entering)
-	return r.plain.RenderNode(w, node, entering)
+	// escaped as text outside a link is: blackfriday's escaping of link text decodes the entities in it
+	// first, and some need no semicolon, so "&region=" in an address would show as "®ion="
+	text := bf.NewNode(bf.Text)
+	text.Literal, text.Parent = node.Literal, bf.NewNode(bf.Paragraph)
+	return r.plain.RenderNode(w, text, entering)
 }
 
 // endsWithQuote reports whether the text ends with a quote SmartyPants typesets: a straight quote, an
