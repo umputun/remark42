@@ -3,7 +3,7 @@
 // settings and read-only switches. mountAuthPanel fills an element the caller owns; update()
 // redraws it in place and destroy() takes the sign-in form down with it.
 
-import { element, placeChildren } from '../../common/dom.ts';
+import { element, FOCUSABLE, focusLost, placeChildren } from '../../common/dom.ts';
 import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { setCommentsReadOnlyState } from '../../state/comments.ts';
@@ -116,6 +116,18 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
       signIn = null;
     } else if (signIn) {
       signIn.form.update();
+    }
+    // the reader who signs out from the keyboard is not sent back to the top: the button goes, and the focus
+    // goes on to the control that follows the panel, the sign-in button of the form once it is drawn
+    const doc = root.ownerDocument;
+    if (!user && userBox.contains(doc.activeElement)) {
+      requestAnimationFrame(() => {
+        if (focusLost(doc)) {
+          Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE))
+            .find((el) => root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+            ?.focus();
+        }
+      });
     }
     placeChildren(userColumn, user ? [userBox] : signIn ? [signIn.host] : []);
 

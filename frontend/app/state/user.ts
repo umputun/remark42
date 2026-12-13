@@ -65,7 +65,15 @@ export async function fetchUser(): Promise<User | null> {
   return user;
 }
 
+/** how many sign-ins this frame completed itself, as opposed to one another frame reported */
+let signInsHere = 0;
+
+export function signInsCompletedHere(): number {
+  return signInsHere;
+}
+
 export async function signin(user: User): Promise<void> {
+  signInsHere += 1;
   showReader(user, false);
   readerSync.announce('signin');
 }

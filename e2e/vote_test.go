@@ -560,7 +560,8 @@ func TestVote_PositiveScoreKeepsTheDownvoteAboveZero(t *testing.T) {
 			const up = el.querySelector('button[title="Vote up"]');
 			const down = el.querySelector('button[title="Vote down"]');
 			if (!up || !down) return 'missing';
-			return (down.disabled ? 'no down' : 'down') + ', ' + (up.disabled ? 'no up' : 'up');
+			const off = (b) => b.getAttribute('aria-disabled') === 'true';
+			return (off(down) ? 'no down' : 'down') + ', ' + (off(up) ? 'no up' : 'up');
 		}`, nil, playwright.LocatorEvaluateOptions{Timeout: new(float64(pollTimeout.Milliseconds()))})
 		if err != nil {
 			return "unread"

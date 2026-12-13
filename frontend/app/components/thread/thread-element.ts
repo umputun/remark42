@@ -1,7 +1,7 @@
 // A thread in plain TypeScript: a comment, the replies drawn under it and the control that folds
 // them, drawn from the state.
 
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import { classes, element, FOCUSABLE, placeChildren } from '../../common/dom.ts';
 import { keyedParts } from '../../common/list.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
@@ -12,10 +12,6 @@ import { mountConnectedComment, type OwnProps } from '../comment/connect.ts';
 export const MAX_LEVEL = 6;
 
 const noReplies: string[] = [];
-
-// the controls of a comment the focus can be moved to
-const FOCUSABLE =
-  'button:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled), input:not(:disabled)';
 
 const messages = defineMessages({
   toggleThread: {

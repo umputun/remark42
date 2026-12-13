@@ -433,6 +433,11 @@ export function emojiCompletion(textarea: HTMLTextAreaElement) {
   return {
     /** the list while it is open */
     openList: () => menu,
+    /** closes the list, and drops a lookup still under way */
+    close() {
+      match = null;
+      deactivate();
+    },
     destroy() {
       deactivate();
       match = null;

@@ -12,7 +12,7 @@ import {
   getEmailSubscription,
   unsubscribeFromEmailUpdates,
 } from '../../../common/api.ts';
-import { element, placeChildren } from '../../../common/dom.ts';
+import { element, FOCUSABLE, focusLost, placeChildren, setUnavailable } from '../../../common/dom.ts';
 import { isJwtExpired } from '../../../common/fetcher-core.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
 import { awaitConfirmation } from '../../../state/email-confirmation.ts';
@@ -126,7 +126,20 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   let drawnToken: string | null = null;
   render();
 
+  /**
+   * draws the step, and when the control that had the focus went with the step it left, a sent address
+   * or a token checked, gives the focus to the field of the step that came, or to its first control
+   */
   function render() {
+    const doc = slot.ownerDocument;
+    const held = slot.contains(doc.activeElement);
+    draw();
+    if (held && focusLost(doc)) {
+      (slot.querySelector<HTMLElement>('input, textarea') ?? slot.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    }
+  }
+
+  function draw() {
     if (destroyed) {
       return;
     }
@@ -155,10 +168,10 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
       if (addressField.value !== address) {
         addressField.value = address;
       }
-      addressField.disabled = loading;
+      addressField.readOnly = loading;
       children.push(title, description, addressField);
     } else {
-      tokenField.textarea.disabled = loading;
+      tokenField.textarea.readOnly = loading;
       children.push(back, tokenField.textarea);
     }
     if (error !== null) {
@@ -167,7 +180,9 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     }
     submitLabel.data = say(step === 'email' ? 'submit' : 'subscribe');
     placeChildren(submit, [loading ? preloader : submitLabel]);
-    submit.disabled = !EMAIL.test(address) || loading;
+    // an address that is not one leaves nothing to press; while it is sent the button keeps the focus
+    submit.disabled = !EMAIL.test(address);
+    setUnavailable(submit, loading);
     children.push(submit);
     placeChildren(form, children);
     placeChildren(slot, [form]);
@@ -228,6 +243,9 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   }
 
   async function send(currentToken: string = token) {
+    if (loading) {
+      return;
+    }
     const sending = step;
     loading = true;
     error = null;

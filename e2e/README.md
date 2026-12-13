@@ -184,7 +184,7 @@ The `iframe_test.go` group runs in Chromium, Firefox and WebKit. It is about ren
 
 Those tests address the server as `127.0.0.1` and not by name, since `--host-resolver-rules` is a Chromium flag and they need no dev oauth2, which is the only reason the hostname exists.
 
-Everything else runs in Chromium alone, for the same reason inverted: those tests sign in, sign-in needs the dev oauth2 provider, and reaching it by name from the host is Chromium-only. Running them in the other engines would mean putting the suite back inside the compose network. The one exception is the WebKit case in `https_test.go`, which signs in anonymously and reaches the TLS pair through a proxy.
+Everything else runs in Chromium alone, for the same reason inverted: those tests sign in, sign-in needs the dev oauth2 provider, and reaching it by name from the host is Chromium-only. Running them in the other engines would mean putting the suite back inside the compose network. The exceptions are the WebKit case in `https_test.go`, which signs in anonymously and reaches the TLS pair through a proxy, and the cases that call `forEachEngine`, which sign in anonymously or not at all.
 
 ## Selectors
 
@@ -192,6 +192,7 @@ Tests find elements by class (`.auth-button`, `.auth-dropdown`, `.auth-submit`, 
 
 - `.auth` only exists while signed out, so waiting on it hangs after sign-in. `widget()` waits on the comment form, which is present either way.
 - Class names are fixed: the build renames nothing, so a class in a stylesheet is one a test can hold. Where an element has a `role`, that says more: the edit countdown is `[role="timer"]`, and a control that folds a thread is a `button[aria-expanded]`. The footer line has no role and is `.root-copyright`.
+- A control that cannot act right now, such as a vote button after the vote or Send while the comment is sent, keeps the focus, so it carries `aria-disabled="true"` and not `disabled`. Select it with `:not([aria-disabled="true"])`.
 - An absence assertion written as a text filter also passes before the thread has drawn, whether or not the comment is gone; count articles instead, which is what `articleCount` is for.
 - Collapsing a thread hides the comment text, so a locator filtered by that text stops matching the element under test. `TestThread_CollapsePersistsAcrossReload` anchors on the comment's id instead.
 - `text=Foo` matches a case-insensitive substring, so a comment whose own text contains the phrase satisfies a locator meant for the page's own copy, and two matches is a strict-mode failure. `text="Foo"` matches exactly.

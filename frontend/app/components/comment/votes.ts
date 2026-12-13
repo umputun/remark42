@@ -4,7 +4,7 @@
 
 import { putCommentVote } from '../../common/api.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import { classes, element, isUnavailable, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { StaticStore } from '../../common/static-store.ts';
 import { patchComment } from '../../state/comments.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
@@ -52,8 +52,9 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
   );
   tooltip.addEventListener('mouseleave', hideError);
 
-  down.addEventListener('click', () => vote(-1));
-  up.addEventListener('click', () => vote(1));
+  // a button that cannot vote now keeps the focus, so it ignores the press itself
+  down.addEventListener('click', () => isUnavailable(down) || vote(-1));
+  up.addEventListener('click', () => isUnavailable(up) || vote(1));
 
   render();
 
@@ -103,14 +104,17 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
     root.className = classes('comment-votes', disabled && 'comment-votes_disabled');
 
     down.className = classes('comment-votes-button', 'comment-votes-down', own === -1 && 'comment-votes-down_active');
-    down.disabled = isDownvoteOff({
-      busy: loading !== null,
-      own,
-      score: value,
-      positiveScore: Boolean(StaticStore.config.positive_score),
-    });
+    setUnavailable(
+      down,
+      isDownvoteOff({
+        busy: loading !== null,
+        own,
+        score: value,
+        positiveScore: Boolean(StaticStore.config.positive_score),
+      }),
+    );
     up.className = classes('comment-votes-button', 'comment-votes-up', own === 1 && 'comment-votes-up_active');
-    up.disabled = loading !== null || own === 1;
+    setUnavailable(up, loading !== null || own === 1);
 
     score.title = controversy
       ? intl.formatMessage(messages.controversy, { value: controversy.toFixed(2) })

@@ -160,7 +160,7 @@ func TestA11y_AnnouncesAPostedCommentAndARefusedVote(t *testing.T) {
 	frame := openURL(t, page, url)
 	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
 	signInAnon(t, page, frame, anonName("a11yvoter"))
-	up := comment(frame, text).Locator(`button[title="Vote up"]:not([disabled])`)
+	up := comment(frame, text).Locator(`button[title="Vote up"]:not([aria-disabled="true"])`)
 	waitVisible(t, up)
 	require.NoError(t, up.Click())
 

@@ -4,7 +4,7 @@
 // lives as long as its frame: the page closes the profile by removing the frame.
 
 import { getUserComments } from '../../common/api.ts';
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import { classes, element, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { requestDeletion } from '../../utils/email.ts';
@@ -187,6 +187,9 @@ export function mountProfile(anchor: Node) {
   }
 
   function handleClickLogout() {
+    if (isSigningOut) {
+      return;
+    }
     isSigningOut = true;
     render();
     signout();
@@ -243,7 +246,8 @@ export function mountProfile(anchor: Node) {
 
     const headerParts: Node[] = [avatarBox, info];
     if (isCurrent) {
-      signoutButton.disabled = isSigningOut;
+      // the button keeps the focus until the profile closes and gives it back to the widget
+      setUnavailable(signoutButton, isSigningOut);
       placeChildren(signoutButton, [isSigningOut ? (signoutSpinner ??= spinnerElement()) : signoutIcon]);
       headerParts.push(signoutButton);
     }

@@ -154,8 +154,19 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       mode: CommentMode;
       root: HTMLDivElement;
       form?: ReturnType<typeof mountCommentForm>;
+      /** the control the form was opened with */
+      opener: HTMLElement | null;
+      /** whether the form takes the focus as it mounts: opened by the reader, not drawn again with the comment */
+      focusField: boolean;
     }
     | undefined;
+  /**
+   * whether the reader opened the form with Reply or Edit on this comment, so its field takes the focus. A comment
+   * drawn again with its form open, after a change of sort or a fold above it, leaves the focus where it is
+   */
+  let formRequested = false;
+  /** the opener of a form that closed with the focus in it, until the focus is given back */
+  let formClosedFrom: HTMLElement | null | undefined;
 
   function deadlineFor(p: CommentProps) {
     // the reader is taken from the props the deadline is computed for: a comment stays mounted
@@ -204,10 +215,12 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   }
 
   function toggleReplying() {
+    formRequested = props.editMode !== CommentMode.Reply;
     setReplyEditState(props.editMode === CommentMode.Reply ? CommentMode.None : CommentMode.Reply);
   }
 
   function toggleEditing() {
+    formRequested = props.editMode !== CommentMode.Edit;
     setReplyEditState(props.editMode === CommentMode.Edit ? CommentMode.None : CommentMode.Edit);
   }
 
@@ -420,7 +433,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         user: props.user,
         mode: 'reply',
         mix: 'comment-input',
-        autofocus: true,
+        autofocus: Boolean(form?.focusField),
       }
       : {
         id: o.id,
@@ -430,7 +443,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         isReply: Boolean(o.pid),
         mix: 'comment-input',
         errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
-        autofocus: true,
+        autofocus: Boolean(form?.focusField),
       };
     return p;
   }
@@ -461,6 +474,11 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     const mode = props.editMode ?? CommentMode.None;
     const wanted = props.view === 'main' && mode !== CommentMode.None ? mode : CommentMode.None;
     if (form && form.mode !== wanted) {
+      // a form that goes while it holds the focus, sent, cancelled or closed with Escape, gives it back
+      // to the control it was opened with once it is off the page
+      if (form.root.contains(root.ownerDocument.activeElement)) {
+        formClosedFrom = form.opener;
+      }
       form.form?.destroy();
       form = undefined;
     }
@@ -472,8 +490,12 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       return;
     }
     // mounted by mountPlacedForm once its element is on the page: the form sizes its field to the
-    // text when it mounts, and a detached field has no height to measure
-    form = { mode: wanted, root: element('div') };
+    // text when it mounts, and a detached field has no height to measure. Reply or Edit has the
+    // focus as the form opens, save in Safari, which focuses no button on a click
+    const active = root.ownerDocument.activeElement;
+    const opener = active instanceof HTMLElement && actions?.root.contains(active) ? active : null;
+    form = { mode: wanted, root: element('div'), opener, focusField: formRequested };
+    formRequested = false;
   }
 
   /** mounts a form placeForm made, now that its element is on the page */
@@ -808,6 +830,11 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
     placeChildren(root, top);
     mountPlacedForm();
+    if (formClosedFrom !== undefined) {
+      const opener = formClosedFrom;
+      formClosedFrom = undefined;
+      restoreFocus(opener);
+    }
   }
 
   function setId(id: string | undefined) {

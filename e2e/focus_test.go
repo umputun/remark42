@@ -83,7 +83,7 @@ func TestFocus_KeyboardShowsItAndAClickDoesNot(t *testing.T) {
 			frame := openURL(t, page, url)
 			signInAnon(t, page, frame, anonName("focusreader"+engine))
 			waitVisible(t, comment(frame, "focus reply "+engine))
-			waitVisible(t, frame.Locator(`button[title="Vote up"]:not([disabled])`).First())
+			waitVisible(t, frame.Locator(`button[title="Vote up"]:not([aria-disabled="true"])`).First())
 
 			// each target has to show its focus. The comment action and the sort picker draw a ring
 			// of their own, which they did before the outline came back too

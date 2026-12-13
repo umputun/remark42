@@ -1,7 +1,16 @@
 // The comments widget in plain TypeScript: the auth panel, the form for a new comment, the pinned
 // comments, the sort picker and the threads, drawn from the state whenever it changes.
 
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import {
+  classes,
+  element,
+  FOCUSABLE,
+  focusInto,
+  focusLost,
+  isUnavailable,
+  placeChildren,
+  setUnavailable,
+} from '../../common/dom.ts';
 import { keyedParts } from '../../common/list.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
@@ -208,7 +217,27 @@ export function mountRoot(node: HTMLElement) {
   retryButton.textContent = intl.formatMessage(messages.retry);
   // the link the page was opened with is followed once the thread is there, as after a first load
   retryButton.addEventListener('click', () => {
-    void loadComments().then((loaded) => loaded && window.setTimeout(() => checkUrlHash()));
+    // the button goes while the thread loads; the focus it had goes to the first thread, or back to the
+    // button when the load fails again
+    const held = retryButton.ownerDocument.activeElement === retryButton;
+    void loadComments().then((loaded) => {
+      if (held && focusLost(retryButton.ownerDocument)) {
+        // an empty thread leaves the form, at the top of the widget
+        const first = threadList.isConnected ? threadList.querySelector('article') : null;
+        if (!loaded) {
+          if (retryButton.isConnected) {
+            retryButton.focus();
+          }
+        } else if (first) {
+          focusInto(first);
+        } else {
+          main.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+        }
+      }
+      if (loaded) {
+        window.setTimeout(() => checkUrlHash());
+      }
+    });
   });
 
   const footerText = element('span', { 'data-nosnippet': 'true' });
@@ -265,7 +294,8 @@ export function mountRoot(node: HTMLElement) {
       children.push(threadList);
     }
     if (isShowMoreButtonVisible) {
-      showMoreButton.disabled = isLoadingMore;
+      // the button keeps the focus while the next page loads
+      setUnavailable(showMoreButton, isLoadingMore);
       children.push(showMoreButton);
     }
     placeChildren(threadsBox, children);
@@ -373,15 +403,46 @@ export function mountRoot(node: HTMLElement) {
     );
   }
 
+  /**
+   * the first control of the root thread at `index` in the list, where the focus goes when the button that
+   * showed the thread had it: the thread is drawn above the button, and the button may go
+   */
+  function firstThreadNotIn(before: Set<Element>) {
+    return Array.from(threadList.children).find((item) => !before.has(item))?.querySelector('article') ?? null;
+  }
+
+  /**
+   * moves the focus from Show more to the first thread it showed, unless the reader has moved it. A page that
+   * comes can reorder the threads already loaded, so the thread is found among those not drawn before
+   */
+  function focusShown(before: Set<Element>) {
+    const doc = showMoreButton.ownerDocument;
+    if (!doc.hasFocus() || !(doc.activeElement === showMoreButton || doc.activeElement === doc.body)) {
+      return;
+    }
+    const first = firstThreadNotIn(before);
+    if (first) {
+      focusInto(first);
+    }
+  }
+
   /** reveals the loaded threads that are hidden, and once there are none, loads the next page */
   function showMore() {
+    if (isUnavailable(showMoreButton)) {
+      return;
+    }
     const loaded = threadIds().length;
     const shown = commentsShown;
+    const held = showMoreButton.ownerDocument.activeElement === showMoreButton;
+    const before = new Set(Array.from(threadList.children));
 
     if (shown < loaded) {
       commentsShown = shown + MAX_SHOWN_ROOT_COMMENTS;
       render();
       announce(intl.formatMessage(messages.moreShown));
+      if (held) {
+        focusShown(before);
+      }
       return;
     }
 
@@ -395,6 +456,9 @@ export function mountRoot(node: HTMLElement) {
           // a page a change of sort overtook is dropped, and the thread starts again from the top
           if (added) {
             announce(intl.formatMessage(messages.moreShown));
+            if (held) {
+              focusShown(before);
+            }
           }
         },
         // the button stays for another try

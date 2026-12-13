@@ -27,7 +27,8 @@
     outline: none;
   }
 
-  &:disabled {
+  &:disabled,
+  &[aria-disabled='true'] {
     opacity: 0.6;
     cursor: default;
     background-color: var(--action-button-fill, rgb(var(--primary-color)));
@@ -116,7 +117,8 @@
   }
 }
 
-.action-button_link[disabled] {
+.action-button_link[disabled],
+.action-button_link[aria-disabled='true'] {
   background-color: unset;
   color: rgb(var(--primary-color), 0.9);
 }

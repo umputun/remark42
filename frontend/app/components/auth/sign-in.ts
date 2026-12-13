@@ -7,7 +7,7 @@
 // node stays, so a field keeps its focus and caret.
 
 import { getSignedInUser, getUser } from '../../common/api.ts';
-import { element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
+import { element, placeChildren, setUnavailable, SVG_NS, svgElement } from '../../common/dom.ts';
 import { readXsrfToken, XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';
 import { signin } from '../../state/user.ts';
@@ -294,7 +294,8 @@ export function mountSignIn(root: HTMLElement) {
       }
 
       error.textContent = message ?? '';
-      submit.disabled = loading;
+      // the button keeps the focus while the form is sent, and handleSubmit ignores a second press
+      setUnavailable(submit, loading);
       placeChildren(submit, [loading ? spinner : submitLabel]);
       const footer = message ? [error, submit] : [submit];
 
@@ -302,7 +303,7 @@ export function mountSignIn(root: HTMLElement) {
       if (telegram && backParts) {
         children = [backParts.row, ...telegram.nodes()];
       } else if (token && backParts) {
-        token.field.textarea.disabled = loading;
+        token.field.textarea.readOnly = loading;
         children = [backParts.row, token.row, ...footer];
       } else {
         children = [];
@@ -573,6 +574,15 @@ export function mountSignIn(root: HTMLElement) {
     const data = new FormData(evt.target as HTMLFormElement);
 
     evt.preventDefault();
+    if (loading) {
+      return;
+    }
+    // the fields are disabled while the form is sent, and a disabled field drops the focus: the
+    // button takes it, so the reader is still in the form when it answers
+    const sent = evt.target as HTMLFormElement;
+    if (sent.contains(sent.ownerDocument.activeElement)) {
+      sent.querySelector<HTMLElement>('.auth-submit')?.focus();
+    }
     loading = true;
     reason = null;
     render();
