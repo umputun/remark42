@@ -22,25 +22,27 @@ type Client struct {
 // Call remote server with given method and arguments.
 // Empty args will be ignored, single arg will be marshaled as-is and multiple args marshaled as []interface{}.
 // Returns Response and error. A non-empty Response.Error from the server is returned as the error, with a nil Response.
-// Other errors are client-level ones, like failed http call, non-200 status, failed marshaling and so on.
+// Other errors are client-level ones, like failed http call, non-200 status, failed marshaling, a null response
+// or a response whose ID is set to another request's.
 func (r *Client) Call(method string, args ...any) (*Response, error) {
 
 	var b []byte
 	var err error
 
+	id := r.id.Add(1)
 	switch {
 	case len(args) == 0:
-		b, err = json.Marshal(Request{Method: method, ID: r.id.Add(1)})
+		b, err = json.Marshal(Request{Method: method, ID: id})
 		if err != nil {
 			return nil, fmt.Errorf("marshaling failed for %s: %w", method, err)
 		}
 	case len(args) == 1:
-		b, err = json.Marshal(Request{Method: method, Params: args[0], ID: r.id.Add(1)})
+		b, err = json.Marshal(Request{Method: method, Params: args[0], ID: id})
 		if err != nil {
 			return nil, fmt.Errorf("marshaling failed for %s: %w", method, err)
 		}
 	default:
-		b, err = json.Marshal(Request{Method: method, Params: args, ID: r.id.Add(1)})
+		b, err = json.Marshal(Request{Method: method, Params: args, ID: id})
 		if err != nil {
 			return nil, fmt.Errorf("marshaling failed for %s: %w", method, err)
 		}
@@ -64,13 +66,20 @@ func (r *Client) Call(method string, args ...any) (*Response, error) {
 		return nil, fmt.Errorf("bad status %s for %s", resp.Status, method)
 	}
 
-	cr := Response{}
+	var cr *Response
 	if err = json.NewDecoder(resp.Body).Decode(&cr); err != nil {
 		return nil, fmt.Errorf("failed to decode response for %s: %w", method, err)
+	}
+	if cr == nil {
+		return nil, fmt.Errorf("empty response for %s", method)
 	}
 
 	if cr.Error != "" {
 		return nil, fmt.Errorf("%s", cr.Error)
 	}
-	return &cr, nil
+	// a server that leaves the id out, or sends 0, which no request has, is accepted
+	if cr.ID != 0 && cr.ID != id {
+		return nil, fmt.Errorf("response id %d does not match request id %d for %s", cr.ID, id, method)
+	}
+	return cr, nil
 }

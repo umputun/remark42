@@ -11,19 +11,20 @@ require (
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/alecthomas/chroma/v3 v3.1.0
 	github.com/didip/tollbooth/v8 v8.2.5
-	github.com/go-pkgz/auth/v2 v2.7.0
-	github.com/go-pkgz/jrpc v0.5.0
-	github.com/go-pkgz/lcw/v2 v2.1.3
-	github.com/go-pkgz/lgr v0.14.0
-	github.com/go-pkgz/notify v1.6.1
+	github.com/go-pkgz/auth/v2 v2.7.1
+	github.com/go-pkgz/jrpc v0.5.1
+	github.com/go-pkgz/lcw/v2 v2.1.4
+	github.com/go-pkgz/lgr v0.14.1
+	github.com/go-pkgz/notify v1.6.2
 	github.com/go-pkgz/repeater/v2 v2.3.0
-	github.com/go-pkgz/rest v1.26.0
+	github.com/go-pkgz/rest v1.26.1
 	github.com/go-pkgz/routegroup v1.6.3
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/jessevdk/go-flags v1.6.1
 	github.com/kyokomi/emoji/v2 v2.2.14
 	github.com/microcosm-cc/bluemonday v1.0.27
+	github.com/redis/go-redis/v9 v9.24.1
 	github.com/russross/blackfriday/v2 v2.1.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/stretchr/testify v1.12.1
@@ -52,7 +53,6 @@ require (
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/montanaflynn/stats v0.14.0 // indirect
-	github.com/redis/go-redis/v9 v9.24.1 // indirect
 	github.com/rrivera/identicon v0.0.0-20240116195454-d5ba35832c0d // indirect
 	github.com/slack-go/slack v0.36.0 // indirect
 	github.com/xdg-go/scram v1.4.0 // indirect

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-pkgz/auth/v2/token"
@@ -29,6 +30,30 @@ import (
 
 	"github.com/umputun/remark42/backend/app/rest"
 )
+
+// TestAtMostEvery checks the call runs at most once an interval, not within the first one, and once for
+// concurrent calls
+func TestAtMostEvery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		sweep := atMostEvery(time.Minute, func() { calls.Add(1) })
+		sweep()
+		assert.Equal(t, int32(0), calls.Load(), "not within the first interval")
+		time.Sleep(time.Minute)
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Go(sweep)
+		}
+		wg.Wait()
+		assert.Equal(t, int32(1), calls.Load(), "once for concurrent calls after the interval")
+		time.Sleep(30 * time.Second)
+		sweep()
+		assert.Equal(t, int32(1), calls.Load(), "not again within the interval")
+		time.Sleep(30 * time.Second)
+		sweep()
+		assert.Equal(t, int32(2), calls.Load(), "again after the interval")
+	})
+}
 
 // TestRateLimiter covers the middleware guarding every route group: a burst past the per-second
 // allowance is refused with 429, and a client under the allowance is not. The limiter keys on

@@ -46,8 +46,11 @@ type TelegramHandler struct {
 	AvatarSaver  AvatarSaver
 	Telegram     TelegramAPI
 
-	run      atomic.Int32 // non-zero if Run goroutine has started
-	username string       // bot username
+	run atomic.Int32 // non-zero if Run goroutine has started
+	bot struct {
+		sync.Mutex
+		username string
+	}
 	requests struct {
 		sync.RWMutex
 		data map[string]tgAuthRequest
@@ -77,11 +80,14 @@ var expiredCleanupInterval = time.Minute * 5 // interval to check and clean up e
 func (th *TelegramHandler) Run(ctx context.Context) error {
 	// initialization
 	th.run.Add(1)
+	defer th.run.Add(-1) // also after a failed BotInfo, so ProcessUpdate can be used instead
 	info, err := th.Telegram.BotInfo(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to fetch bot info: %w", err)
 	}
-	th.username = info.Username
+	th.bot.Lock()
+	th.bot.username = info.Username
+	th.bot.Unlock()
 
 	th.requests.Lock()
 	th.requests.data = make(map[string]tgAuthRequest)
@@ -95,10 +101,9 @@ func (th *TelegramHandler) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			processUpdatedTicker.Stop()
 			cleanupTicker.Stop()
-			th.run.Add(-1)
 			return ctx.Err()
 		case <-processUpdatedTicker.C:
-			updates, err := th.Telegram.GetUpdates(ctx)
+			updates, err := th.getUpdates(ctx)
 			if err != nil {
 				th.Logf("Error while getting telegram updates: %v", err)
 				continue
@@ -117,7 +122,9 @@ func (th *TelegramHandler) Run(ctx context.Context) error {
 	}
 }
 
-// telegramUpdate contains update information, which is used from whole telegram API response
+// telegramUpdate contains update information, which is used from whole telegram API response.
+// A chat ID can need more than 32 bits, so on a 32-bit platform decoding such an update into it fails;
+// the handler reads updates as wideUpdate.
 type telegramUpdate struct {
 	Result []struct {
 		UpdateID int `json:"update_id"`
@@ -130,6 +137,36 @@ type telegramUpdate struct {
 			Text string `json:"text"`
 		} `json:"message"`
 	} `json:"result"`
+}
+
+// wideUpdate is telegramUpdate with the chat ID in an int64, which holds every ID on every platform
+type wideUpdate struct {
+	Result []wideUpdateItem `json:"result"`
+}
+
+type wideUpdateItem struct {
+	UpdateID int `json:"update_id"`
+	Message  struct {
+		Chat struct {
+			ID   int64  `json:"id"`
+			Name string `json:"first_name"`
+			Type string `json:"type"`
+		} `json:"chat"`
+		Text string `json:"text"`
+	} `json:"message"`
+}
+
+// wide returns the updates as wideUpdate
+func (u *telegramUpdate) wide() *wideUpdate {
+	res := &wideUpdate{Result: make([]wideUpdateItem, len(u.Result))}
+	for i, item := range u.Result {
+		res.Result[i].UpdateID = item.UpdateID
+		res.Result[i].Message.Chat.ID = int64(item.Message.Chat.ID)
+		res.Result[i].Message.Chat.Name = item.Message.Chat.Name
+		res.Result[i].Message.Chat.Type = item.Message.Chat.Type
+		res.Result[i].Message.Text = item.Message.Text
+	}
+	return res
 }
 
 // ProcessUpdate is alternative to Run, it processes provided plain text update from Telegram
@@ -156,7 +193,7 @@ func (th *TelegramHandler) ProcessUpdate(ctx context.Context, textUpdate string)
 		th.requests.data = make(map[string]tgAuthRequest)
 	}
 	th.requests.Unlock()
-	var updates telegramUpdate
+	var updates wideUpdate
 	if err := json.Unmarshal([]byte(textUpdate), &updates); err != nil {
 		return fmt.Errorf("failed to decode provided telegram update: %w", err)
 	}
@@ -166,7 +203,7 @@ func (th *TelegramHandler) ProcessUpdate(ctx context.Context, textUpdate string)
 
 // processUpdates processes a batch of updates from telegram servers. Offset
 // tracking for subsequent polls is handled inside TelegramAPI.GetUpdates.
-func (th *TelegramHandler) processUpdates(ctx context.Context, updates *telegramUpdate) {
+func (th *TelegramHandler) processUpdates(ctx context.Context, updates *wideUpdate) {
 	for _, update := range updates.Result {
 		if update.Message.Chat.Type != "private" {
 			continue
@@ -183,7 +220,7 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *telegram
 		th.requests.RUnlock()
 		// an expired request stays in the map until the next cleanup, and the site's check refuses it
 		if !ok || time.Now().After(authRequest.expires) {
-			err := th.Telegram.Send(ctx, update.Message.Chat.ID, th.ErrorMsg)
+			err := th.send(ctx, update.Message.Chat.ID, th.ErrorMsg)
 			if err != nil {
 				th.Logf("failed to notify telegram peer: %v", err)
 			}
@@ -191,7 +228,7 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *telegram
 		}
 
 		// a missing picture does not block the login, the user gets an identicon instead
-		avatarURL, err := th.Telegram.Avatar(ctx, update.Message.Chat.ID)
+		avatarURL, err := th.avatar(ctx, update.Message.Chat.ID)
 		if err != nil {
 			th.Logf("[WARN] failed to get user avatar, confirming the login without it: %v", err)
 			avatarURL = ""
@@ -212,7 +249,7 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *telegram
 			Picture: picture,
 		}
 		if th.ChatIDAttribute != "" {
-			user.SetStrAttr(th.ChatIDAttribute, strconv.Itoa(update.Message.Chat.ID))
+			user.SetStrAttr(th.ChatIDAttribute, strconv.FormatInt(update.Message.Chat.ID, 10))
 		}
 
 		authRequest.confirmed = true
@@ -222,11 +259,69 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *telegram
 		th.requests.data[token] = authRequest
 		th.requests.Unlock()
 
-		err = th.Telegram.Send(ctx, update.Message.Chat.ID, th.SuccessMsg)
+		err = th.send(ctx, update.Message.Chat.ID, th.SuccessMsg)
 		if err != nil {
 			th.Logf("failed to notify telegram peer: %v", err)
 		}
 	}
+}
+
+// botUsername returns the bot's username, asking Telegram for it when Run has not. Concurrent callers wait for
+// one answer, and a failed lookup is tried again by the next caller.
+func (th *TelegramHandler) botUsername(ctx context.Context) (string, error) {
+	th.bot.Lock()
+	defer th.bot.Unlock()
+	if th.bot.username != "" {
+		return th.bot.username, nil
+	}
+	info, err := th.Telegram.BotInfo(ctx)
+	if err != nil {
+		return "", err
+	}
+	th.bot.username = info.Username
+	return info.Username, nil
+}
+
+// telegramAPI64 is TelegramAPI's GetUpdates, Send and Avatar with 64-bit IDs, which the built-in client implements.
+// A Telegram chat ID can need more than 32 bits, more than int holds on a 32-bit platform.
+type telegramAPI64 interface {
+	getUpdates64(ctx context.Context) (*wideUpdate, error)
+	send64(ctx context.Context, id int64, text string) error
+	avatar64(ctx context.Context, userID int64) (string, error)
+}
+
+// getUpdates fetches the updates, at full width when the client supports it
+func (th *TelegramHandler) getUpdates(ctx context.Context) (*wideUpdate, error) {
+	if api, ok := th.Telegram.(telegramAPI64); ok {
+		return api.getUpdates64(ctx)
+	}
+	updates, err := th.Telegram.GetUpdates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return updates.wide(), nil
+}
+
+// send sends text to the chat id, at full width when the client supports it
+func (th *TelegramHandler) send(ctx context.Context, id int64, text string) error {
+	if api, ok := th.Telegram.(telegramAPI64); ok {
+		return api.send64(ctx, id, text)
+	}
+	if int64(int(id)) != id {
+		return fmt.Errorf("chat id %d doesn't fit int", id)
+	}
+	return th.Telegram.Send(ctx, int(id), text)
+}
+
+// avatar returns the url of the user's picture, at full width when the client supports it
+func (th *TelegramHandler) avatar(ctx context.Context, userID int64) (string, error) {
+	if api, ok := th.Telegram.(telegramAPI64); ok {
+		return api.avatar64(ctx, userID)
+	}
+	if int64(int(userID)) != userID {
+		return "", fmt.Errorf("user id %d doesn't fit int", userID)
+	}
+	return th.Telegram.Avatar(ctx, int(userID))
 }
 
 // addToken adds token
@@ -295,20 +390,17 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
-		// verify that we have a username, which is not set if Run was not used
-		if th.username == "" {
-			info, err := th.Telegram.BotInfo(r.Context())
-			if err != nil {
-				rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to fetch bot username")
-				return
-			}
-			th.username = info.Username
+		// the username is not set yet if Run was not used
+		username, err := th.botUsername(r.Context())
+		if err != nil {
+			rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to fetch bot username")
+			return
 		}
 
 		rest.RenderJSON(w, struct {
 			Token string `json:"token"`
 			Bot   string `json:"bot"`
-		}{token, th.username})
+		}{token, username})
 
 		return
 	}
@@ -328,7 +420,7 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 	// stored Telegram bytes with an identicon at the same store path.
 	u := *authUser
 	if u.Picture == "" {
-		u, err = setAvatar(th.AvatarSaver, *authUser, &http.Client{Timeout: 5 * time.Second})
+		u, err = setAvatar(r.Context(), th.AvatarSaver, *authUser, &http.Client{Timeout: 5 * time.Second})
 		if err != nil {
 			rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 			return
@@ -476,35 +568,69 @@ func validateTelegramBaseURL(baseURL string) (*neturl.URL, error) {
 
 // GetUpdates fetches incoming updates
 func (tg *tgAPI) GetUpdates(ctx context.Context) (*telegramUpdate, error) {
+	var result telegramUpdate
+	err := fetchUpdates(ctx, tg, &result, func(r *telegramUpdate) []int {
+		ids := make([]int, len(r.Result))
+		for i, u := range r.Result {
+			ids[i] = u.UpdateID
+		}
+		return ids
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (tg *tgAPI) getUpdates64(ctx context.Context) (*wideUpdate, error) {
+	var result wideUpdate
+	err := fetchUpdates(ctx, tg, &result, func(r *wideUpdate) []int {
+		ids := make([]int, len(r.Result))
+		for i, u := range r.Result {
+			ids[i] = u.UpdateID
+		}
+		return ids
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// fetchUpdates gets the updates after the last one seen into result, and moves the offset past the updates
+// updateIDs reports
+func fetchUpdates[T any](ctx context.Context, tg *tgAPI, result *T, updateIDs func(*T) []int) error {
 	url := `getUpdates?allowed_updates=["message"]`
 	if tg.updateOffset != 0 {
 		url += fmt.Sprintf("&offset=%d", tg.updateOffset)
 	}
-
-	var result telegramUpdate
-
-	err := tg.request(ctx, url, &result)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch updates: %w", err)
+	if err := tg.request(ctx, url, result); err != nil {
+		return fmt.Errorf("failed to fetch updates: %w", err)
 	}
-
-	for _, u := range result.Result {
-		if u.UpdateID >= tg.updateOffset {
-			tg.updateOffset = u.UpdateID + 1
+	for _, id := range updateIDs(result) {
+		if id >= tg.updateOffset {
+			tg.updateOffset = id + 1
 		}
 	}
-
-	return &result, err
+	return nil
 }
 
 // Send sends a message to telegram peer
 func (tg *tgAPI) Send(ctx context.Context, id int, msg string) error {
+	return tg.send64(ctx, int64(id), msg)
+}
+
+func (tg *tgAPI) send64(ctx context.Context, id int64, msg string) error {
 	url := fmt.Sprintf("sendMessage?chat_id=%d&text=%s", id, neturl.QueryEscape(msg))
 	return tg.request(ctx, url, &struct{}{})
 }
 
 // Avatar returns URL to user avatar
 func (tg *tgAPI) Avatar(ctx context.Context, id int) (string, error) {
+	return tg.avatar64(ctx, int64(id))
+}
+
+func (tg *tgAPI) avatar64(ctx context.Context, id int64) (string, error) {
 	// get profile pictures
 	url := fmt.Sprintf(`getUserProfilePhotos?user_id=%d`, id)
 

@@ -333,9 +333,15 @@ func (hw *headerWriter) WriteHeader(int)             {}
 // resetCookies expires the auth cookies before a rejection is answered, but only when the rejected
 // token is the request's own session cookie. JWTService.Get reads the token from the query or a header
 // before the cookie; a rejected token from there belongs to whoever made the link or the request, and
-// clearing the cookies would sign out the user who merely followed it. Reset also sets a text/plain
-// Content-Type, meant for logout responses; here the response belongs to the error handler or, under
-// Trace, to the wrapped handler, so the header is put back as it was
+// clearing the cookies would sign out the user who merely followed it. A request can also carry several
+// JWT cookies, as when a site on the parent domain sets its own, and Get can select a later one by the
+// XSRF header. For a token Get read from those cookies, they are expired only when the rejected token is
+// the first of them: a later one may belong to another site, and Reset would then end this service's
+// session while the rejected cookie stays. When the later cookie is this service's own, the request is
+// still rejected and its cookies stay. A rejected token from the query or a header that matches any cookie
+// expires the cookies, and a TokenService other than token.Service is not checked for the order. Reset
+// also sets a text/plain Content-Type, meant for logout responses; here the response belongs to the error
+// handler or, under Trace, to the wrapped handler, so the header is put back as it was
 func (a *Authenticator) resetCookies(w http.ResponseWriter, r *http.Request, tkn string) {
 	fromCookie := false
 	for _, c := range r.Cookies() {
@@ -346,6 +352,14 @@ func (a *Authenticator) resetCookies(w http.ResponseWriter, r *http.Request, tkn
 	}
 	if !fromCookie {
 		return
+	}
+	if svc, ok := a.JWTService.(*token.Service); ok {
+		// Get reads the query and the header before the cookies, as here
+		fromQuery := !svc.DisableJWTQuery && r.URL.Query().Get(svc.JWTQuery) != ""
+		fromHeader := r.Header.Get(svc.JWTHeaderKey) != ""
+		if jc := r.CookiesNamed(svc.JWTCookieName); !fromQuery && !fromHeader && len(jc) > 1 && jc[0].Value != tkn {
+			return
+		}
 	}
 	ct, had := w.Header()["Content-Type"]
 	a.JWTService.Reset(w)

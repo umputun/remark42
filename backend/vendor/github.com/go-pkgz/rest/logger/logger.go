@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -248,17 +249,20 @@ func (l *Middleware) getBody(r *http.Request) string {
 	}
 
 	reader, body, hasMore, err := peek(r.Body, int64(l.maxBodySize))
-	if err != nil {
-		return ""
-	}
 
-	// "The Server will close the request body. The ServeHTTP Handler does not need to."
-	// https://golang.org/pkg/net/http/#Request
-	// so we can use ioutil.NopCloser() to make io.ReadCloser.
+	// the handler reads the body from the replaying reader, which gives back the bytes read here, and the read
+	// error if there was one, and closes the original body.
 	// note that below assignment is not approved by the docs:
 	// "Except for reading the body, handlers should not modify the provided Request."
 	// https://golang.org/pkg/net/http/#Handler
-	r.Body = io.NopCloser(reader)
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{reader, r.Body}
+
+	if err != nil {
+		return ""
+	}
 
 	// the transform owns the logged body: it receives the body (capped at
 	// maxBodySize) and a flag telling it whether more was dropped, and decides
@@ -283,20 +287,25 @@ func (l *Middleware) getBody(r *http.Request) string {
 	return body
 }
 
-// peek the first n bytes as string
+// peek the first n bytes as string. The returned reader gives the whole of r: the bytes peek read, then the rest.
+// When reading r fails, it gives the bytes read before the failure, then the error.
 func peek(r io.Reader, n int64) (reader io.Reader, s string, hasMore bool, err error) {
 	if n < 0 {
 		n = 0
 	}
+	if n == math.MaxInt64 { // n+1 would overflow
+		n--
+	}
 
+	// io.Copy and not io.CopyN, which drops an error returned together with the last byte it needs
 	buf := new(bytes.Buffer)
-	_, err = io.CopyN(buf, r, n+1)
-	if err == io.EOF {
+	written, err := io.Copy(buf, io.LimitReader(r, n+1))
+	if err != nil {
+		return io.MultiReader(buf, errorReader{err}), "", false, err
+	}
+	if written <= n {
 		str := buf.String()
 		return buf, str, false, nil
-	}
-	if err != nil {
-		return r, "", false, err
 	}
 
 	// one extra byte is successfully read
@@ -305,6 +314,11 @@ func peek(r io.Reader, n int64) (reader io.Reader, s string, hasMore bool, err e
 
 	return io.MultiReader(buf, r), s, true, nil
 }
+
+// errorReader returns its error from every read
+type errorReader struct{ err error }
+
+func (e errorReader) Read([]byte) (int, error) { return 0, e.err }
 
 var keysToHide = []string{"password", "passwd", "secret", "credentials", "token"}
 

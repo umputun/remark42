@@ -66,6 +66,7 @@ func NewStore(uri string) (Store, error) {
 			return nil, fmt.Errorf("failed to connect to mongo server: %w", err)
 		}
 		if err = client.Ping(ctx, nil); err != nil {
+			_ = client.Disconnect(ctx)
 			return nil, fmt.Errorf("failed to connect to mongo server: %w", err)
 		}
 		return NewGridFS(client, db, bucketName, time.Second*5), nil

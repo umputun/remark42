@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha1"
 	"errors"
@@ -107,10 +108,22 @@ func userLogSummary(u token.User) string {
 		u.ID, u.Name, u.Picture != "", u.Email != "", attrs, u.Role != "", u.Audience != "")
 }
 
-// setAvatar saves avatar and puts proxied URL to u.Picture
-func setAvatar(ava AvatarSaver, u token.User, client *http.Client) (token.User, error) {
+// setAvatar saves avatar and puts proxied URL to u.Picture. When ctx has a deadline, fetching the picture may take
+// half of the time left, so the sign-in it is part of can finish within the deadline with an identicon instead.
+func setAvatar(ctx context.Context, ava AvatarSaver, u token.User, client *http.Client) (token.User, error) {
 	if ava == nil || ava == (*avatar.Proxy)(nil) {
 		return u, nil // empty AvatarSaver ok, just skipped
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		budget := max(time.Until(deadline)/2, time.Millisecond) // zero would mean no timeout at all
+		if client == nil {
+			client = http.DefaultClient
+		}
+		if client.Timeout == 0 || budget < client.Timeout {
+			c := *client
+			c.Timeout = budget
+			client = &c
+		}
 	}
 	avatarURL, e := ava.Put(u, client)
 	if e != nil {

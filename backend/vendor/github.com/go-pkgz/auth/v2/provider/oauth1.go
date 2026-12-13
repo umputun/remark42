@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +35,7 @@ func (h Oauth1Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	// setting RedirectURL to {rootURL}/{routingPath}/{provider}/callback
 	// e.g. http://localhost:8080/auth/twitter/callback
 	h.conf.CallbackURL = h.makeRedirURL(r.URL.Path)
+	h.conf.HTTPClient = tokenClient(r, h.conf.HTTPClient)
 
 	requestToken, requestSecret, err := h.conf.RequestToken()
 	if err != nil {
@@ -107,6 +107,7 @@ func (h Oauth1Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.conf.HTTPClient = tokenClient(r, h.conf.HTTPClient)
 	accessToken, accessSecret, err := h.conf.AccessToken(requestToken, oauthClaims.Handshake.State, verifier)
 	if err != nil {
 		rest.SendErrorJSON(w, r, h.L, http.StatusInternalServerError, err, "failed to get accessToken and accessSecret")
@@ -114,9 +115,14 @@ func (h Oauth1Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tok := oauth1.NewToken(accessToken, accessSecret)
-	client := h.conf.Client(context.Background(), tok)
+	client := h.conf.Client(r.Context(), tok)
 
-	uinfo, err := client.Get(h.infoURL)
+	infoReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, h.infoURL, http.NoBody)
+	if err != nil {
+		rest.SendErrorJSON(w, r, h.L, http.StatusInternalServerError, err, "failed to make user info request")
+		return
+	}
+	uinfo, err := client.Do(infoReq)
 	if err != nil {
 		rest.SendErrorJSON(w, r, h.L, http.StatusServiceUnavailable, err, "failed to get client info")
 		return
@@ -156,7 +162,7 @@ func (h Oauth1Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	if oauthClaims.NoAva {
 		u.Picture = "" // reset picture on no avatar request
 	}
-	u, err = setAvatar(h.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second})
+	u, err = setAvatar(r.Context(), h.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second})
 	if err != nil {
 		rest.SendErrorJSON(w, r, h.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 		return
@@ -232,4 +238,21 @@ func initOauth1Handler(p Params, service Oauth1Handler) Oauth1Handler {
 	p.Logf("[DEBUG] created %s oauth1, id=%s, redir=%s, endpoint=%s",
 		service.name, service.Cid, service.makeRedirURL("/{route}/"+service.name+"/"), service.conf.Endpoint)
 	return service
+}
+
+// tokenClient returns the client for the token requests of oauth1, whose calls take no context: when the request r
+// has a deadline, the client's timeout ends with it
+func tokenClient(r *http.Request, client *http.Client) *http.Client {
+	deadline, ok := r.Context().Deadline()
+	if !ok {
+		return client
+	}
+	res := *http.DefaultClient // what oauth1 uses without a client
+	if client != nil {
+		res = *client
+	}
+	if remaining := time.Until(deadline); res.Timeout == 0 || remaining < res.Timeout {
+		res.Timeout = max(remaining, time.Millisecond) // zero would mean no timeout at all
+	}
+	return &res
 }

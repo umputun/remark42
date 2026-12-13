@@ -22,9 +22,21 @@ type scacheLoad struct {
 	flushed bool
 }
 
-// NewScache creates Scache on top of LoadingCache
+// NewScache creates Scache on top of LoadingCache.
+// With an LruCache or ExpirableCache on an event bus, a Flush reaches the instances of the other processes on the bus
+// and removes their matching keys too, so each process should make one Scache on its cache.
 func NewScache[V any](lc LoadingCache[V]) *Scache[V] {
-	return &Scache[V]{lc: lc, loads: map[*scacheLoad]struct{}{}}
+	res := &Scache[V]{lc: lc, loads: map[*scacheLoad]struct{}{}}
+	if fp, ok := lc.(flushPublisher); ok {
+		fp.setFlushHandler(res.onFlushEvent)
+	}
+	return res
+}
+
+// flushPublisher is a cache that passes a Flush to the other instances on its event bus
+type flushPublisher interface {
+	setFlushHandler(fn func(event string))
+	publishFlush(event string)
 }
 
 // Get retrieves a key from underlying backend.
@@ -75,7 +87,41 @@ func (m *Scache[V]) Close() error {
 
 // Flush clears keys of the requested partition, matching the requested scopes.
 // With no scopes set every key of the partition is removed, keys of other partitions are kept.
+// On an event bus the other instances remove their matching keys as well, including the keys this one doesn't hold.
 func (m *Scache[V]) Flush(req FlusherRequest) {
+	// published first, so a cache closed during the local removals still sends it, as it sends those removals
+	if fp, ok := m.lc.(flushPublisher); ok {
+		event := Key{partition: req.partition, scopes: req.scopes}
+		if len(req.scopes) > 0 { // a single empty scope and no scopes at all look the same in the key string
+			event.id = flushScoped
+		}
+		fp.publishFlush(flushPrefix + event.String())
+	}
+	m.flush(req)
+}
+
+// flushScoped is the id of a Flush event for the keys of some scopes, the id is empty for a whole partition
+const flushScoped = "scoped"
+
+// onFlushEvent applies a Flush made by another instance, from the event its Flush published
+func (m *Scache[V]) onFlushEvent(event string) {
+	key, err := parseKey(strings.TrimPrefix(event, flushPrefix))
+	if err != nil {
+		return
+	}
+	switch key.id {
+	case "": // the whole partition
+		m.flush(FlusherRequest{partition: key.partition})
+	case flushScoped:
+		if len(key.scopes) == 0 { // the scope list was one empty scope
+			key.scopes = []string{""}
+		}
+		m.flush(FlusherRequest{partition: key.partition, scopes: key.scopes})
+	}
+}
+
+// flush removes the keys a Flush with req matches, and the values of matching loads still in progress
+func (m *Scache[V]) flush(req FlusherRequest) {
 	// check if fullKey belongs to the requested partition and has matching scopes
 	inScope := func(fullKey string) bool {
 		key, err := parseKey(fullKey)
