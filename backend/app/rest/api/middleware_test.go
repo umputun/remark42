@@ -1614,8 +1614,8 @@ func TestPickXSRFToken(t *testing.T) {
 	tokens := token.NewService(token.Opts{SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
 		TokenDuration: time.Hour, CookieDuration: time.Hour})
 	sign := func(id string) string {
-		tkn, err := tokens.Token(token.Claims{RegisteredClaims: jwt.RegisteredClaims{ID: id, Audience: jwt.ClaimStrings{"remark42"},
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}, User: &token.User{ID: "u1", Name: "u"}})
+		tkn, err := tokens.Token(token.Claims{ID: id, Audience: jwt.ClaimStrings{"remark42"},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)), User: &token.User{ID: "u1", Name: "u"}})
 		require.NoError(t, err)
 		return tkn
 	}
