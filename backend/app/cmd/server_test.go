@@ -803,7 +803,7 @@ func TestServerApp_RunStopsHTTPWhenHTTPSCannotStart(t *testing.T) {
 	go func() { errCh <- app.run(ctx) }()
 	select {
 	case err := <-errCh:
-		assert.NoError(t, err)
+		assert.ErrorContains(t, err, "rest server failed", "the failed https listener is returned")
 	case <-time.After(serverStopTimeout):
 		t.Fatal("server app did not return after its https server failed to start")
 	}
@@ -819,8 +819,8 @@ func TestServerApp_RunStopsHTTPWhenHTTPSCannotStart(t *testing.T) {
 	}, serverStopTimeout, serverStartPoll)
 }
 
-// TestServerApp_RunReturnsWhenServerCannotStart checks run returns when the http server stops on its own,
-// here because the port is taken, while the context is still live
+// TestServerApp_RunReturnsWhenServerCannotStart checks run returns the error when the http server stops on its
+// own, here because the port is taken, while the context is still live
 func TestServerApp_RunReturnsWhenServerCannotStart(t *testing.T) {
 	app, ctx, cancel := prepServerApp(t, nil)
 	defer cancel()
@@ -833,7 +833,7 @@ func TestServerApp_RunReturnsWhenServerCannotStart(t *testing.T) {
 	go func() { errCh <- app.run(ctx) }()
 	select {
 	case err := <-errCh:
-		assert.NoError(t, err)
+		assert.ErrorContains(t, err, "rest server failed", "the failed http listener is returned")
 	case <-time.After(serverStopTimeout):
 		t.Fatal("server app did not return after its http server failed to start")
 	}

@@ -937,9 +937,11 @@ func (a *serverApp) run(ctx context.Context) error {
 	// shows past the comments that hold them
 	startPicturesRecovery(ctx, a.dataService, a.Sites, a.imageService.Cleanup)
 
-	a.restSrv.Run(a.Address, a.Port)
+	// a listener that failed, as on a taken port, is returned once the rest has stopped, so the process exits with
+	// an error and a supervisor that restarts it on failure does so; a shutdown asked for ends with nil
+	srvErr := a.restSrv.Serve(a.Address, a.Port)
 	close(serverStopped)
-	<-shutdownDone // the http server returns from Run as soon as its shutdown starts, not when it ends
+	<-shutdownDone // the http server returns from Serve as soon as its shutdown starts, not when it ends
 
 	// shutdown procedures after HTTP server is stopped
 	stopBackups() // before the data store closes under an export in progress
@@ -971,6 +973,9 @@ func (a *serverApp) run(ctx context.Context) error {
 	a.notifyService.Close()
 
 	close(a.terminated)
+	if srvErr != nil {
+		return fmt.Errorf("rest server failed: %w", srvErr)
+	}
 	return nil
 }
 
