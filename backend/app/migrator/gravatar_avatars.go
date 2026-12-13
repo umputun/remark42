@@ -36,7 +36,7 @@ type gravatarJob struct {
 }
 
 func newGravatarAvatars(saver AvatarSaver) *gravatarAvatars {
-	return &gravatarAvatars{avatarFetcher: avatarFetcher{source: "gravatar", saver: saver, pause: gravatarPause, sleep: time.Sleep},
+	return &gravatarAvatars{source: "gravatar", saver: saver, pause: gravatarPause, sleep: time.Sleep,
 		baseURL: gravatarAvatarURL, timeout: gravatarTimeout}
 }
 
