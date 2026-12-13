@@ -39,6 +39,8 @@
   "comment.blocked-user": "已封禁用户",
   "comment.blocking-period": "封禁期限",
   "comment.cancel": "取消",
+  "comment.collapsed": "Collapsed. Show the comment",
+  "comment.collapsed-thread": "Collapsed. Show the comment and its replies ({count})",
   "comment.copied": "已复制！",
   "comment.copy": "复制",
   "comment.delete": "删除",

@@ -39,6 +39,8 @@
   "comment.blocked-user": "Estetty",
   "comment.blocking-period": "Eston pituus",
   "comment.cancel": "Peruuta",
+  "comment.collapsed": "Collapsed. Show the comment",
+  "comment.collapsed-thread": "Collapsed. Show the comment and its replies ({count})",
   "comment.copied": "Kopioitu!",
   "comment.copy": "Kopioi",
   "comment.delete": "Poista",

@@ -39,6 +39,8 @@
   "comment.blocked-user": "Gesperrt",
   "comment.blocking-period": "Sperrdauer",
   "comment.cancel": "Abbrechen",
+  "comment.collapsed": "Eingeklappt. Kommentar anzeigen",
+  "comment.collapsed-thread": "Eingeklappt. Kommentar und Antworten anzeigen ({count})",
   "comment.copied": "Kopiert!",
   "comment.copy": "Kopieren",
   "comment.delete": "Löschen",

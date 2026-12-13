@@ -79,6 +79,25 @@ export function isThreadCollapsed(s: Pick<State, 'collapsedThreads'>, comment: C
   return (comment.score || 0) <= StaticStore.config.critical_score;
 }
 
+/** How many replies are under a comment, at every depth: what folding its thread hides. */
+export function countReplies(
+  childComments: Readonly<Record<string, readonly Comment['id'][] | undefined>>,
+  id: Comment['id'],
+): number {
+  let count = 0;
+  // the comments still to visit; a reply the state holds twice is counted once
+  const pending = [...(childComments[id] ?? [])];
+  const seen = new Set<Comment['id']>();
+  while (pending.length > 0) {
+    const replyId = pending.pop() as Comment['id'];
+    if (seen.has(replyId) || replyId === id) continue;
+    seen.add(replyId);
+    count++;
+    pending.push(...(childComments[replyId] ?? []));
+  }
+  return count;
+}
+
 /** The folds as stored: every id in the list is folded, and anything folded before is forgotten. */
 export function collapsedFrom(ids: Comment['id'][]): State['collapsedThreads'] {
   const collapsed: State['collapsedThreads'] = {};

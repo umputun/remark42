@@ -19,6 +19,7 @@ import {
   type User,
 } from '../../common/types.ts';
 import * as comments from '../../state/comments.ts';
+import { setCollapse } from '../../state/thread.ts';
 import * as users from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
@@ -60,6 +61,8 @@ export interface CommentProps {
   /** a copy shown outside the thread, with no id of its own */
   disabled?: boolean;
   collapsed?: boolean;
+  /** the replies the folded thread hides, at every depth */
+  collapsedReplies?: number;
   /** posted since the reader last read the thread on this device */
   isNew?: boolean;
   /** the comment holds the offer of a subscription to replies, made after the reader posted it */
@@ -138,6 +141,16 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const pending = element('span', { class: 'comment-warning' }, [say('pendingApproval')]);
 
   const hiddenNote = element('div', { class: 'comment-hidden-note', 'data-nosnippet': 'true' }, [say('hiddenComment')]);
+
+  // what a folded comment shows in place of its text, so that it does not read as an empty comment.
+  // It opens the thread for the pointer, as the line beside the thread does; the keyboard and a
+  // screen reader have the thread's own button, which says whether it is folded
+  const collapsedNote = element('div', {
+    class: 'comment-collapsed-note',
+    'aria-hidden': 'true',
+    'data-nosnippet': 'true',
+  });
+  collapsedNote.addEventListener('click', () => setCollapse(props.data.id, false));
 
   const body = element('div', { class: 'comment-body' });
   const text = element('div', { class: 'comment-text raw-content', dir: 'auto' });
@@ -807,6 +820,12 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         text.removeAttribute('data-nosnippet');
       }
       bodyParts.push(text);
+    } else if (props.view === 'main') {
+      const replies = props.collapsedReplies ?? 0;
+      collapsedNote.textContent = replies > 0
+        ? say('collapsedThread', { count: String(replies) })
+        : say('collapsedComment');
+      bodyParts.push(collapsedNote);
     }
     placeActions();
     if (actions) {
@@ -899,6 +918,11 @@ const messages = defineMessages({
   unblockUser: { id: 'comment.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
   deletedComment: { id: 'comment.deleted-comment', defaultMessage: 'This comment was deleted' },
   hiddenComment: { id: 'comment.hidden-comment', defaultMessage: 'Comment by a user you have hidden' },
+  collapsedComment: { id: 'comment.collapsed', defaultMessage: 'Collapsed. Show the comment' },
+  collapsedThread: {
+    id: 'comment.collapsed-thread',
+    defaultMessage: 'Collapsed. Show the comment and its replies ({count})',
+  },
   toggleVerification: { id: 'comment.toggle-verification', defaultMessage: 'Toggle verification' },
   verifiedUser: { id: 'comment.verified-user', defaultMessage: 'Verified user' },
   unverifiedUser: { id: 'comment.unverified-user', defaultMessage: 'Unverified user' },

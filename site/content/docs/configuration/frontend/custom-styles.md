@@ -314,7 +314,7 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Comments
 
-`comment-user`, `comment-verification-button`, `comment-verification-icon`, `comment-verification-icon_inactive`, `comment-thread-starter`, `comment`, `comment-avatar`, `comment-body`, `comment-info`, `comment-input`, `comment-status`, `comment-warning`, `comment-text`, `comment-time`, `comment-username`, `comment_collapsed`, `comment-hidden-note`, `comment_editing`, `comment_replying`, `comment_useless`, `comment_view-admin`, `comment_view-user`, `comment_anonymous`, `comment_new`, `comment-title`, `comment-title-link`, `comment_highlighting`
+`comment-user`, `comment-verification-button`, `comment-verification-icon`, `comment-verification-icon_inactive`, `comment-thread-starter`, `comment`, `comment-avatar`, `comment-body`, `comment-info`, `comment-input`, `comment-status`, `comment-warning`, `comment-text`, `comment-time`, `comment-username`, `comment_collapsed`, `comment-collapsed-note`, `comment-hidden-note`, `comment_editing`, `comment_replying`, `comment_useless`, `comment_view-admin`, `comment_view-user`, `comment_anonymous`, `comment_new`, `comment-title`, `comment-title-link`, `comment_highlighting`
 
 ### Comment text
 

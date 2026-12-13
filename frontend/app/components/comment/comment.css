@@ -186,6 +186,18 @@
   }
 }
 
+.comment-collapsed-note {
+  font-size: 14px;
+  font-style: italic;
+  color: rgb(var(--secondary-text-color));
+  cursor: pointer;
+
+  &:hover {
+    color: rgb(var(--primary-text-color));
+    text-decoration: underline;
+  }
+}
+
 .comment-hidden-note {
   font-size: 14px;
   font-style: italic;
@@ -240,7 +252,8 @@
 }
 
 .comment_useless {
-  & .comment-body {
+  /* a folded comment shows no text to fade, and its note, which says how to open it, stays clear */
+  &:not(.comment_collapsed) .comment-body {
     opacity: 0.35;
 
     /* the keyboard brings it back as the pointer does, so a question asked in it and its focus ring are clear */

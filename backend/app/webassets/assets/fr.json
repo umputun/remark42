@@ -39,6 +39,8 @@
   "comment.blocked-user": "Bloqué",
   "comment.blocking-period": "Durée de blocage",
   "comment.cancel": "Annuler",
+  "comment.collapsed": "Collapsed. Show the comment",
+  "comment.collapsed-thread": "Collapsed. Show the comment and its replies ({count})",
   "comment.copied": "Copié !",
   "comment.copy": "Copier",
   "comment.delete": "Supprimer",
