@@ -5,7 +5,7 @@ import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { dropSession } from '../common/fetcher.ts';
 import { setItem } from '../common/local-storage.ts';
-import type { BlockedUser, BlockTTL, Theme, User } from '../common/types.ts';
+import type { BlockDuration, BlockedUser, Theme, User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
@@ -105,7 +105,7 @@ export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
   return blocked;
 }
 
-export async function blockUser(id: User['id'], name: string, ttl: BlockTTL): Promise<void> {
+export async function blockUser(id: User['id'], name: string, ttl: BlockDuration): Promise<void> {
   await api.blockUser(id, ttl);
   change((s) => addBlocked(s, { id, name, time: ttlToTime(ttl) }));
 }

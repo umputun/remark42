@@ -19,9 +19,9 @@ import (
 // TestSettings_BlockedUserIsUnblockedAndBlockedAgain covers the blocked users list in the
 // settings, which no other case opens: the admin finds a user blocked from a comment there, with
 // the period of the block, unblocks them and blocks them again from the same row. The row stays
-// in the list after the unblock and its action turns into the way back. The row flips before the
-// server answers, so the case reads the requests themselves: each one for the user the comment
-// blocked, and each one answered with success
+// in the list after the unblock and its action turns into the way back, which gives the user back
+// the block they had for the time it had left. The case reads the requests themselves: each one for
+// the user the comment blocked, and each one answered with success
 func TestSettings_BlockedUserIsUnblockedAndBlockedAgain(t *testing.T) {
 	t.Parallel()
 
@@ -36,10 +36,16 @@ func TestSettings_BlockedUserIsUnblockedAndBlockedAgain(t *testing.T) {
 	admin := newPage(t)
 	frame := openURL(t, admin, threadURL(t))
 	signInDev(t, admin, frame)
-	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	var mu sync.Mutex
+	var dialogs []string // the questions asked, read only after the requests they lead to are seen
+	admin.OnDialog(func(d playwright.Dialog) {
+		mu.Lock()
+		dialogs = append(dialogs, d.Message())
+		mu.Unlock()
+		_ = d.Accept()
+	})
 
 	// each request with the user it names and the status the server answered it with
-	var mu sync.Mutex
 	var sent []string
 	admin.OnResponse(func(r playwright.Response) {
 		u, err := neturl.Parse(r.URL())
@@ -95,11 +101,15 @@ func TestSettings_BlockedUserIsUnblockedAndBlockedAgain(t *testing.T) {
 	got := requests()
 	require.Len(t, got, 3)
 	user := strings.Fields(got[0])[0]
-	assert.Equal(t, []string{
-		user + " block=1 ttl=1440m 200",
-		user + " block=0 ttl= 200",
-		user + " block=1 ttl= 200",
-	}, got, "a block from the comment, then the unblock and the permanent block from the settings, all for that user")
+	assert.Equal(t, []string{user + " block=1 ttl=1440m 200", user + " block=0 ttl= 200"}, got[:2],
+		"a block for a day from the comment, then the unblock from the settings, both for that user")
+	// a block given back for what was left of the day, a few seconds less than a day; never a permanent one,
+	// which would delete the user's comments
+	assert.Regexp(t, `^`+regexp.QuoteMeta(user)+` block=1 ttl=14[34]\dm 200$`, got[2])
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, dialogs)
+	assert.Contains(t, dialogs[len(dialogs)-1], "again until", "the question says until when the user is blocked again")
 }
 
 // TestSettings_ClosingAfterAnUnblockLoadsTheThreadAgain covers what closing the settings does once

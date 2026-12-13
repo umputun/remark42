@@ -4,12 +4,16 @@
 // makes its buttons inert. Each button calls the handler of the latest props.
 //
 // The lists are the ones the page opened with. A user shown again or unblocked stays in the list,
-// dimmed, with the action that takes the change back, until the page is opened again.
+// dimmed, with the action that takes the change back, until the page is opened again. Blocking again
+// gives the user back the block they had: until the time it would have ended, or permanently, which
+// deletes their comments and which the question says. A row changes once the server has done it.
 
 import { classes, element, placeChildren } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { blockUser, hideUser, unblockUser, unhideUser } from '../../state/user.ts';
+import { ttlToTime } from '../../utils/ttl-to-time.ts';
 import type { BlockedUser, User } from '../../common/types.ts';
+import { isPermanentBlock, reblock } from './reblock.ts';
 
 interface SettingsProps {
   /** the reader */
@@ -25,6 +29,8 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
   let destroyed = false;
   const unblocked: Set<string> = new Set();
   const unhidden: Set<string> = new Set();
+  const pending: Set<string> = new Set(); // users with a block or unblock request on its way
+  const blockTimes: Map<string, string> = new Map(); // when each block ends, as the latest block request set it
 
   root.className = '';
   root.setAttribute('data-nosnippet', 'true');
@@ -60,22 +66,42 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
   }
 
   function toggleBlocked(user: BlockedUser) {
+    if (pending.has(user.id)) {
+      return;
+    }
     if (unblocked.has(user.id)) {
-      if (!window.confirm(say('blockUser', { userName: user.name }))) {
+      const { ttl, until } = reblock(blockTimes.get(user.id) ?? user.time);
+      const question = until
+        ? say('blockUserUntil', { userName: user.name, day: intl.formatDate(until), time: intl.formatTime(until) })
+        : say('blockUserPermanently', { userName: user.name });
+      if (!window.confirm(question)) {
         return;
       }
-      unblocked.delete(user.id);
-      render();
-      blockUser(user.id, user.name, 'permanently');
+      send(user, blockUser(user.id, user.name, ttl), () => {
+        unblocked.delete(user.id);
+        // the end reblock gave, which the server reaches by the elapsed minutes; a ttl of a month or a day would
+        // give a calendar month or day here
+        blockTimes.set(user.id, until ? until.toISOString() : ttlToTime(ttl));
+      });
     } else {
       if (!window.confirm(say('unblockUser', { userName: user.name }))) {
         return;
       }
-      unblocked.add(user.id);
-      render();
-      unblockUser(user.id);
+      // the thread is loaded again when the settings close; a reload after a failed unblock does no harm, while
+      // marking it on success would miss settings closed before the server answered
       props.onUnblockSomeone();
+      send(user, unblockUser(user.id), () => unblocked.add(user.id));
     }
+  }
+
+  /** changes the row once request succeeds; a failed one leaves the row as it was, and says so */
+  function send(user: BlockedUser, request: Promise<void>, done: () => void) {
+    pending.add(user.id);
+    render();
+    request.then(done, () => window.alert(say('blockFailed', { userName: user.name }))).finally(() => {
+      pending.delete(user.id);
+      render();
+    });
   }
 
   function hiddenRow(user: User) {
@@ -95,8 +121,7 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
   }
 
   function blockPeriod(time: Date) {
-    // a block more than 50 years away is taken to be permanent
-    if (time.getFullYear() - new Date().getFullYear() >= 50) {
+    if (isPermanentBlock(time)) {
       return say('permanently');
     }
     return say('blockTime', { day: intl.formatDate(time), time: intl.formatTime(time) });
@@ -138,7 +163,7 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
         const lifted = unblocked.has(blocked.id);
         username.className = classes('settings-username', lifted && 'settings-username_invisible');
         setText(username, blocked.name ? blocked.name : say('unknown'));
-        const text = blockPeriod(new Date(blocked.time));
+        const text = blockPeriod(new Date(blockTimes.get(blocked.id) ?? blocked.time));
         if (periodText.data !== text) {
           periodText.data = text;
         }
@@ -205,7 +230,16 @@ function list(rows: Array<{ node: HTMLElement }>) {
 }
 
 const messages = defineMessages({
-  blockUser: { id: 'settings.block-user', defaultMessage: 'Do you want to block {userName}?' },
+  blockUserUntil: {
+    id: 'settings.block-user-until',
+    defaultMessage: 'Do you want to block {userName} again until {day} at {time}?',
+  },
+  blockUserPermanently: {
+    id: 'settings.block-user-permanently',
+    defaultMessage:
+      'Do you want to block {userName} permanently? A permanent block deletes all of their comments on this site.',
+  },
+  blockFailed: { id: 'settings.block-failed', defaultMessage: 'The change for {userName} failed, try again.' },
   unblockUser: { id: 'settings.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
   hiddenUsers: { id: 'settings.hidden-users-title', defaultMessage: 'Hidden users' },
   blockedUsers: { id: 'settings.blocked-users-title', defaultMessage: 'Blocked users' },

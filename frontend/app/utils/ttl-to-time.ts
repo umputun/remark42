@@ -1,7 +1,7 @@
-import type { BlockTTL } from '../common/types.ts';
+import type { BlockDuration } from '../common/types.ts';
 
 /** When a block for this long ends, from now. */
-export function ttlToTime(ttl: BlockTTL): string {
+export function ttlToTime(ttl: BlockDuration): string {
   const date = new Date();
   switch (ttl) {
     case 'permanently':
@@ -16,8 +16,14 @@ export function ttlToTime(ttl: BlockTTL): string {
     case '1440m':
       date.setDate(date.getDate() + 1);
       break;
-    default:
-      throw new Error('unknown block ttl');
+    default: {
+      const minutes = /^(\d+)m$/.exec(ttl);
+      if (!minutes) {
+        throw new Error('unknown block ttl');
+      }
+      // elapsed time, as the server counts it, which a change of the clock in between does not move
+      date.setTime(date.getTime() + Number(minutes[1]) * 60_000);
+    }
   }
   return date.toISOString();
 }
