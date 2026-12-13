@@ -469,7 +469,9 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 		maxVotes = UnlimitedVotes
 	}
 
-	if maxVotes >= 0 && len(comment.Votes) >= maxVotes {
+	// the cap is on voters, so it stops a new one only: a voter who already voted can take the vote back, unless
+	// voting is off
+	if maxVotes >= 0 && (maxVotes == 0 || !voted) && len(comment.Votes) >= maxVotes {
 		return comment, fmt.Errorf("maximum number of votes exceeded for comment %s", req.CommentID)
 	}
 
