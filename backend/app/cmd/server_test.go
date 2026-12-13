@@ -2928,3 +2928,155 @@ func TestAuthRefreshCache_SetReplaces(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "second", got.User.ID, "a later refresh of the same token replaces the cached one")
 }
+
+func TestCheckPicturesDirs(t *testing.T) {
+	tmp := t.TempDir()
+	staging := filepath.Join(tmp, "pictures.staging")
+	require.NoError(t, os.MkdirAll(staging, 0o750))
+	link := filepath.Join(tmp, "link")
+	require.NoError(t, os.Symlink(staging, link))
+
+	tbl := []struct {
+		name, location, staging string
+		refused                 bool
+	}{
+		{name: "separate directories, as by default", location: filepath.Join(tmp, "pictures"), staging: staging},
+		{name: "staging inside the pictures", location: tmp, staging: staging},
+		{name: "same directory", location: staging, staging: staging, refused: true},
+		{name: "same directory spelled with a trailing slash", location: staging + "/", staging: staging, refused: true},
+		{name: "pictures inside staging", location: filepath.Join(staging, "permanent"), staging: staging, refused: true},
+		{name: "pictures through a symlink to staging", location: link, staging: staging, refused: true},
+		{name: "sibling with a common prefix", location: staging + "-permanent", staging: staging},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkPicturesDirs(tt.location, tt.staging)
+			if tt.refused {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "set two separate directories")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+
+	t.Run("server refuses to start", func(t *testing.T) {
+		opts := ServerCommand{}
+		parseCmd(t, &opts, "https://demo.remark42.com", "--backup="+tmp, "--store.bolt.path="+tmp,
+			"--image.fs.path="+staging, "--image.fs.staging="+staging)
+		_, err := opts.newServerApp(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "set two separate directories")
+	})
+
+	t.Run("one directory is fine with no edit time, which turns the cleanup off", func(t *testing.T) {
+		opts := ServerCommand{}
+		parseCmd(t, &opts, "https://demo.remark42.com", "--edit-time=0", "--image.fs.path="+staging, "--image.fs.staging="+staging)
+		_, err := opts.makePicturesStore()
+		require.NoError(t, err)
+	})
+}
+
+func TestRunPicturesCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var attempts, cleanups atomic.Int32
+		resubmit := func() error {
+			if attempts.Add(1) < 3 {
+				return errors.New("store not ready")
+			}
+			return nil
+		}
+		cleanup := func(ctx context.Context) {
+			cleanups.Add(1)
+			<-ctx.Done()
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runPicturesCleanup(ctx, resubmit, cleanup, time.Minute)
+		}()
+
+		synctest.Wait()
+		assert.Equal(t, int32(1), attempts.Load())
+		assert.Equal(t, int32(0), cleanups.Load(), "no cleanup while the resubmit fails")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(2), attempts.Load(), "the resubmit runs again after the retry interval")
+		assert.Equal(t, int32(0), cleanups.Load())
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(3), attempts.Load())
+		assert.Equal(t, int32(1), cleanups.Load(), "the cleanup starts once the resubmit succeeds")
+		cancel()
+		<-done
+	})
+
+	t.Run("stopped before the resubmit succeeds", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			var cleanups atomic.Int32
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				runPicturesCleanup(ctx, func() error { return errors.New("failed") },
+					func(context.Context) { cleanups.Add(1) }, time.Minute)
+			}()
+			synctest.Wait()
+			cancel()
+			<-done
+			assert.Equal(t, int32(0), cleanups.Load())
+		})
+	})
+}
+
+func TestStagingRecoveryStart(t *testing.T) {
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	assert.Equal(t, at, stagingRecoveryStart(&fakeStagingSince{since: at}))
+	assert.Equal(t, time.Time{}, stagingRecoveryStart(&fakeStagingSince{since: at, err: errors.New("staging can't be read")}),
+		"when staging can't be read, the recovery goes through all comments")
+}
+
+func TestStartPicturesRecoveryReadsStagingBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+		ds := &fakeStagingSince{since: at, release: make(chan struct{}), resubmitted: make(chan time.Time, 1)}
+		cleaned := make(chan struct{})
+		returned := make(chan struct{})
+		go func() {
+			startPicturesRecovery(t.Context(), ds, []string{"site1"}, func(context.Context) { close(cleaned) })
+			close(returned)
+		}()
+
+		synctest.Wait()
+		select {
+		case <-returned:
+			t.Error("returned before staging was read, so the server, started next, could answer a preview first")
+		default:
+		}
+		close(ds.release)
+		<-returned
+		assert.Equal(t, at, <-ds.resubmitted, "the recovery goes through the comments from the time read then")
+		<-cleaned
+	})
+}
+
+// fakeStagingSince answers since and err, after release is closed when it is set
+type fakeStagingSince struct {
+	since       time.Time
+	err         error
+	release     chan struct{}
+	resubmitted chan time.Time
+}
+
+func (f *fakeStagingSince) ResubmitStagingImagesSince(_ []string, since time.Time) error {
+	f.resubmitted <- since
+	return nil
+}
+
+func (f *fakeStagingSince) StagingImagesSince() (time.Time, error) {
+	if f.release != nil {
+		<-f.release
+	}
+	return f.since, f.err
+}
