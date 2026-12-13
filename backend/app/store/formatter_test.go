@@ -61,9 +61,9 @@ func TestFormatter_FormatText(t *testing.T) {
 			"link whose text is its address",
 		},
 		{
-			"https://example.com/?a=1&b=\"x\"&c=2",
-			"<p><a href=\"https://example.com/?a=1&amp;b=&#34;x&#34;&amp;c=2\" rel=\"nofollow\">https://example.com/?a=1&amp;b=&#34;x&#34;&amp;c=2</a></p>\n!converted",
-			"address with an ampersand and quotes, escaped",
+			"https://example.com/?a=1&b=2--3",
+			"<p><a href=\"https://example.com/?a=1&amp;b=2--3\" rel=\"nofollow\">https://example.com/?a=1&amp;b=2--3</a></p>\n!converted",
+			"address with an ampersand, escaped",
 		},
 		{
 			"https://console.example.com/ec2?tab=1&region=us-east-1&copy=2",
@@ -98,8 +98,18 @@ func TestFormatter_FormatText(t *testing.T) {
 		},
 		{
 			"\"see https://example.com/a\"b\n\n\"`x`\"",
-			"<p>«see <a href=\"https://example.com/a%22b\" rel=\"nofollow\">https://example.com/a&#34;b</a></p>\n\n<p>«<code>x</code>»</p>\n!converted",
-			"quote inside an address read for the quotes after it",
+			"<p>«see <a href=\"https://example.com/a%22b\" rel=\"nofollow\">https://example.com/a»b</a></p>\n\n<p>«<code>x</code>»</p>\n!converted",
+			"address with a quote inside typeset as before, the quotes after it too",
+		},
+		{
+			"Did you mean \"https://example.com/a--b\"?",
+			"<p>Did you mean «<a href=\"https://example.com/a--b%22?\" rel=\"nofollow\">https://example.com/a—b»?</a></p>\n!converted",
+			"quoted address with punctuation after it typeset as before",
+		},
+		{
+			"see https://example.com/a``b`` and ``x''",
+			"<p>see <a href=\"https://example.com/a%60%60b%60%60\" rel=\"nofollow\">https://example.com/a”b”</a> and “x”</p>\n!converted",
+			"address with double backticks typeset as before",
 		},
 		{
 			"[a \"quoted\" 1/2 -- text](https://example.com/x)",

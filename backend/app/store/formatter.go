@@ -204,11 +204,10 @@ func GetMdExtensionsAndRenderer(raw bool) (bf.Extensions, *bfchroma.Renderer) {
 // rendered as written, escaped as other text is, and it stays equal to the link's address, which is how
 // shortenAutoLinks finds the links to shorten.
 //
-// SmartyPants still reads the address, its output dropped: it decides whether a quote opens or closes by
-// the quotes before it in the whole comment, and the quotes after the link are typeset as they were. An
-// address that ends in a quote is typeset as before: the autolinker takes the quote closing a quoted URL
-// into the link, and SmartyPants, reading the address as prose, is what pairs that quote with the opening
-// one.
+// An address that holds a quote is typeset as before. SmartyPants pairs quotes across the whole comment,
+// so leaving one out would change how the quotes after the link are typeset, and the autolinker takes the
+// quote closing a quoted URL into the link, with any punctuation after it, where only SmartyPants pairs it
+// with the opening one.
 type addressAsWritten struct {
 	bf.Renderer
 	plain bf.Renderer // the renderer without SmartyPants
@@ -216,10 +215,9 @@ type addressAsWritten struct {
 
 // RenderNode satisfies the Renderer interface
 func (r addressAsWritten) RenderNode(w io.Writer, node *bf.Node, entering bool) bf.WalkStatus {
-	if node.Type != bf.Text || !isLinkAddress(node) || endsWithQuote(node.Literal) {
+	if node.Type != bf.Text || !isLinkAddress(node) || hasQuote(node.Literal) {
 		return r.Renderer.RenderNode(w, node, entering)
 	}
-	r.Renderer.RenderNode(io.Discard, node, entering)
 	// escaped as text outside a link is: blackfriday's escaping of link text decodes the entities in it
 	// first, and some need no semicolon, so "&region=" in an address would show as "®ion="
 	text := bf.NewNode(bf.Text)
@@ -227,11 +225,10 @@ func (r addressAsWritten) RenderNode(w io.Writer, node *bf.Node, entering bool) 
 	return r.plain.RenderNode(w, text, entering)
 }
 
-// endsWithQuote reports whether the text ends with a quote SmartyPants typesets: a straight quote, an
-// apostrophe, or the &quot; entity
-func endsWithQuote(text []byte) bool {
-	return bytes.HasSuffix(text, []byte(`"`)) || bytes.HasSuffix(text, []byte("'")) ||
-		bytes.HasSuffix(text, []byte("&quot;"))
+// hasQuote reports whether the text holds a quote SmartyPants pairs across the comment: a straight quote,
+// an apostrophe, the &quot; entity or two backticks
+func hasQuote(text []byte) bool {
+	return bytes.ContainsAny(text, `"'`) || bytes.Contains(text, []byte("&quot;")) || bytes.Contains(text, []byte("``"))
 }
 
 // isLinkAddress reports whether the text node is the whole text of a link and reads as the link's address,
