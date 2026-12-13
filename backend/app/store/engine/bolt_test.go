@@ -146,6 +146,64 @@ func TestBoltDB_CountUserUnparsableRef(t *testing.T) {
 	assert.Equal(t, []string{"id-2", "id-1"}, commentIDs(comments))
 }
 
+// TestBoltDB_CountUserBrokenRefs pins how a user's count treats references that don't lead to a readable comment:
+// one to a post that is gone is passed over, while one to a missing comment of a stored post, or to a comment that
+// can't be decoded, fails the count
+func TestBoltDB_CountUserBrokenRefs(t *testing.T) {
+	putRef := func(t *testing.T, b *BoltDB, sec int, ref string) {
+		t.Helper()
+		require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
+			userBkt, e := b.getUserBucket(tx, "user1")
+			if e != nil {
+				return e
+			}
+			return userBkt.Put([]byte(time.Date(2017, 12, 20, 15, 18, sec, 0, time.UTC).Format(tsNano)), []byte(ref))
+		}))
+	}
+	req := FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1"}
+
+	t.Run("post gone", func(t *testing.T) {
+		b := prep(t)
+		putRef(t, b, 25, "https://radio-t.com/gone!!id-9")
+		c, err := b.Count(req)
+		require.NoError(t, err)
+		assert.Equal(t, 2, c)
+	})
+	t.Run("comment missing", func(t *testing.T) {
+		b := prep(t)
+		putRef(t, b, 25, "https://radio-t.com!!id-9")
+		_, err := b.Count(req)
+		assert.Error(t, err)
+	})
+	t.Run("comment can't be decoded", func(t *testing.T) {
+		b := prep(t)
+		require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
+			postBkt, e := b.getPostBucket(tx, "https://radio-t.com")
+			if e != nil {
+				return e
+			}
+			return postBkt.Put([]byte("id-1"), []byte("{not json"))
+		}))
+		_, err := b.Count(req)
+		assert.Error(t, err)
+	})
+	t.Run("held comment counted for an admin only", func(t *testing.T) {
+		b := prep(t)
+		c, err := b.Get(GetRequest{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1"})
+		require.NoError(t, err)
+		c.PendingApproval = true
+		require.NoError(t, b.Update(c))
+		count, err := b.Count(req)
+		require.NoError(t, err)
+		assert.Equal(t, 1, count, "reader")
+		req := req
+		req.AdminRequest = true
+		count, err = b.Count(req)
+		require.NoError(t, err)
+		assert.Equal(t, 2, count, "admin")
+	})
+}
+
 // TestBoltDB_FlagListBlockedExpires checks that a block ends once its TTL has passed. It stays per engine
 // because it moves the clock, which a synctest bubble can do here and the shared set can't do for an engine
 // behind a network.
