@@ -10,8 +10,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
@@ -24,6 +26,8 @@ type FileSystem struct {
 	Partitions int
 
 	moveLock sync.Mutex // needed only for deleting images or moving them from staging to permanent storage
+
+	rename func(oldPath, newPath string) error // os.Rename unless a test sets it
 }
 
 var crcTable = crc64.MakeTable(crc64.ECMA)
@@ -77,13 +81,93 @@ func (f *FileSystem) Commit(id string) error {
 		return fmt.Errorf("can't make image directory: %w", err)
 	}
 
-	if err := os.Rename(stagingImage, permImage); err != nil {
+	rename := f.rename
+	if rename == nil {
+		rename = os.Rename
+	}
+	err := rename(stagingImage, permImage)
+	if crossDevice(err) {
+		// staging and the permanent location are on different file systems, as with two separate volumes, or the
+		// same directory mounted twice, which a zero edit time allows, and where the picture is in place already
+		if same, sameErr := sameFile(stagingImage, permImage); sameErr == nil && same {
+			return nil
+		}
+		err = moveAcrossDevices(stagingImage, permImage)
+	}
+	if err != nil {
 		if _, stagingErr := os.Stat(stagingImage); errors.Is(stagingErr, fs.ErrNotExist) {
 			if _, permErr := os.Stat(permImage); permErr == nil {
 				return nil
 			}
 		}
 		return fmt.Errorf("failed to commit image %s: %w", id, err)
+	}
+	return nil
+}
+
+// crossDevice reports whether a rename failed because the two paths are on different file systems
+func crossDevice(err error) bool {
+	return crossDeviceOn(runtime.GOOS, err)
+}
+
+// crossDeviceOn is crossDevice for the operating system goos
+func crossDeviceOn(goos string, err error) bool {
+	if errors.Is(err, syscall.EXDEV) {
+		return true
+	}
+	// Windows answers ERROR_NOT_SAME_DEVICE, 17, which is EEXIST elsewhere
+	var errno syscall.Errno
+	return goos == "windows" && errors.As(err, &errno) && errno == 17
+}
+
+// sameFile reports whether two paths name the same file
+func sameFile(a, b string) (bool, error) {
+	infoA, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	infoB, err := os.Stat(b)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(infoA, infoB), nil
+}
+
+// moveAcrossDevices moves a file to another file system: it copies the file to a temporary one beside dst, renames
+// that into place, then removes src. A failure leaves src in place, for the next commit to try again.
+func moveAcrossDevices(src, dst string) error {
+	data, err := os.ReadFile(src) //nolint:gosec // staging path built from a checked id
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(path.Dir(dst), ".commit-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after a successful rename
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Sync() // on disk before the staged copy, which is, goes
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if renameErr := os.Rename(tmp.Name(), dst); renameErr != nil { //nolint:gosec // permanent path built from a checked id
+		return renameErr
+	}
+	// the new name on disk as well, as the staged copy goes on another file system with a journal of its own;
+	// Windows can't sync a directory, so that one is done as well as the system allows
+	if dir, dirErr := os.Open(path.Dir(dst)); dirErr == nil { //nolint:gosec // permanent path built from a checked id
+		if syncErr := dir.Sync(); syncErr != nil && runtime.GOOS != "windows" {
+			log.Printf("[WARN] can't sync %s after committing %s, %v", path.Dir(dst), dst, syncErr)
+		}
+		_ = dir.Close()
+	}
+	if removeErr := os.Remove(src); removeErr != nil {
+		log.Printf("[WARN] picture %s committed, but its staging copy %s can't be removed, %v", dst, src, removeErr)
 	}
 	return nil
 }
@@ -143,15 +227,26 @@ func (f *FileSystem) Delete(id string) error {
 	}
 	f.moveLock.Lock()
 	defer f.moveLock.Unlock()
-	// delete from staging, or from permanent location if it is not on staging
-	file := f.location(f.Staging, id)
-	err := os.Remove(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		file = f.location(f.Location, id)
-		err = os.Remove(file)
+	// delete from staging and from the permanent location: a commit across file systems that could not
+	// remove its staging copy leaves the picture in both
+	var errs []error
+	found := false
+	for _, file := range []string{f.location(f.Staging, id), f.location(f.Location, id)} {
+		err := os.Remove(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		found = true
+		_ = os.Remove(path.Dir(file)) // try to remove directory
 	}
-	_ = os.Remove(path.Dir(file)) // try to remove directory
-	return err
+	if !found && len(errs) == 0 {
+		return fmt.Errorf("can't delete image %s: %w", id, fs.ErrNotExist)
+	}
+	return errors.Join(errs...)
 }
 
 // Cleanup runs scan of staging and removes old files based on ttl

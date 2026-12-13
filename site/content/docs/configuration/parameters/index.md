@@ -67,7 +67,7 @@ services:
 | avatar.rsz-lmt                 | AVATAR_RESIZE                  | `0` (disabled)          | max avatar width and height in pixels; larger avatars are scaled down on save, keeping the aspect ratio |
 | image.type                     | IMAGE_TYPE                     | `fs`                    | type of image storage, `fs`, `bolt` or `rpc`             |
 | image.fs.path                  | IMAGE_FS_PATH                  | `./var/pictures`        | permanent location of images                             |
-| image.fs.staging               | IMAGE_FS_STAGING               | `./var/pictures.staging` | staging location of images                               |
+| image.fs.staging               | IMAGE_FS_STAGING               | `./var/pictures.staging` | staging location of images; must not be `image.fs.path` or contain it, unless `edit-time` is 0 |
 | image.fs.partitions            | IMAGE_FS_PARTITIONS            | `100`                   | number of image partitions                               |
 | image.bolt.file                | IMAGE_BOLT_FILE                | `./var/pictures.db`     | images bolt file location                                |
 | image.rpc.api                  | IMAGE_RPC_API                  |                         | rpc extension api url                                    |

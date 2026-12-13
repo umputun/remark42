@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -925,12 +926,10 @@ func (a *serverApp) run(ctx context.Context) error {
 		go a.devAuth.Run(ctx) // dev oauth2 server on :8084
 	}
 
-	// staging images resubmit after restart of the app
-	if e := a.dataService.ResubmitStagingImages(a.Sites); e != nil {
-		log.Printf("[WARN] failed to resubmit comments with staging images, %s", e)
-	}
-
-	go a.imageService.Cleanup(ctx) // pictures cleanup for staging images
+	// the pictures of comments posted before a restart are submitted again, then the cleanup of staging starts.
+	// Staging is read before the server answers anything, as a preview moves the staging time of the pictures it
+	// shows past the comments that hold them
+	startPicturesRecovery(ctx, a.dataService, a.Sites, a.imageService.Cleanup)
 
 	a.restSrv.Run(a.Address, a.Port)
 	close(serverStopped)
@@ -990,6 +989,60 @@ func (a *serverApp) activateBackup(ctx context.Context) (stop func()) {
 			log.Printf("[WARN] a backup did not stop in %s, shutdown goes on without it", backupStopWait)
 		}
 	}
+}
+
+// picturesResubmitRetry is how long the pictures cleanup waits before it tries a failed resubmit again
+const picturesResubmitRetry = time.Minute
+
+// stagingSinceService is the part of the data service that tells which comments may hold staged pictures
+type stagingSinceService interface {
+	StagingImagesSince() (time.Time, error)
+}
+
+// stagingRecoveryService is the part of the data service that submits the pictures of comments posted before a restart
+type stagingRecoveryService interface {
+	stagingSinceService
+	ResubmitStagingImagesSince(sites []string, since time.Time) error
+}
+
+// startPicturesRecovery reads staging, then returns and recovers the staged pictures of the sites in the background,
+// starting cleanup once that has succeeded. The caller starts the server after it returns: a preview moves the
+// staging time of the pictures it shows past the comments that hold them
+func startPicturesRecovery(ctx context.Context, ds stagingRecoveryService, sites []string, cleanup func(context.Context)) {
+	since := stagingRecoveryStart(ds)
+	go runPicturesCleanup(ctx, func() error { return ds.ResubmitStagingImagesSince(sites, since) }, cleanup,
+		picturesResubmitRetry)
+}
+
+// stagingRecoveryStart returns the time the recovery of staged pictures goes through the comments from, or the zero
+// time, all comments, when staging can't be read
+func stagingRecoveryStart(ds stagingSinceService) time.Time {
+	since, err := ds.StagingImagesSince()
+	if err != nil {
+		log.Printf("[WARN] can't read the staged pictures, their recovery goes through all comments, %v", err)
+		return time.Time{}
+	}
+	return since
+}
+
+// runPicturesCleanup runs cleanup, the cleanup of staged pictures, once resubmit has succeeded. resubmit submits the
+// pictures of comments posted before a restart, and the cleanup would delete the ones it missed, so a failed resubmit
+// is tried again every retry, and the cleanup waits for it. It returns when ctx is done.
+func runPicturesCleanup(ctx context.Context, resubmit func() error, cleanup func(context.Context), retry time.Duration) {
+	for {
+		err := resubmit()
+		if err == nil {
+			break
+		}
+		log.Printf("[WARN] failed to resubmit comments with staging images, the cleanup of staged pictures waits "+
+			"and the resubmit runs again in %s, %s", retry, err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retry):
+		}
+	}
+	cleanup(ctx)
 }
 
 // backupStopWait is how long shutdown waits for a backup in progress. An export stops at its next write,
@@ -1118,6 +1171,11 @@ func (s *ServerCommand) makePicturesStore() (*image.Service, error) {
 		if err := makeDirs(s.Image.FS.Path); err != nil {
 			return nil, fmt.Errorf("failed to create pictures store: %w", err)
 		}
+		if s.EditDuration > 0 { // a zero edit time turns the cleanup of staging off
+			if err := checkPicturesDirs(s.Image.FS.Path, s.Image.FS.Staging); err != nil {
+				return nil, err
+			}
+		}
 		return image.NewService(&image.FileSystem{
 			Location:   s.Image.FS.Path,
 			Staging:    s.Image.FS.Staging,
@@ -1127,6 +1185,44 @@ func (s *ServerCommand) makePicturesStore() (*image.Service, error) {
 		return image.NewService(&image.RPC{Client: s.Image.RPC.client()}, imageServiceParams), nil
 	}
 	return nil, fmt.Errorf("unsupported pictures store type %s", s.Image.Type)
+}
+
+// checkPicturesDirs refuses a permanent pictures location that is the staging location or inside it: the cleanup
+// removes every old file under staging, committed pictures included. Staging inside the permanent location is fine.
+func checkPicturesDirs(location, staging string) error {
+	// resolve returns the absolute path with symlinks resolved in the part of it that exists
+	resolve := func(dir string) string {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return filepath.Clean(dir)
+		}
+		for existing, rest := abs, ""; ; {
+			if resolved, err := filepath.EvalSymlinks(existing); err == nil {
+				return filepath.Join(resolved, rest)
+			}
+			parent := filepath.Dir(existing)
+			if parent == existing {
+				return abs
+			}
+			existing, rest = parent, filepath.Join(filepath.Base(existing), rest)
+		}
+	}
+	loc, stg := resolve(location), resolve(staging)
+	inside := loc == stg
+	if rel, err := filepath.Rel(stg, loc); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		inside = true
+	}
+	if locInfo, err := os.Stat(loc); err == nil {
+		if stgInfo, err := os.Stat(stg); err == nil && os.SameFile(locInfo, stgInfo) {
+			inside = true
+		}
+	}
+	if inside {
+		return fmt.Errorf("pictures location %s (--image.fs.path, IMAGE_FS_PATH) is the staging location %s (--image.fs.staging, "+
+			"IMAGE_FS_STAGING) or inside it, and the cleanup of staging would delete its pictures; set two separate directories",
+			location, staging)
+	}
+	return nil
 }
 
 func (s *ServerCommand) makeAdminStore() (admin.Store, error) {
