@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,6 +124,29 @@ func TestAuth_PostsBesideTheSiteXSRFCookie(t *testing.T) {
 	require.Equal(t, "XSRF-TOKEN=site-token", values[0], "the site's cookie is listed first")
 
 	postComment(t, frame, "posted beside a foreign xsrf cookie "+anonName("sitexsrf"))
+}
+
+// TestAuth_PostsBesideTheSiteJWTCookie posts with a JWT cookie of the site's own beside the reader's
+// session. A site that keeps its session in a JWT cookie on its parent domain gives the widget on a
+// subdomain two of them, and the server used to read only the first. Here the site's cookie has a longer
+// path, which every browser lists first on the API requests, as a parent-domain cookie set earlier is
+func TestAuth_PostsBesideTheSiteJWTCookie(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+
+	body := frame.Locator("body")
+	_, err := body.Evaluate(`() => { document.cookie = 'JWT=site-session; Path=/api'; }`, nil)
+	require.NoError(t, err)
+	cookies, err := page.Context().Cookies(baseURL + "/api/v1/")
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(cookies, func(c playwright.Cookie) bool {
+		return c.Name == "JWT" && c.Value == "site-session" && c.Path == "/api"
+	}), "the site's JWT cookie is set: %v", cookieNames(cookies))
+
+	signInAnon(t, page, frame, anonName("sitejwt"))
+	postComment(t, frame, "posted beside a foreign jwt cookie "+anonName("sitejwt"))
 }
 
 // TestAuth_NameFieldAppliesItsPattern checks the browser compiles the name field's pattern. A
