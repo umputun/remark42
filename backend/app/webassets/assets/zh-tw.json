@@ -10,6 +10,7 @@
   "auth.or": "或",
   "auth.signin": "登入",
   "auth.signout": "登出",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "確認",
   "auth.symbols-restriction": "名稱長度須為 3 到 64 個字元，且只能包含文字、數字、底線、句點、連字號和空格",
   "auth.telegram-check": "驗證",

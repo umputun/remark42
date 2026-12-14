@@ -10,6 +10,7 @@
   "auth.or": "ó",
   "auth.signin": "Iniciar sesión",
   "auth.signout": "¿Cerrar sesión?",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "Confirmar",
   "auth.symbols-restriction": "El nombre debe tener entre 3 y 64 caracteres y solo puede contener letras, números, guiones bajos, puntos, guiones y espacios",
   "auth.telegram-check": "Verificar",

@@ -227,6 +227,8 @@
       "auth-back-arrow",
       "auth-close-button",
       "auth-token-textarea",
+      "auth-stay",
+      "auth-stay-checkbox",
       "auth-error",
       "oauth",
       "oauth-item",

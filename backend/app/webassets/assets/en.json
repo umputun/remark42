@@ -10,6 +10,7 @@
   "auth.or": "or",
   "auth.signin": "Sign in",
   "auth.signout": "Sign out",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "Confirm",
   "auth.symbols-restriction": "Name must be 3 to 64 characters long and may only contain letters, numbers, underscores, dots, hyphens and spaces",
   "auth.telegram-check": "Check",

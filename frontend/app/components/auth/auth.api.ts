@@ -32,22 +32,33 @@ async function signin(endpoint: string, query: Record<string, string>): Promise<
   return getSignedInUser();
 }
 
-export function anonymousSignin(user: string): Promise<User> {
-  return signin('/anonymous/login', { user, aud: siteId });
+/**
+ * The query that sets how long a sign-in lasts. Unless the reader chose to stay signed in, the
+ * server is asked for session cookies, which the browser drops when it ends the session; otherwise
+ * the request is the one it always was, and the cookies last as long as the site configured
+ */
+function lifetime(stay: boolean): Record<string, string> {
+  return stay ? {} : { session: '1' };
+}
+
+export function anonymousSignin(user: string, stay: boolean): Promise<User> {
+  return signin('/anonymous/login', { user, aud: siteId, ...lifetime(stay) });
 }
 
 /**
- * First step of two of `email` authorization
+ * First step of two of `email` authorization. The link in the email signs in for as long as this
+ * request asked
  */
-export function emailSignin(email: string, username: string): Promise<unknown> {
-  return authFetcher.get(EMAIL_SIGNIN_ENDPOINT, { address: email, user: username });
+export function emailSignin(email: string, username: string, stay: boolean): Promise<unknown> {
+  return authFetcher.get(EMAIL_SIGNIN_ENDPOINT, { address: email, user: username, ...lifetime(stay) });
 }
 
 /**
- * Second step of two of `email` authorization
+ * Second step of two of `email` authorization. The server takes the lifetime from this request
+ * and not from the token, so it is given the choice the first step was sent with
  */
-export function verifyEmailSignin(token: string): Promise<User> {
-  return signin(EMAIL_SIGNIN_ENDPOINT, { token });
+export function verifyEmailSignin(token: string, stay: boolean): Promise<User> {
+  return signin(EMAIL_SIGNIN_ENDPOINT, { token, ...lifetime(stay) });
 }
 
 /**

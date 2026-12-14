@@ -10,6 +10,7 @@
   "auth.or": "یا",
   "auth.signin": "ورود",
   "auth.signout": "خروج",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "تأیید",
   "auth.symbols-restriction": "نام باید بین ۳ تا ۶۴ نویسه باشد و فقط می‌تواند شامل حروف، اعداد، زیرخط، نقطه، خط تیره و فاصله باشد",
   "auth.telegram-check": "بررسی",

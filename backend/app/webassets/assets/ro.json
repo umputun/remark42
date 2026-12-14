@@ -10,6 +10,7 @@
   "auth.or": "sau",
   "auth.signin": "Autentificare",
   "auth.signout": "Deconectare",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "Confirmă",
   "auth.symbols-restriction": "Numele trebuie să aibă între 3 și 64 de caractere și poate conține doar litere, cifre, liniuțe de subliniere, puncte, cratime și spații",
   "auth.telegram-check": "Verifică",

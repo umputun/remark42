@@ -10,6 +10,7 @@
   "auth.or": "или",
   "auth.signin": "Вход",
   "auth.signout": "Изход",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "Потвърди",
   "auth.symbols-restriction": "Името трябва да е от 3 до 64 знака и може да съдържа само букви, цифри, подчертавки, точки, тирета и интервали",
   "auth.telegram-check": "Провери",

@@ -10,6 +10,7 @@
   "auth.or": "veya",
   "auth.signin": "Giriş yap",
   "auth.signout": "Çıkış yap",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "Onayla",
   "auth.symbols-restriction": "Ad 3 ile 64 karakter arasında olmalı ve yalnızca harf, rakam, alt çizgi, nokta, kısa çizgi ve boşluk içerebilir",
   "auth.telegram-check": "Kontrol et",

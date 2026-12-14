@@ -10,6 +10,7 @@
   "auth.or": "tai",
   "auth.signin": "Kirjaudu sisään",
   "auth.signout": "Kirjaudu ulos",
+  "auth.stay-signed-in": "Stay signed in on this device",
   "auth.submit": "Vahvista",
   "auth.symbols-restriction": "Nimen on oltava 3–64 merkkiä pitkä, ja se saa sisältää vain kirjaimia, numeroita, alaviivoja, pisteitä, yhdysmerkkejä ja välilyöntejä",
   "auth.telegram-check": "Tarkista",
