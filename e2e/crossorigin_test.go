@@ -5,6 +5,7 @@ package e2e
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"testing"
 	"time"
 
@@ -94,6 +95,60 @@ func TestCrossOrigin_BlockedStorageOffersTheCommentsPage(t *testing.T) {
 	require.NotEmpty(t, own.Query().Get("url"), "the frame address names no thread: %s", src)
 	assert.Equal(t, own.Scheme+"://"+own.Host+"/web/comments.html?"+own.RawQuery, href,
 		"the panel offered a page other than this thread's comments page")
+}
+
+// TestCrossOrigin_CommentsPageLinkKeepsTheInstancePath is the same offer from an instance served
+// under a path, as behind a proxy that mounts it at /remark42: the comments page is that
+// instance's, so the link keeps the path along with the origin
+func TestCrossOrigin_CommentsPageLinkKeepsTheInstancePath(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	instance := baseURL + "/remark42"
+	// strip the path on the way out, as the proxy would. Fallback keeps the context's own route,
+	// which sets the reader address, in the chain
+	mounted := regexp.MustCompile("^" + regexp.QuoteMeta(instance) + "/")
+	require.NoError(t, page.Route(mounted, func(route playwright.Route) {
+		target := baseURL + "/" + mounted.ReplaceAllString(route.Request().URL(), "")
+		if err := route.Fallback(playwright.RouteFallbackOptions{URL: &target}); err != nil {
+			t.Errorf("route %s to the instance: %v", route.Request().URL(), err)
+		}
+	}))
+	stubSignedOut(t, page)
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		if (location.pathname.startsWith('/remark42/web/') && window !== window.top) {
+			Object.defineProperty(window, 'localStorage', {
+				get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+			});
+		}
+	`)}))
+	// the other site's page, which is where the offer is made, with its configuration pointed at
+	// the instance's path as it is assigned
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(fmt.Sprintf(`
+		if (window === window.top && location.origin === %q) {
+			let config;
+			Object.defineProperty(window, 'remark_config', {
+				configurable: true,
+				get() { return config; },
+				set(value) { config = { ...value, host: %q }; },
+			});
+		}
+	`, hostSiteURL, instance))}))
+	_, err := page.Goto(fmt.Sprintf("%s/post.html?e2e=%s-%s", hostSiteURL, "prefixedinstance", runID))
+	require.NoError(t, err)
+	frame := widget(t, page)
+
+	link := frame.Locator(`a:has-text("a new page")`)
+	waitVisible(t, link)
+	href, err := link.GetAttribute("href")
+	require.NoError(t, err)
+	src, err := page.Locator("#remark42 iframe").GetAttribute("src")
+	require.NoError(t, err)
+	own, err := url.Parse(src)
+	require.NoError(t, err, "parse the frame address %q", src)
+	require.Equal(t, "/remark42/web/iframe.html", own.Path, "the frame was not served from the instance's path")
+	assert.Equal(t, instance+"/web/comments.html?"+own.RawQuery, href,
+		"the panel offered a comments page outside the instance's path")
 }
 
 // TestCrossOrigin_DisallowedHostNeverReportsInited is the other half of ALLOWED_HOSTS. An
