@@ -365,10 +365,13 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       // only the first letter is lowered, so the label reads mid-sentence while languages that
       // capitalise nouns, such as German, keep them capitalised
       const duration = blockDuration.label;
-      const question = say('blockUser', {
-        userName: author.name,
-        duration: duration.charAt(0).toLowerCase() + duration.slice(1),
-      });
+      // a permanent block deletes the author's comments on the site too, which the question says
+      const question = ttl === 'permanently'
+        ? say('blockUserPermanently', { userName: author.name })
+        : say('blockUser', {
+          userName: author.name,
+          duration: duration.charAt(0).toLowerCase() + duration.slice(1),
+        });
       confirmThen(question, () => users.blockUser(author.id, author.name, ttl));
     }, BLOCK_WAIT_MS);
   }
@@ -957,6 +960,12 @@ const messages = defineMessages({
   verifyUser: { id: 'comment.verify-user', defaultMessage: 'Do you want to verify {userName}?' },
   unverifyUser: { id: 'comment.unverify-user', defaultMessage: 'Do you want to unverify {userName}?' },
   blockUser: { id: 'comment.block-user', defaultMessage: 'Do you want to block {userName} {duration}?' },
+  // the settings list asks the same, in the same words
+  blockUserPermanently: {
+    id: 'settings.block-user-permanently',
+    defaultMessage:
+      'Do you want to block {userName} permanently? A permanent block deletes all of their comments on this site.',
+  },
   unblockUser: { id: 'comment.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
   deletedComment: { id: 'comment.deleted-comment', defaultMessage: 'This comment was deleted' },
   hiddenComment: { id: 'comment.hidden-comment', defaultMessage: 'Comment by a user you have hidden' },

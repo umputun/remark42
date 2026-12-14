@@ -552,11 +552,19 @@ func TestComment_BlockedAuthorCannotPost(t *testing.T) {
 	adminFrame := openURL(t, admin, threadURL(t))
 	signInDev(t, admin, adminFrame)
 
-	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	var question atomic.Value
+	admin.OnDialog(func(d playwright.Dialog) {
+		question.Store(d.Message())
+		_ = d.Accept()
+	})
 	_, err := actions(adminFrame, text).Locator("select").SelectOption(playwright.SelectOptionValues{
 		Values: &[]string{"permanently"},
 	})
 	require.NoError(t, err)
+	// a permanent block deletes the author's comments on the site, and the question says so
+	eventually(t, waitTimeout, "the block was not asked about", func() bool { return question.Load() != nil })
+	assert.Contains(t, question.Load(), "A permanent block deletes all of their comments on this site.",
+		"the question for a permanent block did not say it deletes the comments")
 
 	// the author's own page still believes it can post, which is the point: the refusal has to
 	// come back from the server and be shown
