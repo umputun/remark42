@@ -8,7 +8,7 @@
   </config>
   <rules>
     <state name="_comments">
-      <rule pattern="(//|#).*\n"><token type="CommentSingle"/></rule>
+      <rule pattern="(//|#).*(?:\n|$)"><token type="CommentSingle"/></rule>
       <rule pattern="/\*\*([^/]|/(?!\*))*\*/"><token type="LiteralStringDoc"/></rule>
       <rule pattern="/\*([^/]|/(?!\*))*\*/"><token type="Comment"/></rule>
     </state>

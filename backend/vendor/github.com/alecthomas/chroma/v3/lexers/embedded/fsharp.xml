@@ -115,10 +115,10 @@
       <rule pattern="\b([A-Z][\w\&#39;]*)">
         <token type="Name"/>
       </rule>
-      <rule pattern="///.*?\n">
+      <rule pattern="///.*?(?:\n|$)">
         <token type="LiteralStringDoc"/>
       </rule>
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="\(\*(?!\))">

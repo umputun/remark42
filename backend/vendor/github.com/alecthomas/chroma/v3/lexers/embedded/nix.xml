@@ -64,10 +64,10 @@
         <include state="path"/>
       </rule>
       <rule>
-        <include state="int"/>
+        <include state="float"/>
       </rule>
       <rule>
-        <include state="float"/>
+        <include state="int"/>
       </rule>
     </state>
     <state name="keywords">

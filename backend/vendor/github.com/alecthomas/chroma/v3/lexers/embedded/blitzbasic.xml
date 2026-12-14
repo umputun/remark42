@@ -26,7 +26,7 @@
       <rule pattern="[ \t]+">
         <token type="Text"/>
       </rule>
-      <rule pattern=";.*?\n">
+      <rule pattern=";.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="&#34;">
@@ -135,6 +135,9 @@
           <token type="Text"/>
           <token type="NameClass"/>
         </bygroups>
+      </rule>
+      <rule pattern="\n">
+        <token type="TextWhitespace"/>
       </rule>
     </state>
   </rules>

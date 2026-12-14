@@ -17,7 +17,7 @@
       <rule pattern="###[^#].*?###">
         <token type="CommentMultiline"/>
       </rule>
-      <rule pattern="#(?!##[^#]).*?\n">
+      <rule pattern="#(?!##[^#]).*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
     </state>
@@ -166,8 +166,14 @@
       <rule pattern="@?[$a-zA-Z_][\w$]*">
         <token type="NameOther"/>
       </rule>
-      <rule pattern="[0-9][0-9]*\.[0-9]+([eE][0-9]+)?[fd]?">
+      <rule pattern="[0-9]+(\.[0-9]+)?[eE][+-]?[0-9]+[fd]?|[0-9]+\.[0-9]+[fd]?">
         <token type="LiteralNumberFloat"/>
+      </rule>
+      <rule pattern="0[bB][01]+">
+        <token type="LiteralNumberBin"/>
+      </rule>
+      <rule pattern="0[oO][0-7]+">
+        <token type="LiteralNumberOct"/>
       </rule>
       <rule pattern="0x[0-9a-fA-F]+">
         <token type="LiteralNumberHex"/>

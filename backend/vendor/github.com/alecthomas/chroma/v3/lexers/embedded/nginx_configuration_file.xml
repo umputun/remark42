@@ -49,7 +49,7 @@
       </rule>
     </state>
     <state name="base">
-      <rule pattern="#.*\n">
+      <rule pattern="#.*(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule words="on off">

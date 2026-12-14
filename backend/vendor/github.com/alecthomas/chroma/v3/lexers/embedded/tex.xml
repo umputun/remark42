@@ -38,7 +38,7 @@
       </rule>
     </state>
     <state name="general">
-      <rule pattern="%.*?\n">
+      <rule pattern="%.*?(?:\n|$)">
         <token type="Comment"/>
       </rule>
       <rule pattern="[{}]">

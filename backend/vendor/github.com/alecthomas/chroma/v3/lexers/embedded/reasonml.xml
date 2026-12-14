@@ -33,7 +33,7 @@
       <rule pattern="\b([A-Z][\w\&#39;]*)">
         <token type="NameClass"/>
       </rule>
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="\/\*(?![\/])">

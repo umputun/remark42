@@ -13,6 +13,26 @@
       <rule pattern="//.*?(?:\n|$)">
         <token type="Comment"/>
       </rule>
+      <rule pattern="/\*">
+        <token type="CommentMultiline"/>
+        <push state="comment"/>
+      </rule>
+    </state>
+    <state name="comment">
+      <rule pattern="[^*/]+">
+        <token type="CommentMultiline"/>
+      </rule>
+      <rule pattern="/\*">
+        <token type="CommentMultiline"/>
+        <push/>
+      </rule>
+      <rule pattern="\*/">
+        <token type="CommentMultiline"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="[*/]">
+        <token type="CommentMultiline"/>
+      </rule>
     </state>
     <state name="keyword">
       <rule words="multiclass foreach string class field defm bits code list def int let dag bit in" suffix="\b">
@@ -26,8 +46,9 @@
       <rule>
         <include state="whitespace"/>
       </rule>
-      <rule pattern="c?&#34;[^&#34;]*?&#34;">
+      <rule pattern="c?&#34;">
         <token type="LiteralString"/>
+        <push state="dqs"/>
       </rule>
       <rule>
         <include state="keyword"/>
@@ -35,13 +56,16 @@
       <rule pattern="\$[_a-zA-Z][_\w]*">
         <token type="NameVariable"/>
       </rule>
+      <rule pattern="0x[\da-fA-F]+|0b[01]+">
+        <token type="LiteralNumber"/>
+      </rule>
       <rule pattern="\d*[_a-zA-Z][_\w]*">
         <token type="NameVariable"/>
       </rule>
       <rule pattern="\[\{[\w\W]*?\}\]">
         <token type="LiteralString"/>
       </rule>
-      <rule pattern="[+-]?\d+|0x[\da-fA-F]+|0b[01]+">
+      <rule pattern="[+-]?\d+">
         <token type="LiteralNumber"/>
       </rule>
       <rule pattern="[=&lt;&gt;{}\[\]()*.,!:;]">
@@ -63,6 +87,21 @@
       </rule>
       <rule pattern="^\s*#endif">
         <token type="CommentPreproc"/>
+      </rule>
+    </state>
+    <state name="dqs">
+      <rule pattern="&#34;">
+        <token type="LiteralString"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="\\[\\&#39;&#34;tn]">
+        <token type="LiteralStringEscape"/>
+      </rule>
+      <rule pattern="[^\\&#34;]+">
+        <token type="LiteralString"/>
+      </rule>
+      <rule pattern="\\">
+        <token type="LiteralString"/>
       </rule>
     </state>
   </rules>

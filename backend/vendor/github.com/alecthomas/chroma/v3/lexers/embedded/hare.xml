@@ -28,7 +28,7 @@
       <rule pattern="@[a-z]+">
         <token type="NameDecorator"/>
       </rule>
-      <rule pattern="//.*\n">
+      <rule pattern="//.*(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="&quot;">

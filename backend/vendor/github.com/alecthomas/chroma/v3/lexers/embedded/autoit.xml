@@ -8,7 +8,7 @@
   </config>
   <rules>
     <state name="root">
-      <rule pattern=";.*\n"><token type="CommentSingle"/></rule>
+      <rule pattern=";.*(?:\n|$)"><token type="CommentSingle"/></rule>
       <rule pattern="(#comments-start|#cs)(.|\n)*?(#comments-end|#ce)"><token type="CommentMultiline"/></rule>
       <rule pattern="[\[\]{}(),;]"><token type="Punctuation"/></rule>
       <rule words="and or not" suffix="\b"><token type="OperatorWord"/></rule>
@@ -64,6 +64,7 @@
     </state>
     <state name="garbage">
       <rule pattern="[^\S\n]"><token type="Text"/></rule>
+      <rule pattern="\n"><token type="TextWhitespace"/></rule>
     </state>
   </rules>
 </lexer>

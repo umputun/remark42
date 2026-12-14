@@ -3,18 +3,12 @@ package stats
 import (
 	"math"
 	"sort"
-	"time"
 )
 
 // float64ToInt rounds a float64 to an int
 func float64ToInt(input float64) (output int) {
 	r, _ := Round(input, 0)
 	return int(r)
-}
-
-// unixnano returns nanoseconds from UTC epoch
-func unixnano() int64 {
-	return time.Now().UTC().UnixNano()
 }
 
 // copyslice copies a slice of float64s
@@ -43,7 +37,11 @@ func hasNaN(input Float64Data) bool {
 func unitExponent(input Float64Data) int {
 	var max float64
 	for _, v := range input {
-		max = math.Max(max, math.Abs(v))
+		// A plain comparison is several times faster than math.Max. A NaN
+		// still wins: a != a catches it, and nothing compares greater after.
+		if a := math.Abs(v); a > max || a != a {
+			max = a
+		}
 	}
 	_, e := math.Frexp(max)
 	if e < -1021 {

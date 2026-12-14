@@ -19,7 +19,7 @@
       <rule pattern="[^\S\n]+">
         <token type="TextWhitespace" />
       </rule>
-      <rule pattern="(//.*?)(\n)">
+      <rule pattern="(//.*?)(\n|$)">
         <bygroups>
           <token type="CommentSingle" />
           <token type="TextWhitespace" />
@@ -93,7 +93,7 @@
       <rule pattern="&#x27;\\(?:[0-3]?[0-7]{2}|.)&#x27;|&#x27;[^\\]&#x27;|&#x27;\\u+[0-9a-fA-F]{4}&#x27;">
         <token type="LiteralStringChar" />
       </rule>
-      <rule pattern="(\.)((?:[^\W\d]|\$)[\w$]*)">
+      <rule pattern="(\.)((?!\d)[\w$]+)">
         <bygroups>
           <token type="Punctuation" />
           <token type="NameAttribute" />
@@ -106,18 +106,18 @@
           <token type="Punctuation" />
         </bygroups>
       </rule>
-      <rule pattern="^(\s*)((?:[^\W\d]|\$)[\w$]*)(:)">
+      <rule pattern="^(\s*)((?!\d)[\w$]+)(:)">
         <bygroups>
           <token type="TextWhitespace" />
           <token type="NameLabel" />
           <token type="Punctuation" />
         </bygroups>
       </rule>
-      <rule pattern="([^\W\d]|\$)[\w$]*">
+      <rule pattern="(?!\d)[\w$]+">
         <token type="Name" />
       </rule>
       <rule
-        pattern="([0-9][0-9_]*\.([0-9][0-9_]*)?|\.[0-9][0-9_]*)([eE][+\-]?[0-9][0-9_]*)?[fFdD]?|[0-9][eE][+\-]?[0-9][0-9_]*[fFdD]?|[0-9]([eE][+\-]?[0-9][0-9_]*)?[fFdD]|0[xX]([0-9a-fA-F][0-9a-fA-F_]*\.?|([0-9a-fA-F][0-9a-fA-F_]*)?\.[0-9a-fA-F][0-9a-fA-F_]*)[pP][+\-]?[0-9][0-9_]*[fFdD]?">
+        pattern="([0-9][0-9_]*\.([0-9][0-9_]*)?|\.[0-9][0-9_]*)([eE][+\-]?[0-9][0-9_]*)?[fFdD]?|[0-9][0-9_]*([eE][+\-]?[0-9][0-9_]*[fFdD]?|[fFdD])|0[xX]([0-9a-fA-F][0-9a-fA-F_]*\.?|([0-9a-fA-F][0-9a-fA-F_]*)?\.[0-9a-fA-F][0-9a-fA-F_]*)[pP][+\-]?[0-9][0-9_]*[fFdD]?">
         <token type="LiteralNumberFloat" />
       </rule>
       <rule pattern="0[xX][0-9a-fA-F][0-9a-fA-F_]*[lL]?">
@@ -129,7 +129,7 @@
       <rule pattern="0[0-7_]+[lL]?">
         <token type="LiteralNumberOct" />
       </rule>
-      <rule pattern="0|[1-9][0-9_]*[lL]?">
+      <rule pattern="(0|[1-9][0-9_]*)[lL]?">
         <token type="LiteralNumberInteger" />
       </rule>
       <rule pattern="[~^*!%&amp;\[\]&lt;&gt;|+=/?-]">

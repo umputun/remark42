@@ -108,7 +108,7 @@
       </rule>
     </state>
     <state name="numbers">
-      <rule pattern="_?\d+\.(?=\d+)">
+      <rule pattern="_?\d+(\.\d+([eE][+-]?\d+)?|[eE][+-]?\d+)">
         <token type="LiteralNumberFloat"/>
       </rule>
       <rule pattern="_?\d+">

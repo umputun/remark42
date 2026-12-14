@@ -15,7 +15,7 @@
       <rule pattern="^\*.*$">
         <token type="CommentSingle"/>
       </rule>
-      <rule pattern="\&#34;.*?\n">
+      <rule pattern="\&#34;.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="##\w+">

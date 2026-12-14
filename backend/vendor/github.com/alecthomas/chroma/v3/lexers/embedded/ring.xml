@@ -11,8 +11,8 @@
   <rules>
     <state name="root">
       <rule pattern="\s+"><token type="Text"/></rule>
-      <rule pattern="//.*?\n"><token type="CommentSingle"/></rule>
-      <rule pattern="#.*?\n"><token type="CommentSingle"/></rule>
+      <rule pattern="//.*?(?:\n|$)"><token type="CommentSingle"/></rule>
+      <rule pattern="#.*?(?:\n|$)"><token type="CommentSingle"/></rule>
       <rule pattern="/\*"><token type="CommentMultiline"/><push state="comment"/></rule>
       <rule pattern="^\s*(changeringkeyword|changeringoperator|disablehashcomments|enablehashcomments|loadsyntax)\b"><token type="CommentPreproc"/></rule>
       <rule pattern=":[a-zA-Z_@$][\w@$]*"><token type="LiteralStringSymbol"/></rule>

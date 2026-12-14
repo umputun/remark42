@@ -10,7 +10,7 @@
       <rule>
         <include state="whitespace"/>
       </rule>
-      <rule pattern="([-a-zA-Z$._][\w\-$.]*|&#34;[^&#34;]*?&#34;)\s*:">
+      <rule pattern="([-a-zA-Z$._][\w\-$.]*|&#34;[^&#34;]*?&#34;|\d+)\s*:">
         <token type="NameLabel"/>
       </rule>
       <rule>
@@ -31,7 +31,16 @@
       <rule pattern="#\d+">
         <token type="NameVariableGlobal"/>
       </rule>
-      <rule pattern="!([-a-zA-Z$._][\w\-$.]*|&#34;[^&#34;]*?&#34;)">
+      <rule pattern="#dbg_(?:value|declare|assign|label)\b">
+        <token type="Keyword"/>
+      </rule>
+      <rule pattern="\^\d+">
+        <token type="NameVariableAnonymous"/>
+      </rule>
+      <rule pattern="\$([-a-zA-Z$._][\w\-$.]*|&#34;[^&#34;]*?&#34;)">
+        <token type="NameVariableGlobal"/>
+      </rule>
+      <rule pattern="!([-a-zA-Z$._\\][\w\-$.\\]*|&#34;[^&#34;]*?&#34;)">
         <token type="NameVariable"/>
       </rule>
       <rule pattern="!\d+">
@@ -40,13 +49,13 @@
       <rule pattern="c?&#34;[^&#34;]*?&#34;">
         <token type="LiteralString"/>
       </rule>
-      <rule pattern="0[xX][a-fA-F0-9]+">
+      <rule pattern="[us]?0[xX][KLMHR]?[a-fA-F0-9]+">
         <token type="LiteralNumber"/>
       </rule>
-      <rule pattern="-?\d+(?:[.]\d+)?(?:[eE][-+]?\d+(?:[.]\d+)?)?">
+      <rule pattern="[-+]?\d+(?:[.]\d+)?(?:[eE][-+]?\d+(?:[.]\d+)?)?">
         <token type="LiteralNumber"/>
       </rule>
-      <rule pattern="[=&lt;&gt;{}\[\]()*.,!]|x\b">
+      <rule pattern="[=&lt;&gt;{}\[\]()*.,!|]|x\b">
         <token type="Punctuation"/>
       </rule>
     </state>
@@ -57,12 +66,34 @@
       <rule pattern=";.*?(?:\n|$)">
         <token type="Comment"/>
       </rule>
+      <rule pattern="/\*">
+        <token type="CommentMultiline"/>
+        <push state="c-comment"/>
+      </rule>
+    </state>
+    <state name="c-comment">
+      <rule pattern="[^*]+">
+        <token type="CommentMultiline"/>
+      </rule>
+      <rule pattern="\*/">
+        <token type="CommentMultiline"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="\*">
+        <token type="CommentMultiline"/>
+      </rule>
     </state>
     <state name="keyword">
-      <rule words="inaccessiblemem_or_argmemonly dereferenceable_or_null externally_initialized available_externally linker_private_weak inaccessiblememonly local_unnamed_addr sanitize_address x86_vectorcallcc noimplicitfloat sanitize_thread source_filename sanitize_memory preserve_mostcc dereferenceable arm_aapcs_vfpcc zeroinitializer extractelement linker_private cxx_fast_tlscc x86_64_win64cc intel_ocl_bicc x86_fastcallcc preserve_allcc x86_thiscallcc x86_stdcallcc amdgpu_kernel x86_64_sysvcc addrspacecast getelementptr returns_twice insertelement shufflevector msp430_intrcc extractvalue linkonce_odr inteldialect alwaysinline blockaddress noduplicates thread_local singlethread localdynamic unnamed_addr avr_signalcc unreachable personality arm_aapcscc webkit_jscc catchswitch initialexec insertvalue noduplicate nonlazybind extern_weak spir_kernel attributes sideeffect cleanuppad cleanupret inlinehint convergent argmemonly exactmatch datalayout landingpad arm_apcscc indirectbr swifterror ptx_device ptx_kernel x86_intrcc avr_intrcc alignstack norecurse amdgpu_vs writeonly localexec amdgpu_ps monotonic amdgpu_gs amdgpu_cs allocsize atomicrmw swiftself unordered sspstrong nocapture addrspace getresult safestack appending noredzone dllimport dllexport nobuiltin jumptable protected spir_func inbounds musttail external volatile inalloca prologue hhvm_ccc noinline readonly readnone linkonce internal catchret samesize returned ptrtoint inttoptr noreturn constant nounwind catchpad anyregcc weak_odr distinct release optnone uwtable declare optsize swiftcc noalias private minsize default fptrunc zeroext bitcast nonnull acq_rel acquire signext builtin cmpxchg cleanup section largest deplibs seq_cst common hhvmcc fptosi opaque triple fptoui target filter comdat sitofp module switch prefix fastcc coldcc atomic va_arg notail hidden caller global invoke define sspreq within unwind alloca malloc resume select uitofp store trunc naked byval fence fpext begin alias exact ghccc ifunc catch undef false inreg align xchg none type sext call null cold fcmp icmp tail srem free load nand ashr lshr nnan from nest frem true sret urem fdiv zext sdiv udiv ninf arcp fmul fast umax fsub umin weak fadd ret oeq asm add dbg sub ccc one mul olt any uge nsz ule shl ogt ssp and sgt nsw nuw min max sle xor sge ult phi end ole une ueq uno ord oge slt ugt eq ne to gc cc or br c x" suffix="\b">
+      <rule pattern="(?:DW_(?:TAG|ATE|VIRTUALITY|LANG|CC|OP|MACINFO|APPLE_ENUM_KIND)_|DIFlag|DISPFlag|CSK_)\w*">
+        <token type="NameConstant"/>
+      </rule>
+      <rule words="DebugDirectivesOnly LineTablesOnly FullDebug NoDebug Rational Decimal Default Binary Apple None GNU" suffix="\b">
+        <token type="NameConstant"/>
+      </rule>
+      <rule words="allow_direct_access_in_hot_patch_function disable_sanitizer_instrumentation aarch64_sme_preservemost_from_x0 aarch64_sme_preservemost_from_x1 aarch64_sme_preservemost_from_x2 coro_only_destroy_when_complete marked_for_windows_hot_patching inaccessiblemem_or_argmemonly sanitize_numerical_stability sanitize_realtime_blocking speculative_load_hardening typeCheckedLoadConstVCalls typeTestAssumeConstVCalls amdgpu_cs_chain_preserve sanitize_address_dyninit dereferenceable_or_null aarch64_sve_vector_pcs externally_initialized typeidCompatibleVTable no_sanitize_hwaddress null_pointer_is_valid typeCheckedLoadVCalls available_externally dso_local_equivalent typeTestAssumeVCalls fn_ret_thunk_extern inaccessiblememonly linker_private_weak no_sanitize_address nosanitize_coverage notEligibleToImport aarch64_vector_pcs local_unnamed_addr nodivergencesource returnDoesNotAlias sanitize_hwaddress mustBeUnreachable nosanitize_bounds presplitcoroutine sanitize_realtime hybrid_patchable sanitize_address vcall_visibility virtualConstProp x86_vectorcallcc address_is_null amdgpu_cs_chain arm_aapcs_vfpcc cfguard_checkcc coro_elide_safe dereferenceable dso_preemptable inaccessiblemem noimplicitfloat preserve_mostcc preserve_nonecc read_provenance riscv_vector_cc sanitize_memory sanitize_memtag sanitize_thread shadowcallstack source_filename uselistorder_bb zeroinitializer cxx_fast_tlscc dead_on_return dead_on_unwind extractelement hasUnknownCall intel_ocl_bicc linker_private preserve_allcc singleImplName sizeM1BitWidth wpdResolutions x86_64_win64cc x86_fastcallcc x86_thiscallcc addrspacecast amdgpu_kernel getelementptr insertelement msp430_intrcc nodeduplicate optforfuzzing returns_twice sanitize_type shufflevector uniformRetVal x86_64_sysvcc x86_regcallcc x86_stdcallcc DISPLAY_NAME alwaysInline alwaysinline avr_signalcc blockaddress branchFunnel extractvalue inteldialect linkonce_odr localdynamic mustprogress noduplicates preallocated riscv_vls_cc singlethread speculatable thread_local uniqueRetVal unnamed_addr uselistorder vscale_range arm_aapcscc canAutoHide catchswitch declaration elementtype extern_weak initialexec initializes insertvalue noduplicate nonlazybind personality skipprofile spir_kernel swifttailcc typeTestRes unreachable vTableFuncs webkit_jscc alignstack allocalign amdgpu_gfx argmemonly arm_apcscc attributes avr_intrcc blockcount cleanuppad cleanupret code_model convergent datalayout definition exactmatch importType indirectbr inlineBits inlinehint landingpad m68k_rtdcc nocallback nocf_check provenance ptx_device ptx_kernel sideeffect singleImpl swiftasync swifterror typeIdInfo visibility willreturn x86_intrcc addrspace alignLog2 allockind allocsize amdgpu_cs amdgpu_es amdgpu_gs amdgpu_hs amdgpu_ls amdgpu_ps amdgpu_vs appending atomicrmw byteArray callsites dllexport dllimport dso_local funcFlags getresult jumptable localexec monotonic noRecurse nobuiltin nocapture nofpclass noprofile norecurse noredzone partition protected readwrite safestack spir_func sspstrong summaries swiftself syncscope typeTests udec_wrap uinc_wrap unordered usub_cond writeonly allocptr anyregcc captures catchpad catchret constant contract critical disjoint distinct dsoLocal errnomem external fmaximum fminimum function hhvm_ccc inalloca inbounds internal inttoptr linkonce mayThrow musttail noInline noUnwind noinline noreturn nounwind optdebug prologue ptrtoint readNone readOnly readnone readonly resByArg returned samesign samesize stackIds strictfp usub_sat varFlags variable versions virtFunc volatile weak_odr writable acq_rel acquire address aliasee allOnes bitMask bitcast builtin cleanup cmpxchg declare default deplibs fptrunc graalcc hotness inrange largest linkage memProf minsize noalias nomerge nonnull notcold noundef optnone optsize private ptrauth reassoc release section seq_cst signext summary swiftcc unknown uwtable vFuncId win64cc zeroext alloca allocs argmem atomic callbr callee caller clones coldcc comdat common define fastcc filter fptosi fptoui freeze global hhvmcc hidden immarg inline invoke malloc memory module no_cfi nofree nosync notail offset opaque params poison prefix resume select single sitofp sizeM1 sspreq switch tailcc target triple typeid uitofp unwind va_arg vscale within wpdRes alias align async begin byArg byref byval calls catch exact false fence flags fpext ghccc ifunc indir inreg insts naked nnorm noext nzero param pnorm pzero range relbf splat store trunc undef unsat write arcp args ashr byte call cold fadd fast fcmp fdiv fmax fmin fmul fneg free frem from fsub guid hash icmp info kind live load lshr name nand nest ninf nnan nneg none norm nsub null nusw path pinf psub qnan read refs sdiv sext snan srem sret sync tail true type udiv umax umin urem weak xchg zero zext STR add afn all and any asm bit ccc dbg end hot inf max min mul nan nsw nsz nuw oeq oge ogt ole olt one ord phi ret sge sgt shl sle slt ssp sub ueq uge ugt ule ult une uno xor br cc eq gc gv ne or to c x" suffix="\b">
         <token type="Keyword"/>
       </rule>
-      <rule words="ppc_fp128 metadata x86_fp80 double label fp128 float token void half">
+      <rule words="ppc_fp128 metadata x86_fp80 x86_amx x86_mmx bfloat double float fp128 label token half void ptr">
         <token type="KeywordType"/>
       </rule>
       <rule pattern="i[1-9]\d*">

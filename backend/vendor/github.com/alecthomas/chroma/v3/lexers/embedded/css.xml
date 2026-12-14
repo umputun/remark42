@@ -20,7 +20,7 @@
     <state name="atrule">
       <rule pattern="\{">
         <token type="Punctuation"/>
-        <push state="atcontent"/>
+        <push state="#pop" state="content"/>
       </rule>
       <rule pattern=";">
         <token type="Punctuation"/>
@@ -30,13 +30,13 @@
         <include state="basics"/>
       </rule>
     </state>
-    <state name="atcontent">
+    <state name="selector">
+      <rule pattern="\{">
+        <token type="Punctuation"/>
+        <push state="#pop" state="content"/>
+      </rule>
       <rule>
         <include state="basics"/>
-      </rule>
-      <rule pattern="\}">
-        <token type="Punctuation"/>
-        <pop depth="2"/>
       </rule>
     </state>
     <state name="common-values">
@@ -185,8 +185,18 @@
       <rule pattern=";">
         <token type="Punctuation"/>
       </rule>
-      <rule pattern="^@.*?$">
-        <token type="CommentPreproc"/>
+      <rule pattern="(@)([\w-]+)">
+        <bygroups>
+          <token type="Punctuation"/>
+          <token type="Keyword"/>
+        </bygroups>
+        <push state="atrule"/>
+      </rule>
+      <rule pattern="/\*(?:.|\n)*?\*/">
+        <token type="Comment"/>
+      </rule>
+      <rule pattern="(?!--)(?=(?&gt;[^;{}&#34;&#39;]+|&#34;(?:\\.|[^&#34;\\])*&#34;|&#39;(?:\\.|[^&#39;\\])*&#39;)*\{)">
+        <push state="selector"/>
       </rule>
       <rule words="-webkit- -khtml- prince- -atsc- -moz- -rim- -wap- -ms- -xv- mso- -ah- -hp- -ro- -tc- -o-">
         <token type="KeywordPseudo"/>
