@@ -223,6 +223,19 @@ func TestRest_EmailLoginLink(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	assert.Contains(t, string(b), "Signed in as <b>reader one</b>", "a session past its token's expiry is not counted")
 
+	// a site that sets its own JWT cookie on the parent domain gives the request two, its own listed first
+	req, err = http.NewRequest(http.MethodGet, ts+link, http.NoBody)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: "site-session"})
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: otherSite})
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: expired})
+	resp, err = other.Do(req)
+	require.NoError(t, err)
+	b, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Contains(t, string(b), "Signed in as <b>reader one</b>", "the session behind the site's own JWT cookie is missed")
+
 	// the link works once: another browser gets the refusal and no session
 	status, body, hdr = do(other, http.MethodPost, link)
 	assert.Equal(t, http.StatusForbidden, status)
