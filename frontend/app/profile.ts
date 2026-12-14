@@ -169,6 +169,10 @@ export function nameProfile(title: string) {
   root?.setAttribute('aria-label', title);
 }
 
+// Turbo Drive keeps a copy of the page to show again on Back and Forward, taken as it leaves the page. An open
+// profile goes first: in the copy it would be an overlay with nobody to talk to, over host content left inert
+document.addEventListener('turbo:before-cache', () => removeProfile());
+
 // ownsWindow reports whether the message came from the profile frame this module created. The
 // host page's listener has no other way to tell it apart: any frame on the page can post to the
 // parent, and nothing about the message itself says where it came from

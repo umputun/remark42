@@ -359,6 +359,38 @@ func TestA11y_ProfileOpensAgainAfterItsDialogLeftThePage(t *testing.T) {
 	assert.EqualValues(t, 0, inert, "the page stayed inert after the profile closed")
 }
 
+// TestA11y_ProfileLeavesNoInertPageInTurbosCache covers a site on Turbo Drive, which keeps a copy of the page to
+// show on Back and Forward and takes it as it leaves the page, announced by turbo:before-cache. With the profile
+// open the copy held the overlay and the inert host content, and coming back to it left that content out of
+// reach. The profile goes before the copy is taken, so the page in it is whole
+func TestA11y_ProfileLeavesNoInertPageInTurbosCache(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("a11yturbo"))
+	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`).First())
+	inert, err := page.Evaluate(`() => document.querySelectorAll('[inert]').length`)
+	require.NoError(t, err)
+	require.NotEqualValues(t, 0, inert, "the open profile made nothing inert, so the cache below would say nothing")
+
+	// what Turbo does as it leaves the page: the event, then a copy of the body
+	snapshot, err := page.Evaluate(`() => {
+		document.dispatchEvent(new Event('turbo:before-cache', { bubbles: true }));
+		const copy = document.body.cloneNode(true);
+		return {
+			inert: copy.querySelectorAll('[inert]').length,
+			profile: copy.querySelectorAll('iframe[src*="page=profile"]').length,
+			overflow: document.body.style.overflow,
+		};
+	}`)
+	require.NoError(t, err)
+	got, _ := json.Marshal(snapshot)
+	assert.JSONEq(t, `{"inert":0,"profile":0,"overflow":""}`, string(got),
+		"the page Turbo keeps for Back and Forward holds the open profile or inert content")
+}
+
 // TestA11y_ProfileClosesAtOnceUnderReducedMotion covers a reader who asked for less motion: the
 // profile neither slides nor fades, so no transition ends, and its close button has to close it
 // all the same, both in the profile, which used to wait for the slide, and on the page, which
