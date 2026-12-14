@@ -673,6 +673,60 @@ func TestThread_FailedFirstLoadOffersARetry(t *testing.T) {
 	assert.Zero(t, n, "a failed change of sort put the message over the thread that stayed")
 }
 
+// TestThread_FailedConfigRequestOffersARetry covers the widget's first request, for the instance's
+// configuration, which nothing is drawn without: its failure has to put a message the reader can
+// read and a button that asks again in place of the preloader, in a frame tall enough to show
+// them, and asking again has to draw the widget
+func TestThread_FailedConfigRequestOffersARetry(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	var failed, failing atomic.Bool
+	failing.Store(true)
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		if failing.Load() {
+			failed.Store(true)
+			// a failed connection, whose message is long enough to wrap in a narrow window
+			_ = route.Abort()
+			return
+		}
+		_ = route.Fallback()
+	}))
+	_, err := page.Goto(threadURL(t), playwright.PageGotoOptions{WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+	require.NoError(t, err)
+	frame := page.FrameLocator("#remark42 iframe")
+
+	alert := frame.Locator(`[role="alert"]`)
+	waitVisible(t, alert)
+	require.True(t, failed.Load(), "the request for the configuration did not fail, so the message is about something else")
+	waitHidden(t, frame.Locator(".preloader"), "the preloader stayed after the request failed")
+	retry := frame.Locator(`button:has-text("Retry")`)
+	fits := func(why string) {
+		t.Helper()
+		eventually(t, waitTimeout, why, func() bool {
+			button, berr := retry.BoundingBox()
+			box, ferr := page.Locator("#remark42 iframe").BoundingBox()
+			return berr == nil && ferr == nil && button != nil && box != nil && button.Height > 0 &&
+				button.Y+button.Height <= box.Y+box.Height+0.5
+		})
+	}
+	fits("the frame is too short to show the Retry button")
+	// a narrower window wraps the message onto more lines, and the frame grows with it
+	wide, err := alert.BoundingBox()
+	require.NoError(t, err)
+	require.NoError(t, page.SetViewportSize(260, 600))
+	eventually(t, waitTimeout, "the message did not wrap in the narrower window", func() bool {
+		narrow, aerr := alert.BoundingBox()
+		return aerr == nil && narrow != nil && narrow.Height > wide.Height
+	})
+	fits("the frame did not grow with the message in a narrower window")
+
+	failing.Store(false)
+	require.NoError(t, retry.Click())
+	waitVisible(t, frame.Locator(commentFormSel).First())
+	waitHidden(t, alert, "the message stayed after the widget was drawn")
+}
+
 // TestThread_RetryFollowsALinkToAComment covers a page opened at a link to a comment whose first
 // load fails: the widget looks for the comment once that load ends and finds no thread, so the
 // load that Retry brings has to follow the link. The page's clock is moved past the widget's own
