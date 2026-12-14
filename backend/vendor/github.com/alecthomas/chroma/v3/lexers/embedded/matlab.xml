@@ -93,6 +93,9 @@
       <rule pattern="\d+">
         <token type="LiteralNumberInteger"/>
       </rule>
+      <rule pattern="&#34;(&#34;&#34;|[^&#34;])*&#34;">
+        <token type="LiteralString"/>
+      </rule>
       <rule pattern="(?&lt;![\w)\].])\&#39;">
         <token type="LiteralString"/>
         <push state="string"/>

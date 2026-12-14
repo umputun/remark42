@@ -102,10 +102,10 @@
           <token type="LiteralString"/>
         </bygroups>
       </rule>
-      <rule pattern="&#34;(\\\\|\\&#34;|[^&#34;])*&#34;">
+      <rule pattern="&#34;(\\[^\n]|[^\\&#34;\n])*&#34;">
         <token type="LiteralString"/>
       </rule>
-      <rule pattern="(&lt;&lt;=|&gt;&gt;=|&lt;&lt;|&gt;&gt;|&lt;=|&gt;=|&amp;\^=|&amp;\^|\+=|-=|\*=|/=|%=|&amp;=|\|=|\^=|&amp;&amp;|\|\||&lt;-|\+\+|--|==|!=|:=|\.\.\.|[+\-*/%&amp;])">
+      <rule pattern="(&lt;&lt;=|&gt;&gt;=|&lt;&lt;|&gt;&gt;|&lt;=|&gt;=|&amp;\^=|&amp;\^|\+=|-=|\*=|/=|%=|&amp;=|\|=|\^=|&amp;&amp;|\|\||&lt;-|\+\+|--|==|!=|:=|=|\.\.\.|[+\-*/%&amp;])">
         <token type="Operator"/>
       </rule>
       <rule pattern="([_\p{L}]\w*)(\s*)(\()">

@@ -56,7 +56,7 @@
       <rule pattern="\n"><token type="TextWhitespace"/></rule>
       <rule pattern="[^\S\n]+"><token type="TextWhitespace"/></rule>
       <rule pattern="\\\n"><token type="Text"/></rule>
-      <rule pattern="//(?:.|(?&lt;=\\)\n)*\n"><token type="CommentSingle"/></rule>
+      <rule pattern="//(?:.|(?&lt;=\\)\n)*(?:\n|$)"><token type="CommentSingle"/></rule>
       <rule pattern="/(?:\\\n)?[*](?:[^*]|[*](?!(?:\\\n)?/))*[*](?:\\\n)?/"><token type="CommentMultiline"/></rule>
       <rule pattern="/(\\\n)?[*][\w\W]*"><token type="CommentMultiline"/></rule>
     </state>

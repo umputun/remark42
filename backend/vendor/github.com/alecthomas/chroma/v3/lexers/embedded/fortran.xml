@@ -62,7 +62,7 @@
       </rule>
     </state>
     <state name="nums">
-      <rule pattern="\d+(?![.e])(_([1-9]|[a-z]\w*))?">
+      <rule pattern="\d+(?![.ed])(_([1-9]|[a-z]\w*))?">
         <token type="LiteralNumberInteger"/>
       </rule>
       <rule pattern="[+-]?\d*\.\d+([ed][-+]?\d+)?(_([1-9]|[a-z]\w+))?">
@@ -76,10 +76,10 @@
       </rule>
     </state>
     <state name="root">
-      <rule pattern="^#.*\n">
+      <rule pattern="^#.*(?:\n|$)">
         <token type="CommentPreproc"/>
       </rule>
-      <rule pattern="!.*\n">
+      <rule pattern="!.*(?:\n|$)">
         <token type="Comment"/>
       </rule>
       <rule>

@@ -180,7 +180,7 @@
       <rule pattern="\b((?![_\d])\w)(((?!_)\w)|(_(?!_)\w))*">
         <token type="Name"/>
       </rule>
-      <rule pattern="[0-9][0-9_]*(?=([e.]|\&#39;(f|d|f(32|64))))">
+      <rule pattern="[0-9][0-9_]*(?=(e|\.(?!\.)|\&#39;(f|d|f(32|64))))">
         <token type="LiteralNumberFloat"/>
         <push state="float-suffix" state="float-number"/>
       </rule>

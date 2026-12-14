@@ -29,7 +29,7 @@
       <rule pattern="[^\S\n]+">
         <token type="Text"/>
       </rule>
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/\*.*?\*/">

@@ -80,7 +80,7 @@
       <rule pattern="&lt;!--">
         <token type="Comment"/>
       </rule>
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/\*.*?\*/">

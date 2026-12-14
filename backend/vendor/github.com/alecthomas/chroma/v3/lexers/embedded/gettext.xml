@@ -19,6 +19,7 @@
       <rule pattern="^&quot;.*&quot;$"><token type="LiteralString"/></rule>
       <rule pattern="^(msgid|msgid_plural|msgstr|msgctxt)(\s+)(&quot;.*&quot;)$"><bygroups><token type="NameVariable"/><token type="Text"/><token type="LiteralString"/></bygroups></rule>
       <rule pattern="^(msgstr\[)(\d)(\])(\s+)(&quot;.*&quot;)$"><bygroups><token type="NameVariable"/><token type="LiteralNumberInteger"/><token type="NameVariable"/><token type="Text"/><token type="LiteralString"/></bygroups></rule>
+      <rule pattern="\s+"><token type="TextWhitespace"/></rule>
     </state>
   </rules>
 </lexer>

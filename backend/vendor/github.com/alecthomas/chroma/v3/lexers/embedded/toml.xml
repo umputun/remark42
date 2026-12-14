@@ -25,8 +25,23 @@
       <rule pattern="\d{2}:\d{2}(:\d{2}(\.\d+)?)?">
         <token type="LiteralDate"/>
       </rule>
-      <rule pattern="[+-]?[0-9](_?\d)*\.\d+">
+      <rule pattern="[+-]?[0-9](?:_?[0-9])*(?:\.[0-9](?:_?[0-9])*)?[eE][+-]?[0-9](?:_?[0-9])*(?=[ \t]*(?:[#,\]}]|\r?$))">
         <token type="LiteralNumberFloat"/>
+      </rule>
+      <rule pattern="[+-]?[0-9](_?\d)*\.[0-9](?:_?[0-9])*">
+        <token type="LiteralNumberFloat"/>
+      </rule>
+      <rule pattern="[+-]?(?:inf|nan)(?=[ \t]*(?:[#,\]}]|\r?$))">
+        <token type="LiteralNumberFloat"/>
+      </rule>
+      <rule pattern="0x[0-9A-Fa-f](?:_?[0-9A-Fa-f])*">
+        <token type="LiteralNumberHex"/>
+      </rule>
+      <rule pattern="0o[0-7](?:_?[0-7])*">
+        <token type="LiteralNumberOct"/>
+      </rule>
+      <rule pattern="0b[01](?:_?[01])*">
+        <token type="LiteralNumberBin"/>
       </rule>
       <rule pattern="[+-]?[0-9](_?\d)*">
         <token type="LiteralNumberInteger"/>

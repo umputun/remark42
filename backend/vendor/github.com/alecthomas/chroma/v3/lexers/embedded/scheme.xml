@@ -27,7 +27,7 @@
       <rule pattern="\s+">
         <token type="Text"/>
       </rule>
-      <rule pattern="-?\d+\.\d+">
+      <rule pattern="-?(\d+\.\d+([eE][+-]?\d+)?|\d+[eE][+-]?\d+)">
         <token type="LiteralNumberFloat"/>
       </rule>
       <rule pattern="-?\d+">

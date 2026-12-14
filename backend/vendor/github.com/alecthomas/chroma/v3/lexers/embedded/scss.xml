@@ -79,17 +79,17 @@
       <rule pattern="\#[a-z0-9]{1,6}">
         <token type="LiteralNumberHex"/>
       </rule>
-      <rule pattern="(-)?(\d+)(\%|[a-z]+)?">
-        <bygroups>
-          <token type="Operator"/>
-          <token type="LiteralNumberInteger"/>
-          <token type="KeywordType"/>
-        </bygroups>
-      </rule>
       <rule pattern="(-?)(\d*\.\d+)(\%|[a-z]+)?">
         <bygroups>
           <token type="Operator"/>
           <token type="LiteralNumberFloat"/>
+          <token type="KeywordType"/>
+        </bygroups>
+      </rule>
+      <rule pattern="(-)?(\d+)(\%|[a-z]+)?">
+        <bygroups>
+          <token type="Operator"/>
+          <token type="LiteralNumberInteger"/>
           <token type="KeywordType"/>
         </bygroups>
       </rule>
@@ -185,7 +185,7 @@
       <rule pattern="\s+">
         <token type="Text"/>
       </rule>
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/\*.*?\*/">

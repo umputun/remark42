@@ -11,7 +11,7 @@
       <rule pattern="/\*[\w\W]*?\*/">
         <token type="CommentMultiline"/>
       </rule>
-      <rule pattern="//.*\n">
+      <rule pattern="//.*(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="(?s)&#34;(?:\\.|[^&#34;\\])+&#34;">

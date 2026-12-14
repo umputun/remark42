@@ -2,9 +2,7 @@ package stats
 
 import (
 	"math"
-	"math/rand"
 	"strings"
-	"time"
 )
 
 // NormSample generates random samples from a normal distribution
@@ -16,10 +14,11 @@ func NormSample(loc float64, scale float64, size int) []float64 {
 // NormPpfRvs generates random variates using the Point Percentile Function.
 // For more information please visit: https://demonstrations.wolfram.com/TheMethodOfInverseTransforms/
 func NormPpfRvs(loc float64, scale float64, size int) []float64 {
-	rand.Seed(time.Now().UnixNano())
 	var toReturn []float64
+	rngMu.Lock()
+	defer rngMu.Unlock()
 	for i := 0; i < size; i++ {
-		toReturn = append(toReturn, NormPpf(rand.Float64(), loc, scale))
+		toReturn = append(toReturn, NormPpf(rng.Float64(), loc, scale))
 	}
 	return toReturn
 }
@@ -27,12 +26,13 @@ func NormPpfRvs(loc float64, scale float64, size int) []float64 {
 // NormBoxMullerRvs generates random variates using the Box–Muller transform.
 // For more information please visit: http://mathworld.wolfram.com/Box-MullerTransformation.html
 func NormBoxMullerRvs(loc float64, scale float64, size int) []float64 {
-	rand.Seed(time.Now().UnixNano())
 	var toReturn []float64
+	rngMu.Lock()
+	defer rngMu.Unlock()
 	for i := 0; i < int(float64(size/2)+float64(size%2)); i++ {
 		// u1 and u2 are uniformly distributed random numbers between 0 and 1.
-		u1 := rand.Float64()
-		u2 := rand.Float64()
+		u1 := rng.Float64()
+		u2 := rng.Float64()
 		// x1 and x2 are normally distributed random numbers.
 		x1 := loc + (scale * (math.Sqrt(-2*math.Log(u1)) * math.Cos(2*math.Pi*u2)))
 		toReturn = append(toReturn, x1)

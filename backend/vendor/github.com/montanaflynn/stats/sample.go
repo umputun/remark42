@@ -1,9 +1,6 @@
 package stats
 
-import (
-	"math/rand"
-	"sort"
-)
+import "sort"
 
 // Sample returns sample from input with replacement or without
 func Sample(input Float64Data, takenum int, replacement bool) ([]float64, error) {
@@ -12,26 +9,31 @@ func Sample(input Float64Data, takenum int, replacement bool) ([]float64, error)
 		return nil, EmptyInputErr
 	}
 
+	if takenum < 0 {
+		return nil, BoundsErr
+	}
+
 	length := input.Len()
 	if replacement {
 
 		result := Float64Data{}
-		rand.Seed(unixnano())
 
 		// In every step, randomly take the num for
+		rngMu.Lock()
 		for i := 0; i < takenum; i++ {
-			idx := rand.Intn(length)
+			idx := rng.Intn(length)
 			result = append(result, input[idx])
 		}
+		rngMu.Unlock()
 
 		return result, nil
 
 	} else if !replacement && takenum <= length {
 
-		rand.Seed(unixnano())
-
 		// Get permutation of number of indexies
-		perm := rand.Perm(length)
+		rngMu.Lock()
+		perm := rng.Perm(length)
+		rngMu.Unlock()
 		result := Float64Data{}
 
 		// Get element of input by permutated index
@@ -52,13 +54,17 @@ func StableSample(input Float64Data, takenum int) ([]float64, error) {
 		return nil, EmptyInputErr
 	}
 
+	if takenum < 0 {
+		return nil, BoundsErr
+	}
+
 	length := input.Len()
 
 	if takenum <= length {
 
-		rand.Seed(unixnano())
-
-		perm := rand.Perm(length)
+		rngMu.Lock()
+		perm := rng.Perm(length)
+		rngMu.Unlock()
 		perm = perm[0:takenum]
 		// Sort perm before applying
 		sort.Ints(perm)

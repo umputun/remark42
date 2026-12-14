@@ -19,7 +19,7 @@
       <rule pattern="\s+">
         <token type="TextWhitespace"/>
       </rule>
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/(\\\n)?[*][\w\W]*?[*](\\\n)?/">

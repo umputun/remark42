@@ -764,6 +764,16 @@ func (c *CharSet) addCategory(categoryName string, negate, caseInsensitive bool)
 	c.addCategories(Category{Cat: categoryName, Negate: negate})
 }
 
+// minFold and maxFold bound the runes that participate in any Unicode simple
+// case fold: unicode.SimpleFold(r) == r for every r outside [minFold, maxFold].
+// Ported from Go's regexp/syntax (appendFoldedRange, parse.go) — TestFoldConstants
+// in charclass_test.go checks these against the live unicode tables, so this
+// doesn't silently rot across a future Unicode version.
+const (
+	minFold rune = 0x0041
+	maxFold rune = 0x1E943
+)
+
 // Adds to the class any case-equivalence versions of characters already
 // in the class. Used for case-insensitivity.
 func (c *CharSet) addCaseEquivalences(options RegexOptions) {
@@ -774,10 +784,29 @@ func (c *CharSet) addCaseEquivalences(options RegexOptions) {
 	rangeCount := len(c.ranges)
 	for i := 0; i < rangeCount; i++ {
 		r := c.ranges[i]
-		// For a single range that's in the set, adds any additional ranges
-		// necessary to ensure that lowercase equivalents are also included.
-		for i := r.First; i <= r.Last; i++ {
-			equiv := tryFindCaseEquivalences(i, options)
+		lo, hi := r.First, r.Last
+
+		// Optimizations ported from Go's regexp/syntax.appendFoldedRange: no
+		// rune outside [minFold, maxFold] has a case equivalent, so a range
+		// entirely outside that window contributes nothing, and a range that
+		// already spans the window can't gain anything folding would add.
+		if lo <= minFold && hi >= maxFold {
+			continue
+		}
+		if hi < minFold || lo > maxFold {
+			continue
+		}
+		if lo < minFold {
+			lo = minFold
+		}
+		if hi > maxFold {
+			hi = maxFold
+		}
+
+		// For the (now bounded) range, add any additional ranges necessary
+		// to ensure that case equivalents are also included.
+		for ch := lo; ch <= hi; ch++ {
+			equiv := tryFindCaseEquivalences(ch, options)
 			for _, eq := range equiv {
 				c.ranges = append(c.ranges, SingleRange{First: eq, Last: eq})
 			}

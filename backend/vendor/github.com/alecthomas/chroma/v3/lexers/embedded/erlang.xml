@@ -13,7 +13,7 @@
       <rule pattern="\s+">
         <token type="Text"/>
       </rule>
-      <rule pattern="%.*\n">
+      <rule pattern="%.*(?:\n|$)">
         <token type="Comment"/>
       </rule>
       <rule words="receive after begin catch query case cond when let fun end try of if" suffix="\b">
@@ -31,6 +31,27 @@
       </rule>
       <rule pattern="(\+\+?|--?|\*|/|&lt;|&gt;|/=|=:=|=/=|=&lt;|&gt;=|==?|&lt;-|!|\?)">
         <token type="Operator"/>
+      </rule>
+      <rule pattern="~[bBsS]?(?=&#34;{3,}[ \t]*\r?\n)">
+        <token type="LiteralStringAffix"/>
+      </rule>
+      <rule pattern="(&#34;{3,})[ \t]*\r?\n(?:[^\n]*\n)*?[ \t]*\1(?!&#34;)">
+        <token type="LiteralString"/>
+      </rule>
+      <rule pattern="(~[bs]?)(\((?:\\.|[^\\)])*\)|\[(?:\\.|[^\\\]])*\]|\{(?:\\.|[^\\}])*\}|&lt;(?:\\.|[^\\&gt;])*&gt;|/(?:\\.|[^\\/])*/|\|(?:\\.|[^\\|])*\||&#39;(?:\\.|[^\\&#39;])*&#39;|`(?:\\.|[^\\`])*`|#(?:\\.|[^\\#])*#)">
+        <bygroups>
+          <token type="LiteralStringAffix"/>
+          <token type="LiteralString"/>
+        </bygroups>
+      </rule>
+      <rule pattern="(~[BS])(\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|&lt;[^&gt;]*&gt;|/[^/]*/|\|[^|]*\||&#39;[^&#39;]*&#39;|&#34;[^&#34;]*&#34;|`[^`]*`|#[^#]*#)">
+        <bygroups>
+          <token type="LiteralStringAffix"/>
+          <token type="LiteralString"/>
+        </bygroups>
+      </rule>
+      <rule pattern="~[bs]?(?=&#34;)">
+        <token type="LiteralStringAffix"/>
       </rule>
       <rule pattern="&#34;">
         <token type="LiteralString"/>
@@ -55,14 +76,14 @@
           <token type="Punctuation"/>
         </bygroups>
       </rule>
-      <rule pattern="[+-]?(?:[2-9]|[12][0-9]|3[0-6])#[0-9a-zA-Z]+">
+      <rule pattern="[+-]?(?:[2-9]|[12][0-9]|3[0-6])#[0-9a-zA-Z]+(?:_[0-9a-zA-Z]+)*">
         <token type="LiteralNumberInteger"/>
       </rule>
-      <rule pattern="[+-]?\d+">
-        <token type="LiteralNumberInteger"/>
-      </rule>
-      <rule pattern="[+-]?\d+.\d+">
+      <rule pattern="[+-]?\d+(?:_\d+)*\.\d+(?:_\d+)*(?:[eE][+-]?\d+(?:_\d+)*)?">
         <token type="LiteralNumberFloat"/>
+      </rule>
+      <rule pattern="[+-]?\d+(?:_\d+)*">
+        <token type="LiteralNumberInteger"/>
       </rule>
       <rule pattern="[]\[:_@\&#34;.{}()|;,]">
         <token type="Punctuation"/>

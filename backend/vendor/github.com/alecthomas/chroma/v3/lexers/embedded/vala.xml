@@ -14,7 +14,7 @@
       <rule pattern="\n"><token type="TextWhitespace"/></rule>
       <rule pattern="\s+"><token type="TextWhitespace"/></rule>
       <rule pattern="\\\n"><token type="Text"/></rule>
-      <rule pattern="//(\n|(.|\n)*?[^\\]\n)"><token type="CommentSingle"/></rule>
+      <rule pattern="//(\n|$|(.|\n)*?[^\\](?:\n|$))"><token type="CommentSingle"/></rule>
       <rule pattern="/(\\\n)?[*](.|\n)*?[*](\\\n)?/"><token type="CommentMultiline"/></rule>
     </state>
     <state name="statements">

@@ -31,8 +31,11 @@
       <rule pattern="[;#].*">
         <token type="CommentSingle"/>
       </rule>
-      <rule pattern="\[.*?\]$">
-        <token type="Keyword"/>
+      <rule pattern="(\[.*?\])([ \t]*)$">
+        <bygroups>
+          <token type="Keyword"/>
+          <token type="Text"/>
+        </bygroups>
       </rule>
       <rule pattern="(.*?)([ \t]*)(=)([ \t]*)(.*(?:\n[ \t].+)*)">
         <bygroups>

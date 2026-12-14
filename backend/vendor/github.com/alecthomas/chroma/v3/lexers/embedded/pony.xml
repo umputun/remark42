@@ -24,7 +24,7 @@
       <rule pattern="[^\S\n]+">
         <token type="Text"/>
       </rule>
-      <rule pattern="//.*\n">
+      <rule pattern="//.*(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/\*">
@@ -76,7 +76,7 @@
       <rule pattern="string\(\)">
         <token type="NameOther"/>
       </rule>
-      <rule pattern="(\d+\.\d*|\.\d+|\d+)[eE][+-]?\d+">
+      <rule pattern="\d+\.\d+([eE][+-]?\d+)?|\d+[eE][+-]?\d+">
         <token type="LiteralNumberFloat"/>
       </rule>
       <rule pattern="0x[0-9a-fA-F]+">

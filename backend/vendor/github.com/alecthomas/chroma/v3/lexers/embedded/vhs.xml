@@ -34,6 +34,9 @@
       <rule words="@ +">
         <token type="Punctuation"/>
       </rule>
+      <rule pattern="\d+\.\d+">
+        <token type="LiteralNumberFloat"/>
+      </rule>
       <rule pattern="\d+">
         <token type="LiteralNumber"/>
       </rule>

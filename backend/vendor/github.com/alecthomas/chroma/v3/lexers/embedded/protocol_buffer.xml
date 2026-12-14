@@ -40,7 +40,7 @@
       <rule pattern="[,;{}\[\]()&lt;&gt;]">
         <token type="Punctuation"/>
       </rule>
-      <rule pattern="/(\\\n)?/(\n|(.|\n)*?[^\\]\n)">
+      <rule pattern="/(\\\n)?/(\n|$|(.|\n)*?[^\\](?:\n|$))">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/(\\\n)?\*(.|\n)*?\*(\\\n)?/">

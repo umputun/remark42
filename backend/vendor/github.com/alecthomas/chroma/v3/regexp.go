@@ -508,11 +508,12 @@ func matchRules(text []rune, pos int, rules []*CompiledRule) (int, *CompiledRule
 			return 0, nil, nil, nil, fmt.Errorf("matching %q: %w", rule.Pattern, err)
 		}
 		if match != nil && match.RuneIndex == pos {
-			groups := []string{}
-			namedGroups := make(map[string]string)
-			for _, g := range match.Groups() {
-				namedGroups[g.Name] = g.String()
-				groups = append(groups, g.String())
+			matchGroups := match.Groups()
+			groups := make([]string, len(matchGroups))
+			namedGroups := make(map[string]string, len(matchGroups))
+			for i, g := range matchGroups {
+				groups[i] = g.String()
+				namedGroups[g.Name] = groups[i]
 			}
 			return i, rule, groups, namedGroups, nil
 		}

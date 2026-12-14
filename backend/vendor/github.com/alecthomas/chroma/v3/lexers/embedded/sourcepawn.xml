@@ -15,7 +15,7 @@
       <rule pattern="\n"><token type="Text"/></rule>
       <rule pattern="\s+"><token type="Text"/></rule>
       <rule pattern="\\\n"><token type="Text"/></rule>
-      <rule pattern="/(\\\n)?/(\n|(.|\n)*?[^\\]\n)"><token type="CommentSingle"/></rule>
+      <rule pattern="/(\\\n)?/(\n|$|(.|\n)*?[^\\](?:\n|$))"><token type="CommentSingle"/></rule>
       <rule pattern="/(\\\n)?\*(.|\n)*?\*(\\\n)?/"><token type="CommentMultiline"/></rule>
       <rule pattern="[{}]"><token type="Punctuation"/></rule>
       <rule pattern="L?&quot;"><token type="LiteralString"/><push state="string"/></rule>

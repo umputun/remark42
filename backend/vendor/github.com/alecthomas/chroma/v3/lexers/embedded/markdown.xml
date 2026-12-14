@@ -49,10 +49,12 @@
           <usingself state="inline"/>
         </bygroups>
       </rule>
-      <rule pattern="^(\s*&gt;\s)(.+\n)">
+      <!-- Avoid matching every inline rule at each character of plain quotes. -->
+      <rule pattern="^((?:[ \t]*&gt;)+)(?:([^&lt;\\`@#(*_~\n]*\n)|(.*\n?))">
         <bygroups>
           <token type="Keyword"/>
-          <token type="GenericEmph"/>
+          <token type="Text"/>
+          <usingself state="inline"/>
         </bygroups>
       </rule>
       <rule pattern="^(```\n)([\w\W]*?)(^```$)">

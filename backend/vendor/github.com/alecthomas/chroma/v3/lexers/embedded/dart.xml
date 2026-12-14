@@ -106,6 +106,12 @@
       <rule words="false null true" prefix="\b" suffix="\b">
         <token type="KeywordConstant"/>
       </rule>
+      <rule pattern="@[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*">
+        <token type="NameDecorator"/>
+      </rule>
+      <rule pattern="#(?:unary-|[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*|~/|\[\]=?|&lt;&lt;|&gt;&gt;&gt;?|[&lt;&gt;=]=|[+*/%&lt;&gt;~&amp;|^-])">
+        <token type="LiteralStringSymbol"/>
+      </rule>
       <rule pattern="[~!%^&amp;*+=|?:&lt;&gt;/-]|as\b">
         <token type="Operator"/>
       </rule>
@@ -171,12 +177,35 @@
           <token type="Name"/>
         </bygroups>
       </rule>
-      <rule pattern="(\$\{)(.*?)(\})">
-        <bygroups>
-          <token type="LiteralStringInterpol"/>
-          <usingself state="root"/>
-          <token type="LiteralStringInterpol"/>
-        </bygroups>
+      <rule pattern="\$\{">
+        <token type="LiteralStringInterpol"/>
+        <push state="interpolation"/>
+      </rule>
+    </state>
+    <state name="interpolation">
+      <rule pattern="\}">
+        <token type="LiteralStringInterpol"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="\{">
+        <token type="Punctuation"/>
+        <push state="interpolation_brace"/>
+      </rule>
+      <rule>
+        <include state="root"/>
+      </rule>
+    </state>
+    <state name="interpolation_brace">
+      <rule pattern="\}">
+        <token type="Punctuation"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="\{">
+        <token type="Punctuation"/>
+        <push/>
+      </rule>
+      <rule>
+        <include state="root"/>
       </rule>
     </state>
     <state name="string_double">

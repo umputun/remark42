@@ -174,10 +174,10 @@
         </bygroups>
       </rule>
       <!-- Atomic digit sequences avoid backtracking on long integers (#290). -->
-      <rule pattern="((?&gt;\d+(?:&#39;\d+)*)\.(?:(?&gt;\d+(?:&#39;\d+)*))?|\.(?&gt;\d+(?:&#39;\d+)*)|(?&gt;\d+(?:&#39;\d+)*))[eE][+-]?(?&gt;\d+(?:&#39;\d+)*)[LlUu]*">
+      <rule pattern="((?&gt;\d+(?:&#39;\d+)*)\.(?:(?&gt;\d+(?:&#39;\d+)*))?|\.(?&gt;\d+(?:&#39;\d+)*)|(?&gt;\d+(?:&#39;\d+)*))[eE][+-]?(?&gt;\d+(?:&#39;\d+)*)[fFlL]?">
         <token type="LiteralNumberFloat"/>
       </rule>
-      <rule pattern="((?&gt;\d+(?:&#39;\d+)*)\.(?:(?&gt;\d+(?:&#39;\d+)*))?|\.(?&gt;\d+(?:&#39;\d+)*)|(?&gt;\d+(?:&#39;\d+)*)[fF])[fF]?">
+      <rule pattern="((?&gt;\d+(?:&#39;\d+)*)\.(?:(?&gt;\d+(?:&#39;\d+)*))?|\.(?&gt;\d+(?:&#39;\d+)*)|(?&gt;\d+(?:&#39;\d+)*)[fF])[fFlL]?">
         <token type="LiteralNumberFloat"/>
       </rule>
       <rule pattern="0[xX](?:(?&gt;[0-9a-fA-F]+(?:&#39;[0-9a-fA-F]+)*)(?:\.(?&gt;[0-9a-fA-F]+(?:&#39;[0-9a-fA-F]+)*)?)?|\.(?&gt;[0-9a-fA-F]+(?:&#39;[0-9a-fA-F]+)*))[pP][+-]?(?&gt;[0-9]+(?:&#39;[0-9]+)*)[fFlL]?">

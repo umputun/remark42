@@ -110,7 +110,7 @@
           <token type="Operator"/>
         </bygroups>
       </rule>
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/\*.*?\*/">

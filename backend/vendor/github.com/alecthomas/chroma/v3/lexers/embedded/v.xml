@@ -117,10 +117,10 @@
       <rule pattern="(&lt;&lt;=|&gt;&gt;=|&gt;&gt;&gt;=|&gt;&gt;&gt;|&lt;&lt;|&gt;&gt;|&lt;=|&gt;=|\^=|\+=|-=|\*=|/=|%=|&amp;=|\|=|&amp;&amp;|\|\||&lt;-|\+\+|--|==|!=|:=|\.\.\.|\.\.|[+\-*/%&amp;|^~=#@!])">
         <token type="Operator"/>
       </rule>
-      <rule pattern="[\d_]+(\.\d+e[+\-]?\d+|\.\d+|e[+\-]?\d+)">
+      <rule pattern="[\d_]+(\.\d+[eE][+\-]?\d+|\.\d+|[eE][+\-]?\d+)">
         <token type="LiteralNumberFloat"/>
       </rule>
-      <rule pattern="\.\d+(e[+\-]?\d+)?">
+      <rule pattern="\.\d+([eE][+\-]?\d+)?">
         <token type="LiteralNumberFloat"/>
       </rule>
       <rule pattern="0o[0-7_]+">

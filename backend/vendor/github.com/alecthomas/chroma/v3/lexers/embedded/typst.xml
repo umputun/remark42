@@ -11,15 +11,15 @@
       <rule><include state="markup"/></rule>
     </state>
     <state name="into_code">
-      <rule words="#let #set #show" suffix="\b"><token type="KeywordDeclaration"/><push state="inline_code"/></rule>
-      <rule words="#import #include" suffix="\b"><token type="KeywordNamespace"/><push state="inline_code"/></rule>
-      <rule words="#if #for #while #export" suffix="\b"><token type="KeywordReserved"/><push state="inline_code"/></rule>
+      <rule words="#let #set #show" suffix="(?![a-zA-Z0-9_-])"><token type="KeywordDeclaration"/><push state="inline_code"/></rule>
+      <rule words="#import #include" suffix="(?![a-zA-Z0-9_-])"><token type="KeywordNamespace"/><push state="inline_code"/></rule>
+      <rule words="#if #for #while #export" suffix="(?![a-zA-Z0-9_-])"><token type="KeywordReserved"/><push state="inline_code"/></rule>
       <rule pattern="#\{"><token type="Punctuation"/><push state="code"/></rule>
       <rule pattern="#\("><token type="Punctuation"/><push state="code"/></rule>
-      <rule pattern="(#[a-zA-Z_][a-zA-Z0-9_-]*)(\[)"><bygroups><token type="NameFunction"/><token type="Punctuation"/></bygroups><push state="markup"/></rule>
-      <rule pattern="(#[a-zA-Z_][a-zA-Z0-9_-]*)(\()"><bygroups><token type="NameFunction"/><token type="Punctuation"/></bygroups><push state="code"/></rule>
-      <rule words="#true #false #none #auto" suffix="\b"><token type="KeywordConstant"/></rule>
-      <rule pattern="#[a-zA-Z_][a-zA-Z0-9_]*"><token type="NameVariable"/></rule>
+      <rule pattern="(#[a-zA-Z_][a-zA-Z0-9_-]*(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)*)(\[)"><bygroups><token type="NameFunction"/><token type="Punctuation"/></bygroups><push state="markup"/></rule>
+      <rule pattern="(#[a-zA-Z_][a-zA-Z0-9_-]*(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)*)(\()"><bygroups><token type="NameFunction"/><token type="Punctuation"/></bygroups><push state="code"/></rule>
+      <rule words="#true #false #none #auto" suffix="(?![a-zA-Z0-9_-])"><token type="KeywordConstant"/></rule>
+      <rule pattern="#[a-zA-Z_][a-zA-Z0-9_-]*(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)*"><token type="NameVariable"/></rule>
       <rule pattern="#0x[0-9a-fA-F]+"><token type="LiteralNumberHex"/></rule>
       <rule pattern="#0b[01]+"><token type="LiteralNumberBin"/></rule>
       <rule pattern="#0o[0-7]+"><token type="LiteralNumberOct"/></rule>

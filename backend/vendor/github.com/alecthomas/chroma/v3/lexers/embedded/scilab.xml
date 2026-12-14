@@ -59,6 +59,9 @@
       <rule pattern=".">
         <token type="Text"/>
       </rule>
+      <rule pattern="\n">
+        <token type="TextWhitespace"/>
+      </rule>
     </state>
     <state name="string">
       <rule pattern="[^&#39;]*&#39;">

@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v1.4.1 - 2026-12-12
+
+- Bump stringprep dependency to v1.0.4 for upstream bug fix.
+
 ## v1.4.0 - 2026-11-04
 
 ### Changed

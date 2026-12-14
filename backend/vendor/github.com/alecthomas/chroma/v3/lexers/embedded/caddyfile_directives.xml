@@ -183,7 +183,7 @@
         <token type="NameDecorator"/>
         <push state="arguments"/>
       </rule>
-      <rule pattern="(^|\s+)#.*\n">
+      <rule pattern="(^|\s+)#.*(?:\n|$)">
         <token type="CommentSingle"/>
         <pop depth="1"/>
       </rule>
@@ -204,7 +204,7 @@
         <token type="NameDecorator"/>
         <push state="nested_arguments"/>
       </rule>
-      <rule pattern="(^|\s+)#.*\n">
+      <rule pattern="(^|\s+)#.*(?:\n|$)">
         <token type="CommentSingle"/>
         <pop depth="1"/>
       </rule>
@@ -221,7 +221,7 @@
         <token type="Punctuation"/>
         <push state="block"/>
       </rule>
-      <rule pattern="(^|\s+)#.*\n">
+      <rule pattern="(^|\s+)#.*(?:\n|$)">
         <token type="CommentSingle"/>
         <pop depth="1"/>
       </rule>
@@ -238,7 +238,7 @@
         <token type="Punctuation"/>
         <push state="block"/>
       </rule>
-      <rule pattern="(^|\s+)#.*\n">
+      <rule pattern="(^|\s+)#.*(?:\n|$)">
         <token type="CommentSingle"/>
         <pop depth="2"/>
       </rule>
@@ -258,7 +258,7 @@
         <token type="Punctuation"/>
         <push state="nested_block"/>
       </rule>
-      <rule pattern="(^|\s+)#.*\n">
+      <rule pattern="(^|\s+)#.*(?:\n|$)">
         <token type="CommentSingle"/>
         <pop depth="2"/>
       </rule>
@@ -278,7 +278,7 @@
         <token type="Punctuation"/>
         <push state="block"/>
       </rule>
-      <rule pattern="(^|\s+)#.*\n">
+      <rule pattern="(^|\s+)#.*(?:\n|$)">
         <token type="CommentSingle"/>
         <pop depth="3"/>
       </rule>
@@ -302,7 +302,7 @@
         <token type="NameConstant"/>
         <push state="arguments"/>
       </rule>
-      <rule pattern="(^|\s+)#.*\n">
+      <rule pattern="(^|\s+)#.*(?:\n|$)">
         <token type="CommentSingle"/>
         <pop depth="1"/>
       </rule>
@@ -392,7 +392,7 @@
       </rule>
     </state>
     <state name="base">
-      <rule pattern="(^|\s+)#.*\n">
+      <rule pattern="(^|\s+)#.*(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="\[\&lt;matcher\&gt;\]">
