@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { keyErrors, valueErrors } from './checkTranslation.ts';
+import { frameNameErrors, keyErrors, valueErrors } from './checkTranslation.ts';
 import { extractMessages } from './extract-messages.ts';
+import { frameNamesSource } from './translations.ts';
 
 const extract = (text: string) => extractMessages([{ path: 'app/a.ts', text }]);
 
@@ -59,5 +60,61 @@ describe('valueErrors', () => {
     assert.equal(errors.length, 2);
     assert.match(errors[0], /"a\.time" in "ru" uses \{tme\}/);
     assert.match(errors[1], /"a\.link" in "ru" has markup the widget cannot resolve/);
+  });
+});
+
+describe('frameNameErrors', () => {
+  const extraction = extract(
+    `{ id: 'user.comments', defaultMessage: 'Comments' }, { id: 'profile.title', defaultMessage: 'Profile' }`,
+  );
+  const catalogues = {
+    en: { 'user.comments': 'Comments', 'profile.title': 'Profile' },
+    ru: { 'user.comments': 'Комментарии', 'profile.title': 'Профиль' },
+    'pt-BR': { 'user.comments': 'Comentários' },
+  };
+
+  it('passes when the table is the one the catalogues give', () => {
+    assert.deepEqual(frameNameErrors(extraction, catalogues, frameNamesSource(catalogues)), []);
+  });
+
+  it('writes a locale missing a frame name with the English one', () => {
+    assert.match(frameNamesSource(catalogues), /^ {2}'pt-br': \['Comentários', 'Profile'\],$/m);
+  });
+
+  it('reports a table that a catalogue no longer matches', () => {
+    const written = frameNamesSource(catalogues);
+    const changed = { ...catalogues, ru: { ...catalogues.ru, 'user.comments': 'Отзывы' } };
+    const errors = frameNameErrors(extraction, changed, written);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /does not match the catalogues/);
+  });
+
+  it('reports a frame name whose message is gone from the source', () => {
+    const errors = frameNameErrors(
+      extract(`{ id: 'user.comments', defaultMessage: 'Comments' }`),
+      catalogues,
+      frameNamesSource(catalogues),
+    );
+    assert.deepEqual(errors, [
+      '"profile.title" names a frame in app/common/frame-names.ts but is no longer in the source.',
+    ]);
+  });
+
+  it('reports a frame name whose message is gone from every catalogue, without the table', () => {
+    const en = { 'user.comments': 'Comments' };
+    const errors = frameNameErrors(extract(`{ id: 'user.comments', defaultMessage: 'Comments' }`), { en }, '');
+    assert.deepEqual(errors, [
+      '"profile.title" names a frame in app/common/frame-names.ts but is no longer in the source.',
+    ]);
+  });
+
+  it('writes a line break in a name as an escape, so the string stays on one line', () => {
+    const source = frameNamesSource({ en: { 'user.comments': 'Comments\nhere', 'profile.title': 'Pro"file' } });
+    assert.match(source, /^ {2}en: \['Comments\\nhere', 'Pro"file'\],$/m);
+  });
+
+  it('quotes a name holding an apostrophe so that it stays one string', () => {
+    const source = frameNamesSource({ en: { 'user.comments': "Readers' notes", 'profile.title': 'Profile' } });
+    assert.match(source, /^ {2}en: \["Readers' notes", 'Profile'\],$/m);
   });
 });

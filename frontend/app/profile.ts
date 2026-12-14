@@ -4,8 +4,6 @@ import { createIframe } from './utils/create-iframe.ts';
 import { postMessageToIframe } from './utils/post-message.ts';
 import type { ProfileRequest } from './common/types.ts';
 
-const PROFILE_TITLE = 'Profile | Remark42';
-
 let root: HTMLDivElement | null = null;
 let iframe: HTMLIFrameElement | null = null;
 /** the widget's frame the profile was opened from, where the focus goes back to */
@@ -74,18 +72,15 @@ function createFragment(params: ProfileRequest & Record<string, string | unknown
     styles: styles.iframe,
     onReveal: () => created.isConnected && created.focus(),
   });
-  // the comments iframe carries the generic title; this one is told apart from it until its document
-  // names it in the reader's language
-  setAttributes(created, { title: PROFILE_TITLE });
   iframe = created;
 
   // a site's router that replaces the body takes the dialog with it
   if (!root?.isConnected) {
-    root = createElement('div', styles.root, { role: 'dialog', 'aria-label': PROFILE_TITLE });
+    root = createElement('div', styles.root, { role: 'dialog', 'aria-label': created.title });
     document.body.appendChild(root);
   }
-  // a dialog used again keeps no name from the widget that opened it last, until the new frame gives its own
-  root.setAttribute('aria-label', PROFILE_TITLE);
+  // a dialog used again takes the name of the frame it holds now, not of the widget that opened it last
+  root.setAttribute('aria-label', created.title);
 
   root.appendChild(iframe);
   setStyles(root, { ...styles.rootShown, transition: reducedMotion() ? 'none' : styles.root.transition });
