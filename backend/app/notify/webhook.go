@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
 	"text/template"
 	"time"
 
@@ -61,7 +65,7 @@ func NewWebhook(params WebhookParams) (*Webhook, error) {
 
 	res.template = payloadTmpl
 
-	log.Printf("[DEBUG] create new webhook notifier for %s", res.url)
+	log.Printf("[DEBUG] create new webhook notifier for %s", res.logURL())
 
 	return res, nil
 }
@@ -90,12 +94,52 @@ func (w *Webhook) Send(ctx context.Context, req Request) error {
 		return fmt.Errorf("unable to compile webhook template: %w", err)
 	}
 
-	return w.Webhook.Send(ctx, w.url, payload.String())
+	if err := w.Webhook.Send(ctx, w.url, payload.String()); err != nil {
+		return &webhookError{err: err, text: w.maskURL(err)}
+	}
+	return nil
 }
+
+// logURL is the webhook URL as it is safe to log: the scheme and the host. The path and the query stay out,
+// as for many services they are the secret that lets anyone post to the hook
+func (w *Webhook) logURL() string {
+	u, err := url.Parse(w.url)
+	if err != nil || u.Host == "" {
+		return "the configured URL"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// maskURL returns the error's text with the webhook URL replaced by logURL. A failed request names the URL it
+// was sent to, which the http client writes as it parsed it, so both spellings are replaced, each also as %q
+// writes it, which is how url.Error prints a URL with a character to escape, such as a trailing line break
+func (w *Webhook) maskURL(err error) string {
+	text := err.Error()
+	spellings := []string{w.url}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.URL != "" {
+		spellings = append(spellings, urlErr.URL)
+	}
+	for _, u := range spellings {
+		quoted := strconv.Quote(u)
+		text = strings.ReplaceAll(text, quoted[1:len(quoted)-1], w.logURL())
+		text = strings.ReplaceAll(text, u, w.logURL())
+	}
+	return text
+}
+
+// webhookError is a failed webhook delivery with the webhook URL masked in its text
+type webhookError struct {
+	err  error
+	text string
+}
+
+func (e *webhookError) Error() string { return e.text }
+func (e *webhookError) Unwrap() error { return e.err }
 
 // String describes the webhook instance
 func (w *Webhook) String() string {
-	return fmt.Sprintf("%s to %s", w.Webhook.String(), w.url)
+	return fmt.Sprintf("%s to %s", w.Webhook.String(), w.logURL())
 }
 
 // escapeJSONString escapes string for JSON

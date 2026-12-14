@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"sync"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
@@ -34,6 +35,40 @@ type Telegram struct {
 
 	AdminChannelID    string // unique identifier for the target chat or username of the target channel (in the format @channelusername)
 	UserNotifications bool   // flag which enables user notifications
+
+	// the tokens of the subscriptions requested through AddToken, with their expiry, so the sign-in sharing the bot
+	// can tell a subscription's /start from one of its own
+	subscriptions struct {
+		sync.Mutex
+		expires map[string]time.Time
+	}
+}
+
+// AddToken adds the token of a subscription request, as the embedded client does, and remembers it until it
+// expires for IsSubscriptionToken
+func (t *Telegram) AddToken(token, user, site string, expires time.Time) {
+	t.subscriptions.Lock()
+	if t.subscriptions.expires == nil {
+		t.subscriptions.expires = map[string]time.Time{}
+	}
+	now := time.Now()
+	for k, exp := range t.subscriptions.expires {
+		if !now.Before(exp) {
+			delete(t.subscriptions.expires, k)
+		}
+	}
+	t.subscriptions.expires[token] = expires
+	t.subscriptions.Unlock()
+	t.Telegram.AddToken(token, user, site, expires)
+}
+
+// IsSubscriptionToken reports whether token is the token of a subscription requested through AddToken that has
+// not expired yet
+func (t *Telegram) IsSubscriptionToken(token string) bool {
+	t.subscriptions.Lock()
+	defer t.subscriptions.Unlock()
+	exp, ok := t.subscriptions.expires[token]
+	return ok && time.Now().Before(exp)
 }
 
 // NewTelegram makes telegram bot for notifications

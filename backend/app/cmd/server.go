@@ -1987,10 +1987,6 @@ func (s *ServerCommand) startTelegramAuthAndNotify(
 		return nil, nil
 	}
 
-	telegramReceivers := make([]providers.TGUpdatesReceiver, 0, 2)
-	if notifyWanted {
-		telegramReceivers = append(telegramReceivers, tg)
-	}
 	if telegramAuth != nil {
 		// ProcessUpdate owns the auth handler's request state when the shared dispatcher is used.
 		// Set it up before the HTTP server can accept a login: the dispatcher's first poll is
@@ -1998,10 +1994,9 @@ func (s *ServerCommand) startTelegramAuthAndNotify(
 		if err := telegramAuth.ProcessUpdate(ctx, `{"ok":true,"result":[]}`); err != nil {
 			return nil, fmt.Errorf("failed to set up telegram auth update receiver: %w", err)
 		}
-		telegramReceivers = append(telegramReceivers, telegramAuth)
 	}
 	// start bot messages receiver for both notify and auth services
-	go providers.DispatchTelegramUpdates(ctx, tg, telegramReceivers, time.Second*5)
+	go providers.DispatchTelegramUpdates(ctx, tg, telegramReceivers(tg, notifyWanted, telegramAuth), time.Second*5)
 
 	return tg, nil
 }

@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/mail"
@@ -744,4 +745,21 @@ func TestEmail_AdminEditMarked(t *testing.T) {
 	assert.Equal(t, `New comment to your site for "test_title"`, msg.subject)
 	assert.Contains(t, msg.body, ">New comment from test_user on your site")
 	assert.NotContains(t, msg.body, "Edited")
+}
+
+// TestEmail_AdminMailNeedsNoToken builds a message while the unsubscribe token can't be signed: admin mail has no
+// unsubscribe link and goes out, while a reader's mail, which needs the link, fails
+func TestEmail_AdminMailNeedsNoToken(t *testing.T) {
+	email, err := NewEmail(EmailParams{TokenGenFn: func(_, _, _ string) (string, error) { return "", errors.New("no key") }}, ntf.SMTPParams{})
+	require.NoError(t, err)
+	req := Request{
+		Comment: store.Comment{ID: "2", ParentID: "1", Text: "<p>reply</p>", User: store.User{ID: "u2", Name: "commenter"},
+			Locator: store.Locator{SiteID: "remark", URL: "https://blog.example/post"}},
+		parent: store.Comment{ID: "1", Text: "<p>parent</p>", User: store.User{ID: "u1", Name: "author"}},
+	}
+	msg, err := email.buildMessageFromRequest(req, "admin@example.org", true)
+	require.NoError(t, err, "admin mail")
+	assert.Empty(t, msg.unsubscribeLink)
+	_, err = email.buildMessageFromRequest(req, "reader@example.org", false)
+	assert.Error(t, err, "reader mail")
 }
