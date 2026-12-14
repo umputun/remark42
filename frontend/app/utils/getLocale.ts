@@ -1,22 +1,10 @@
 import supportedLocales from '../../tasks/supportedLocales.json' with { type: 'json' };
-
-/**
- * The codes the widget took for two languages before it used standard language tags. A page that
- * still passes one gets the catalogue, the document language and the dates of the standard tag.
- */
-const LEGACY_LOCALES: Readonly<Record<string, string>> = {
-  ua: 'uk',
-  bp: 'pt-BR',
-};
+import { LEGACY_LOCALES, own } from './legacy-locales.ts';
 
 /** The name of every catalogue, spelt as its file is named, keyed by that name in lower case. */
 const CATALOGUES: Readonly<Record<string, string>> = Object.fromEntries(
   supportedLocales.map((name) => [name.toLowerCase(), name]),
 );
-
-function own(table: Readonly<Record<string, string>>, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(table, key);
-}
 
 /**
  * The standard tag of a locale the host page passes, `ua` and `bp` included; English when none is

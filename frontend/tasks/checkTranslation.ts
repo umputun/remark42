@@ -1,8 +1,18 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 
 import { droppedKeys, type Extraction, extractMessages, sourcesIn } from './extract-messages.ts';
-import { app, type Catalogue, locales, readCatalogue } from './translations.ts';
+import {
+  app,
+  type Catalogue,
+  FRAME_NAME_IDS,
+  frameNamesPath,
+  frameNamesSource,
+  locales,
+  missingFrameNameIds,
+  readCatalogue,
+} from './translations.ts';
 
 /**
  * What is wrong with the keys of the catalogues, against the messages the source defines.
@@ -142,12 +152,41 @@ export function valueErrors(catalogues: Record<string, Catalogue>): string[] {
   return errors;
 }
 
+/**
+ * What is wrong with the frame names the embed script carries: a message that names a frame and is
+ * gone from the source, or a table that differs from the one the catalogues give.
+ */
+export function frameNameErrors(
+  extraction: Extraction,
+  catalogues: Record<string, Catalogue>,
+  written: string,
+): string[] {
+  const errors = FRAME_NAME_IDS.filter((id) => !(id in extraction.messages)).map(
+    (id) => `"${id}" names a frame in app/common/frame-names.ts but is no longer in the source.`,
+  );
+  // without its messages the table the catalogues give cannot be written, and the errors above say why
+  if (errors.length || missingFrameNameIds(catalogues.en).length) {
+    return errors;
+  }
+  if (written !== frameNamesSource(catalogues)) {
+    errors.push(
+      `app/common/frame-names.ts does not match the catalogues. Run "deno task translation:generate" in frontend and commit it.`,
+    );
+  }
+
+  return errors;
+}
+
 function main(): void {
   // the messages as the source has them now, read the way translation:extract reads them.
   // Nothing is written, so the check runs on a checkout it cannot write to
   const extraction = extractMessages(sourcesIn(join(app, 'app')));
   const catalogues = Object.fromEntries(locales.map((locale) => [locale, readCatalogue(locale)]));
-  const errors = [...keyErrors(extraction, catalogues), ...valueErrors(catalogues)];
+  const errors = [
+    ...keyErrors(extraction, catalogues),
+    ...valueErrors(catalogues),
+    ...frameNameErrors(extraction, catalogues, readFileSync(frameNamesPath, 'utf8')),
+  ];
 
   if (errors.length) {
     console.error(errors.join(`\n`));

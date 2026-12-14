@@ -500,6 +500,52 @@ func TestA11y_FramesAreNamedInTheReadersLanguage(t *testing.T) {
 	})
 }
 
+// TestA11y_FramesAreNamedInTheReadersLanguageBeforeTheyLoad covers the name a frame gets from the page that creates
+// it, which VoiceOver in Safari keeps after the document renames the frame. The frames' documents are answered with an
+// error here, so no document is there to post a name, and the name each frame has is the one the page gave it
+func TestA11y_FramesAreNamedInTheReadersLanguageBeforeTheyLoad(t *testing.T) {
+	t.Parallel()
+
+	failFrames := func(t *testing.T, page playwright.Page, profileOnly bool) *atomic.Bool {
+		t.Helper()
+		var failed atomic.Bool
+		require.NoError(t, page.Route("**/web/iframe.html?**", func(route playwright.Route) {
+			if !profileOnly || strings.Contains(route.Request().URL(), "page=profile") {
+				failed.Store(true)
+				_ = route.Fulfill(playwright.RouteFulfillOptions{Status: new(http.StatusBadGateway), Body: "Bad Gateway"})
+				return
+			}
+			_ = route.Fallback()
+		}))
+		return &failed
+	}
+
+	page := newPage(t)
+	failed := failFrames(t, page, false)
+	embedConfig(t, page, map[string]any{"locale": "ru"})
+	eventually(t, waitTimeout, "the comments frame was not asked for, so nothing failed", failed.Load)
+	title, err := pollAttr(page.Locator("#remark42 iframe"), "title")
+	require.NoError(t, err)
+	assert.Equal(t, "Комментарии | Remark42", title, "the page created the comments frame without the reader's name for it")
+
+	url := threadURL(t)
+	text := "a comment whose author has a profile " + runID
+	seedComment(t, url, text, "")
+	page = newPage(t)
+	stubSignedOut(t, page)
+	failed = failFrames(t, page, true)
+	embedConfig(t, page, map[string]any{"url": url, "locale": "ru"})
+	frame := widget(t, page)
+	require.NoError(t, comment(frame, text).Locator(".comment-username").Click())
+	eventually(t, waitTimeout, "the profile frame was not asked for, so nothing failed", failed.Load)
+	title, err = pollAttr(page.Locator(`iframe[src*="page=profile"]`), "title")
+	require.NoError(t, err)
+	label, err := pollAttr(page.Locator(`[role="dialog"]`), "aria-label")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Профиль | Remark42", "Профиль | Remark42"}, []string{title, label},
+		"the page created the profile frame and its dialog without the reader's name for them")
+}
+
 // TestA11y_FoldedCommentAtTheDeepestLevelOpens covers a comment folded at the deepest level of the
 // thread, where the thread above draws its replies after it: it had no control to open it from the
 // keyboard, as the control was kept for the levels above. Opened, it loses the control, and the focus
