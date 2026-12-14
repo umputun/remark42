@@ -13,6 +13,9 @@ let opener: () => HTMLIFrameElement | null = () => null;
 /** the elements of the page this module made inert, and only those, to give back */
 let madeInert: Element[] = [];
 
+/** whether a profile is open and not closing: a frame that reports itself mounted after its close changes nothing */
+let open = false;
+
 /**
  * Takes the page behind the profile out of reach while the profile is open: the keyboard, a
  * screen reader's cursor and the pointer stay in the dialog, as they do with a modal dialog of the
@@ -22,11 +25,13 @@ function makePageInert() {
   restorePage();
   madeInert = Array.from(document.body.children).filter((el) => el !== root && !(el as HTMLElement).inert);
   madeInert.forEach((el) => ((el as HTMLElement).inert = true));
+  root?.setAttribute('aria-modal', 'true');
 }
 
 function restorePage() {
   madeInert.forEach((el) => ((el as HTMLElement).inert = false));
   madeInert = [];
+  root?.removeAttribute('aria-modal');
 }
 
 /** puts the focus back in the widget, on the control the profile was opened with */
@@ -76,7 +81,7 @@ function createFragment(params: ProfileRequest & Record<string, string | unknown
 
   // a site's router that replaces the body takes the dialog with it
   if (!root?.isConnected) {
-    root = createElement('div', styles.root, { role: 'dialog', 'aria-modal': 'true', 'aria-label': PROFILE_TITLE });
+    root = createElement('div', styles.root, { role: 'dialog', 'aria-label': PROFILE_TITLE });
     document.body.appendChild(root);
   }
   // a dialog used again keeps no name from the widget that opened it last, until the new frame gives its own
@@ -84,7 +89,9 @@ function createFragment(params: ProfileRequest & Record<string, string | unknown
 
   root.appendChild(iframe);
   setStyles(root, { ...styles.rootShown, transition: reducedMotion() ? 'none' : styles.root.transition });
-  makePageInert();
+  // the page stays in reach until the frame reports its profile mounted: a frame that fails to load, or whose
+  // document stops before the profile, has no Escape and no close button, and the page is the only way out
+  restorePage();
 }
 
 function animateAppear(): void {
@@ -155,12 +162,20 @@ export function openProfile(
   from: () => HTMLIFrameElement | null = () => null,
 ) {
   opener = from;
+  open = true;
   // a profile opened again while the last one fades: the fade must not take the new one away
   cancelClosing();
   setStyles(document.body, { overflow: 'hidden' });
   createFragment(params);
   animateAppear();
   window.addEventListener('keydown', handleKeydown);
+}
+
+/** the profile frame drew its profile and listens for Escape, so the page behind it can go out of reach */
+export function profileMounted() {
+  if (open) {
+    makePageInert();
+  }
 }
 
 /** names the profile frame and its dialog in the reader's language, as the frame reports it */
@@ -181,6 +196,7 @@ export function ownsWindow(source: MessageEventSource | null): boolean {
 }
 
 export function closeProfile() {
+  open = false;
   window.removeEventListener('keydown', handleKeydown);
   // the page is back at once, so the focus can go back to it while the profile fades
   restorePage();
@@ -200,6 +216,7 @@ export function closeProfile() {
  * have nobody to talk to: its sign-out is a message to that widget, and so is its close button
  */
 export function removeProfile() {
+  open = false;
   window.removeEventListener('keydown', handleKeydown);
   cancelClosing();
   restorePage();
