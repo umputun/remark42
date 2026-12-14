@@ -139,6 +139,62 @@ func TestA11y_SendingClosesTheEmojiList(t *testing.T) {
 	assert.Empty(t, v, "Tab after sending put an emoji into the empty field")
 }
 
+// TestA11y_UploadClosesTheEmojiList covers an image pasted while the emoji list is open: the field keeps the
+// focus and is read-only while the image uploads, so the upload closes the list. Left open, Tab or Enter would
+// put an emoji into the text while the upload's placeholder waits at a fixed place in it
+func TestA11y_UploadClosesTheEmojiList(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	// a reader who may upload images, which anonymous readers may not, signs in on the stack's name, which
+	// only the browser resolves: the config is changed through the probe's address
+	rewritten := configWith(t, page, baseURL, probeURL, map[string]any{"emoji_enabled": true})
+	frame := openThread(t, page)
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	signInDev(t, page, frame)
+	form := frame.Locator(commentFormSel).First()
+	field := form.Locator("textarea")
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	held := make(chan struct{}, 1)
+	require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {
+		select {
+		case held <- struct{}{}:
+		default:
+		}
+		<-release
+		_ = route.Continue()
+	}))
+
+	require.NoError(t, field.Click())
+	require.NoError(t, field.PressSequentially("an image and :smi"))
+	waitVisible(t, form.Locator(`[role="option"]`).First())
+	_, err := field.Evaluate(`(el) => {
+		const data = new DataTransfer();
+		data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'pasted.png', { type: 'image/png' }));
+		el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+	}`, nil)
+	require.NoError(t, err)
+	select {
+	case <-held:
+	case <-time.After(waitTimeout):
+		t.Fatal("the pasted image was not uploaded")
+	}
+
+	n, err := form.Locator(`[role="option"]`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "the emoji list stayed open while the image uploaded")
+	before, err := field.InputValue()
+	require.NoError(t, err)
+	require.NoError(t, field.Press("Tab"))
+	after, err := field.InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "Tab during the upload put an emoji into the text")
+}
+
 // TestA11y_PasteWhileSendingStartsNoUpload covers an image pasted into the field while a comment is sent:
 // the field is read-only and keeps the focus, and the paste starts no upload into a text the send is
 // about to clear

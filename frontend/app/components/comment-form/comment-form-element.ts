@@ -463,6 +463,9 @@ export function mountCommentForm(
     // a human-readable size limit, such as 5.00MB
     const maxImageSize = `${(StaticStore.config.max_image_size / 1024 / 1024).toFixed(2)}MB`;
 
+    // the field keeps the focus while the images upload, so no blur closes the emoji list: a key that picks
+    // from it would move the text the placeholders are put into
+    completion?.close();
     setState({
       errorLock: true,
       errorMessage: null,
