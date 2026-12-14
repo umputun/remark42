@@ -361,6 +361,8 @@ export function mountProfile(anchor: Node) {
   setStyles(document.documentElement, pageStyles);
   setStyles(document.body, pageStyles);
   document.addEventListener('keydown', handleKeydown);
+  // the page keeps the content behind the profile in reach until now, as the frame had no way to close before
+  postMessageToParent({ profileMounted: true });
 
   appear();
   fetchComments();

@@ -9,6 +9,8 @@ type ParentMessage = {
   height?: number;
   signout?: true;
   profile?: ProfileRequest | null;
+  /** the profile frame drew its profile and closes on Escape: the page behind it may go out of reach */
+  profileMounted?: true;
 };
 
 type ChildMessage = {

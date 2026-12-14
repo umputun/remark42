@@ -2,7 +2,7 @@ import { COMMENT_NODE_CLASSNAME_PREFIX, NODE_ID } from './common/constants.confi
 import { parseMessage, postMessageToIframe } from './utils/post-message.ts';
 import { createIframe } from './utils/create-iframe.ts';
 import type { Theme, ThemeSetting } from './common/types.ts';
-import { closeProfile, nameProfile, openProfile, ownsWindow, removeProfile } from './profile.ts';
+import { closeProfile, nameProfile, openProfile, ownsWindow, profileMounted, removeProfile } from './profile.ts';
 
 // marks the iframes this module builds, so a createInstance can tell one no widget owns any more,
 // such as one copied in with the element's markup, from a loading placeholder the integrator left
@@ -249,6 +249,10 @@ function createInstance(config: typeof window.remark_config, auto = false): Hand
       } else {
         requestAnimationFrame(() => requestAnimationFrame(scroll));
       }
+    }
+
+    if (data.profileMounted === true) {
+      profileMounted();
     }
 
     if (typeof data.profile === 'object') {

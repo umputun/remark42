@@ -5,6 +5,8 @@ package e2e
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -191,14 +193,22 @@ func TestA11y_ProfileIsModalAndGivesTheFocusBack(t *testing.T) {
 		waitVisible(t, page.Locator(`iframe[src*="page=profile"]`).First())
 		profile := page.FrameLocator(`iframe[src*="page=profile"]`)
 
-		modal, err := page.Evaluate(`() => {
-			const dialog = document.querySelector('[role="dialog"]');
-			const others = Array.from(document.body.children).filter((el) => el !== dialog);
-			return { modal: dialog && dialog.getAttribute('aria-modal'), notInert: others.filter((el) => !el.inert).map((el) => el.tagName) };
-		}`)
-		require.NoError(t, err)
-		got, _ := json.Marshal(modal)
-		assert.JSONEq(t, `{"modal":"true","notInert":[]}`, string(got), "the page behind the profile is still in reach")
+		// the page goes out of reach once the frame reports the profile mounted, a moment after the frame shows
+		var modal string
+		eventually(t, waitTimeout, "the page behind the profile is still in reach", func() bool {
+			v, perr := page.Evaluate(`() => {
+				const dialog = document.querySelector('[role="dialog"]');
+				const others = Array.from(document.body.children).filter((el) => el !== dialog);
+				return { modal: dialog && dialog.getAttribute('aria-modal'), notInert: others.filter((el) => !el.inert).map((el) => el.tagName) };
+			}`)
+			if perr != nil {
+				return false
+			}
+			got, _ := json.Marshal(v)
+			modal = string(got)
+			return modal == `{"modal":"true","notInert":[]}`
+		})
+		t.Logf("the dialog once the profile mounted: %s", modal)
 
 		eventually(t, waitTimeout, "the focus did not start on the profile's close button", func() bool {
 			v, ferr := profile.Locator("body").Evaluate(`() => document.activeElement && document.activeElement.title`, nil)
@@ -337,6 +347,8 @@ func TestA11y_ProfileOpensAgainAfterItsDialogLeftThePage(t *testing.T) {
 	})
 	require.NoError(t, page.Keyboard().Press("Enter"))
 	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`).First())
+	// the page goes out of reach once the profile mounted, which is when it focuses its close button
+	closeFocused("the focus did not start on the close button of the profile opened again")
 
 	state, err := page.Evaluate(`() => {
 		const dialog = document.querySelector('[role="dialog"]');
@@ -351,7 +363,6 @@ func TestA11y_ProfileOpensAgainAfterItsDialogLeftThePage(t *testing.T) {
 	assert.JSONEq(t, `{"inDialog":true,"notInert":[],"dialogInert":false}`, string(got),
 		"the profile opened after its dialog left the page is not a working dialog")
 
-	closeFocused("the focus did not start on the close button of the profile opened again")
 	require.NoError(t, page.Keyboard().Press("Escape"))
 	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile opened again")
 	inert, err := page.Evaluate(`() => document.querySelectorAll('[inert]').length`)
@@ -371,9 +382,10 @@ func TestA11y_ProfileLeavesNoInertPageInTurbosCache(t *testing.T) {
 	signInAnon(t, page, frame, anonName("a11yturbo"))
 	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
 	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`).First())
-	inert, err := page.Evaluate(`() => document.querySelectorAll('[inert]').length`)
-	require.NoError(t, err)
-	require.NotEqualValues(t, 0, inert, "the open profile made nothing inert, so the cache below would say nothing")
+	eventually(t, waitTimeout, "the open profile made nothing inert, so the cache below would say nothing", func() bool {
+		v, perr := page.Evaluate(`() => document.querySelectorAll('[inert]').length`)
+		return perr == nil && v != 0
+	})
 
 	// what Turbo does as it leaves the page: the event, then a copy of the body
 	snapshot, err := page.Evaluate(`() => {
@@ -389,6 +401,139 @@ func TestA11y_ProfileLeavesNoInertPageInTurbosCache(t *testing.T) {
 	got, _ := json.Marshal(snapshot)
 	assert.JSONEq(t, `{"inert":0,"profile":0,"overflow":""}`, string(got),
 		"the page Turbo keeps for Back and Forward holds the open profile or inert content")
+}
+
+// TestA11y_ProfileThatFailsToLoadLeavesThePageInReach covers a profile frame that never shows the profile, here
+// because the server answers its document with 502, as it may when the reader lost the connection too. The frame
+// has no Escape and no close button then, and the page behind the profile was made inert as the profile opened, so
+// a keyboard reader could neither close the profile nor reach the page. The page now goes out of reach only once
+// the frame reports the profile mounted
+func TestA11y_ProfileThatFailsToLoadLeavesThePageInReach(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("a11ynoprofile"))
+	_, err := page.Evaluate(`() => {
+		const control = document.createElement('button');
+		control.id = 'host-control';
+		control.textContent = 'Host page control';
+		document.body.prepend(control);
+	}`)
+	require.NoError(t, err)
+	var failed atomic.Bool
+	require.NoError(t, page.Route("**/web/iframe.html?**", func(route playwright.Route) {
+		if strings.Contains(route.Request().URL(), "page=profile") {
+			failed.Store(true)
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Status: new(http.StatusBadGateway), Body: "Bad Gateway"})
+			return
+		}
+		_ = route.Fallback()
+	}))
+
+	opener := frame.Locator(`[title="Open your profile"]`)
+	require.NoError(t, opener.Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`).First())
+	eventually(t, waitTimeout, "the profile frame was not asked for, so nothing failed", failed.Load)
+	// with no document to report itself, the frame shows on a timer and takes the focus then
+	eventually(t, waitTimeout, "the focus did not go to the profile frame", func() bool {
+		v, perr := page.Evaluate(`() => document.activeElement && document.activeElement.matches('iframe[src*="page=profile"]')`)
+		return perr == nil && v == true
+	})
+
+	state, err := page.Evaluate(`() => {
+		const dialog = document.querySelector('[role="dialog"]');
+		return { inert: document.querySelectorAll('[inert]').length, modal: dialog && dialog.getAttribute('aria-modal') };
+	}`)
+	require.NoError(t, err)
+	got, _ := json.Marshal(state)
+	assert.JSONEq(t, `{"inert":0,"modal":null}`, string(got),
+		"the page behind a profile that never loaded is out of reach, and the frame has no way to close")
+
+	// the way out a keyboard reader has: back to the page, where Escape closes the profile. The browser here keeps
+	// Tab inside a frame with nothing to focus, so the focus goes to a control of the page directly, which an
+	// inert page refuses
+	focused, err := page.Evaluate(`() => {
+		const control = document.querySelector('#host-control');
+		control.focus();
+		return document.activeElement === control;
+	}`)
+	require.NoError(t, err)
+	require.Equal(t, true, focused, "a control of the page behind the profile takes no focus")
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape on the page did not close the profile")
+}
+
+// TestA11y_ProfileMountedAfterItClosedLeavesThePageInReach covers a profile closed before its frame got as far as
+// showing it. The frame lives on while the overlay fades, and the report that the profile mounted, arriving then,
+// must not take the page out of reach behind a profile that is going away. The fade-out is slowed here, and the
+// frame's config request is held until the profile has closed
+func TestA11y_ProfileMountedAfterItClosedLeavesThePageInReach(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("a11ylatemount"))
+	var held atomic.Bool
+	release := make(chan struct{})
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		if f := route.Request().Frame(); f != nil && strings.Contains(f.URL(), "page=profile") {
+			held.Store(true)
+			<-release
+		}
+		_ = route.Fallback()
+	}))
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+
+	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+	waitVisible(t, page.Locator(`iframe[src*="page=profile"]`).First())
+	eventually(t, waitTimeout, "the profile frame did not ask for the config, so nothing was held", held.Load)
+	// the fade-in runs to its end at its own pace, and only the fade-out is slowed: a fade-out that reverses a
+	// fade-in under way is cut as short as the part of it that ran
+	eventually(t, waitTimeout, "the profile never finished fading in", func() bool {
+		v, perr := page.Evaluate(`() => {
+			const dialog = document.querySelector('[role="dialog"]');
+			return dialog.getAnimations().length === 0 && getComputedStyle(dialog).opacity === '1';
+		}`)
+		return perr == nil && v == true
+	})
+	_, err := page.Evaluate(`() => {
+		const style = document.createElement('style');
+		style.textContent = '[role="dialog"] { transition-duration: 10s !important; }';
+		document.head.append(style);
+	}`)
+	require.NoError(t, err)
+
+	// Escape on the page, where the focus is not: the frame has no listener of its own yet
+	_, err = page.Evaluate(`() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }))`)
+	require.NoError(t, err)
+	close(release)
+
+	// the profile sets its page's height as it mounts, right before it reports the mount
+	profile := page.FrameLocator(`iframe[src*="page=profile"]`)
+	eventually(t, waitTimeout, "the profile never mounted in the frame while the overlay faded", func() bool {
+		v, ferr := profile.Locator("html").Evaluate(`el => el.style.height`, nil)
+		return ferr == nil && v == "100%"
+	})
+	// the report reaches the page as a message, which the page handles in a later task
+	state, err := page.Evaluate(`() => new Promise((resolve) => setTimeout(() => {
+		const dialog = document.querySelector('[role="dialog"]');
+		resolve({
+			fading: dialog !== null && getComputedStyle(dialog).display !== 'none',
+			inert: document.querySelectorAll('[inert]').length,
+		});
+	}, 300))`)
+	require.NoError(t, err)
+	got, _ := json.Marshal(state)
+	assert.JSONEq(t, `{"fading":true,"inert":0}`, string(got),
+		"the page went out of reach behind a profile that had closed, or the overlay was gone before the check")
 }
 
 // TestA11y_ProfileClosesAtOnceUnderReducedMotion covers a reader who asked for less motion: the
