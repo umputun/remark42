@@ -4,10 +4,11 @@
 // its focus, caret and undo history while the form redraws.
 
 import { getPreview as fetchPreview, uploadImage as sendImage } from '../../common/api.ts';
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import { classes, element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
 import { intl } from '../../common/intl.ts';
 import { sizeImages } from '../../common/sized-images.ts';
-import { isEmailSubscription, isRssSubscription, isTelegramSubscription, pageTitle } from '../../common/settings.ts';
+import { replyChannels } from '../../common/reply-channels.ts';
+import { isRssSubscription, pageTitle } from '../../common/settings.ts';
 import { StaticStore } from '../../common/static-store.ts';
 import { errorMessages, extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
@@ -20,6 +21,7 @@ import { mountSubscribeByTelegram } from './__subscribe-by-telegram/subscribe-by
 import { messages } from './comment-form.messages.ts';
 import { getPersistedComment, removePersistedComment, updatePersistedComments } from './comment-form.persist.ts';
 import { emojiCompletion } from './emoji-completion.ts';
+import { isSubscribedMessage, messages as lineMessages, repliesMessage } from './subscription-line.ts';
 import { markdownToolbar } from './markdown-toolbar-element.ts';
 import type { Image, User } from '../../common/types.ts';
 
@@ -77,6 +79,8 @@ function mounted<T extends { update: (...args: never[]) => void; destroy: () => 
       }
       return current.root;
     },
+    /** the part while it is shown */
+    part: () => current?.part ?? null,
     destroy() {
       current?.part.destroy();
       current = null;
@@ -190,10 +194,32 @@ export function mountCommentForm(
     (Array.isArray(tip) ? tip : [tip]).map((part) => (part instanceof Node ? part : String(part))),
   );
 
-  const subscribeBy = document.createTextNode(`${intl.formatMessage(messages.subscribeBy)} `);
-  const or = ` ${intl.formatMessage(messages.subscribeOr)} `;
-  const orBeforeEmail = document.createTextNode(or);
-  const orBeforeTelegram = document.createTextNode(or);
+  const replies = element('div', { class: 'comment-form-replies' });
+  const tick = svgElement(
+    'svg',
+    {
+      class: 'comment-form-replies-icon',
+      width: '11',
+      height: '9',
+      viewBox: '0 0 11 9',
+      xmlns: SVG_NS,
+      'aria-hidden': 'true',
+    },
+    [
+      svgElement('path', {
+        d: 'M1 4.5l3 3 6-6.5',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '1.8',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      }),
+    ],
+  );
+  const feed = element('div', { class: 'comment-form-feed' });
+  /** what each sentence was last drawn from, so a redraw that changes nothing keeps its nodes */
+  let drawnReplies: unknown[] = [];
+  let drawnFeed: unknown[] = [];
 
   const signIn = mounted((node) => mountSignIn(node));
   const rssSubscription = mounted((node) => mountSubscribeByRss(node, props.user));
@@ -443,32 +469,82 @@ export function mountCommentForm(
   }
 
   /**
-   * The subscriptions after the markdown tip, as text and their dropdowns: none when the page
-   * turned them all off, and null when they are not wanted, which takes down any that were shown.
+   * Fills a sentence with its text and its controls, the tag of each control in the message
+   * becoming the control with the tagged text on it. Kept as it is while nothing it is drawn from
+   * changed, so an open panel stays where it is.
    */
-  function renderSubscriptions(wanted: boolean) {
-    const { config } = StaticStore;
-    const byEmail = Boolean(config.email_notifications && isEmailSubscription);
-    const byTelegram = Boolean(config.telegram_notifications && isTelegramSubscription);
-    const byRss = isRssSubscription;
+  function fillSentence(
+    node: HTMLDivElement,
+    drawn: unknown[],
+    key: keyof typeof lineMessages,
+    controls: Record<string, { root: HTMLDivElement | null; retitle: (title: string) => void }>,
+    lead: Node[] = [],
+  ): unknown[] {
+    const from = [key, props.user, ...Object.values(controls).map((control) => control.root)];
+    if (from.length === drawn.length && from.every((value, i) => value === drawn[i])) {
+      return drawn;
+    }
+    const handlers: Record<string, (chunk: string) => Node> = {};
+    for (const [tag, control] of Object.entries(controls)) {
+      handlers[tag] = (chunk) => {
+        control.retitle(chunk);
+        return control.root as HTMLDivElement;
+      };
+    }
+    const text = intl.formatMessage(lineMessages[key], handlers);
+    const parts = (Array.isArray(text) ? text : [text]).map((part) =>
+      part instanceof Node ? part : document.createTextNode(String(part))
+    );
+    placeChildren(node, [...lead, ...parts]);
+    return from;
+  }
 
-    const rssRoot = rssSubscription.place(wanted && byRss, (part) => part.update(props.user));
-    const emailRoot = emailSubscription.place(wanted && byEmail, (part) => part.update(props.user));
-    const telegramRoot = telegramSubscription.place(wanted && byTelegram, (part) => part.update(props.user));
+  /**
+   * The sentences after the markdown tip: replies to the reader by email or Telegram, in the form
+   * of a new comment and of a reply, and the page's feed, in the form of a new comment only. None
+   * when the page turned them all off, and null when they are not wanted, which takes down any
+   * controls that were shown.
+   */
+  function renderSubscriptions(mode: CommentFormProps['mode'] | 'none') {
+    const { user } = props;
+    const main = mode === 'main';
+    const wanted = main || mode === 'reply';
+    const { email: byEmail, telegram: byTelegram } = replyChannels();
+    const byRss = main && isRssSubscription;
+
+    const rssRoot = rssSubscription.place(wanted && byRss, (part) => part.update(user));
+    const emailRoot = emailSubscription.place(wanted && byEmail, () => undefined);
+    const telegramRoot = telegramSubscription.place(wanted && byTelegram, () => undefined);
     if (!wanted) {
+      drawnReplies = [];
+      drawnFeed = [];
       return null;
     }
-    if (!byRss && !byEmail && !byTelegram) {
-      return [];
+
+    const sentences: Node[] = [];
+    const key = repliesMessage({
+      email: byEmail,
+      telegram: byTelegram,
+      emailOn: Boolean(user?.email_subscription),
+      telegramOn: Boolean(user?.telegram_subscription),
+    });
+    if (key) {
+      const subscribed = isSubscribedMessage(key);
+      drawnReplies = fillSentence(replies, drawnReplies, key, {
+        email: { root: emailRoot, retitle: (title) => emailSubscription.part()?.update(user, title) },
+        telegram: { root: telegramRoot, retitle: (title) => telegramSubscription.part()?.update(user, title) },
+      }, subscribed ? [tick] : []);
+      sentences.push(replies);
+    } else {
+      drawnReplies = [];
     }
-    return [
-      subscribeBy,
-      rssRoot,
-      byRss && byEmail ? orBeforeEmail : null,
-      emailRoot,
-      (byRss && byTelegram) || (byEmail && byTelegram) ? orBeforeTelegram : null,
-      telegramRoot,
-    ].filter((node) => node !== null);
+    if (byRss) {
+      drawnFeed = fillSentence(feed, drawnFeed, 'feed', { rss: { root: rssRoot, retitle: () => undefined } });
+      sentences.push(feed);
+    } else {
+      drawnFeed = [];
+    }
+    return sentences;
   }
 
   function renderErrors() {
@@ -545,13 +621,15 @@ export function mountCommentForm(
       submitButton.textContent = state.buttonText || intl.formatMessage(labels[mode || 'main']);
       submitButton.disabled = state.isDisabled;
       placeChildren(buttons, simple ? [submitButton] : [previewButton, submitButton]);
-      const subscriptions = renderSubscriptions(mode === 'main');
-      if (subscriptions) {
-        placeChildren(rss, [markdownTip, ...subscriptions]);
+      const subscriptions = renderSubscriptions(mode ?? 'none');
+      // the form of a new comment keeps its markdown tip; a reply form only gains the line about replies
+      const footer = subscriptions === null ? null : mode === 'reply' ? subscriptions : [markdownTip, ...subscriptions];
+      if (footer) {
+        placeChildren(rss, footer);
       }
-      placeChildren(actions, subscriptions ? [buttons, rss] : [buttons]);
+      placeChildren(actions, footer && footer.length > 0 ? [buttons, rss] : [buttons]);
     } else {
-      renderSubscriptions(false);
+      renderSubscriptions('none');
       placeChildren(actions, [signInRoot as HTMLDivElement, markdownTip]);
     }
 

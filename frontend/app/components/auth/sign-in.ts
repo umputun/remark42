@@ -32,6 +32,7 @@ import { messages } from './auth.messages.ts';
 import { signInErrorText } from './sign-in-error.ts';
 import { prepareHandoff } from './auth.handoff.ts';
 import { getProviders, getTokenInvalidReason, isCompleteToken, persistEmail } from './auth.utils.ts';
+import { sha1Hex } from '../../common/sha1.ts';
 import type { User } from '../../common/types.ts';
 
 const USERNAME_PATTERN = String.raw`\s*[\p{L}\d_.\-][\p{L}\d _.\-]{1,62}[\p{L}\d_.\-]\s*`;
@@ -434,6 +435,11 @@ export function mountSignIn(root: HTMLElement) {
       try {
         const user = await getSignedInUser();
         signedIn = true;
+        // the link in the email signed in the account of the address typed here; a session from
+        // another tab is another account, and the address is not kept for it
+        if (sentTo && user.id === `email_${sha1Hex(sentTo)}`) {
+          persistEmail(sentTo);
+        }
         signin(user);
       } catch (e) {
         // a refusal is the answer for this cookie, and the token from the email still works. A

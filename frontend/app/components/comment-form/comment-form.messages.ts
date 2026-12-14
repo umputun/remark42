@@ -61,12 +61,4 @@ export const messages = defineMessages({
     id: 'commentForm.notice-about-styling',
     defaultMessage: '<a>Markdown</a> can be used for formatting',
   },
-  subscribeBy: {
-    id: 'commentForm.subscribe-by',
-    defaultMessage: 'Subscribe by',
-  },
-  subscribeOr: {
-    id: 'commentForm.subscribe-or',
-    defaultMessage: 'or',
-  },
 });

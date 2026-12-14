@@ -330,11 +330,11 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Comment form
 
-`comment-form`, `comment-form_simple`, `comment-form_reply`, `comment-form-control-panel`, `comment-form-field-wrapper`, `comment-form-field`, `comment-form-counter`, `comment-form-error`, `comment-form-actions`, `comment-form-button`, `comment-form-rss`, `comment-form-preview-wrapper`, `comment-form-preview`, `comment-form-markdown`, `comment-form-markdown-link`, `markdown-toolbar`, `markdown-toolbar-file-input`, `markdown-toolbar-item`, `markdown-toolbar-icon`, `markdown-toolbar-group`, `text-expander`, `text-expander-item`, `text-expander-emoji`
+`comment-form`, `comment-form_simple`, `comment-form_reply`, `comment-form-control-panel`, `comment-form-field-wrapper`, `comment-form-field`, `comment-form-counter`, `comment-form-error`, `comment-form-actions`, `comment-form-button`, `comment-form-rss`, `comment-form-replies`, `comment-form-replies-icon`, `comment-form-feed`, `comment-form-preview-wrapper`, `comment-form-preview`, `comment-form-markdown`, `comment-form-markdown-link`, `markdown-toolbar`, `markdown-toolbar-file-input`, `markdown-toolbar-item`, `markdown-toolbar-icon`, `markdown-toolbar-group`, `text-expander`, `text-expander-item`, `text-expander-emoji`
 
 ### Subscriptions
 
-`subscribe-by-email`, `subscribe-by-email-subscribed`, `subscribe-by-email-unsubscribed`, `subscribe-by-email-title`, `subscribe-by-email-description`, `subscribe-by-email-button`, `subscribe-by-email-preloader`, `subscribe-by-email-token-input`, `subscribe-by-email-error`, `subscribe-by-rss-dropdown`, `subscribe-by-rss-link`, `subscribe-by-telegram`, `subscribe-by-telegram-preloader`, `telegram`, `telegram-qr`, `telegram-submit`
+`subscribe-by-email`, `subscribe-by-email-subscribed`, `subscribe-by-email-unsubscribed`, `subscribe-by-email-title`, `subscribe-by-email-description`, `subscribe-by-email-button`, `subscribe-by-email-preloader`, `subscribe-by-email-token-input`, `subscribe-by-email-error`, `subscribe-by-rss-dropdown`, `subscribe-by-rss-link`, `subscribe-by-telegram`, `subscribe-by-telegram-preloader`, `telegram`, `telegram-qr`, `telegram-submit`, `subscription-offer`, `subscription-offer-close`, `subscription-offer-title`, `subscription-offer-text`, `subscription-offer-row`, `subscription-offer-address`, `subscription-offer-button`, `subscription-offer-preloader`, `subscription-offer-telegram`, `subscription-offer-more`, `subscription-offer-decline`, `subscription-offer-error`
 
 ### Sign-in
 

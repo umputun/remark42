@@ -22,17 +22,40 @@ describe('the reader', () => {
   it('records the subscription without disturbing the rest of the user', () => {
     const s = lists({ user: person('github_1') });
 
-    setSubscribed(s, true);
+    setSubscribed(s, 'email', true);
 
     assert.equal(s.user?.email_subscription, true);
     assert.equal(s.user?.id, 'github_1');
+  });
+
+  it('marks a Telegram subscription on the reader, leaving the email one alone', () => {
+    const s = lists({ user: { ...person('github_1'), email_subscription: true } });
+
+    setSubscribed(s, 'telegram', true);
+    assert.equal(s.user?.telegram_subscription, true);
+    assert.equal(s.user?.email_subscription, true);
+
+    setSubscribed(s, 'email', false);
+    assert.equal(s.user?.email_subscription, false);
+    assert.equal(s.user?.telegram_subscription, true);
+  });
+
+  // the parts draw again by identity, so an answer that changes nothing keeps the reader's object
+  it('keeps the reader when the subscription is as it was', () => {
+    const someone = { ...person('github_1'), telegram_subscription: true };
+    const s = lists({ user: someone });
+
+    setSubscribed(s, 'telegram', true);
+    setSubscribed(s, 'email', false);
+
+    assert.equal(s.user, someone);
   });
 
   // a subscription arriving for nobody is not an empty user: writing one would sign the reader in
   it('ignores a subscription when nobody is signed in', () => {
     const s = lists();
 
-    setSubscribed(s, true);
+    setSubscribed(s, 'email', true);
 
     assert.equal(s.user, null);
   });
@@ -42,7 +65,7 @@ describe('the reader', () => {
     const someone = person('github_1');
     const s = lists({ user: someone });
 
-    setSubscribed(s, true);
+    setSubscribed(s, 'email', true);
 
     assert.notEqual(s.user, someone);
     assert.equal(someone.email_subscription, undefined);

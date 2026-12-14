@@ -185,16 +185,17 @@ type PostInfo struct {
 
 ```go
 type User struct {
-    Name              string `json:"name"`
-    ID                string `json:"id"`
-    Picture           string `json:"picture"`
-    IP                string `json:"ip,omitempty"` // hashed client IP, in comments shown to site admins only
-    Admin             bool   `json:"admin"`
-    Blocked           bool   `json:"block,omitempty"`
-    Verified          bool   `json:"verified,omitempty"`
-    EmailSubscription bool   `json:"email_subscription,omitempty"`
-    SiteID            string `json:"site_id,omitempty"`
-    PaidSub           bool   `json:"paid_sub,omitempty"` // is paid Patreon subscriber
+    Name                 string `json:"name"`
+    ID                   string `json:"id"`
+    Picture              string `json:"picture"`
+    IP                   string `json:"ip,omitempty"` // hashed client IP, in comments shown to site admins only
+    Admin                bool   `json:"admin"`
+    Blocked              bool   `json:"block,omitempty"`
+    Verified             bool   `json:"verified,omitempty"`
+    EmailSubscription    bool   `json:"email_subscription,omitempty"`    // replies come by email, with site set
+    TelegramSubscription bool   `json:"telegram_subscription,omitempty"` // replies come by Telegram, with site set
+    SiteID               string `json:"site_id,omitempty"`
+    PaidSub              bool   `json:"paid_sub,omitempty"` // is paid Patreon subscriber
 }
 ```
 

@@ -22,6 +22,7 @@ function provided(data: Comment) {
     post_info: state.info,
     collapsed: isThreadCollapsed(state, data),
     isNew: isNewComment(data),
+    subscriptionOffer: state.subscriptionOffer === data.id,
   };
 }
 

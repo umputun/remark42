@@ -30,6 +30,8 @@ import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.ts';
 import { type ActionsProps, mountActions } from './actions.ts';
 import { mountConfirmDialog } from '../confirm-dialog/confirm-dialog.ts';
+import { mountSubscriptionOffer } from '../subscription-offer/subscription-offer.ts';
+import { closeSubscriptionOffer, declineSubscriptionOffer } from '../../state/subscription-offer.ts';
 
 // the controls the keyboard can be returned to after an inline question
 const FOCUSABLE =
@@ -59,6 +61,8 @@ export interface CommentProps {
   collapsed?: boolean;
   /** posted since the reader last read the thread on this device */
   isNew?: boolean;
+  /** the comment holds the offer of a subscription to replies, made after the reader posted it */
+  subscriptionOffer?: boolean;
   level?: number;
   mix?: string;
 }
@@ -140,6 +144,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   /** the question asked inline, with the action it guards and the control the reader asked it from */
   let confirmation: { message: string; action: () => unknown; opener: HTMLElement | null } | undefined;
   let dialog: { root: HTMLDivElement; dialog: ReturnType<typeof mountConfirmDialog> } | undefined;
+  let offer: { root: HTMLDivElement; offer: ReturnType<typeof mountSubscriptionOffer> } | undefined;
   let form:
     | {
       mode: CommentMode;
@@ -472,6 +477,39 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     form.form = mountCommentForm(form.root, formProps(form.mode), formHandlers(form.mode));
   }
 
+  /** the offer of a subscription under the comment the reader has just posted, in the thread only */
+  function placeOffer() {
+    if (!(props.subscriptionOffer && props.view === 'main' && !props.collapsed && !props.data.delete)) {
+      offer?.offer.destroy();
+      offer = undefined;
+      return;
+    }
+    const offerProps = { id: props.data.id, user: props.user };
+    if (offer) {
+      offer.offer.update(offerProps);
+      return;
+    }
+    const offerRoot = element('div');
+    offer = {
+      root: offerRoot,
+      // the box leaves with the control the keyboard was on, which then goes to the comment's actions
+      offer: mountSubscriptionOffer(offerRoot, offerProps, {
+        onClose: (keyboard) => {
+          closeSubscriptionOffer();
+          if (keyboard) {
+            restoreFocus(null);
+          }
+        },
+        onDecline: (keyboard) => {
+          declineSubscriptionOffer();
+          if (keyboard) {
+            restoreFocus(null);
+          }
+        },
+      }),
+    };
+  }
+
   function placeVotes() {
     if (props.view === 'pinned') {
       votes?.votes.destroy();
@@ -748,6 +786,10 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     if (dialog) {
       bodyParts.push(dialog.root);
     }
+    placeOffer();
+    if (offer) {
+      bodyParts.push(offer.root);
+    }
     placeChildren(body, bodyParts);
     top.push(body);
 
@@ -779,6 +821,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     dialog = undefined;
     form?.form?.destroy();
     form = undefined;
+    offer?.offer.destroy();
+    offer = undefined;
   }
 
   render();
