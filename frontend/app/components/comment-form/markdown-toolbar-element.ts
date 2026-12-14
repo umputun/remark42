@@ -77,6 +77,10 @@ export function markdownToolbar(
 
   function apply(style: string, evt?: Event) {
     evt?.preventDefault();
+    // the field takes no edit while a comment is sent or an image uploads, and its selection stays as it was
+    if (field.readOnly || field.disabled) {
+      return;
+    }
     field.focus();
     const edit = formatSelection(field.value, field.selectionStart, field.selectionEnd, STYLES[style]);
     field.setSelectionRange(edit.start, edit.end);

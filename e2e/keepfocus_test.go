@@ -193,6 +193,19 @@ func TestA11y_UploadClosesTheEmojiList(t *testing.T) {
 	after, err := field.InputValue()
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "Tab during the upload put an emoji into the text")
+
+	// nor does the toolbar change the text the placeholder waits in, or the selection: with the caret inside a
+	// word, Bold would select the whole word to wrap it
+	_, err = field.Evaluate(`el => el.setSelectionRange(4, 4)`, nil)
+	require.NoError(t, err)
+	require.NoError(t, form.Locator(`button[title="Bold"]`).Click())
+	after, err = field.InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "Bold during the upload changed the text")
+	selection, err := field.Evaluate(`el => [el.selectionStart, el.selectionEnd]`, nil)
+	require.NoError(t, err)
+	got, _ := json.Marshal(selection)
+	assert.JSONEq(t, `[4,4]`, string(got), "Bold during the upload changed the selection")
 }
 
 // TestA11y_PasteWhileSendingStartsNoUpload covers an image pasted into the field while a comment is sent:
