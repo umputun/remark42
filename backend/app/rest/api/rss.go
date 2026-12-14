@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,8 @@ func (s *rss) postCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return "", e
 		}
+		// a post's comments include the deleted ones, which would take the feed's places with empty items
+		comments = slices.DeleteFunc(comments, func(c store.Comment) bool { return c.Deleted })
 		comments = s.premoderator.FilterVisibleTo(comments, user)
 		return s.toRssFeed(locator.URL, comments, "post comments for "+locator.URL, user)
 	}, "can't find comments", rest.ErrPostNotFound)

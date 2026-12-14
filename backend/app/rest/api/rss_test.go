@@ -449,6 +449,31 @@ func TestServer_RssPostLimitsItems(t *testing.T) {
 	assert.Equal(t, want, feed.GUIDs, "post feed has the newest comments, newest first")
 }
 
+// TestServer_RssPostSkipsDeleted checks that deleted comments take no place in a post's feed: with the newest
+// maxRssItems comments deleted, the feed lists the live ones before them
+func TestServer_RssPostSkipsDeleted(t *testing.T) {
+	ts, rst := startupT(t)
+
+	base, _ := rssPubTime()
+	locator := store.Locator{URL: "https://radio-t.com/many", SiteID: "remark42"}
+	for i := range maxRssItems + 2 {
+		_, err := rst.DataService.Create(store.Comment{ID: fmt.Sprintf("id-%02d", i), Text: fmt.Sprintf("comment %d", i),
+			Timestamp: base.Add(time.Duration(i) * time.Second), Locator: locator, User: store.User{ID: "u1", Name: "developer one"}})
+		require.NoError(t, err)
+		if i >= 2 {
+			require.NoError(t, rst.DataService.Delete(locator, fmt.Sprintf("id-%02d", i), store.SoftDelete))
+		}
+	}
+
+	res, code := get(t, ts.URL+"/api/v1/rss/post?site=remark42&url=https://radio-t.com/many")
+	require.Equal(t, http.StatusOK, code)
+	var feed struct {
+		GUIDs []string `xml:"channel>item>guid"`
+	}
+	require.NoError(t, xml.Unmarshal([]byte(res), &feed))
+	assert.Equal(t, []string{"id-01", "id-00"}, feed.GUIDs, "only the live comments")
+}
+
 // TestServer_RssResponses pins what every feed answers besides the feed itself: the content type on
 // success and the status, details and code of the JSON error for an unknown site
 func TestServer_RssResponses(t *testing.T) {

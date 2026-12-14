@@ -552,6 +552,15 @@ func TestService_VoteLimit(t *testing.T) {
 	_, err = b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-2",
 		UserID: "user4", Val: true})
 	assert.NoError(t, err)
+
+	// a voter at the cap takes the vote back, which frees a place for another one
+	c, err := b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1",
+		UserID: "user2", Val: false})
+	require.NoError(t, err, "a vote at the cap can be taken back")
+	assert.Equal(t, 1, c.Score)
+	_, err = b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1",
+		UserID: "user4", Val: true})
+	assert.NoError(t, err, "the freed place")
 }
 
 func TestService_VotesDisabled(t *testing.T) {
@@ -561,6 +570,16 @@ func TestService_VotesDisabled(t *testing.T) {
 	_, err := b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1",
 		UserID: "user2", Val: true})
 	assert.EqualError(t, err, "maximum number of votes exceeded for comment id-1")
+
+	// a vote cast before voting was turned off can't be taken back either
+	b.MaxVotes = -1
+	_, err = b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1",
+		UserID: "user2", Val: true})
+	require.NoError(t, err)
+	b.MaxVotes = 0
+	_, err = b.Vote(VoteReq{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1",
+		UserID: "user2", Val: false})
+	assert.EqualError(t, err, "maximum number of votes exceeded for comment id-1", "taking a vote back")
 }
 
 func TestService_VoteAggressive(t *testing.T) {

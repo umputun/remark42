@@ -23,12 +23,6 @@ type Node struct {
 	tsModified time.Time
 }
 
-// recurData wraps all fields used in recursive processing as intermediate results
-type recurData struct {
-	tsModified time.Time
-	visible    bool
-}
-
 // MakeTree gets unsorted list of comments and produces Tree. isAdmin tells whether the viewer is an admin
 // of the site the comments belong to, which the caller resolves, as admin status is per site. A held comment
 // is shown to its author and the admins only, whatever the premoderation mode is, as one held before the mode
@@ -57,13 +51,13 @@ func MakeTree(comments []store.Comment, sortType string, limit int, offsetID str
 
 		node := Node{Comment: rootComment}
 
-		rd := recurData{visible: true}
-		commentsTree := res.proc(byParent, &node, &rd, user, isAdmin)
+		var tsModified time.Time
+		commentsTree := res.proc(byParent, &node, &tsModified, user, isAdmin)
 
 		// skip deleted with no sub-comments and all sub-comments deleted, and held ones the viewer may not see
 		hide := rootComment.Deleted || (!authorOrAdmin && rootComment.PendingApproval)
 
-		if (hide && len(commentsTree.Replies) == 0) || !rd.visible {
+		if hide && len(commentsTree.Replies) == 0 {
 			continue
 		}
 
@@ -95,11 +89,12 @@ func maskHeld(c store.Comment) store.Comment {
 	return c
 }
 
-// proc makes tree for one top-level comment recursively
-func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurData, user store.User,
+// proc makes tree for one top-level comment recursively. tsModified carries the time of the newest comment of the
+// thread the reader is shown through the recursion
+func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, tsModified *time.Time, user store.User,
 	isAdmin bool) (result *Node) {
-	if rd.tsModified.IsZero() {
-		rd.tsModified = node.Comment.Timestamp
+	if tsModified.IsZero() {
+		*tsModified = node.Comment.Timestamp
 	}
 
 	for _, rcPtr := range byParent[node.Comment.ID] {
@@ -110,32 +105,29 @@ func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, rd *recurD
 			rc = maskHeld(rc)
 		}
 
-		if !rc.Deleted {
-			rd.visible = true // indicates top-level should be visible
-		}
 		rnode := &Node{Comment: rc, Replies: []*Node{}}
 
 		node.Replies = append(node.Replies, rnode)
 
-		t.proc(byParent, rnode, rd, user, isAdmin)
+		t.proc(byParent, rnode, tsModified, user, isAdmin)
 
 		// if the comment is not approved AND the user is not admin AND it's a leaf, hide it
 		shouldHide := !authorOrAdmin && len(rnode.Replies) == 0 && rc.PendingApproval
 
-		if shouldHide || !rd.visible || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
+		if shouldHide || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
 			node.Replies = node.Replies[:len(node.Replies)-1]
 			continue
 		}
 		// only a reply the reader is shown is activity of the thread
-		if !rc.Timestamp.IsZero() && rc.Timestamp.After(rd.tsModified) && !rc.Deleted {
-			rd.tsModified = rc.Timestamp
+		if !rc.Timestamp.IsZero() && rc.Timestamp.After(*tsModified) && !rc.Deleted {
+			*tsModified = rc.Timestamp
 		}
 	}
 	// replies always sorted by time
 	sort.Slice(node.Replies, func(i, j int) bool {
 		return node.Replies[i].Comment.Timestamp.Before(node.Replies[j].Comment.Timestamp)
 	})
-	node.tsModified = rd.tsModified
+	node.tsModified = *tsModified
 	return node
 }
 

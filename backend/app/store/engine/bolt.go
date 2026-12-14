@@ -567,29 +567,23 @@ func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDelete
 func (b *BoltDB) countUserComments(tx *bolt.Tx, userIDBkt *bolt.Bucket, adminReq bool) (count int, err error) {
 	postsBkt := tx.Bucket([]byte(postsBucketName))
 	err = userIDBkt.ForEach(func(_, ref []byte) error {
-		live, e := b.isLiveRef(postsBkt, ref)
-		if e != nil {
-			return e
-		}
-
 		url, commentID, e := b.parseRef(ref)
 		if e != nil {
 			log.Printf("[WARN] skip user comment reference %s: %v", ref, e)
 			return nil
 		}
-		comment := store.Comment{}
 		postBkt := postsBkt.Bucket([]byte(url))
 		if postBkt == nil {
 			return nil
 		}
+		comment := store.Comment{}
 		if loadErr := b.load(postBkt, commentID, &comment); loadErr != nil {
 			return loadErr
 		}
-
-		if live && (adminReq || !comment.PendingApproval) {
+		if !comment.Deleted && (adminReq || !comment.PendingApproval) {
 			count++
 		}
-		return e
+		return nil
 	})
 	return count, err
 }
