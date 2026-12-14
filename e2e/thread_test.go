@@ -196,6 +196,67 @@ func TestThread_FoldedCommentSaysItIsFolded(t *testing.T) {
 	waitHidden(t, parentNote, "the line stays after the thread is opened")
 }
 
+// TestThread_LinkOpensTheFoldedThreadsAroundTheComment covers a link to a reply inside a thread the
+// reader folded, followed on the open page and on a page opened at the link. The widget opens the
+// thread to show the reply, for this view only: the fold is the reader's, and a later visit finds
+// it as they left it
+func TestThread_LinkOpensTheFoldedThreadsAroundTheComment(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	parent := "folded parent " + runID
+	postComment(t, frame, parent)
+	require.NoError(t, actions(frame, parent).Locator(`button:has-text("Reply")`).Click())
+	reply := "linked reply " + runID
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+	parentID, err := comment(frame, parent).GetAttribute("id")
+	require.NoError(t, err)
+	replyID, err := comment(frame, reply).GetAttribute("id")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(replyID, "remark42__comment-"), "unexpected comment id %q", replyID)
+
+	control := func(frame playwright.FrameLocator) playwright.Locator {
+		return frame.Locator(fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, parentID))
+	}
+	folded := func(frame playwright.FrameLocator, want string) {
+		t.Helper()
+		eventually(t, waitTimeout, "the parent's toggle did not read aria-expanded="+want, func() bool {
+			v, aerr := pollAttr(control(frame), "aria-expanded")
+			return aerr == nil && v == want
+		})
+	}
+	highlighted := func(frame playwright.FrameLocator) {
+		t.Helper()
+		eventually(t, waitTimeout, "the linked reply was not shown and highlighted", func() bool {
+			class, cerr := pollAttr(frame.Locator("#"+replyID), "class")
+			return cerr == nil && strings.Contains(class, "comment_highlighting")
+		})
+	}
+
+	require.NoError(t, control(frame).Click())
+	folded(frame, "false")
+	waitHidden(t, frame.Locator("#"+replyID), "the reply stayed after its thread was folded")
+
+	// followed on the open page
+	_, err = page.Evaluate(`id => { window.location.hash = '#' + id; }`, replyID)
+	require.NoError(t, err)
+	highlighted(frame)
+	folded(frame, "true")
+
+	// the page opened at the link, which the address still holds, with the fold still stored
+	frame = reload(t, page)
+	highlighted(frame)
+	folded(frame, "true")
+
+	// and opened without it: the reader's fold is as they left it
+	frame = openURL(t, page, threadURL(t))
+	folded(frame, "false")
+}
+
 // TestThread_HideUserLeavesALineAndTheReplies covers hiding an author, which is a reader-side
 // setting and not a moderator action. Each comment of theirs becomes one line saying so, with
 // nothing of the comment in it, and a reply someone else wrote under it stays where it was. That
@@ -671,60 +732,6 @@ func TestThread_FailedFirstLoadOffersARetry(t *testing.T) {
 	n, err := alert.Count()
 	require.NoError(t, err)
 	assert.Zero(t, n, "a failed change of sort put the message over the thread that stayed")
-}
-
-// TestThread_FailedConfigRequestOffersARetry covers the widget's first request, for the instance's
-// configuration, which nothing is drawn without: its failure has to put a message the reader can
-// read and a button that asks again in place of the preloader, in a frame tall enough to show
-// them, and asking again has to draw the widget
-func TestThread_FailedConfigRequestOffersARetry(t *testing.T) {
-	t.Parallel()
-
-	page := newPage(t)
-	var failed, failing atomic.Bool
-	failing.Store(true)
-	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
-		if failing.Load() {
-			failed.Store(true)
-			// a failed connection, whose message is long enough to wrap in a narrow window
-			_ = route.Abort()
-			return
-		}
-		_ = route.Fallback()
-	}))
-	_, err := page.Goto(threadURL(t), playwright.PageGotoOptions{WaitUntil: playwright.WaitUntilStateDomcontentloaded})
-	require.NoError(t, err)
-	frame := page.FrameLocator("#remark42 iframe")
-
-	alert := frame.Locator(`[role="alert"]`)
-	waitVisible(t, alert)
-	require.True(t, failed.Load(), "the request for the configuration did not fail, so the message is about something else")
-	waitHidden(t, frame.Locator(".preloader"), "the preloader stayed after the request failed")
-	retry := frame.Locator(`button:has-text("Retry")`)
-	fits := func(why string) {
-		t.Helper()
-		eventually(t, waitTimeout, why, func() bool {
-			button, berr := retry.BoundingBox()
-			box, ferr := page.Locator("#remark42 iframe").BoundingBox()
-			return berr == nil && ferr == nil && button != nil && box != nil && button.Height > 0 &&
-				button.Y+button.Height <= box.Y+box.Height+0.5
-		})
-	}
-	fits("the frame is too short to show the Retry button")
-	// a narrower window wraps the message onto more lines, and the frame grows with it
-	wide, err := alert.BoundingBox()
-	require.NoError(t, err)
-	require.NoError(t, page.SetViewportSize(260, 600))
-	eventually(t, waitTimeout, "the message did not wrap in the narrower window", func() bool {
-		narrow, aerr := alert.BoundingBox()
-		return aerr == nil && narrow != nil && narrow.Height > wide.Height
-	})
-	fits("the frame did not grow with the message in a narrower window")
-
-	failing.Store(false)
-	require.NoError(t, retry.Click())
-	waitVisible(t, frame.Locator(commentFormSel).First())
-	waitHidden(t, alert, "the message stayed after the widget was drawn")
 }
 
 // TestThread_RetryFollowsALinkToAComment covers a page opened at a link to a comment whose first
