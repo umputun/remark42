@@ -17,6 +17,7 @@ import type { BlockedUser, Comment, CommentMode, PostInfo, Sorting, Theme, User 
 import { LS_SORT_KEY } from '../common/constants.ts';
 import { defaultSort, theme } from '../common/settings.ts';
 import { getItem } from '../common/local-storage.ts';
+import { parseSorting } from '../common/sorting.ts';
 
 /** where the loaded part of the thread ends */
 export interface CommentsPage {
@@ -79,7 +80,9 @@ export function createState(): State {
     collapsedThreads: {},
     lastVisit: null,
     comments: {
-      sort: (getItem(LS_SORT_KEY) as Sorting) || defaultSort,
+      // the stored value is whatever the browser holds, and one the picker does not offer would go
+      // to the server as it is
+      sort: parseSorting(getItem(LS_SORT_KEY)) ?? defaultSort,
       isFetching: false,
       loadError: null,
       page: { countLeft: 0, lastComment: '', loaded: 0, undeleted: 0 },
