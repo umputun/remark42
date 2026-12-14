@@ -133,6 +133,10 @@ func TestEmbed_ThemeChangeRecolorsTheThreadAndTheForm(t *testing.T) {
 	signInAnon(t, page, frame, anonName("themeswitch"))
 	text := "recolored by a theme switch " + runID
 	postComment(t, frame, text)
+	// a reply, so the comment has a thread to fold and the line beside it is drawn
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Reply")`).Click())
+	submitForm(t, replyForm(t, frame), "a reply that draws the line "+runID)
+	waitVisible(t, comment(frame, "a reply that draws the line"))
 
 	// after the colors finish the transition a theme switch starts, as in TestConfig_ThemeDecidesTheTextColors
 	color := func(loc playwright.Locator, pseudo, property string) string {
@@ -149,7 +153,7 @@ func TestEmbed_ThemeChangeRecolorsTheThreadAndTheForm(t *testing.T) {
 	}
 
 	commentTime := comment(frame, text).Locator("a:has(time)").First()
-	threadLine := frame.Locator(`[aria-label="Collapse or expand thread"]`).First()
+	threadLine := frame.Locator(`.thread-collapse`).First()
 	// the Markdown tip under the form, which takes the text color of the form's actions
 	formText := frame.Locator(commentFormSel).First().Locator(`div:has(> a[href="markdown-help.html"])`)
 	for _, tc := range []struct{ theme, time, line, form string }{

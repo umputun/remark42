@@ -998,14 +998,15 @@ func TestComment_ReplyKeepsItsTextWhileTheCommentDrawsAgain(t *testing.T) {
 		require.NoError(t, err)
 		waitText(t, score(frame, text), strconv.Itoa(want+1), "the vote did not count")
 		// the score shows at once, before the answer; the comment draws again with the vote the
-		// store keeps once the answer is in, which is the only state with Vote up disabled and
-		// Vote down enabled: both are disabled while the vote is in flight. The two are read in one
+		// store keeps once the answer is in, which is the only state with Vote up unavailable and
+		// Vote down available: both are unavailable while the vote is in flight. The two are read in one
 		// call, so a change between two reads cannot pass for that state
 		eventually(t, waitTimeout, "the stored vote did not draw the comment again", func() bool {
 			drawn, evalErr := target.Evaluate(`el => {
 				const up = el.querySelector('button[title="Vote up"]');
 				const down = el.querySelector('button[title="Vote down"]');
-				return Boolean(up && down && up.disabled && !down.disabled);
+				const off = (b) => b.getAttribute('aria-disabled') === 'true';
+				return Boolean(up && down && off(up) && !off(down));
 			}`, nil)
 			return evalErr == nil && drawn == true
 		})

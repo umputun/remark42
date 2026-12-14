@@ -294,7 +294,7 @@ describe('a thread loaded in pages', () => {
       tree([node('c2'), { ...node('c3'), replies: [node('r3')] }], { count_left: 0, last_comment: 'c3' }),
     );
 
-    await loading.loadMoreComments();
+    assert.equal(await loading.loadMoreComments(), true, 'the call says it added threads');
 
     assert.deepEqual(request.last(), ['-active', { limit: 100, offsetId: 'c2' }]);
     assert.deepEqual(comments().topComments, ['c1', 'c2', 'c3']);
@@ -302,6 +302,17 @@ describe('a thread loaded in pages', () => {
     assert.equal(comments().allComments.r3.id, 'r3');
     // the repeated c2 is not counted twice
     assert.deepEqual(comments().page, { countLeft: 0, lastComment: 'c3', loaded: 4, undeleted: 4 });
+  });
+
+  // the last thread was deleted after the first page came, and the page after it comes back empty
+  it('says it added nothing when the next page is empty', async () => {
+    const { request, loading, comments } = setup();
+    request.resolveOnce(tree([node('c1')], { count_left: 1, last_comment: 'c1' }));
+    await loading.fetchComments();
+    request.resolveOnce(tree([], { count_left: 0, last_comment: 'c1' }));
+
+    assert.equal(await loading.loadMoreComments(), false, 'the widget would announce comments that are not there');
+    assert.deepEqual(comments().topComments, ['c1']);
   });
 
   it('requests the loaded part again with a page more when a page brings only loaded threads', async () => {
@@ -331,7 +342,7 @@ describe('a thread loaded in pages', () => {
     await until(() => request.calls.length === 2, 'the page asked for');
     await sortBy('+time');
     page.resolve(tree([node('c2')], { count_left: 0, last_comment: 'c2' }));
-    await more;
+    assert.equal(await more, false, 'the call says it added nothing, which the widget announces');
 
     assert.deepEqual(comments().topComments, ['c9']);
     assert.deepEqual(comments().page, { countLeft: 1, lastComment: 'c9', loaded: 1, undeleted: 1 });

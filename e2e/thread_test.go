@@ -100,7 +100,7 @@ func TestThread_CollapsePersistsAcrossReload(t *testing.T) {
 	id, err := comment(frame, parent).GetAttribute("id")
 	require.NoError(t, err)
 	require.NotEmpty(t, id)
-	controlSel := fmt.Sprintf(`[role="listitem"]:has(> article#%s) > [role="button"]`, id)
+	controlSel := fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, id)
 
 	control := frame.Locator(controlSel)
 	expanded, err := pollAttr(control, "aria-expanded")

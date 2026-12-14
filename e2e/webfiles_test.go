@@ -248,8 +248,8 @@ func russianText(t *testing.T, key string) string {
 }
 
 // russianWidget embeds a signed-out widget under locale=ru and hands back its frame once the
-// catalog has reached it, which the translated sign-in button shows. widget() cannot be used:
-// it finds the comment form by its aria-label, which is translated
+// catalog has reached it, which the translated sign-in button shows. widget() would hand it back
+// as soon as the form is drawn, before the catalog has arrived
 func russianWidget(t *testing.T, page playwright.Page) playwright.FrameLocator {
 	t.Helper()
 

@@ -17,13 +17,17 @@
       "root-sort-picker",
       "root-more-comments",
       "root-copyright-link",
+      "root-title",
+      "root-announcement",
       "sort-picker"
     ],
     "Threads": [
       "thread",
       "thread_indented",
       "thread-collapse",
-      "thread-collapse_collapsed"
+      "thread-collapse_collapsed",
+      "thread-collapse-button",
+      "thread-collapse-button_collapsed"
     ],
     "Comments": [
       "comment-user",
@@ -163,6 +167,7 @@
       "comment-form-control-panel",
       "comment-form-field-wrapper",
       "comment-form-field",
+      "comment-form-label",
       "comment-form-counter",
       "comment-form-error",
       "comment-form-actions",

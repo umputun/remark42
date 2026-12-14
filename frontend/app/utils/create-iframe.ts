@@ -53,6 +53,7 @@ export function createIframe({
       ...(custom_properties_dark && { __dark_colors__: custom_properties_dark }),
     }),
     tabindex: '0',
+    // until the document posts it in the reader's language
     title: 'Comments | Remark42',
   });
   setStyles(iframe, {

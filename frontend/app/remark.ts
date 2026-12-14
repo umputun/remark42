@@ -1,8 +1,8 @@
-import { setIntl } from './common/intl.ts';
+import { defineMessages, intl, setIntl } from './common/intl.ts';
 import { getDirection } from './common/direction.ts';
 import { getDocumentLang } from './common/document-lang.ts';
 import { loadLocale } from './utils/loadLocale.ts';
-import { isFromParent, parseMessage } from './utils/post-message.ts';
+import { isFromParent, parseMessage, postMessageToParent } from './utils/post-message.ts';
 import { mountRoot } from './components/root/root-element.ts';
 import { mountProfile } from './components/profile/profile-element.ts';
 import { NODE_ID, THEMES } from './common/constants.ts';
@@ -12,6 +12,7 @@ import { getConfig } from './common/api.ts';
 import { fetchHiddenUsers, followHiddenUsersAcrossFrames, followReaderAcrossFrames, setTheme } from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
 import { locale, rawParams, theme } from './common/settings.ts';
+import { markSiteFills, passedNames } from './common/site-fills.ts';
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);
@@ -24,6 +25,15 @@ function isTheme(value: unknown): value is Theme {
   return THEMES.includes(value as Theme);
 }
 
+/** marks the button fills a site set, read from the widget's node, which the buttons are inside */
+function markFills() {
+  markSiteFills(
+    document.documentElement,
+    document.getElementById(NODE_ID) ?? document.body,
+    passedNames(window.name),
+  );
+}
+
 function applyTheme(next: Theme) {
   document.body.classList.toggle('dark', next === 'dark');
   // global.css and custom-properties.css key each theme's own colors on these classes, on the
@@ -31,12 +41,17 @@ function applyTheme(next: Theme) {
   document.documentElement.classList.toggle('light', next === 'light');
   document.documentElement.classList.toggle('dark', next === 'dark');
   document.documentElement.style.colorScheme = next;
+  markFills();
   // the widget draws from the state, whose initial theme is the URL's
   setTheme(next);
 }
 
 async function init(): Promise<void> {
   const node = document.getElementById(NODE_ID);
+
+  markFills();
+  // a value custom.css gives the fills applies once that stylesheet has loaded
+  window.addEventListener('load', () => markFills(), { once: true });
 
   if (!node) {
     throw new Error("Remark42: Can't find root node.");
@@ -85,6 +100,13 @@ async function init(): Promise<void> {
   };
 
   setIntl(locale, messages);
+  // the page embedding the widget names this frame for a screen reader; only the document knows the
+  // reader's language
+  postMessageToParent({
+    frameTitle: `${
+      intl.formatMessage(rawParams.page === 'profile' ? frameNames.profile : frameNames.comments)
+    } | Remark42`,
+  });
   if (rawParams.page === 'profile') {
     drawProfile(node);
   } else {
@@ -98,3 +120,8 @@ function drawProfile(node: HTMLElement) {
   node.append(anchor);
   mountProfile(anchor);
 }
+
+const frameNames = defineMessages({
+  comments: { id: 'user.comments', defaultMessage: 'Comments' },
+  profile: { id: 'profile.title', defaultMessage: 'Profile' },
+});

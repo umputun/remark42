@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
 import type { Comment } from '../common/types.ts';
-import { approveComment, setCommentsReadOnlyState } from './comments.ts';
+import { addComment, approveComment, removeComment, setCommentsReadOnlyState, updateComment } from './comments.ts';
 import { insertComment } from './comments-data.ts';
 import { change, setRedraw, state } from './state.ts';
 
@@ -175,5 +175,53 @@ describe('approving a comment', () => {
     await approveComment('c5', 'held', true);
 
     assert.equal(urls.length, 1, 'only the approval is asked for');
+  });
+});
+
+// the count heads the thread for a screen reader, and the server leaves held and deleted comments
+// out of it; the reader's own changes move it until the next load brings the server's
+describe('the post count', () => {
+  const count = (n: number) =>
+    change((s) => {
+      s.info = { ...s.info, count: n };
+    });
+  const comment = (id: string, fields: Partial<Comment> = {}) =>
+    ({ id, text: 'text', user: { id: 'u', name: 'u' }, locator: { site: 's', url: 'u' }, ...fields }) as Comment;
+
+  it('counts a posted comment, and not one held for a moderator', async () => {
+    count(3);
+    answer = json(comment('n1'));
+    await addComment('text', 'title');
+    assert.equal(state.info.count, 4);
+
+    answer = json(comment('n2', { pendingApproval: true }));
+    await addComment('text', 'title');
+    assert.equal(state.info.count, 4);
+  });
+
+  it('takes out a comment an edit holds again, and one deleted', async () => {
+    change((s) => {
+      insertComment(s.comments, comment('e1'));
+      insertComment(s.comments, comment('e2'));
+      s.user = { id: 'admin', name: 'admin', admin: true } as typeof s.user;
+    });
+    count(5);
+    answer = json(comment('e1', { pendingApproval: true }));
+    await updateComment('e1', 'with a link');
+    assert.equal(state.info.count, 4);
+
+    answer = json({});
+    await removeComment('e2');
+    assert.equal(state.info.count, 3);
+  });
+
+  it('counts a held comment once it is approved', async () => {
+    // an author with nothing else held, so the thread is not read again
+    const user = { id: 'approved-alone', name: 'approved-alone' } as Comment['user'];
+    change((s) => insertComment(s.comments, comment('a1', { pendingApproval: true, user })));
+    count(2);
+    answer = json({ id: 'a1', approved: true });
+    await approveComment('a1', 'text', true);
+    assert.equal(state.info.count, 3);
   });
 });

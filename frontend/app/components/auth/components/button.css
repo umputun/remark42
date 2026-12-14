@@ -15,11 +15,11 @@
   font-weight: bold;
   cursor: pointer;
   white-space: nowrap;
-  background-color: rgb(var(--primary-color));
+  background-color: var(--action-button-fill, rgb(var(--primary-color)));
   color: rgb(var(--inverse-text-color));
 
   &:hover {
-    background-color: rgb(var(--primary-brighter-color));
+    background-color: var(--action-button-fill-hover, rgb(var(--primary-brighter-color)));
   }
 
   &:focus {
@@ -27,10 +27,29 @@
     outline: none;
   }
 
-  &:disabled {
+  &:disabled,
+  &[aria-disabled='true'] {
     opacity: 0.6;
     cursor: default;
-    background-color: rgb(var(--primary-color));
+    background-color: var(--action-button-fill, rgb(var(--primary-color)));
+  }
+}
+
+/* the dark theme's own teal, taken 30% towards the background, under which white text reads at
+   4.5:1 and more, as it does on the light theme's teal. Only while the site has not set the color:
+   the widget marks the root when it has (common/site-fills.ts), and a site's fill is used as it is.
+   A browser that cannot mix colors keeps the teal itself, since a fill it cannot parse would leave none */
+@supports (color: color-mix(in srgb, red, blue)) {
+  :root.dark:not([data-primary-color]) {
+    --action-button-fill: color-mix(in srgb, rgb(var(--primary-color)) 70%, rgb(var(--primary-background-color)));
+  }
+
+  :root.dark:not([data-primary-brighter-color]) {
+    --action-button-fill-hover: color-mix(
+      in srgb,
+      rgb(var(--primary-brighter-color)) 70%,
+      rgb(var(--primary-background-color))
+    );
   }
 }
 
@@ -53,7 +72,7 @@
 }
 
 .action-button_selected:hover {
-  background-color: rgb(var(--primary-color));
+  background-color: var(--action-button-fill, rgb(var(--primary-color)));
 }
 
 .action-button_xs {
@@ -98,7 +117,8 @@
   }
 }
 
-.action-button_link[disabled] {
+.action-button_link[disabled],
+.action-button_link[aria-disabled='true'] {
   background-color: unset;
   color: rgb(var(--primary-color), 0.9);
 }

@@ -4,7 +4,7 @@
 // lives as long as its frame: the page closes the profile by removing the frame.
 
 import { getUserComments } from '../../common/api.ts';
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import { classes, element, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { requestDeletion } from '../../utils/email.ts';
@@ -43,6 +43,13 @@ function isEmailUser(id: string) {
  */
 function signout() {
   postMessageToParent({ profile: null, signout: true });
+}
+
+/** whether the element's transform moves over time, so that a transitionend is coming */
+function hasTransition(node: HTMLElement) {
+  const { transitionDuration, transitionProperty } = getComputedStyle(node);
+  const moves = transitionDuration.split(',').some((duration) => parseFloat(duration) > 0);
+  return moves && /\b(all|transform)\b/.test(transitionProperty);
 }
 
 /** @param anchor  the profile goes right after it, in the same parent */
@@ -165,6 +172,11 @@ export function mountProfile(anchor: Node) {
     }
     root.classList.remove('profile_appear');
     root.classList.add('profile_disappear');
+    // with no slide to wait for, under reduced motion or a site's own styles, no transition ends
+    if (!hasTransition(root)) {
+      postMessageToParent({ profile: null });
+      return;
+    }
     // the page removes the frame on the message, so the listener goes with it. transitionend
     // bubbles, and the close button's own transition ends first
     root.addEventListener('transitionend', (evt) => {
@@ -175,6 +187,9 @@ export function mountProfile(anchor: Node) {
   }
 
   function handleClickLogout() {
+    if (isSigningOut) {
+      return;
+    }
     isSigningOut = true;
     render();
     signout();
@@ -231,7 +246,8 @@ export function mountProfile(anchor: Node) {
 
     const headerParts: Node[] = [avatarBox, info];
     if (isCurrent) {
-      signoutButton.disabled = isSigningOut;
+      // the button keeps the focus until the profile closes and gives it back to the widget
+      setUnavailable(signoutButton, isSigningOut);
       placeChildren(signoutButton, [isSigningOut ? (signoutSpinner ??= spinnerElement()) : signoutIcon]);
       headerParts.push(signoutButton);
     }
@@ -316,7 +332,24 @@ export function mountProfile(anchor: Node) {
 
   /** draws the profile for the first time, then lets it fade in */
   function appear() {
+    const first = !root;
     render();
+    // the dialog starts at its close button: the page moves the focus into this frame once it
+    // shows it, and the frame's focus is where the document had it
+    if (first && root) {
+      close.focus();
+      // a frame the page still hides takes no focus, so the close button takes it when the page
+      // shows the frame and moves the focus into it
+      window.addEventListener(
+        'focus',
+        () => {
+          if (document.activeElement === document.body) {
+            close.focus();
+          }
+        },
+        { once: true },
+      );
+    }
     if (root && !root.classList.contains('profile_appear') && !root.classList.contains('profile_disappear')) {
       // the class starts the transition, so the browser first takes the profile as it is without it
       void root.offsetWidth;

@@ -4,7 +4,16 @@
 // its focus, caret and undo history while the form redraws.
 
 import { getPreview as fetchPreview, uploadImage as sendImage } from '../../common/api.ts';
-import { classes, element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
+import {
+  classes,
+  element,
+  focusLost,
+  isUnavailable,
+  placeChildren,
+  setUnavailable,
+  SVG_NS,
+  svgElement,
+} from '../../common/dom.ts';
 import { intl } from '../../common/intl.ts';
 import { sizeImages } from '../../common/sized-images.ts';
 import { replyChannels } from '../../common/reply-channels.ts';
@@ -15,6 +24,8 @@ import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { mountSignIn } from '../auth/sign-in.ts';
 import { buttonElement } from '../button/button-element.ts';
 import { textareaElement } from '../textarea-element.ts';
+import { announce } from '../../utils/announce.ts';
+import { signInsCompletedHere } from '../../state/user.ts';
 import { mountSubscribeByEmail } from './__subscribe-by-email/subscribe-by-email-element.ts';
 import { mountSubscribeByRss } from './__subscribe-by-rss/subscribe-by-rss-element.ts';
 import { mountSubscribeByTelegram } from './__subscribe-by-telegram/subscribe-by-telegram-element.ts';
@@ -30,6 +41,9 @@ const IMAGE_MIME = /image\//i;
 const UPLOAD_DELAY = 5000;
 /** a wait for the field to show new text before its caret is placed in it */
 const SETTLE_DELAY = 100;
+
+/** numbers the fields, so each label names its own; the reply form and the main one can be on the page at once */
+let fieldCount = 0;
 
 export interface CommentFormProps {
   /** the comment, reply or page the text is kept under while it is a draft */
@@ -88,9 +102,16 @@ function mounted<T extends { update: (...args: never[]) => void; destroy: () => 
   };
 }
 
+/**
+ * the form whose sign-in the reader pressed last, and the sign-ins this frame had completed then: the focus moves to
+ * that form's field once a sign-in completes here. A sign-in another frame reports does not count, as Firefox keeps
+ * an unfocused frame's active element where it was, and neither does a form the reader did not sign in from
+ */
+let signInStart: { form: HTMLFormElement; signIns: number } | null = null;
+
 interface CommentFormHandlers {
-  /** sends the text */
-  onSubmit: (text: string, pageTitle: string) => Promise<void>;
+  /** sends the text; a new comment comes back as the server took it */
+  onSubmit: (text: string, pageTitle: string) => Promise<{ pendingApproval?: boolean } | void>;
   /** closes a reply or an edit */
   onCancel?: () => void;
 }
@@ -137,7 +158,8 @@ export function mountCommentForm(
 
   root.setAttribute('data-nosnippet', 'true');
   const form = element('form', { class: formClass(), 'aria-label': intl.formatMessage(messages.newComment) });
-  form.addEventListener('submit', (evt) => send(evt));
+  // the sign-in and subscription forms sit inside this one, and their submits bubble up to it
+  form.addEventListener('submit', (evt) => evt.target === form && send(evt));
   form.addEventListener('dragover', onDragOver);
   form.addEventListener('drop', onDrop);
 
@@ -156,6 +178,10 @@ export function mountCommentForm(
     { onInput, controlled: true },
   );
   const field = area.textarea;
+  field.id = `remark42-comment-field-${++fieldCount}`;
+  // the field's name, read out where the placeholder would be all a screen reader has, and kept
+  // once the reader has typed
+  const fieldLabel = element('label', { class: 'comment-form-label', for: field.id });
   field.addEventListener('keydown', onKeyDown);
   field.addEventListener('paste', onPaste);
   // the text the field was last sized for
@@ -172,7 +198,7 @@ export function mountCommentForm(
   const actions = element('div', { class: 'comment-form-actions' });
   const previewButton = buttonElement({ kind: 'secondary', size: 'large', className: 'comment-form-button' });
   previewButton.textContent = intl.formatMessage(messages.preview);
-  previewButton.addEventListener('click', () => getPreview());
+  previewButton.addEventListener('click', () => isUnavailable(previewButton) || getPreview());
   const submitButton = buttonElement({
     kind: 'primary',
     size: 'large',
@@ -222,6 +248,16 @@ export function mountCommentForm(
   let drawnFeed: unknown[] = [];
 
   const signIn = mounted((node) => mountSignIn(node));
+  /** the sign-in form as the last render placed it */
+  let signInShown: HTMLDivElement | null = null;
+  // the focus entering a form's sign-in counts as a press: a token pasted from the keyboard makes no click
+  for (const type of ['click', 'submit', 'focusin']) {
+    form.addEventListener(type, (evt) => {
+      if (signInShown?.contains(evt.target as Node)) {
+        signInStart = { form, signIns: signInsCompletedHere() };
+      }
+    });
+  }
   const rssSubscription = mounted((node) => mountSubscribeByRss(node, props.user));
   const emailSubscription = mounted((node) => mountSubscribeByEmail(node, props.user));
   const telegramSubscription = mounted((node) => mountSubscribeByTelegram(node, props.user));
@@ -273,6 +309,11 @@ export function mountCommentForm(
   }
 
   async function onPaste(evt: ClipboardEvent) {
+    // the field is read-only while a comment is sent or an image uploads, and keeps the focus
+    if (state.isDisabled) {
+      evt.preventDefault();
+      return;
+    }
     if (imagesDisabled()) {
       return;
     }
@@ -286,7 +327,7 @@ export function mountCommentForm(
   async function send(evt?: Event) {
     const { text } = state;
     evt?.preventDefault();
-    if (!text || !text.trim()) {
+    if (state.isDisabled || !text || !text.trim()) {
       return;
     }
     // the Send button is drawn for a signed-in reader only, while the keyboard shortcut works in a
@@ -304,12 +345,15 @@ export function mountCommentForm(
       setState({ preview: null });
       return;
     }
+    // the field keeps the focus while the comment is sent, so no blur closes the emoji list
+    completion?.close();
     setState({ isDisabled: true, isErrorShown: false, text });
     // a string only: until iframe.html sets the global, the name resolves to an element of the
     // document with that id, which a comment's markup can carry
     const hostPageTitle = typeof window.remark42HostPageTitle === 'string' ? window.remark42HostPageTitle : '';
+    let sent: { pendingApproval?: boolean } | void;
     try {
-      await onSubmit(text, pageTitle || hostPageTitle);
+      sent = await onSubmit(text, pageTitle || hostPageTitle);
     } catch (err) {
       setState({
         isDisabled: false,
@@ -320,6 +364,13 @@ export function mountCommentForm(
     }
     removePersistedComment(props.id);
     setState({ isDisabled: false, preview: null, text: '' });
+    // the comment appears where the reader is not looking, and a reply's form goes with the reply
+    const held = Boolean(sent && sent.pendingApproval);
+    if (props.mode === 'edit') {
+      announce(intl.formatMessage(held ? messages.savedHeld : messages.saved));
+    } else {
+      announce(intl.formatMessage(held ? messages.postedHeld : messages.posted));
+    }
   }
 
   function getPreview() {
@@ -406,12 +457,15 @@ export function mountCommentForm(
   }
 
   async function uploadImages(files: File[]) {
-    if (!canUpload()) {
+    if (!canUpload() || state.isDisabled) {
       return;
     }
     // a human-readable size limit, such as 5.00MB
     const maxImageSize = `${(StaticStore.config.max_image_size / 1024 / 1024).toFixed(2)}MB`;
 
+    // the field keeps the focus while the images upload, so no blur closes the emoji list: a key that picks
+    // from it would move the text the placeholders are put into
+    completion?.close();
     setState({
       errorLock: true,
       errorMessage: null,
@@ -598,10 +652,19 @@ export function mountCommentForm(
     // top-level comment or a reply, so its placeholder matches whichever one it already is
     const replyPlaceholder = mode === 'reply' || (mode === 'edit' && props.isReply);
     field.placeholder = intl.formatMessage(replyPlaceholder ? messages.replyPlaceholder : messages.placeholder);
+    fieldLabel.textContent = intl.formatMessage(replyPlaceholder ? messages.replyFieldLabel : messages.fieldLabel);
+    // each form on the page has a name of its own
+    form.setAttribute(
+      'aria-label',
+      intl.formatMessage(mode === 'reply' ? messages.reply : mode === 'edit' ? messages.editForm : messages.newComment),
+    );
     if (!cutPending && field.value !== state.text) {
       field.value = state.text;
     }
-    field.disabled = state.isDisabled;
+    // while a comment is sent or an image uploads, the field takes no typing and the buttons no press, and
+    // whichever of them has the focus keeps it
+    field.readOnly = state.isDisabled;
+    setUnavailable(field, state.isDisabled);
     if (config.emoji_enabled) {
       completion ??= emojiCompletion(field);
     } else if (completion) {
@@ -611,15 +674,29 @@ export function mountCommentForm(
     const charactersLeft = config.max_comment_size - state.text.length;
     counter.textContent = String(charactersLeft);
     const emojiList = completion?.openList();
-    placeChildren(fieldWrapper, [field, ...(emojiList ? [emojiList] : []), ...(charactersLeft < 100 ? [counter] : [])]);
+    placeChildren(fieldWrapper, [
+      fieldLabel,
+      field,
+      ...(emojiList ? [emojiList] : []),
+      ...(charactersLeft < 100 ? [counter] : []),
+    ]);
 
-    // the buttons, or the sign-in form for a guest
+    // the buttons, or the sign-in form for a guest. A reader who signs in from the keyboard goes on to
+    // the field, as the sign-in form they were in goes
+    const doc = form.ownerDocument;
+    const signedInHere = Boolean(user && signInStart?.form === form && signInsCompletedHere() > signInStart.signIns);
+    const signInHadFocus = signedInHere && Boolean(signInShown?.contains(doc.activeElement) || focusLost(doc));
+    // the reader this form shows has signed in: the press is spent, whether or not the focus moved
+    if (user && signInStart?.form === form) {
+      signInStart = null;
+    }
     const signInRoot = signIn.place(!user, (part) => part.update());
+    signInShown = signInRoot;
     if (user) {
-      previewButton.disabled = state.isDisabled;
+      setUnavailable(previewButton, state.isDisabled);
       const labels = { main: messages.send, edit: messages.save, reply: messages.reply };
       submitButton.textContent = state.buttonText || intl.formatMessage(labels[mode || 'main']);
-      submitButton.disabled = state.isDisabled;
+      setUnavailable(submitButton, state.isDisabled);
       placeChildren(buttons, simple ? [submitButton] : [previewButton, submitButton]);
       const subscriptions = renderSubscriptions(mode ?? 'none');
       // the form of a new comment keeps its markdown tip; a reply form only gains the line about replies
@@ -652,12 +729,21 @@ export function mountCommentForm(
       sizedFor = state.text;
       area.resize();
     }
+    if (signInHadFocus && field.isConnected) {
+      field.focus();
+    }
   }
 
   render();
   root.append(form);
   sizedFor = state.text;
   area.resize();
+  // a browser honours autofocus as a document loads, and on a field added later only while nothing
+  // else has the focus: Reply pressed from the keyboard keeps it, and the reader would have to find
+  // the field. Only a field on the page can take it
+  if (props.autofocus && field.isConnected) {
+    field.focus();
+  }
 
   return {
     /**

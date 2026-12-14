@@ -120,8 +120,7 @@ func TestGeometry_NoFooterKeepsTheContentInsideTheFrame(t *testing.T) {
 			waitVisible(t, frame.Locator("article").First())
 			waitHeightSettled(t, page)
 
-			// by role, which is what makes the element the footer whatever its class
-			footers, err := frame.Locator(`[role="contentinfo"]`).Count()
+			footers, err := frame.Locator(`.root-copyright`).Count()
 			require.NoError(t, err)
 			if tc.noFooter {
 				require.Zero(t, footers, "no_footer did not reach the widget, so nothing below is about it")
@@ -279,7 +278,7 @@ func TestGeometry_CollapsingAThreadShrinksTheFrame(t *testing.T) {
 	id, err := comment(frame, parent).GetAttribute("id")
 	require.NoError(t, err)
 	thread := frame.Locator(fmt.Sprintf(`[role="listitem"]:has(> article#%s)`, id))
-	require.NoError(t, thread.Locator(`:scope > [role="button"]`).Click())
+	require.NoError(t, thread.Locator(`:scope > button[aria-expanded]`).Click())
 
 	eventually(t, waitTimeout, "the frame did not shrink when the thread collapsed", func() bool {
 		return frameHeight(t, page) < expanded-growthFloor
