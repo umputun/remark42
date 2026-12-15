@@ -3,7 +3,7 @@
 # the root .dockerignore is a whitelist, so /src holds only backend/ and frontend/; the scanner adds
 # .git after the build. network is available during the build only; everything a test needs must be
 # fetched here.
-FROM denoland/deno:bin-2.9.8 AS deno
+FROM denoland/deno:bin-2.9.9 AS deno
 
 # go builds the backend and the widget; deno, one binary, runs the widget's unit tests
 FROM golang:1.27.5-bookworm

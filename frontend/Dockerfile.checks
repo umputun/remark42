@@ -18,7 +18,7 @@
 # What a task runs, and what it may read and write, is in deno.json beside this file; the type
 # check and lint settings, and the format settings outside the widget, are in the deno.json at the
 # repository root, which makes this directory its workspace member.
-FROM denoland/deno:alpine-2.9.8
+FROM denoland/deno:alpine-2.9.9
 
 # the cache is kept out of the mounted repository; nothing is downloaded, as the sources import
 # no remote module. Without a prompt, a task that asks for a permission it was not given fails
