@@ -19,6 +19,7 @@ import { signOutIcon } from '../icons.ts';
 import { messages as authMessages } from '../auth/auth.messages.ts';
 import { mountSignIn } from '../auth/sign-in.ts';
 import type { PostInfo, User } from '../../common/types.ts';
+import { webAssetUrl } from '../../common/web-asset.ts';
 
 interface AuthPanelProps {
   user: User | null;
@@ -71,7 +72,8 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
     'a',
     {
       class: 'auth-panel-text-link',
-      href: `${window.location.origin}/web/comments.html${window.location.search}`,
+      // the instance's address, path included: one served under a path keeps it in the link
+      href: `${webAssetUrl('comments.html')}${window.location.search}`,
       target: '_blank',
       rel: 'noreferrer',
     },

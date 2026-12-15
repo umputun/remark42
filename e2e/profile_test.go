@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -409,6 +410,37 @@ func TestProfile_SlidesInAndClosesOnEscape(t *testing.T) {
 	loggedMu.Lock()
 	defer loggedMu.Unlock()
 	assert.Empty(t, logged, "the host page's console printed something while keys were pressed")
+}
+
+// TestProfile_FailedConfigRequestClosesTheProfile covers the profile's request for the instance's
+// configuration failing. The profile shows nothing without it, and the page it is opened over has
+// its scrolling locked and no control of its own to close it, so the profile closes and gives the
+// page back
+func TestProfile_FailedConfigRequestClosesTheProfile(t *testing.T) {
+	t.Parallel()
+
+	page, frame, _ := quietReader(t, threadURL(t), "profileconfig")
+	var failed atomic.Bool
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		if f := route.Request().Frame(); f != nil && strings.Contains(f.URL(), "page=profile") {
+			failed.Store(true)
+			_ = route.Fulfill(playwright.RouteFulfillOptions{
+				Status:      new(http.StatusInternalServerError),
+				ContentType: new("application/json"),
+				Body:        `{"code":0,"error":"can't load the config","details":"can't load the config"}`,
+			})
+			return
+		}
+		_ = route.Fallback()
+	}))
+
+	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+	eventually(t, waitTimeout, "the profile never asked for the configuration", failed.Load)
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the profile stayed open after its configuration failed")
+	eventually(t, waitTimeout, "the page stayed locked after the profile closed", func() bool {
+		overflow, err := page.Evaluate(`() => document.body.style.overflow`)
+		return err == nil && overflow == ""
+	})
 }
 
 // TestProfile_FailedDeletionRequestSaysSo covers a refused request to delete the reader's data,

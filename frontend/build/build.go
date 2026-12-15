@@ -117,14 +117,19 @@ func compile(appDir string, dev bool) (map[string][]byte, error) {
 		// esbuild has printed each error with its location already
 		return nil, fmt.Errorf("build failed with %d error(s)", len(result.Errors))
 	}
+	return checkedOutputs(opts.Outdir, &result)
+}
+
+// checkedOutputs returns the files of a build esbuild reported no error for, once the checks of
+// its warnings and its inputs pass
+func checkedOutputs(outDir string, result *api.BuildResult) (map[string][]byte, error) {
 	if err := refuseMisspelledCSS(result.Warnings); err != nil {
 		return nil, err
 	}
 	if err := refusePackages(result.Metafile); err != nil {
 		return nil, err
 	}
-
-	return outputs(opts.Outdir, result.OutputFiles)
+	return outputs(outDir, result.OutputFiles)
 }
 
 // refuseMisspelledCSS fails a build over a property esbuild takes for a misspelling of one it

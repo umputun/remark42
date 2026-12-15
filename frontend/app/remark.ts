@@ -2,13 +2,17 @@ import { defineMessages, intl, setIntl } from './common/intl.ts';
 import { getDirection } from './common/direction.ts';
 import { getDocumentLang } from './common/document-lang.ts';
 import { loadLocale } from './utils/loadLocale.ts';
-import { isFromParent, parseMessage, postMessageToParent } from './utils/post-message.ts';
+import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from './utils/post-message.ts';
 import { mountRoot } from './components/root/root-element.ts';
 import { mountProfile } from './components/profile/profile-element.ts';
 import { NODE_ID, THEMES } from './common/constants.ts';
-import type { Theme } from './common/types.ts';
+import type { Config, Theme } from './common/types.ts';
 import { StaticStore } from './common/static-store.ts';
 import { getConfig } from './common/api.ts';
+import { element, focusLost, placeChildren } from './common/dom.ts';
+import { buttonElement } from './components/button/button-element.ts';
+import { preloaderElement } from './components/preloader-element.ts';
+import { extractErrorMessageFromResponse } from './utils/errorUtils.ts';
 import { fetchHiddenUsers, followHiddenUsersAcrossFrames, followReaderAcrossFrames, setTheme } from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
 import { locale, rawParams, theme } from './common/settings.ts';
@@ -77,8 +81,8 @@ async function init(): Promise<void> {
   applyTheme(isTheme(current) ? current : theme);
 
   const messages = await loadLocale(locale).catch(() => ({}));
-
-  node.innerHTML = '';
+  // before the configuration: a failure to get it is said in the reader's language
+  setIntl(locale, messages);
 
   // locale is fixed for the life of the page (no message updates it after init), so this only
   // needs to run once, unlike the theme above which a parent page can flip at any time
@@ -93,13 +97,14 @@ async function init(): Promise<void> {
     followHiddenUsersAcrossFrames();
   }
 
-  const config = await getConfig();
+  // the preloader stays until the configuration comes, and the widget is drawn in its place
+  const config = await loadConfig(node);
+  node.innerHTML = '';
   StaticStore.config = {
     ...config,
     simple_view: config.simple_view || rawParams.simple_view === 'true',
   };
 
-  setIntl(locale, messages);
   // the page embedding the widget names this frame for a screen reader; only the document knows the
   // reader's language
   postMessageToParent({
@@ -114,6 +119,51 @@ async function init(): Promise<void> {
   }
 }
 
+/**
+ * Asks for the instance's configuration until it comes. Nothing is drawn without it: the comments
+ * frame says the request failed and offers Retry, and the profile, opened over the page, is
+ * closed, since the page has no other way for the reader to leave it.
+ */
+function loadConfig(node: HTMLElement): Promise<Config> {
+  return new Promise((resolve) => {
+    const attempt = (focus: boolean) =>
+      getConfig().then(resolve, (err) => {
+        if (rawParams.page === 'profile') {
+          postMessageToParent({ profile: null });
+          return;
+        }
+        showConfigError(node, err, focus, (held) => {
+          placeChildren(node, [preloaderElement('preloader_view_iframe')]);
+          attempt(held);
+        });
+      });
+    attempt(false);
+  });
+}
+
+/** the message of a failed request for the configuration, with the button that asks again */
+function showConfigError(node: HTMLElement, err: unknown, focus: boolean, retry: (held: boolean) => void) {
+  const button = buttonElement({ className: 'root-more-comments' });
+  button.textContent = intl.formatMessage(frameNames.retry);
+  // the frame follows the message's height, which changes as the window does, until Retry replaces it
+  const heightObserver = new ResizeObserver(() => updateIframeHeight());
+  button.addEventListener('click', () => {
+    heightObserver.disconnect();
+    retry(document.activeElement === button);
+  }, { once: true });
+  placeChildren(node, [
+    element('div', { class: 'auth-error', role: 'alert' }, [extractErrorMessageFromResponse(err, intl)]),
+    button,
+  ]);
+  // a Retry that held the focus gives it to the next one when the request fails again, unless the
+  // reader has moved on meanwhile
+  if (focus && focusLost(document)) {
+    button.focus();
+  }
+  // the root reports the height once it is drawn, and here it is not
+  heightObserver.observe(document.body);
+}
+
 /** The profile draws nothing until there is somebody to show, and then places itself here. */
 function drawProfile(node: HTMLElement) {
   const anchor = document.createTextNode('');
@@ -124,4 +174,6 @@ function drawProfile(node: HTMLElement) {
 const frameNames = defineMessages({
   comments: { id: 'user.comments', defaultMessage: 'Comments' },
   profile: { id: 'profile.title', defaultMessage: 'Profile' },
+  // the root's, for a failed first load of the comments
+  retry: { id: 'retry', defaultMessage: 'Retry' },
 });

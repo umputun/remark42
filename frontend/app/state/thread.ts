@@ -124,11 +124,43 @@ export function restoreCollapsedThreads(): void {
   });
 }
 
+/** the threads the reader folded that a link opened for this page view; they stay folded in storage */
+const openedForLink = new Set<Comment['id']>();
+
+/**
+ * Unfolds the threads a linked comment is inside, for this page view only: the reader's folds stay
+ * stored, and the next visit shows them folded again.
+ *
+ * @param ids  the comment's ancestors
+ */
+export function unfoldForLink(ids: readonly Comment['id'][]): void {
+  const folded = ids.filter((id) => {
+    const comment = state.comments.allComments[id];
+    return comment !== undefined && isThreadCollapsed(state, comment);
+  });
+  if (folded.length === 0) {
+    return;
+  }
+  for (const id of folded) {
+    if (state.collapsedThreads[id] === true) {
+      openedForLink.add(id);
+    }
+  }
+  change((s) => {
+    for (const id of folded) {
+      s.collapsedThreads = withCollapse(s.collapsedThreads, id, false);
+    }
+  });
+}
+
 export function setCollapse(id: Comment['id'], collapsed: boolean): void {
+  // the reader's own choice from now on, stored as they make it
+  openedForLink.delete(id);
   change((s) => {
     s.collapsedThreads = withCollapse(s.collapsedThreads, id, collapsed);
   });
   // after the fold is drawn: a browser that refuses to store it loses the fold on the next visit only
   const folded = Object.keys(state.collapsedThreads).filter((key) => state.collapsedThreads[key]);
+  folded.push(...openedForLink);
   setItem(LS_COLLAPSE_KEY, JSON.stringify(writeCollapsed(stored(), siteId, url, folded)));
 }

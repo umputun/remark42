@@ -196,6 +196,67 @@ func TestThread_FoldedCommentSaysItIsFolded(t *testing.T) {
 	waitHidden(t, parentNote, "the line stays after the thread is opened")
 }
 
+// TestThread_LinkOpensTheFoldedThreadsAroundTheComment covers a link to a reply inside a thread the
+// reader folded, followed on the open page and on a page opened at the link. The widget opens the
+// thread to show the reply, for this view only: the fold is the reader's, and a later visit finds
+// it as they left it
+func TestThread_LinkOpensTheFoldedThreadsAroundTheComment(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	parent := "folded parent " + runID
+	postComment(t, frame, parent)
+	require.NoError(t, actions(frame, parent).Locator(`button:has-text("Reply")`).Click())
+	reply := "linked reply " + runID
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+	parentID, err := comment(frame, parent).GetAttribute("id")
+	require.NoError(t, err)
+	replyID, err := comment(frame, reply).GetAttribute("id")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(replyID, "remark42__comment-"), "unexpected comment id %q", replyID)
+
+	control := func(frame playwright.FrameLocator) playwright.Locator {
+		return frame.Locator(fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, parentID))
+	}
+	folded := func(frame playwright.FrameLocator, want string) {
+		t.Helper()
+		eventually(t, waitTimeout, "the parent's toggle did not read aria-expanded="+want, func() bool {
+			v, aerr := pollAttr(control(frame), "aria-expanded")
+			return aerr == nil && v == want
+		})
+	}
+	highlighted := func(frame playwright.FrameLocator) {
+		t.Helper()
+		eventually(t, waitTimeout, "the linked reply was not shown and highlighted", func() bool {
+			class, cerr := pollAttr(frame.Locator("#"+replyID), "class")
+			return cerr == nil && strings.Contains(class, "comment_highlighting")
+		})
+	}
+
+	require.NoError(t, control(frame).Click())
+	folded(frame, "false")
+	waitHidden(t, frame.Locator("#"+replyID), "the reply stayed after its thread was folded")
+
+	// followed on the open page
+	_, err = page.Evaluate(`id => { window.location.hash = '#' + id; }`, replyID)
+	require.NoError(t, err)
+	highlighted(frame)
+	folded(frame, "true")
+
+	// the page opened at the link, which the address still holds, with the fold still stored
+	frame = reload(t, page)
+	highlighted(frame)
+	folded(frame, "true")
+
+	// and opened without it: the reader's fold is as they left it
+	frame = openURL(t, page, threadURL(t))
+	folded(frame, "false")
+}
+
 // TestThread_HideUserLeavesALineAndTheReplies covers hiding an author, which is a reader-side
 // setting and not a moderator action. Each comment of theirs becomes one line saying so, with
 // nothing of the comment in it, and a reply someone else wrote under it stays where it was. That

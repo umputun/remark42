@@ -112,6 +112,11 @@ function cancelClosing() {
   closing = null;
 }
 
+/** whether the overlay's own fade runs: a site's animations on its dialogs, which reach this one too, do not count */
+function fading(el: HTMLElement): boolean {
+  return el.getAnimations().some((a) => (a as CSSTransition).transitionProperty === 'opacity');
+}
+
 /** fades the overlay out, then hides it and calls done; at once under reduced motion */
 function animateDisappear(done: () => void) {
   cancelClosing();
@@ -126,11 +131,19 @@ function animateDisappear(done: () => void) {
     finish();
     return;
   }
+  function stopListening() {
+    root?.removeEventListener('transitionend', handleTransitionEnd);
+    root?.removeEventListener('transitioncancel', handleTransitionEnd);
+  }
   function handleTransitionEnd(evt: TransitionEvent) {
-    if (evt.target !== root) {
+    if (!root || evt.target !== root) {
       return;
     }
-    root?.removeEventListener('transitionend', handleTransitionEnd);
+    // a close during the fade-in reports that fade canceled while the fade-out runs: only the end of the last one counts
+    if (fading(root)) {
+      return;
+    }
+    stopListening();
     finish();
   }
   const frame = window.requestAnimationFrame(() => {
@@ -138,11 +151,17 @@ function animateDisappear(done: () => void) {
       return;
     }
     setStyles(root, styles.rootDisappear);
+    // a profile closed before it began to fade in has nothing to fade, and no transition would end
+    if (!fading(root)) {
+      finish();
+      return;
+    }
     root.addEventListener('transitionend', handleTransitionEnd);
+    root.addEventListener('transitioncancel', handleTransitionEnd);
   });
   closing = () => {
     window.cancelAnimationFrame(frame);
-    root?.removeEventListener('transitionend', handleTransitionEnd);
+    stopListening();
   };
 }
 

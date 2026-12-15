@@ -147,7 +147,7 @@ export interface Config {
   emoji_enabled: boolean;
 }
 
-export type Sorting = '-time' | '+time' | '-active' | '+active' | '-score' | '+score' | '-controversy' | '+controversy';
+export type { Sorting } from './sorting.ts';
 export type BlockTTL = 'permanently' | '43200m' | '10080m' | '1440m';
 /** a block's length as the server takes it: one of the choices offered, or any number of minutes */
 export type BlockDuration = BlockTTL | `${number}m`;

@@ -4,6 +4,8 @@ import { afterEach, describe, it } from 'node:test';
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
 import type { BlockedUser, Comment, User } from '../common/types.ts';
+import { LS_SORT_KEY } from '../common/constants.ts';
+import { defaultSort } from '../common/settings.ts';
 import { insertComment } from './comments-data.ts';
 import { change, createState, setRedraw, state } from './state.ts';
 import type { ReadState } from './state.ts';
@@ -110,5 +112,19 @@ describe('a change of the state', () => {
     read.info.read_only = true;
 
     assert.equal(read.user, reader);
+  });
+});
+
+describe('the sort a new state starts with', () => {
+  afterEach(() => localStorage.removeItem(LS_SORT_KEY));
+
+  it('is the stored one when the picker offers it', () => {
+    localStorage.setItem(LS_SORT_KEY, '+time');
+    assert.equal(createState().comments.sort, '+time');
+  });
+
+  it('is the default when storage holds an order the picker does not offer', () => {
+    localStorage.setItem(LS_SORT_KEY, 'bogus');
+    assert.equal(createState().comments.sort, defaultSort);
   });
 });

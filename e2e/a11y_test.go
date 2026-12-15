@@ -536,6 +536,95 @@ func TestA11y_ProfileMountedAfterItClosedLeavesThePageInReach(t *testing.T) {
 		"the page went out of reach behind a profile that had closed, or the overlay was gone before the check")
 }
 
+// TestA11y_ProfileClosedWhileItFadesInFadesOut covers a profile closed while it still fades in. The fade-out takes
+// the fade-in's place, and the browser reports the fade-in canceled: WebKit always, Chromium to a page that listens
+// for such reports. That report must not end the close at once, and the overlay fades out from where it was. The fade
+// is slowed here, so the close lands inside the fade-in and the fade-out lasts long enough to look at
+func TestA11y_ProfileClosedWhileItFadesInFadesOut(t *testing.T) {
+	t.Parallel()
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		frame := openURL(t, page, renderURL(t))
+		signInAnon(t, page, frame, anonName("a11yfadein"))
+		_, err := page.Evaluate(`() => {
+			const style = document.createElement('style');
+			style.textContent = '[role="dialog"] { transition-duration: 10s !important; }';
+			document.head.append(style);
+			document.addEventListener('transitioncancel', () => {});
+		}`)
+		require.NoError(t, err)
+
+		require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+		// a fade-out that reverses a fade-in lasts as long as the part of the fade-in that ran
+		var fadeIn string
+		eventually(t, waitTimeout, "the profile did not get far into its fade-in", func() bool {
+			v, perr := page.Evaluate(`() => {
+				const dialog = document.querySelector('[role="dialog"]');
+				if (!dialog) return null;
+				const style = getComputedStyle(dialog);
+				const running = dialog.getAnimations().length, opacity = Number(style.opacity);
+				return { far: running > 0 && opacity > 0.1 && opacity < 1, shown: running === 0 && opacity === 1, running, opacity };
+			}`)
+			got, _ := json.Marshal(v)
+			fadeIn = string(got)
+			m, ok := v.(map[string]any)
+			return perr == nil && ok && (m["far"] == true || m["shown"] == true)
+		})
+		if !strings.Contains(fadeIn, `"far":true`) {
+			t.Skip("this engine shows the profile whole at once, with no fade-in to close it during")
+		}
+
+		_, err = page.Evaluate(`() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }))`)
+		require.NoError(t, err)
+		state, err := page.Evaluate(`() => new Promise((resolve) => setTimeout(() => {
+			const dialog = document.querySelector('[role="dialog"]');
+			resolve({ shown: getComputedStyle(dialog).display !== 'none', fading: dialog.getAnimations().length > 0 });
+		}, 300))`)
+		require.NoError(t, err)
+		got, _ := json.Marshal(state)
+		assert.JSONEq(t, `{"fading":true,"shown":true}`, string(got), "the overlay was gone before it faded out")
+
+		waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the profile did not close once it faded out")
+		overflow, err := page.Evaluate(`() => document.body.style.overflow`)
+		require.NoError(t, err)
+		assert.Equal(t, "", overflow, "the page did not scroll again after the profile closed")
+	})
+}
+
+// TestA11y_ProfileClosesUnderTheSitesOwnDialogAnimation covers a site that animates every dialog on its pages, which
+// reaches the profile's overlay too. Such an animation, held at its end, stays on the overlay for good, and the close
+// must not wait for it: only the overlay's own fade counts
+func TestA11y_ProfileClosesUnderTheSitesOwnDialogAnimation(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("a11ysiteanim"))
+	_, err := page.Evaluate(`() => {
+		const style = document.createElement('style');
+		style.textContent = '@keyframes site-enter { from { transform: translateY(8px); } to { transform: none; } }'
+			+ '[role="dialog"] { animation: site-enter 50ms both; }';
+		document.head.append(style);
+	}`)
+	require.NoError(t, err)
+
+	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+	profile := page.FrameLocator(`iframe[src*="page=profile"]`)
+	eventually(t, waitTimeout, "the focus did not start on the profile's close button", func() bool {
+		v, ferr := profile.Locator("body").Evaluate(`() => document.activeElement && document.activeElement.title`, nil)
+		return ferr == nil && v == "Close profile"
+	})
+	held, err := page.Evaluate(`() => document.querySelector('[role="dialog"]').getAnimations().some((a) => a.animationName === 'site-enter')`)
+	require.NoError(t, err)
+	require.Equal(t, true, held, "the site's animation is not on the overlay, so this tests nothing")
+
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the profile did not close under the site's animation")
+	overflow, err := page.Evaluate(`() => document.body.style.overflow`)
+	require.NoError(t, err)
+	assert.Equal(t, "", overflow, "the page did not scroll again after the profile closed")
+}
+
 // TestA11y_ProfileClosesAtOnceUnderReducedMotion covers a reader who asked for less motion: the
 // profile neither slides nor fades, so no transition ends, and its close button has to close it
 // all the same, both in the profile, which used to wait for the slide, and on the page, which

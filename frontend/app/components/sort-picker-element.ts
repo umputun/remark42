@@ -3,19 +3,20 @@
 import { defineMessages, intl } from '../common/intl.ts';
 import { updateSorting } from '../state/comments.ts';
 import { selectElement } from './select/select-element.ts';
-import type { Sorting } from '../common/types.ts';
+import { parseSorting, SORTINGS } from '../common/sorting.ts';
+import type { Sorting } from '../common/sorting.ts';
 
-/** the orders in the order they are offered */
-const SORTS = [
-  ['-score', 'best'],
-  ['+score', 'worst'],
-  ['-time', 'newest'],
-  ['+time', 'oldest'],
-  ['-active', 'recentlyUpdated'],
-  ['+active', 'leastRecentlyUpdated'],
-  ['-controversy', 'mostControversial'],
-  ['+controversy', 'leastControversial'],
-] as const;
+/** the label of each order; SORTINGS gives the orders and the order they are offered in */
+const LABELS: Record<Sorting, Exclude<keyof typeof messages, 'sortBy'>> = {
+  '-score': 'best',
+  '+score': 'worst',
+  '-time': 'newest',
+  '+time': 'oldest',
+  '-active': 'recentlyUpdated',
+  '+active': 'leastRecentlyUpdated',
+  '-controversy': 'mostControversial',
+  '+controversy': 'leastControversial',
+};
 
 /**
  * @param root  an empty element; its class and children are this component's
@@ -24,7 +25,7 @@ const SORTS = [
 export function mountSortPicker(root: HTMLElement, initial: Sorting | undefined) {
   let sort = initial;
 
-  const items = SORTS.map(([value, name]) => ({ value, label: intl.formatMessage(messages[name]) }));
+  const items = SORTINGS.map((value) => ({ value, label: intl.formatMessage(messages[LABELS[value]]) }));
   const sortBy = intl.formatMessage(messages.sortBy);
 
   root.className = 'sort-picker';
@@ -37,9 +38,9 @@ export function mountSortPicker(root: HTMLElement, initial: Sorting | undefined)
       selected: items.find((item) => item.value === sort) ?? items[0],
       attributes: { 'aria-label': sortBy },
       onChange: (value: string) => {
-        const known = SORTS.find(([sort]) => sort === value);
+        const known = parseSorting(value);
         if (known) {
-          updateSorting(known[0]);
+          updateSorting(known);
         }
       },
     };
