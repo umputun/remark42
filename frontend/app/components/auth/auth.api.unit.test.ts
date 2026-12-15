@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 // first, so the modules after it find a browser to read as they load
 import '../../tests/browser-globals.ts';
 import {
+  anonymousSignin,
+  emailSignin,
   HANDOFF_RETRIES,
   HANDOFF_RETRY_DELAY_MS,
   HANDOFF_SETTLE_MS,
@@ -12,6 +14,7 @@ import {
   logout,
   oauthSignin,
   POPUP_BLOCKED,
+  verifyEmailSignin,
 } from './auth.api.ts';
 import { HANDOFF_ACK, HANDOFF_MESSAGE, prepareHandoff } from './auth.handoff.ts';
 import { EMBEDDED_XSRF_COOKIE, XSRF_COOKIE } from '../../common/fetcher.ts';
@@ -88,16 +91,16 @@ Object.assign(globalThis, {
 });
 
 type Answer = { status?: number; body?: unknown };
-/** every request made, with its headers and body */
-let requests: Array<{ path: string; headers: Record<string, string>; body?: string }> = [];
+/** every request made, with its query, headers and body */
+let requests: Array<{ path: string; query: URLSearchParams; headers: Record<string, string>; body?: string }> = [];
 /**
  * answers each endpoint from the map, by the path the request goes to; anything else is 404. `first`
  * can answer a request itself, and leaves it to the map by returning undefined
  */
 function serve(routes: Record<string, () => Answer>, first?: (path: string) => Promise<Response> | undefined) {
   globalThis.fetch = (async (input: string, init?: { headers?: Record<string, string>; body?: string }) => {
-    const path = new URL(String(input)).pathname;
-    requests.push({ path, headers: init?.headers ?? {}, body: init?.body });
+    const { pathname: path, searchParams: query } = new URL(String(input));
+    requests.push({ path, query, headers: init?.headers ?? {}, body: init?.body });
     const own = first?.(path);
     if (own) {
       return own;
@@ -685,5 +688,58 @@ describe('logout in a framed widget', () => {
         expected.flatMap((name) => [name, `${name} partitioned`]).sort(),
       );
     });
+  });
+});
+
+/**
+ * How long a sign-in through the email and anonymous forms lasts. Unless the reader chose to stay
+ * signed in, each request asks for session cookies; with the choice made, the request is the one
+ * it was before the choice existed, so the site's configured lifetime applies
+ */
+describe('the lifetime of a form sign-in', () => {
+  beforeEach(() => {
+    requests = [];
+    serve({
+      '/auth/anonymous/login': () => ({ body: user }),
+      '/auth/email/login': () => ({ body: user }),
+      '/api/v1/user': () => ({ body: user }),
+    });
+  });
+
+  const sent = (path: string) => {
+    const found = requests.filter((r) => r.path.endsWith(path));
+    assert.equal(found.length, 1, `one request to ${path}`);
+    return found[0].query;
+  };
+
+  (
+    [
+      ['the anonymous sign-in', '/auth/anonymous/login', (stay: boolean) => anonymousSignin('reader', stay)],
+      [
+        'the request for the email',
+        '/auth/email/login',
+        (stay: boolean) => emailSignin('r@example.com', 'reader', stay),
+      ],
+      ['the token from the email', '/auth/email/login', (stay: boolean) => verifyEmailSignin('a.b.c', stay)],
+    ] as const
+  ).forEach(([name, path, call]) => {
+    it(`asks for session cookies in ${name} unless the reader stays signed in`, async () => {
+      await call(false);
+      assert.equal(sent(path).get('session'), '1');
+
+      requests = [];
+      await call(true);
+      assert.equal(sent(path).has('session'), false, 'a reader who stays signed in gets the lifetime of the site');
+    });
+  });
+
+  it('keeps the rest of each request as it was', async () => {
+    await anonymousSignin('reader', true);
+    await emailSignin('r@example.com', 'reader', true);
+    await verifyEmailSignin('a.b.c', true);
+    const [anonymous, email, token] = requests.filter((r) => r.path.startsWith('/auth/')).map((r) => r.query);
+    assert.deepEqual(Object.fromEntries(anonymous), { site: 'remark', user: 'reader', aud: 'remark' });
+    assert.deepEqual(Object.fromEntries(email), { site: 'remark', address: 'r@example.com', user: 'reader' });
+    assert.deepEqual(Object.fromEntries(token), { site: 'remark', token: 'a.b.c' });
   });
 });

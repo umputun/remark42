@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math/big"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -140,7 +142,7 @@ type ServerCommand struct {
 		} `group:"email" namespace:"email" env-namespace:"EMAIL"`
 	} `group:"auth" namespace:"auth" env-namespace:"AUTH"`
 
-	Premoderation string `long:"premoderation" env:"PREMODERATION" default:"links" description:"use comments premoderation. Possible values: 'none', 'first', 'all', 'links'"`
+	Premoderation string `long:"premoderation" env:"PREMODERATION" default:"none" description:"use comments premoderation. Possible values: 'none', 'first', 'all', 'links'"`
 
 	CommonOpts
 }
@@ -209,11 +211,12 @@ type ImageGroup struct {
 	Bolt struct {
 		File string `long:"file" env:"FILE" default:"./var/pictures.db" description:"images bolt file location"`
 	} `group:"bolt" namespace:"bolt" env-namespace:"BOLT"`
-	Disable      bool     `long:"disable" env:"DISABLE" description:"disable image uploads and strip images from new and edited comments"`
-	MaxSize      int      `long:"max-size" env:"MAX_SIZE" default:"5000000" description:"max size of image file"`
-	ResizeWidth  int      `long:"resize-width" env:"RESIZE_WIDTH" default:"2400" description:"width of a resized image"`
-	ResizeHeight int      `long:"resize-height" env:"RESIZE_HEIGHT" default:"900" description:"height of a resized image"`
-	RPC          RPCGroup `group:"rpc" namespace:"rpc" env-namespace:"RPC"`
+	Disable           bool     `long:"disable" env:"DISABLE" description:"disable image uploads and strip images from new and edited comments"`
+	HotlinkProtection bool     `long:"hotlink-protection" env:"HOTLINK_PROTECTION" description:"refuse uploaded images to web pages on hosts other than the REMARK_URL host and ALLOWED_HOSTS"`
+	MaxSize           int      `long:"max-size" env:"MAX_SIZE" default:"5000000" description:"max size of image file"`
+	ResizeWidth       int      `long:"resize-width" env:"RESIZE_WIDTH" default:"2400" description:"width of a resized image"`
+	ResizeHeight      int      `long:"resize-height" env:"RESIZE_HEIGHT" default:"900" description:"height of a resized image"`
+	RPC               RPCGroup `group:"rpc" namespace:"rpc" env-namespace:"RPC"`
 }
 
 // AvatarGroup defines options group for avatar params
@@ -338,6 +341,7 @@ type serverApp struct {
 	*ServerCommand
 	restSrv       *api.Rest
 	exporter      migrator.Exporter
+	backupGuard   migrator.SiteGuard // keeps automatic backups from running during an import or remap
 	devAuth       *provider.DevAuthServer
 	dataService   *service.DataStore
 	avatarStore   avatar.Store
@@ -347,6 +351,7 @@ type serverApp struct {
 	terminated    chan struct{}
 
 	authRefreshCache *authRefreshCache // stored only to close it properly on shutdown
+	confirmations    io.Closer         // the redis connection of the email confirmations, nil without one
 }
 
 // clearSecretEnv removes secrets from the environment once the flags are parsed. The webhook headers,
@@ -611,8 +616,8 @@ func (c CustomAuthGroup) missingRequired() []string {
 // newServerApp prepares application and return it with all active parts
 // doesn't start anything
 func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err error) {
-	if err = makeDirs(s.BackupLocation); err != nil {
-		return nil, fmt.Errorf("failed to create backup store: %w", err)
+	if backupErr := s.prepareBackups(); backupErr != nil {
+		return nil, backupErr
 	}
 
 	if !strings.HasPrefix(s.RemarkURL, "http://") && !strings.HasPrefix(s.RemarkURL, "https://") {
@@ -678,28 +683,25 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	dataService.RestrictSameIPVotes.Duration = s.DurationVoteIP
 
 	// from here on a failed setup closes what it has opened
-	var refreshCache *authRefreshCache
-	defer func() {
-		if err == nil {
-			return
-		}
-		_ = dataService.Close()
-		if refreshCache != nil {
-			_ = refreshCache.Close()
-		}
-	}()
+	opened := []io.Closer{dataService}
+	defer func() { closeIfFailed(err, opened) }()
 
 	loadingCache, err := s.makeCache()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make cache: %w", err)
 	}
+	opened = append(opened, loadingCache) // closes the redis connection of the redis_pub_sub cache
 
 	avatarStore, err := s.makeAvatarStore()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make avatar store: %w", err)
 	}
-	refreshCache = newAuthRefreshCache()
-	authenticator := s.getAuthenticator(dataService, avatarStore, adminStore, refreshCache)
+	opened = append(opened, avatarStore)
+	refreshCache := newAuthRefreshCache()
+	opened = append(opened, refreshCache)
+	confirmations, confirmationsCloser := s.makeConfirmations()
+	opened = append(opened, confirmationsCloser)
+	authenticator := s.getAuthenticator(dataService, avatarStore, adminStore, refreshCache, confirmations)
 
 	// telegram auth requires the TelegramAPI listener started below
 	telegramAuth, err := s.makeTelegramAuth(authenticator)
@@ -722,17 +724,19 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	exporter := &migrator.Native{DataStore: dataService}
 	disqusImporter := &migrator.Disqus{DataStore: dataService}
 	commentoImporter := &migrator.Commento{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting}
+	wordpressImporter := &migrator.WordPress{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting}
 	if avatarProxy := authenticator.AvatarProxy(); avatarProxy != nil {
 		// imported avatars are stored and served the same way as the ones from login
 		disqusImporter.Avatars = avatarProxy
 		commentoImporter.Avatars = avatarProxy
+		wordpressImporter.Avatars = avatarProxy
 	}
 
 	migr := &api.Migrator{
 		Cache:             loadingCache,
 		NativeImporter:    &migrator.Native{DataStore: dataService},
 		DisqusImporter:    disqusImporter,
-		WordPressImporter: &migrator.WordPress{DataStore: dataService, DisableFancyTextFormatting: s.DisableFancyTextFormatting},
+		WordPressImporter: wordpressImporter,
 		CommentoImporter:  commentoImporter,
 		NativeExporter:    &migrator.Native{DataStore: dataService},
 		URLMapperMaker:    migrator.NewURLMapper,
@@ -783,6 +787,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		SimpleView:                 s.SimpleView,
 		ProxyCORS:                  s.ProxyCORS,
 		AllowedAncestors:           s.AllowedHosts,
+		HotlinkProtection:          s.Image.HotlinkProtection,
 		SendJWTHeader:              s.Auth.SendJWTHeader,
 		SubscribersOnly:            s.SubscribersOnly,
 		DisableSignature:           s.DisableSignature,
@@ -815,6 +820,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		ServerCommand:    s,
 		restSrv:          srv,
 		exporter:         exporter,
+		backupGuard:      migr,
 		devAuth:          devAuth,
 		dataService:      dataService,
 		avatarStore:      avatarStore,
@@ -823,6 +829,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		authenticator:    authenticator,
 		terminated:       make(chan struct{}),
 		authRefreshCache: refreshCache,
+		confirmations:    confirmationsCloser,
 	}, nil
 }
 
@@ -927,16 +934,16 @@ func (a *serverApp) run(ctx context.Context) error {
 		go a.devAuth.Run(ctx) // dev oauth2 server on :8084
 	}
 
-	// staging images resubmit after restart of the app
-	if e := a.dataService.ResubmitStagingImages(a.Sites); e != nil {
-		log.Printf("[WARN] failed to resubmit comments with staging images, %s", e)
-	}
+	// the pictures of comments posted before a restart are submitted again, then the cleanup of staging starts.
+	// Staging is read before the server answers anything, as a preview moves the staging time of the pictures it
+	// shows past the comments that hold them
+	startPicturesRecovery(ctx, a.dataService, a.Sites, a.imageService.Cleanup)
 
-	go a.imageService.Cleanup(ctx) // pictures cleanup for staging images
-
-	a.restSrv.Run(a.Address, a.Port)
+	// a listener that failed, as on a taken port, is returned once the rest has stopped, so the process exits with
+	// an error and a supervisor that restarts it on failure does so; a shutdown asked for ends with nil
+	srvErr := a.restSrv.Serve(a.Address, a.Port)
 	close(serverStopped)
-	<-shutdownDone // the http server returns from Run as soon as its shutdown starts, not when it ends
+	<-shutdownDone // the http server returns from Serve as soon as its shutdown starts, not when it ends
 
 	// shutdown procedures after HTTP server is stopped
 	stopBackups() // before the data store closes under an export in progress
@@ -960,15 +967,35 @@ func (a *serverApp) run(ctx context.Context) error {
 	if e := a.authRefreshCache.Close(); e != nil {
 		log.Printf("[WARN] failed to close auth authRefreshCache, %s", e)
 	}
+	if a.confirmations != nil {
+		if e := a.confirmations.Close(); e != nil {
+			log.Printf("[WARN] failed to close the email confirmations store, %s", e)
+		}
+	}
 	a.notifyService.Close()
 
 	close(a.terminated)
+	if srvErr != nil {
+		return fmt.Errorf("rest server failed: %w", srvErr)
+	}
 	return nil
 }
 
 // Wait for application completion (termination)
 func (a *serverApp) Wait() {
 	<-a.terminated
+}
+
+// prepareBackups checks the automatic backup options and makes the backup directory
+func (s *ServerCommand) prepareBackups() error {
+	if s.MaxBackupFiles < 0 {
+		return fmt.Errorf("invalid --max-back (MAX_BACKUP_FILES) %d, set the number of automatic backups to keep, 0 or more",
+			s.MaxBackupFiles)
+	}
+	if err := makeDirs(s.BackupLocation); err != nil {
+		return fmt.Errorf("failed to create backup store: %w", err)
+	}
+	return nil
 }
 
 // activateBackup runs background backups for each site. The returned function stops them and waits,
@@ -983,6 +1010,7 @@ func (a *serverApp) activateBackup(ctx context.Context) (stop func()) {
 			SiteID:         siteID,
 			KeepMax:        a.MaxBackupFiles,
 			Duration:       24 * time.Hour,
+			Guard:          a.backupGuard,
 		}
 		wg.Go(func() { backup.Do(ctx) })
 	}
@@ -992,6 +1020,60 @@ func (a *serverApp) activateBackup(ctx context.Context) (stop func()) {
 			log.Printf("[WARN] a backup did not stop in %s, shutdown goes on without it", backupStopWait)
 		}
 	}
+}
+
+// picturesResubmitRetry is how long the pictures cleanup waits before it tries a failed resubmit again
+const picturesResubmitRetry = time.Minute
+
+// stagingSinceService is the part of the data service that tells which comments may hold staged pictures
+type stagingSinceService interface {
+	StagingImagesSince() (time.Time, error)
+}
+
+// stagingRecoveryService is the part of the data service that submits the pictures of comments posted before a restart
+type stagingRecoveryService interface {
+	stagingSinceService
+	ResubmitStagingImagesSince(sites []string, since time.Time) error
+}
+
+// startPicturesRecovery reads staging, then returns and recovers the staged pictures of the sites in the background,
+// starting cleanup once that has succeeded. The caller starts the server after it returns: a preview moves the
+// staging time of the pictures it shows past the comments that hold them
+func startPicturesRecovery(ctx context.Context, ds stagingRecoveryService, sites []string, cleanup func(context.Context)) {
+	since := stagingRecoveryStart(ds)
+	go runPicturesCleanup(ctx, func() error { return ds.ResubmitStagingImagesSince(sites, since) }, cleanup,
+		picturesResubmitRetry)
+}
+
+// stagingRecoveryStart returns the time the recovery of staged pictures goes through the comments from, or the zero
+// time, all comments, when staging can't be read
+func stagingRecoveryStart(ds stagingSinceService) time.Time {
+	since, err := ds.StagingImagesSince()
+	if err != nil {
+		log.Printf("[WARN] can't read the staged pictures, their recovery goes through all comments, %v", err)
+		return time.Time{}
+	}
+	return since
+}
+
+// runPicturesCleanup runs cleanup, the cleanup of staged pictures, once resubmit has succeeded. resubmit submits the
+// pictures of comments posted before a restart, and the cleanup would delete the ones it missed, so a failed resubmit
+// is tried again every retry, and the cleanup waits for it. It returns when ctx is done.
+func runPicturesCleanup(ctx context.Context, resubmit func() error, cleanup func(context.Context), retry time.Duration) {
+	for {
+		err := resubmit()
+		if err == nil {
+			break
+		}
+		log.Printf("[WARN] failed to resubmit comments with staging images, the cleanup of staged pictures waits "+
+			"and the resubmit runs again in %s, %s", retry, err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retry):
+		}
+	}
+	cleanup(ctx)
 }
 
 // backupStopWait is how long shutdown waits for a backup in progress. An export stops at its next write,
@@ -1120,6 +1202,11 @@ func (s *ServerCommand) makePicturesStore() (*image.Service, error) {
 		if err := makeDirs(s.Image.FS.Path); err != nil {
 			return nil, fmt.Errorf("failed to create pictures store: %w", err)
 		}
+		if s.EditDuration > 0 { // a zero edit time turns the cleanup of staging off
+			if err := checkPicturesDirs(s.Image.FS.Path, s.Image.FS.Staging); err != nil {
+				return nil, err
+			}
+		}
 		return image.NewService(&image.FileSystem{
 			Location:   s.Image.FS.Path,
 			Staging:    s.Image.FS.Staging,
@@ -1129,6 +1216,44 @@ func (s *ServerCommand) makePicturesStore() (*image.Service, error) {
 		return image.NewService(&image.RPC{Client: s.Image.RPC.client()}, imageServiceParams), nil
 	}
 	return nil, fmt.Errorf("unsupported pictures store type %s", s.Image.Type)
+}
+
+// checkPicturesDirs refuses a permanent pictures location that is the staging location or inside it: the cleanup
+// removes every old file under staging, committed pictures included. Staging inside the permanent location is fine.
+func checkPicturesDirs(location, staging string) error {
+	// resolve returns the absolute path with symlinks resolved in the part of it that exists
+	resolve := func(dir string) string {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return filepath.Clean(dir)
+		}
+		for existing, rest := abs, ""; ; {
+			if resolved, err := filepath.EvalSymlinks(existing); err == nil {
+				return filepath.Join(resolved, rest)
+			}
+			parent := filepath.Dir(existing)
+			if parent == existing {
+				return abs
+			}
+			existing, rest = parent, filepath.Join(filepath.Base(existing), rest)
+		}
+	}
+	loc, stg := resolve(location), resolve(staging)
+	inside := loc == stg
+	if rel, err := filepath.Rel(stg, loc); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		inside = true
+	}
+	if locInfo, err := os.Stat(loc); err == nil {
+		if stgInfo, err := os.Stat(stg); err == nil && os.SameFile(locInfo, stgInfo) {
+			inside = true
+		}
+	}
+	if inside {
+		return fmt.Errorf("pictures location %s (--image.fs.path, IMAGE_FS_PATH) is the staging location %s (--image.fs.staging, "+
+			"IMAGE_FS_STAGING) or inside it, and the cleanup of staging would delete its pictures; set two separate directories",
+			location, staging)
+	}
+	return nil
 }
 
 func (s *ServerCommand) makeAdminStore() (admin.Store, error) {
@@ -1152,21 +1277,54 @@ func (s *ServerCommand) makeAdminStore() (admin.Store, error) {
 	}
 }
 
+// closeIfFailed closes the opened resources, skipping nil ones, when the setup has failed
+func closeIfFailed(err error, opened []io.Closer) {
+	if err == nil {
+		return
+	}
+	for _, c := range opened {
+		if c != nil {
+			_ = c.Close()
+		}
+	}
+}
+
+// redisBus is the event bus of the redis_pub_sub cache, which the cache doesn't close
+type redisBus interface {
+	eventbus.PubSub
+	Close() error
+}
+
+// newRedisBus connects the event bus of the redis_pub_sub cache, changed in tests
+var newRedisBus = func(addr, channel string) (redisBus, error) { return eventbus.NewRedisPubSub(addr, channel) }
+
+// busCache is a cache on an event bus it owns, and closes the bus with itself
+type busCache struct {
+	*cache.Scache[[]byte]
+	bus io.Closer
+}
+
+// Close closes the cache, then its event bus
+func (c busCache) Close() error {
+	return errors.Join(c.Scache.Close(), c.bus.Close())
+}
+
 func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 	log.Printf("[INFO] make cache, type=%s", s.Cache.Type)
 	o := cache.NewOpts[[]byte]()
 	switch s.Cache.Type {
 	case "redis_pub_sub":
-		redisPubSub, err := eventbus.NewRedisPubSub(s.Cache.RedisAddr, "remark42-cache")
+		redisPubSub, err := newRedisBus(s.Cache.RedisAddr, "remark42-cache")
 		if err != nil {
 			return nil, fmt.Errorf("cache backend initialization, redis PubSub initialisation: %w", err)
 		}
 		backend, err := cache.NewLruCache(o.MaxCacheSize(s.Cache.Max.Size), o.MaxValSize(s.Cache.Max.Value),
 			o.MaxKeys(s.Cache.Max.Items), o.EventBus(redisPubSub))
 		if err != nil {
+			_ = redisPubSub.Close()
 			return nil, fmt.Errorf("cache backend initialization: %w", err)
 		}
-		return cache.NewScache[[]byte](backend), nil
+		return busCache{Scache: cache.NewScache[[]byte](backend), bus: redisPubSub}, nil
 	case "mem":
 		backend, err := cache.NewLruCache(o.MaxCacheSize(s.Cache.Max.Size), o.MaxValSize(s.Cache.Max.Value),
 			o.MaxKeys(s.Cache.Max.Items))
@@ -1625,7 +1783,10 @@ func authLogger() rest.MaskedLog {
 }
 
 // getAuthenticator creates new authenticator service, which doesn't have any auth providers enabled
-func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Store, admns admin.Store, authRefreshCache *authRefreshCache) *auth.Service {
+// getAuthenticator makes the auth service. confirmations, when not nil, records the redeemed email confirmations,
+// otherwise the service keeps its own record in memory.
+func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Store, admns admin.Store, authRefreshCache *authRefreshCache,
+	confirmations provider.VerifConfirmationStore) *auth.Service {
 	// claimsUpd sets what the store and the options say about a user, on a new token and on a refresh
 	claimsUpd := func(c token.Claims) token.Claims {
 		if c.User == nil {
@@ -1679,9 +1840,10 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 		SecretReader: token.SecretFunc(func(aud string) (string, error) { // get secret per site
 			return admns.Key(aud)
 		}),
-		AudienceReader: s.tokenAudiences(),
-		ClaimsUpd:      token.ClaimsUpdFunc(claimsUpd),
-		AdminPasswd:    s.AdminPasswd,
+		AudienceReader:         s.tokenAudiences(),
+		VerifConfirmationStore: confirmations,
+		ClaimsUpd:              token.ClaimsUpdFunc(claimsUpd),
+		AdminPasswd:            s.AdminPasswd,
 		Validator: token.ValidatorFunc(func(_ string, claims token.Claims) bool { // check on each auth call (in middleware)
 			if claims.User == nil {
 				return false
@@ -1827,10 +1989,6 @@ func (s *ServerCommand) startTelegramAuthAndNotify(
 		return nil, nil
 	}
 
-	telegramReceivers := make([]providers.TGUpdatesReceiver, 0, 2)
-	if notifyWanted {
-		telegramReceivers = append(telegramReceivers, tg)
-	}
 	if telegramAuth != nil {
 		// ProcessUpdate owns the auth handler's request state when the shared dispatcher is used.
 		// Set it up before the HTTP server can accept a login: the dispatcher's first poll is
@@ -1838,10 +1996,9 @@ func (s *ServerCommand) startTelegramAuthAndNotify(
 		if err := telegramAuth.ProcessUpdate(ctx, `{"ok":true,"result":[]}`); err != nil {
 			return nil, fmt.Errorf("failed to set up telegram auth update receiver: %w", err)
 		}
-		telegramReceivers = append(telegramReceivers, telegramAuth)
 	}
 	// start bot messages receiver for both notify and auth services
-	go providers.DispatchTelegramUpdates(ctx, tg, telegramReceivers, time.Second*5)
+	go providers.DispatchTelegramUpdates(ctx, tg, telegramReceivers(tg, notifyWanted, telegramAuth), time.Second*5)
 
 	return tg, nil
 }

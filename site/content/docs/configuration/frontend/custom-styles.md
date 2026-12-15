@@ -88,8 +88,8 @@ The variables and their built-in values:
 | `--chroma-07`                  | `#00aee2`                                                                                  | `#a1e6fb`                                                                                  |
 | `--primary-color`              | `0, 117, 117`                                                                              | `0, 153, 153`                                                                              |
 | `--primary-brighter-color`     | `0, 92, 92`                                                                                | `0, 170, 170`                                                                              |
-| `--link-color`                 | `0, 117, 117`                                                                              | `0, 170, 170`                                                                              |
-| `--link-hover-color`           | `0, 92, 92`                                                                                | `0, 197, 197`                                                                              |
+| `--link-color`                 | `0, 117, 117`                                                                              | `0, 197, 197`                                                                              |
+| `--link-hover-color`           | `0, 92, 92`                                                                                | `64, 224, 224`                                                                             |
 | `--primary-text-color`         | `38, 38, 38`                                                                               | `241, 245, 249`                                                                            |
 | `--secondary-text-color`       | `100, 116, 139`                                                                            | `209, 213, 219`                                                                            |
 | `--inverse-text-color`         | `255, 255, 255`                                                                            | `255, 255, 255`                                                                            |
@@ -102,7 +102,7 @@ The variables and their built-in values:
 | `--shadow-color`               | `27, 31, 35, 0.15`                                                                         | `27, 31, 35, 0.15`                                                                         |
 | `--downvote-color`             | `204, 6, 6`                                                                                | `204, 6, 6`                                                                                |
 | `--upvote-color`               | `37, 158, 6`                                                                               | `37, 158, 6`                                                                               |
-| `--verified-color`             | `14, 126, 157`                                                                             | `14, 126, 157`                                                                             |
+| `--verified-color`             | `14, 116, 145`                                                                             | `90, 190, 220`                                                                             |
 | `--ghost-color`                | `156, 221, 219`                                                                            | `156, 221, 219`                                                                            |
 | `--white-color`                | `255, 255, 255`                                                                            | `255, 255, 255`                                                                            |
 | `--error-color`                | `185, 28, 28`                                                                              | `255, 160, 160`                                                                            |
@@ -159,11 +159,128 @@ Commenters' names in the dark theme only:
 }
 ```
 
+Comments posted since the reader's last visit, marked with a stripe at their start in place of the tint. The first rule alone turns the marking off; the comment a link points at keeps its highlight either way:
+
+```css
+.comment_new:not(.comment_highlighting) {
+  background: none;
+}
+
+.comment_new {
+  border-inline-start: 3px solid rgb(var(--primary-color));
+}
+
+/* a collapsed comment keeps its own padding, which leaves room for the expand button */
+.comment_new:not(.comment_collapsed) {
+  padding-inline-start: 8px;
+}
+```
+
+Comments of readers who signed in anonymously, with a gray avatar, the name in italics in another color and a label after it. The text in `content` is shown as written, whatever the reader's language:
+
+```css
+.comment_anonymous .comment-avatar {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.comment_anonymous .comment-username {
+  color: rgb(var(--secondary-text-color));
+  font-style: italic;
+}
+
+.comment_anonymous .comment-username::after {
+  content: "anonymous";
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgb(var(--secondary-background-color));
+  color: rgb(var(--primary-text-color));
+  font-size: 11px;
+  font-style: normal;
+  font-weight: normal;
+}
+```
+
+A comment form that lets your page's background show through. Code blocks in comments already have a semitransparent background, and these rules give one to the form's frame and its text field, keeping the frame set apart from the field in both themes as the built-in colors do. The dropdowns that open over the form keep their solid backgrounds:
+
+```css
+.comment-form {
+  border-color: rgb(0 0 0 / 6%);
+  background: transparent;
+}
+
+.comment-form-control-panel,
+.comment-form .comment-form-actions,
+.comment-form .comment-form-preview-wrapper {
+  background: rgb(0 0 0 / 6%);
+}
+
+.comment-form .comment-form-field,
+.comment-form .comment-form-preview {
+  background: rgb(255 255 255 / 60%);
+}
+
+.comment-form .comment-form-preview {
+  border-color: transparent;
+}
+
+.comment-form .comment-form-error {
+  border-top-color: rgb(0 0 0 / 6%);
+  background-clip: padding-box;
+}
+
+.dark .comment-form {
+  border-color: rgb(255 255 255 / 8%);
+}
+
+.dark .comment-form-control-panel,
+.dark .comment-form .comment-form-actions,
+.dark .comment-form .comment-form-preview-wrapper {
+  background: rgb(255 255 255 / 8%);
+}
+
+.dark .comment-form .comment-form-field,
+.dark .comment-form .comment-form-preview {
+  background: rgb(0 0 0 / 25%);
+}
+
+.dark .comment-form .comment-form-error {
+  border-top-color: rgb(255 255 255 / 8%);
+}
+```
+
 Square buttons in the comment form:
 
 ```css
 .comment-form-button {
   border-radius: 0;
+}
+```
+
+This example hides the toolbar and makes the field for a new comment one line high while the field is empty and has not yet received focus. The buttons, Sign in and RSS remain visible. After the field first receives focus, the form stays open until the page is reloaded or the widget draws the form again, as it does after the settings view is closed. The `1e6`-second transition delay is what keeps it open, since a form that closed again would move the controls under the reader's pointer. The last rule reduces the space between the form and the sort order:
+
+```css
+.root-input:not(:has(.comment-form-field:focus)):has(.comment-form-field:placeholder-shown) {
+  border-top-width: 12px;
+  transition: border-top-width 0s 1e6s;
+
+  & .comment-form-control-panel {
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    transition: height 0s 1e6s, visibility 0s 1e6s;
+  }
+
+  & .comment-form-field {
+    min-height: 0;
+    max-height: calc(16px * 1.4 + 20px);
+    transition: min-height 0s 1e6s, max-height 0s 1e6s allow-discrete;
+  }
+}
+
+.root-sort-picker {
+  margin-top: 12px;
 }
 ```
 
@@ -189,15 +306,15 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Page layout
 
-`root`, `root-input`, `root-pinned-comment`, `root-pinned-comments`, `root-preloader`, `root-threads`, `root-copyright`, `root-sort-picker`, `root-more-comments`, `root-copyright-link`, `sort-picker`
+`root`, `root-input`, `root-pinned-comment`, `root-pinned-comments`, `root-preloader`, `root-threads`, `root-copyright`, `root-sort-picker`, `root-more-comments`, `root-copyright-link`, `root-title`, `root-announcement`, `sort-picker`
 
 ### Threads
 
-`thread`, `thread_indented`, `thread-collapse`, `thread-collapse_collapsed`
+`thread`, `thread_indented`, `thread-collapse`, `thread-collapse_collapsed`, `thread-collapse-button`, `thread-collapse-button_collapsed`
 
 ### Comments
 
-`comment-user`, `comment-verification-button`, `comment-verification-icon`, `comment-verification-icon_inactive`, `comment-thread-starter`, `comment`, `comment-avatar`, `comment-body`, `comment-info`, `comment-input`, `comment-status`, `comment-warning`, `comment-text`, `comment-time`, `comment-username`, `comment_collapsed`, `comment-hidden-note`, `comment_editing`, `comment_replying`, `comment_useless`, `comment_view-admin`, `comment_view-user`, `comment-title`, `comment-title-link`, `comment_highlighting`
+`comment-user`, `comment-verification-button`, `comment-verification-icon`, `comment-verification-icon_inactive`, `comment-thread-starter`, `comment`, `comment-avatar`, `comment-body`, `comment-info`, `comment-input`, `comment-status`, `comment-warning`, `comment-text`, `comment-time`, `comment-username`, `comment_collapsed`, `comment-collapsed-note`, `comment-hidden-note`, `comment_editing`, `comment_replying`, `comment_useless`, `comment_view-admin`, `comment_view-user`, `comment_anonymous`, `comment_new`, `comment-title`, `comment-title-link`, `comment_highlighting`
 
 ### Comment text
 
@@ -213,15 +330,15 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Comment form
 
-`comment-form`, `comment-form_simple`, `comment-form_reply`, `comment-form-control-panel`, `comment-form-field-wrapper`, `comment-form-field`, `comment-form-counter`, `comment-form-error`, `comment-form-actions`, `comment-form-button`, `comment-form-rss`, `comment-form-preview-wrapper`, `comment-form-preview`, `comment-form-markdown`, `comment-form-markdown-link`, `markdown-toolbar`, `markdown-toolbar-file-input`, `markdown-toolbar-item`, `markdown-toolbar-icon`, `markdown-toolbar-group`, `text-expander`, `text-expander-item`, `text-expander-emoji`
+`comment-form`, `comment-form_simple`, `comment-form_reply`, `comment-form-control-panel`, `comment-form-field-wrapper`, `comment-form-field`, `comment-form-label`, `comment-form-counter`, `comment-form-error`, `comment-form-actions`, `comment-form-button`, `comment-form-rss`, `comment-form-replies`, `comment-form-replies-icon`, `comment-form-feed`, `comment-form-preview-wrapper`, `comment-form-preview`, `comment-form-markdown`, `comment-form-markdown-link`, `markdown-toolbar`, `markdown-toolbar-file-input`, `markdown-toolbar-item`, `markdown-toolbar-icon`, `markdown-toolbar-group`, `text-expander`, `text-expander-item`, `text-expander-emoji`
 
 ### Subscriptions
 
-`subscribe-by-email`, `subscribe-by-email-subscribed`, `subscribe-by-email-unsubscribed`, `subscribe-by-email-title`, `subscribe-by-email-description`, `subscribe-by-email-button`, `subscribe-by-email-preloader`, `subscribe-by-email-token-input`, `subscribe-by-email-error`, `subscribe-by-rss-dropdown`, `subscribe-by-rss-link`, `subscribe-by-telegram`, `subscribe-by-telegram-preloader`, `telegram`, `telegram-qr`, `telegram-submit`
+`subscribe-by-email`, `subscribe-by-email-subscribed`, `subscribe-by-email-unsubscribed`, `subscribe-by-email-title`, `subscribe-by-email-description`, `subscribe-by-email-button`, `subscribe-by-email-preloader`, `subscribe-by-email-token-input`, `subscribe-by-email-error`, `subscribe-by-rss-dropdown`, `subscribe-by-rss-link`, `subscribe-by-telegram`, `subscribe-by-telegram-preloader`, `telegram`, `telegram-qr`, `telegram-submit`, `subscription-offer`, `subscription-offer-close`, `subscription-offer-title`, `subscription-offer-text`, `subscription-offer-row`, `subscription-offer-address`, `subscription-offer-button`, `subscription-offer-preloader`, `subscription-offer-telegram`, `subscription-offer-more`, `subscription-offer-decline`, `subscription-offer-error`
 
 ### Sign-in
 
-`auth`, `auth-dropdown`, `auth-form-title`, `auth-divider`, `auth-tabs`, `auth-tabs-item`, `auth-tabs-radio`, `auth-row`, `auth-back`, `auth-back-arrow`, `auth-close-button`, `auth-token-textarea`, `auth-error`, `oauth`, `oauth-item`, `oauth-button`, `oauth-button_name`, `oauth-button_full`, `action-button`, `action-button-suffix`, `action-button_selected`, `action-button_xs`, `action-button_sm`, `action-button_transparent`, `action-button_hollow`, `action-button_link`, `auth-panel`, `auth-panel-column`, `auth-panel-text-link`, `auth-panel-column_separated`, `auth-panel-admin-action`, `auth-panel-user`, `auth-panel-user-button`, `auth-panel-user-logout-button`, `auth-panel-user-avatar`, `auth-back-button`, `auth-button`, `auth-form`, `auth-input-email`, `auth-input-username`, `auth-submit`, `oauth-icon`
+`auth`, `auth-dropdown`, `auth-form-title`, `auth-divider`, `auth-tabs`, `auth-tabs-item`, `auth-tabs-radio`, `auth-row`, `auth-back`, `auth-back-arrow`, `auth-close-button`, `auth-token-textarea`, `auth-stay`, `auth-stay-checkbox`, `auth-error`, `oauth`, `oauth-item`, `oauth-button`, `oauth-button_name`, `oauth-button_full`, `action-button`, `action-button-suffix`, `action-button_selected`, `action-button_xs`, `action-button_sm`, `action-button_transparent`, `action-button_hollow`, `action-button_link`, `auth-panel`, `auth-panel-column`, `auth-panel-text-link`, `auth-panel-column_separated`, `auth-panel-admin-action`, `auth-panel-user`, `auth-panel-user-button`, `auth-panel-user-logout-button`, `auth-panel-user-avatar`, `auth-back-button`, `auth-button`, `auth-form`, `auth-input-email`, `auth-input-username`, `auth-submit`, `oauth-icon`
 
 ### Settings
 

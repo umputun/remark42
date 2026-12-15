@@ -104,8 +104,8 @@ const (
 
 	composeFile = "../compose-e2e-test.yml"
 
-	// every comment form carries this label, whatever mode it is in
-	commentFormSel = `form[aria-label="New comment"]`
+	// every comment form, whatever mode it is in; each mode has a name of its own
+	commentFormSel = `form.comment-form`
 
 	// traces of failed tests land here; CI uploads the directory
 	traceDir = "traces"

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"io/fs"
 	"math/rand"
 	"os"
 	"path"
@@ -12,6 +13,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -385,4 +387,64 @@ func prepareImageTest(t *testing.T) *FileSystem {
 	require.NoError(t, os.Mkdir(svc.Location, 0o700))
 	require.NoError(t, os.Mkdir(svc.Staging, 0o700))
 	return svc
+}
+
+func TestFsStore_CommitAcrossDevices(t *testing.T) {
+	dir := t.TempDir()
+	svc := &FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging"), Partitions: 100}
+	svc.rename = func(oldPath, newPath string) error { // staging and the permanent location on different file systems
+		return &os.LinkError{Op: "rename", Old: oldPath, New: newPath, Err: syscall.EXDEV}
+	}
+	require.NoError(t, svc.Save("user1/pic1", []byte("picture")))
+	require.NoError(t, svc.Commit("user1/pic1"), "a commit across file systems copies the picture")
+
+	data, err := os.ReadFile(svc.location(svc.Location, "user1/pic1"))
+	require.NoError(t, err)
+	assert.Equal(t, "picture", string(data), "the picture is in the permanent location")
+	_, err = os.Stat(svc.location(svc.Staging, "user1/pic1"))
+	assert.ErrorIs(t, err, fs.ErrNotExist, "and no longer in staging, so cleanup has nothing of it to remove")
+	entries, err := os.ReadDir(filepath.Dir(svc.location(svc.Location, "user1/pic1")))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temporary file is left in the permanent location")
+
+	require.NoError(t, svc.Commit("user1/pic1"), "an image already committed is left as it is")
+}
+
+func TestFsStore_CrossDeviceError(t *testing.T) {
+	assert.True(t, crossDevice(&os.LinkError{Op: "rename", Err: syscall.EXDEV}))
+	// ERROR_NOT_SAME_DEVICE on Windows, EEXIST elsewhere
+	assert.True(t, crossDeviceOn("windows", &os.LinkError{Op: "rename", Err: syscall.Errno(17)}))
+	assert.False(t, crossDeviceOn("linux", &os.LinkError{Op: "rename", Err: syscall.Errno(17)}))
+	assert.False(t, crossDevice(&os.LinkError{Op: "rename", Err: syscall.EACCES}))
+	assert.False(t, crossDevice(nil))
+}
+
+func TestFsStore_DeleteRemovesBothCopies(t *testing.T) {
+	dir := t.TempDir()
+	svc := &FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging"), Partitions: 100}
+	// a commit across file systems that could not remove its staging copy leaves the picture in both places
+	require.NoError(t, svc.Save("user1/pic1", []byte("picture")))
+	require.NoError(t, os.MkdirAll(filepath.Dir(svc.location(svc.Location, "user1/pic1")), 0o750))
+	require.NoError(t, os.WriteFile(svc.location(svc.Location, "user1/pic1"), []byte("picture"), 0o600))
+
+	require.NoError(t, svc.Delete("user1/pic1"))
+	_, err := svc.Load("user1/pic1")
+	require.Error(t, err, "the picture is gone from both places")
+
+	err = svc.Delete("user1/pic1")
+	require.ErrorIs(t, err, fs.ErrNotExist, "deleting a picture that isn't there is an error, as before")
+}
+
+func TestFsStore_CommitAcrossMountsOfOneDirectory(t *testing.T) {
+	dir := t.TempDir()
+	// one directory as both locations, reached through two mounts, which answer a rename between them with EXDEV
+	svc := &FileSystem{Location: dir, Staging: dir, Partitions: 100}
+	svc.rename = func(oldPath, newPath string) error {
+		return &os.LinkError{Op: "rename", Old: oldPath, New: newPath, Err: syscall.EXDEV}
+	}
+	require.NoError(t, svc.Save("user1/pic1", []byte("picture")))
+	require.NoError(t, svc.Commit("user1/pic1"))
+	data, err := svc.Load("user1/pic1")
+	require.NoError(t, err, "the picture is still there")
+	assert.Equal(t, "picture", string(data))
 }

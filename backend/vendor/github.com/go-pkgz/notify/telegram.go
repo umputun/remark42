@@ -238,13 +238,30 @@ func telegramTag(token html.Token) string {
 	}
 }
 
-// TelegramUpdate contains update information, which is used from whole telegram API response
+// TelegramUpdate contains update information, which is used from whole telegram API response.
+// A chat ID can need more than 32 bits, so on a 32-bit platform, where int has 32, decoding an update with
+// such an ID into this type fails. The client decodes updates into its own type with a 64-bit ID.
 type TelegramUpdate struct {
 	Result []struct {
 		UpdateID int `json:"update_id"`
 		Message  struct {
 			Chat struct {
 				ID   int    `json:"id"`
+				Name string `json:"first_name"`
+				Type string `json:"type"`
+			} `json:"chat"`
+			Text string `json:"text"`
+		} `json:"message"`
+	} `json:"result"`
+}
+
+// telegramUpdate is TelegramUpdate with the chat ID held in an int64, which fits every ID on every platform
+type telegramUpdate struct {
+	Result []struct {
+		UpdateID int `json:"update_id"`
+		Message  struct {
+			Chat struct {
+				ID   int64  `json:"id"`
 				Name string `json:"first_name"`
 				Type string `json:"type"`
 			} `json:"chat"`
@@ -369,7 +386,7 @@ func (t *Telegram) ProcessUpdate(ctx context.Context, textUpdate string) error {
 		}
 		t.requests.Unlock()
 	}()
-	var updates TelegramUpdate
+	var updates telegramUpdate
 	if err := json.Unmarshal([]byte(textUpdate), &updates); err != nil {
 		return fmt.Errorf("failed to decode provided telegram update: %w", err)
 	}
@@ -416,13 +433,13 @@ func (t *Telegram) parseDestination(destination string) (chatID, parseMode strin
 }
 
 // getUpdates fetches incoming updates
-func (t *Telegram) getUpdates(ctx context.Context) (*TelegramUpdate, error) {
+func (t *Telegram) getUpdates(ctx context.Context) (*telegramUpdate, error) {
 	url := `getUpdates?allowed_updates=["message"]`
 	if t.updateOffset != 0 {
 		url += fmt.Sprintf("&offset=%d", t.updateOffset)
 	}
 
-	var result TelegramUpdate
+	var result telegramUpdate
 
 	err := t.Request(ctx, url, nil, &result)
 	if err != nil {
@@ -439,7 +456,7 @@ func (t *Telegram) getUpdates(ctx context.Context) (*TelegramUpdate, error) {
 }
 
 // processUpdates processes a batch of updates from telegram servers
-func (t *Telegram) processUpdates(ctx context.Context, updates *TelegramUpdate) {
+func (t *Telegram) processUpdates(ctx context.Context, updates *telegramUpdate) {
 	for _, update := range updates.Result {
 		if update.Message.Chat.Type != "private" {
 			continue
@@ -455,14 +472,18 @@ func (t *Telegram) processUpdates(ctx context.Context, updates *TelegramUpdate) 
 		// in the middle of it would be restored from the stale copy
 		t.requests.Lock()
 		authRequest, ok := t.requests.data[token]
+		if ok && time.Now().After(authRequest.expires) { // CheckToken would refuse it, so it is answered as missing
+			delete(t.requests.data, token)
+			ok = false
+		}
 		if ok {
 			authRequest.confirmed = true
-			authRequest.telegramID = strconv.Itoa(update.Message.Chat.ID)
+			authRequest.telegramID = strconv.FormatInt(update.Message.Chat.ID, 10)
 			t.requests.data[token] = authRequest
 		}
 		t.requests.Unlock()
 
-		if !ok { // no such token
+		if !ok { // no such token, or it expired
 			if t.ErrorMsg != "" {
 				if err := t.sendText(ctx, update.Message.Chat.ID, t.ErrorMsg); err != nil {
 					log.Printf("[WARN] failed to notify telegram peer: %v", err)
@@ -480,7 +501,7 @@ func (t *Telegram) processUpdates(ctx context.Context, updates *TelegramUpdate) 
 // sendText sends a plain text message to telegram peer
 // It is a POST, as in Send: net/http itself sends a GET again when a reused connection closes without
 // an answer, and a repeated sendMessage delivers the message twice.
-func (t *Telegram) sendText(ctx context.Context, recipientID int, msg string) error {
+func (t *Telegram) sendText(ctx context.Context, recipientID int64, msg string) error {
 	b, _ := json.Marshal(telegramMsg{Text: msg}) // a struct of strings always marshals
 	return t.Request(ctx, fmt.Sprintf("sendMessage?chat_id=%d", recipientID), b, &struct{}{})
 }
@@ -695,7 +716,7 @@ func looksLikeBotToken(token string) bool {
 	if !found || len(secret) < 8 {
 		return false
 	}
-	if _, err := strconv.Atoi(id); err != nil {
+	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
 		return false
 	}
 	return true

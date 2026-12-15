@@ -2,24 +2,32 @@ import type { Comment } from '../../common/types.ts';
 import { CommentMode } from '../../common/types.ts';
 import { shallowEqual } from '../../state/shallow-equal.ts';
 import { state } from '../../state/state.ts';
-import { isThreadCollapsed } from '../../state/thread.ts';
+import { countReplies, isThreadCollapsed } from '../../state/thread.ts';
+import { isNewComment } from '../../state/visits.ts';
 
 import { mountComment } from './comment-element.ts';
 
 type CommentProps = Parameters<typeof mountComment>[1];
 
 /** what the thread, the pinned block and a profile say about a comment */
-export type OwnProps = Pick<CommentProps, 'data' | 'repliesCount' | 'view' | 'disabled' | 'level' | 'mix'>;
+export type OwnProps = Pick<
+  CommentProps,
+  'data' | 'repliesCount' | 'view' | 'disabled' | 'level' | 'mix' | 'replyIds' | 'parentItem'
+>;
 
 /** what a comment takes from the state */
 function provided(data: Comment) {
   const active = state.comments.activeComment;
+  const collapsed = isThreadCollapsed(state, data);
   return {
     editMode: active !== null && active.id === data.id ? active.state : CommentMode.None,
     user: state.user,
     isUserBanned: data.user.block || state.bannedUsers.find((u) => u.id === data.user.id) !== undefined,
     post_info: state.info,
-    collapsed: isThreadCollapsed(state, data),
+    collapsed,
+    collapsedReplies: collapsed ? countReplies(state.comments.childComments, data.id) : 0,
+    isNew: isNewComment(data),
+    subscriptionOffer: state.subscriptionOffer === data.id,
   };
 }
 

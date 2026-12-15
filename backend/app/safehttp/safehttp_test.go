@@ -2,10 +2,12 @@ package safehttp
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -143,6 +145,28 @@ func TestTransport_ProxyAddressReachedDirectly(t *testing.T) {
 	}
 	require.ErrorIs(t, err, ErrPrivateAddress)
 	assert.Empty(t, proxy.seen())
+}
+
+// TestTransport_UnconvertibleHostRefused checks a name the vendored idna refuses is not let through on the
+// strength of the stdlib's own conversion: a last label that maps to an empty "xn--" becomes a trailing dot
+// for net/http, which then dials a proxy named with one, whose address the dialer passes unchecked
+func TestTransport_UnconvertibleHostRefused(t *testing.T) {
+	proxy := newFakeProxy(t)
+	u, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+	setProxyEnv(t, "", "http://localhost.:"+u.Port()) // a proxy for https only, so an http target goes direct
+	client := &http.Client{Transport: Transport(), Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+
+	resp, err := client.Get("http://localhost.\uff58\uff4e\uff0d\uff0d:" + u.Port() + "/internal")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err)
+	dnsErr, ok := errors.AsType[*net.DNSError](err)
+	require.True(t, ok, "refused as a name that does not resolve, which callers treat as final: %v", err)
+	assert.True(t, dnsErr.IsNotFound)
+	assert.Empty(t, proxy.seen(), "the proxy's address is not reached")
 }
 
 // TestTransport_UnicodeHost checks that an internationalised target name is resolved in its ASCII form, the one

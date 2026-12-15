@@ -144,14 +144,17 @@
           <token type="LiteralStringChar" />
         </bygroups>
       </rule>
-      <rule pattern="(\d+\.\d*|\.\d+|\d+)[eE][+-]?\d+[LlUu]*">
+      <rule pattern="(\d+\.\d*|\.\d+|\d+)[eE][+-]?\d+[fFlL]?">
         <token type="LiteralNumberFloat" />
       </rule>
-      <rule pattern="(\d+\.\d*|\.\d+|\d+[fF])[fF]?">
+      <rule pattern="(\d+\.\d*|\.\d+|\d+[fF])[fFlL]?">
         <token type="LiteralNumberFloat" />
       </rule>
       <rule pattern="0[xX][0-9a-fA-F]+[LlUu]*">
         <token type="LiteralNumberHex" />
+      </rule>
+      <rule pattern="0[bB][01]+[LlUu]*">
+        <token type="LiteralNumberBin" />
       </rule>
       <rule pattern="0[0-7]+[LlUu]*">
         <token type="LiteralNumberOct" />

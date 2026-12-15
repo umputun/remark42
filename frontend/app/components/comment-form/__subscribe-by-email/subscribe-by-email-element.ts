@@ -1,9 +1,10 @@
 // The email subscription in plain TypeScript: a dropdown whose form asks for an address, then for
 // the token the email carries, and shows the subscription with a way to end it.
 //
-// The link in the email confirms the subscription from another tab or another device, so while the
-// form waits for the token, or has just unsubscribed, it asks whether that has happened: each time
-// the page becomes visible again, and every few seconds until the token expires.
+// The link in the email confirms the subscription from another tab or another device. While the form
+// waits for the token, state/email-confirmation.ts asks whether that has happened and keeps asking
+// after the panel goes, as a reply form does once the reply is sent; the form follows the reader's
+// state. After an unsubscribe the form asks itself, as confirmation-watch.ts does.
 
 import {
   emailConfirmationForSubscribe,
@@ -11,9 +12,10 @@ import {
   getEmailSubscription,
   unsubscribeFromEmailUpdates,
 } from '../../../common/api.ts';
-import { element, placeChildren } from '../../../common/dom.ts';
+import { element, FOCUSABLE, focusLost, placeChildren, setUnavailable } from '../../../common/dom.ts';
 import { isJwtExpired } from '../../../common/fetcher-core.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
+import { awaitConfirmation } from '../../../state/email-confirmation.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { getPersistedEmail, isCompleteToken } from '../../auth/auth.utils.ts';
@@ -22,19 +24,11 @@ import { inputElement } from '../../input/input-element.ts';
 import { preloaderElement } from '../../preloader-element.ts';
 import { textareaElement } from '../../textarea-element.ts';
 import { subscriptionDropdown } from '../subscription-dropdown.ts';
+import { watchConfirmation } from './confirmation-watch.ts';
 import type { User } from '../../../common/types.ts';
 import type { DropdownControl } from '../../dropdown/dropdown-element.ts';
 
-// how often the token step asks whether the link in the email has confirmed the subscription
-export const CONFIRMATION_POLL_INTERVAL = 10 * 1000;
-// how long it keeps asking: the confirmation token the email carries expires after 30 minutes
-export const CONFIRMATION_POLL_DURATION = 30 * 60 * 1000;
-
-const EMAIL = /[^@]+@[^.]+\..+/;
-
-function sameAddress(a: string, b: string) {
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
-}
+export const EMAIL = /[^@]+@[^.]+\..+/;
 
 type Step = 'email' | 'token' | 'subscribed' | 'unsubscribed';
 
@@ -132,7 +126,20 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   let drawnToken: string | null = null;
   render();
 
+  /**
+   * draws the step, and when the control that had the focus went with the step it left, a sent address
+   * or a token checked, gives the focus to the field of the step that came, or to its first control
+   */
   function render() {
+    const doc = slot.ownerDocument;
+    const held = slot.contains(doc.activeElement);
+    draw();
+    if (held && focusLost(doc)) {
+      (slot.querySelector<HTMLElement>('input, textarea') ?? slot.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    }
+  }
+
+  function draw() {
     if (destroyed) {
       return;
     }
@@ -161,10 +168,10 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
       if (addressField.value !== address) {
         addressField.value = address;
       }
-      addressField.disabled = loading;
+      addressField.readOnly = loading;
       children.push(title, description, addressField);
     } else {
-      tokenField.textarea.disabled = loading;
+      tokenField.textarea.readOnly = loading;
       children.push(back, tokenField.textarea);
     }
     if (error !== null) {
@@ -173,7 +180,9 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     }
     submitLabel.data = say(step === 'email' ? 'submit' : 'subscribe');
     placeChildren(submit, [loading ? preloader : submitLabel]);
-    submit.disabled = !EMAIL.test(address) || loading;
+    // an address that is not one leaves nothing to press; while it is sent the button keeps the focus
+    submit.disabled = !EMAIL.test(address);
+    setUnavailable(submit, loading);
     children.push(submit);
     placeChildren(form, children);
     placeChildren(slot, [form]);
@@ -197,54 +206,46 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
       return;
     }
     const watching = step;
-    let active = true;
-
-    async function check() {
-      if (document.hidden) {
-        return;
-      }
-      const subscription = await getEmailSubscription().catch(() => null);
-      // another tab may have signed in as someone else since the form opened
-      if (!active || destroyed || !subscription?.address || subscription.user.id !== user?.id) {
-        return;
-      }
-      // the token step waits for one address; a link to an earlier, perhaps mistyped one does not end
-      // it, and pasting this step's token still replaces that address
-      if (watching === 'token' && !sameAddress(subscription.address, address)) {
+    const confirmed = () => {
+      if (destroyed) {
         return;
       }
       justSubscribed = watching !== 'email';
-      setUserSubscribed(true);
+      setUserSubscribed('email', true);
       step = 'subscribed';
       render();
-    }
+    };
 
     if (watching === 'email') {
-      void check();
+      // once, for a subscription made in another tab since the page loaded
+      let active = true;
+      if (!document.hidden) {
+        void getEmailSubscription()
+          .catch(() => null)
+          .then((subscription) => {
+            if (active && subscription?.address && subscription.user.id === user?.id) {
+              confirmed();
+            }
+          });
+      }
       stopWatching = () => {
         active = false;
       };
       return;
     }
-    // the reader may confirm in webmail in this browser and come back later than that, so the check on
-    // returning to the page has no deadline; only the timer stops
-    const deadline = Date.now() + CONFIRMATION_POLL_DURATION;
-    const timer = setInterval(() => {
-      if (Date.now() > deadline) {
-        clearInterval(timer);
-        return;
-      }
-      void check();
-    }, CONFIRMATION_POLL_INTERVAL);
-    document.addEventListener('visibilitychange', check);
-    stopWatching = () => {
-      active = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', check);
-    };
+    // the token step waits for one address; a link to an earlier, perhaps mistyped one does not end
+    // it, and pasting this step's token still replaces that address. The wait outlives the panel, as
+    // a reply form goes once the reply is sent, and the reader's state brings the subscription back here
+    if (watching === 'token') {
+      return;
+    }
+    stopWatching = watchConfirmation(() => user?.id, () => true, confirmed);
   }
 
   async function send(currentToken: string = token) {
+    if (loading) {
+      return;
+    }
     const sending = step;
     loading = true;
     error = null;
@@ -263,15 +264,18 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
           verification = { address, updated: true };
         }
         if (verification.updated) {
-          setUserSubscribed(true);
+          setUserSubscribed('email', true);
           step = 'subscribed';
         } else {
           token = '';
           step = 'token';
+          // started here and not when the step is drawn: a panel closed before the answer came draws
+          // nothing, and the reader may still open the link
+          awaitConfirmation(address);
         }
       } else if (sending === 'token') {
         await emailConfirmationForSubscribe(currentToken);
-        setUserSubscribed(true);
+        setUserSubscribed('email', true);
         justSubscribed = true;
         step = 'subscribed';
       }
@@ -313,7 +317,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     render();
     try {
       await unsubscribeFromEmailUpdates();
-      setUserSubscribed(false);
+      setUserSubscribed('email', false);
       step = 'unsubscribed';
     } catch (err) {
       error = extractErrorMessageFromResponse(err, intl);
@@ -326,6 +330,12 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   return {
     update(next: User | null) {
       user = next;
+      // the link in an email confirmed a subscription meanwhile, the one this step waits for or one the
+      // box under a comment asked for
+      if ((step === 'token' || step === 'email') && user?.email_subscription) {
+        justSubscribed = true;
+        step = 'subscribed';
+      }
       render();
     },
     destroy() {
@@ -380,7 +390,7 @@ export const messages = defineMessages({
   },
   subscribeToRepliesDescription: {
     id: 'subscribeByEmail.subscribe-to-replies-description',
-    defaultMessage: 'Get an email about every reply to your comments and to the discussions under them.',
+    defaultMessage: 'Get an email about every reply to your comments on this site and to the discussions under them.',
   },
   back: {
     id: 'subscribeByEmail.back',

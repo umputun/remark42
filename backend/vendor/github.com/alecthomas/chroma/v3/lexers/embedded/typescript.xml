@@ -16,7 +16,7 @@
     <state name="expression">
       <rule pattern="{">
         <token type="Punctuation" />
-        <push />
+        <push state="expression" state="slashstartsregex" />
       </rule>
       <rule pattern="}">
         <token type="Punctuation" />
@@ -33,6 +33,9 @@
           <token type="Punctuation" />
           <token type="Punctuation" />
         </bygroups>
+      </rule>
+      <rule pattern="(?&lt;![\w$])&lt;(?=\s*(?:const\s+)?[\w$]+\s*(?:,|=(?!&gt;)|extends\s+[^\s=&gt;/]))">
+        <token type="Operator" />
       </rule>
       <rule pattern="(?&lt;![\w$])(&lt;)([\w\.]+)">
         <bygroups>
@@ -73,7 +76,7 @@
       <rule pattern="\s+">
         <token type="Text" />
       </rule>
-      <rule pattern="([\w-]+\s*)(=)(\s*)">
+      <rule pattern="([\w$:-]+\s*)(=)(\s*)">
         <bygroups>
           <token type="NameAttribute" />
           <token type="Operator" />
@@ -84,7 +87,7 @@
       <rule pattern="[{}]+">
         <token type="Punctuation" />
       </rule>
-      <rule pattern="[\w\.]+">
+      <rule pattern="[\w\.$:-]+">
         <token type="NameAttribute" />
       </rule>
       <rule pattern="(/?)(\s*)(&gt;)">
@@ -172,6 +175,10 @@
       </rule>
     </state>
     <state name="interp-inside">
+      <rule pattern="\{">
+        <token type="Punctuation" />
+        <push state="expression" state="slashstartsregex" />
+      </rule>
       <rule pattern="\}">
         <token type="LiteralStringInterpol" />
         <pop depth="1" />
@@ -287,16 +294,16 @@
       <rule pattern="\d+(\.\d*([eE][+\-]?\d+)?|[eE][+\-]?\d+)">
         <token type="LiteralNumberFloat" />
       </rule>
-      <rule pattern="0[bB][01]+">
+      <rule pattern="0[bB][01](?:_?[01])*n?">
         <token type="LiteralNumberBin" />
       </rule>
-      <rule pattern="0[oO][0-7]+">
+      <rule pattern="0[oO][0-7](?:_?[0-7])*n?">
         <token type="LiteralNumberOct" />
       </rule>
-      <rule pattern="0[xX][0-9a-fA-F]+">
+      <rule pattern="0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*n?">
         <token type="LiteralNumberHex" />
       </rule>
-      <rule pattern="[0-9][0-9_]*">
+      <rule pattern="[0-9][0-9_]*n?">
         <token type="LiteralNumberInteger" />
       </rule>
       <rule pattern="&#34;(\\\\|\\&#34;|[^&#34;])*&#34;">

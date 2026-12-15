@@ -229,36 +229,37 @@ func (s *Service) prepare(req Request) Request {
 			req.parent = p
 			// an admin-only request, such as a comment held for premoderation, reaches no user
 			if req.Audience.includesUsers() {
-				req.Emails, req.emailUsers = s.getNotificationTargets(req, p, s.dataService.GetUserEmail)
-				req.Telegrams, _ = s.getNotificationTargets(req, p, s.dataService.GetUserTelegram)
+				req.Emails, req.emailUsers, req.Telegrams = s.getNotificationTargets(req, p)
 			}
 		}
 	}
 	return req
 }
 
-// getNotificationTargets returns list of notification targets (like email or telegram username) for users
-// interested in notifications for provided comment, the authors of notifyComment and of the comments above it,
-// and the ID of the user each target belongs to.
-// Targets are not added to the returned list in case the original message
+// getNotificationTargets returns the email addresses and Telegram usernames of the users interested in
+// notifications for provided comment, the authors of notifyComment and of the comments above it, and the ID of the
+// user each address belongs to. It walks the comments up once, and reads the details of each author once.
+// Targets are not added to the returned lists in case the original message
 // is from the same user as the notification receiver.
 // Results are sorted and deduplicated; a target shared by several users belongs to the one nearest to notifyComment.
-func (s *Service) getNotificationTargets(
-	req Request,
-	notifyComment store.Comment,
-	getUserDetail getUserDetail,
-) (result []string, users map[string]string) {
-	users = map[string]string{}
+func (s *Service) getNotificationTargets(req Request, notifyComment store.Comment) (emails []string,
+	emailUsers map[string]string, telegrams []string) {
+	emailUsers, telegramUsers, read := map[string]string{}, map[string]string{}, map[string]bool{}
+	add := func(targets map[string]string, userID string, get getUserDetail) {
+		detail, err := get(req.Comment.Locator.SiteID, userID)
+		if err != nil {
+			log.Printf("[WARN] can't read notification detail for %s, %v", userID, err)
+		}
+		if _, seen := targets[detail]; detail != "" && !seen {
+			targets[detail] = userID
+		}
+	}
 	for c := notifyComment; ; {
 		// add the user's target only if the user is not the one who wrote the original comment
-		if c.User.ID != req.Comment.User.ID {
-			detail, err := getUserDetail(req.Comment.Locator.SiteID, c.User.ID)
-			if err != nil {
-				log.Printf("[WARN] can't read notification detail for %s, %v", c.User.ID, err)
-			}
-			if _, seen := users[detail]; detail != "" && !seen {
-				users[detail] = c.User.ID
-			}
+		if c.User.ID != req.Comment.User.ID && !read[c.User.ID] {
+			read[c.User.ID] = true
+			add(emailUsers, c.User.ID, s.dataService.GetUserEmail)
+			add(telegramUsers, c.User.ID, s.dataService.GetUserTelegram)
 		}
 		if c.ParentID == "" {
 			break
@@ -269,7 +270,7 @@ func (s *Service) getNotificationTargets(
 		}
 		c = p
 	}
-	return slices.Sorted(maps.Keys(users)), users
+	return slices.Sorted(maps.Keys(emailUsers)), emailUsers, slices.Sorted(maps.Keys(telegramUsers))
 }
 
 // SubmitVerification to internal channel if not busy, drop if can't send
@@ -340,19 +341,19 @@ func (s *Service) do() {
 				queue = nil
 				continue
 			}
-			s.deliver(func(d Destination) error { return d.Send(s.ctx, c) })
+			s.deliver(func(ctx context.Context, d Destination) error { return d.Send(ctx, c) })
 		case v, ok := <-verificationQueue:
 			if !ok {
 				verificationQueue = nil
 				continue
 			}
-			s.deliver(func(d Destination) error { return d.SendVerification(s.ctx, v) })
+			s.deliver(func(ctx context.Context, d Destination) error { return d.SendVerification(ctx, v) })
 		case <-s.backlogReady:
 			if s.closed.Load() != 0 {
 				continue // the backlog is dropped once the service closes, the queues are still drained
 			}
 			if req, ok := s.nextFromBacklog(); ok && !s.heldSince(req) {
-				s.deliver(func(d Destination) error { return d.Send(s.ctx, req) })
+				s.deliver(func(ctx context.Context, d Destination) error { return d.Send(ctx, req) })
 			}
 		case <-s.ctx.Done():
 			return
@@ -360,12 +361,19 @@ func (s *Service) do() {
 	}
 }
 
-// deliver calls send for every destination in parallel and waits for all of them
-func (s *Service) deliver(send func(Destination) error) {
+// deliveryTimeout is how long one destination has for one notification, its retries included. Deliveries run one
+// after another, so a destination that accepted the connection and went quiet would otherwise hold every later
+// notification and verification until the service closes
+const deliveryTimeout = time.Minute
+
+// deliver calls send for every destination in parallel and waits for all of them, each for deliveryTimeout at most
+func (s *Service) deliver(send func(context.Context, Destination) error) {
 	var wg sync.WaitGroup
 	for _, dest := range s.destinations {
 		wg.Go(func() {
-			if err := send(dest); err != nil {
+			ctx, cancel := context.WithTimeout(s.ctx, deliveryTimeout)
+			defer cancel()
+			if err := send(ctx, dest); err != nil {
 				// the error can name the recipient, an smtp server's reply often does
 				log.Printf("[WARN] failed to send to %s, %s", dest, store.MaskForLog(err.Error()))
 			}

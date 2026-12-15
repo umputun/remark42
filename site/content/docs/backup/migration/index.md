@@ -6,7 +6,7 @@ Remark42 supports importing comments from Disqus, WordPress, Commento, or native
 
 In `docker exec -it remark42 remark42 ...`, the first `remark42` is the container name and the second is the Remark42 binary inside it. The command sends the file to the server over HTTP at `REMARK_URL`, the public address in the container's environment, so the request goes through your reverse proxy and its request size limit. To send it to the server directly, add `--url=http://127.0.0.1:8080`, using the port the server listens on inside the container.
 
-The import command only submits the job: it prints `completed, status=202` and exits while the server imports in the background. The result is in the server's log (`docker logs remark42`): `import request completed` with the number of comments, or a line with `import failed`. A second import for the same site is refused with 409 while one is running.
+The import command only submits the job: it prints `accepted, the server runs it in the background and logs how it ends, status=202` and exits while the server imports in the background. The result is in the server's log (`docker logs remark42`): `import for site={site ID}, provider={provider} completed, comments={number}`, or a line with `failed` and the error. A second import for the same site is refused with 409 while one is running, and so is one started while a backup of the site is being made.
 
 On Linux, the container makes its own `app` user the owner of `./var` at every start, which can stop a host user other than root from writing there. Copy a file into the container with `docker cp <file> remark42:/srv/var/<file>`, or set `APP_UID` to your host user's ID to keep `./var` writable for you.
 
@@ -28,7 +28,9 @@ Left out of the import: the comments of deleted threads, votes, and avatars of g
 2. Copy this file to `/srv/var` in the Remark42 container
 3. Run import command (`ADMIN_PASSWD` must be enabled on the server for it to work) - `docker exec -it remark42 remark42 import -p wordpress -f /srv/var/{wordpress-export-name}.xml -s {your site ID}`
 
-Only approved comments are imported. Pingbacks, trackbacks and records plugins keep as comments, such as WooCommerce order notes, are left out. Avatars and votes are not imported. Registered WordPress users and guests are told apart by their display name only. Commenters with the same name share one Remark42 user ID, so verifying, blocking or deleting that user applies to all of them.
+Only approved comments are imported. Pingbacks, trackbacks and records plugins keep as comments, such as WooCommerce order notes, are left out. Votes are not imported. Registered WordPress users and guests are told apart by their display name only. Commenters with the same name share one Remark42 user ID, so verifying, blocking or deleting that user applies to all of them.
+
+The import also fetches each commenter's Gravatar picture, found by the email address of their first imported comment that has one, and stores it with the other avatars, so Remark42 serves it without linking to Gravatar. The server sends Gravatar an MD5 hash of each address; the addresses are used only for this and are not stored. Pictures are fetched before the existing comments are replaced, at about ten users a second; a commenter without an email address or without a Gravatar picture, or whose picture fails to download, is imported without one. The server needs outbound HTTPS access to `gravatar.com` for this. After five pictures in a row get no answer, because of a network failure, a timeout, throttling or a server error, the remaining commenters are imported without avatars.
 
 The visibility of a post is not carried over. Approved comments of every post in the export are imported, including private, draft, scheduled, trashed and password-protected posts, and Remark42 shows them like any other comment. Take such posts out of the export file before the import if their comments should stay hidden.
 

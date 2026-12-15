@@ -14,7 +14,8 @@
     outline: none;
   }
 
-  &:disabled {
+  &:disabled,
+  &[aria-disabled='true'] {
     opacity: 0.6;
     cursor: default;
   }
@@ -30,21 +31,24 @@
   }
 
   &:disabled,
-  &:hover:disabled {
+  &:hover:disabled,
+  &[aria-disabled='true'],
+  &:hover[aria-disabled='true'] {
     color: rgb(var(--link-color));
   }
 }
 
 .form-button_primary {
-  background: rgb(var(--primary-color));
+  background: var(--form-button-fill, rgb(var(--primary-color)));
   color: rgb(var(--inverse-text-color));
 
   &:hover {
-    background: rgb(var(--primary-brighter-color));
+    background: var(--form-button-fill-hover, rgb(var(--primary-brighter-color)));
   }
 
-  &:hover:disabled {
-    background: rgb(var(--primary-color));
+  &:hover:disabled,
+  &:hover[aria-disabled='true'] {
+    background: var(--form-button-fill, rgb(var(--primary-color)));
   }
 }
 
@@ -66,6 +70,23 @@
   height: 36px;
   padding: 0 12px;
   font-size: 16px;
+}
+
+/* the dark theme's own teal taken 30% towards the background, as the sign-in button's is, so
+   white text on it reads at 4.5:1 and more; a fill the site set is used as it is. A browser that
+   cannot mix colors keeps the teal itself, since a fill it cannot parse would leave none */
+@supports (color: color-mix(in srgb, red, blue)) {
+  :root.dark:not([data-primary-color]) {
+    --form-button-fill: color-mix(in srgb, rgb(var(--primary-color)) 70%, rgb(var(--primary-background-color)));
+  }
+
+  :root.dark:not([data-primary-brighter-color]) {
+    --form-button-fill-hover: color-mix(
+      in srgb,
+      rgb(var(--primary-brighter-color)) 70%,
+      rgb(var(--primary-background-color))
+    );
+  }
 }
 
 /* the comment form's preview is the one secondary button */

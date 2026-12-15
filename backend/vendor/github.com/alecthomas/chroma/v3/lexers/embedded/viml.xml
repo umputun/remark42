@@ -53,6 +53,9 @@
       <rule pattern="(?&lt;=\s)&#34;[^\-:.%#=*].*">
         <token type="Comment"/>
       </rule>
+      <rule pattern="-?\d+\.\d+([eE][+-]?\d+)?">
+        <token type="LiteralNumberFloat"/>
+      </rule>
       <rule pattern="-?\d+">
         <token type="LiteralNumber"/>
       </rule>

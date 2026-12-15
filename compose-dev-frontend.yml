@@ -17,17 +17,13 @@ services:
 
     image: ghcr.io/umputun/remark42:dev
     container_name: "remark42-dev"
-    hostname: "remark42-dev"
+    network_mode: "service:dev-net" # dev-net below publishes the ports
 
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
-
-    ports:
-      - "8080:8080" # primary rest server
-      - "8084:8084" # local oauth2 server
 
     environment:
       # REMARK_URL below would be used for the dev auth,
@@ -43,3 +39,15 @@ services:
       - AUTH_EMAIL_FROM=remark42@example.com # email sign-in is off without a sender
     volumes:
       - ./var:/srv/var
+
+  # owns the network of the remark42 service and publishes its ports. The dev oauth2 server listens on 127.0.0.1
+  # inside that network, where a published port doesn't reach, so this forwards port 8084 to it. With another host
+  # in REMARK_URL the dev server binds that host instead: publish "8084:8084" then
+  dev-net:
+    image: alpine/socat
+    container_name: "remark42-dev-net"
+    hostname: "remark42-dev"
+    command: TCP-LISTEN:8085,fork,reuseaddr TCP:127.0.0.1:8084
+    ports:
+      - "8080:8080" # primary rest server
+      - "8084:8085" # local oauth2 server

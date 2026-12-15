@@ -41,6 +41,18 @@
   text-align: end;
 }
 
+/* the heading with the count and the live region are for a screen reader: they take no room */
+.root-title,
+.root-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .root-sort-picker {
   display: flex;
   justify-content: flex-end;
@@ -60,6 +72,9 @@
 
 .root .root-copyright-link {
   color: rgb(var(--primary-text-color));
+
+  /* told from the text around it by more than its colour */
+  text-decoration: underline;
 }
 
 .root .root-pinned-comment {

@@ -1,4 +1,5 @@
 import { BASE_URL } from '../common/constants.config.ts';
+import { frameTitle } from './frame-title.ts';
 import { parseMessage } from './post-message.ts';
 import type { StylesDeclaration } from './set-dom-props.ts';
 import { setAttributes, setStyles } from './set-dom-props.ts';
@@ -53,7 +54,7 @@ export function createIframe({
       ...(custom_properties_dark && { __dark_colors__: custom_properties_dark }),
     }),
     tabindex: '0',
-    title: 'Comments | Remark42',
+    title: frameTitle(params.locale, params.page === 'profile'),
   });
   setStyles(iframe, {
     height: '100%',

@@ -19,11 +19,12 @@
       <rule pattern="(?&lt;=(?:\n[ \t]*\n|^ {0,3}#{1,6}(?:[ \t][^\n]*)?[ \t]*\n|^ {0,3}(?:`{3,}|~{3,})[ \t]*\n|^ {0,3}(?:=+|-+)[ \t]*\n|^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})\n))(?:import|export)\b[^\n]*(?:\n(?![ \t]*\n)[^\n]*)*\n?">
         <using lexer="react"/>
       </rule>
-      <rule pattern="^( {0,3})(`{3,})[ \t]*([\w#+.-]+)([^\n]*\n)([\w\W]*?)(^ {0,3}\2`*[ \t]*$|\z)">
+      <rule pattern="^( {0,3})(`{3,})([ \t]*)([\w#+.-]+)([^\n]*\n)([\w\W]*?)(^ {0,3}\2`*[ \t]*$|\z)">
         <usingbygroup>
-          <sublexer_name_group>3</sublexer_name_group>
-          <code_group>5</code_group>
+          <sublexer_name_group>4</sublexer_name_group>
+          <code_group>6</code_group>
           <emitters>
+            <token type="LiteralString"/>
             <token type="LiteralString"/>
             <token type="LiteralString"/>
             <token type="LiteralString"/>
@@ -42,11 +43,12 @@
           <token type="LiteralString"/>
         </bygroups>
       </rule>
-      <rule pattern="^( {0,3})(~{3,})[ \t]*([\w#+.-]+)([^\n]*\n)([\w\W]*?)(^ {0,3}\2~*[ \t]*$|\z)">
+      <rule pattern="^( {0,3})(~{3,})([ \t]*)([\w#+.-]+)([^\n]*\n)([\w\W]*?)(^ {0,3}\2~*[ \t]*$|\z)">
         <usingbygroup>
-          <sublexer_name_group>3</sublexer_name_group>
-          <code_group>5</code_group>
+          <sublexer_name_group>4</sublexer_name_group>
+          <code_group>6</code_group>
           <emitters>
+            <token type="LiteralString"/>
             <token type="LiteralString"/>
             <token type="LiteralString"/>
             <token type="LiteralString"/>
@@ -71,13 +73,13 @@
       <rule pattern="^( {0,3}#(?:[ \t][^\n]*)?[ \t]*\n)">
         <token type="GenericHeading"/>
       </rule>
-      <rule pattern="^( {0,3}(?![ \t]*(?:[#&gt;+]|\d+[.)][ \t]|[-*](?:[ \t]|$)|[-*_](?:[ \t]*[-*_]){2,}))[^\n]+\n) {0,3}(=+[ \t]*\n)">
+      <rule pattern="^( {0,3}(?![ \t]*(?:[#&gt;+]|\d+[.)][ \t]|[-*](?:[ \t]|$)|[-*_](?:[ \t]*[-*_]){2,}))[^\n]+\n)( {0,3}=+[ \t]*\n)">
         <bygroups>
           <token type="GenericHeading"/>
           <token type="GenericHeading"/>
         </bygroups>
       </rule>
-      <rule pattern="^( {0,3}(?![ \t]*(?:[#&gt;+]|\d+[.)][ \t]|[-*](?:[ \t]|$)|[-*_](?:[ \t]*[-*_]){2,}))[^\n]+\n) {0,3}(-+[ \t]*\n)">
+      <rule pattern="^( {0,3}(?![ \t]*(?:[#&gt;+]|\d+[.)][ \t]|[-*](?:[ \t]|$)|[-*_](?:[ \t]*[-*_]){2,}))[^\n]+\n)( {0,3}-+[ \t]*\n)">
         <bygroups>
           <token type="GenericSubheading"/>
           <token type="GenericSubheading"/>

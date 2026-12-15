@@ -3,7 +3,8 @@ name: checks
 # what deno checks across the whole repository, so a change to any file can break it: the format
 # of every file deno formats, and the remark_config snippets of the docs and the example pages
 # against the widget's own type. Both run in the image `make frontend-checks` uses, with the
-# repository mounted read-only
+# repository mounted read-only. Also the rules the docker workflow moves published tags by, which
+# no pull request can run otherwise, as that workflow runs on master only
 on:
   push:
     branches:
@@ -48,3 +49,17 @@ jobs:
 
       - name: Check the remark_config snippets
         run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks snippets:check
+
+  docker-tags:
+    name: Docker tag rules
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test which tags an image moves
+        run: bash scripts/docker-tags_test.sh

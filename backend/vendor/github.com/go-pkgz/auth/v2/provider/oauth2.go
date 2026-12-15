@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -194,14 +193,21 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	if v := oauthClaims.Handshake.CodeVerifier; v != "" { // empty for a login started before PKCE support
 		exchangeOpts = append(exchangeOpts, oauth2.VerifierOption(v))
 	}
-	tok, err := p.conf.Exchange(context.Background(), r.URL.Query().Get("code"), exchangeOpts...)
+	// the exchange and the user info request end with the callback request, so a sign-in the caller has given up
+	// on stops calling the provider
+	tok, err := p.conf.Exchange(r.Context(), r.URL.Query().Get("code"), exchangeOpts...)
 	if err != nil {
 		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "exchange failed")
 		return
 	}
 
-	client := p.conf.Client(context.Background(), tok)
-	uinfo, err := p.infoClient(client).Get(p.infoURL)
+	client := p.conf.Client(r.Context(), tok)
+	infoReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, p.infoURL, http.NoBody)
+	if err != nil {
+		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to make user info request")
+		return
+	}
+	uinfo, err := p.infoClient(client).Do(infoReq)
 	if err != nil {
 		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable, err, "failed to get client info")
 		return
@@ -241,7 +247,7 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	if oauthClaims.NoAva {
 		u.Picture = "" // reset picture on no avatar request
 	}
-	u, err = setAvatar(p.AvatarSaver, u, p.avatarClient(client))
+	u, err = setAvatar(r.Context(), p.AvatarSaver, u, p.avatarClient(client))
 	if err != nil {
 		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 		return

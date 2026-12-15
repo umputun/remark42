@@ -598,7 +598,7 @@ func TestDevHandlerRebuilds(t *testing.T) {
 	client := &http.Client{}
 	defer client.CloseIdleConnections()
 
-	get := func(t *testing.T, path string) (int, string, http.Header) {
+	get := func(t *testing.T, path string) (int, string) {
 		t.Helper()
 		resp, err := client.Get(srv.URL + path)
 		if err != nil {
@@ -609,7 +609,7 @@ func TestDevHandlerRebuilds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return resp.StatusCode, string(body), resp.Header
+		return resp.StatusCode, string(body)
 	}
 
 	t.Run("a reload is never told a built file has not changed", func(t *testing.T) {
@@ -631,17 +631,17 @@ func TestDevHandlerRebuilds(t *testing.T) {
 
 	t.Run("a change that does not compile leaves the last build being served", func(t *testing.T) {
 		latest.take(nil, true)
-		if code, body, _ := get(t, "/web/remark.mjs"); code != http.StatusOK || body != "built bundle" {
+		if code, body := get(t, "/web/remark.mjs"); code != http.StatusOK || body != "built bundle" {
 			t.Errorf("GET /web/remark.mjs = %d %q after a failed rebuild", code, body)
 		}
 	})
 
 	t.Run("a rebuild replaces what is served", func(t *testing.T) {
 		latest.take(map[string][]byte{"remark.mjs": []byte("rebuilt bundle")}, false)
-		if _, body, _ := get(t, "/web/remark.mjs"); body != "rebuilt bundle" {
+		if _, body := get(t, "/web/remark.mjs"); body != "rebuilt bundle" {
 			t.Errorf("GET /web/remark.mjs = %q after a rebuild", body)
 		}
-		if _, body, _ := get(t, "/web/both.html"); body != "from the assets" {
+		if _, body := get(t, "/web/both.html"); body != "from the assets" {
 			t.Errorf("GET /web/both.html = %q once the build no longer has it", body)
 		}
 	})

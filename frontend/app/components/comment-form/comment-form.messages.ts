@@ -29,6 +29,34 @@ export const messages = defineMessages({
     id: 'commentForm.new-comment',
     defaultMessage: 'New comment',
   },
+  editForm: {
+    id: 'commentForm.edit-form',
+    defaultMessage: 'Edit comment',
+  },
+  fieldLabel: {
+    id: 'commentForm.field-label',
+    defaultMessage: 'Your comment',
+  },
+  replyFieldLabel: {
+    id: 'commentForm.field-label-reply',
+    defaultMessage: 'Your reply',
+  },
+  posted: {
+    id: 'commentForm.posted',
+    defaultMessage: 'Your comment is posted.',
+  },
+  postedHeld: {
+    id: 'commentForm.posted-held',
+    defaultMessage: 'Your comment is posted and waits for approval.',
+  },
+  saved: {
+    id: 'commentForm.saved',
+    defaultMessage: 'Your comment is saved.',
+  },
+  savedHeld: {
+    id: 'commentForm.saved-held',
+    defaultMessage: 'Your comment is saved and waits for approval.',
+  },
   unexpectedError: {
     id: 'commentForm.unexpected-error',
     defaultMessage: 'Something went wrong. Please try again a bit later.',
@@ -60,13 +88,5 @@ export const messages = defineMessages({
   markdownTip: {
     id: 'commentForm.notice-about-styling',
     defaultMessage: '<a>Markdown</a> can be used for formatting',
-  },
-  subscribeBy: {
-    id: 'commentForm.subscribe-by',
-    defaultMessage: 'Subscribe by',
-  },
-  subscribeOr: {
-    id: 'commentForm.subscribe-or',
-    defaultMessage: 'or',
   },
 });

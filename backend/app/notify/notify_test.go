@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/go-pkgz/lgr"
 	ntf "github.com/go-pkgz/notify"
@@ -454,5 +456,76 @@ func TestService_SubmitAllSkipsHeldSince(t *testing.T) {
 		require.Len(t, got, 2)
 		assert.Equal(t, "c1", got[0].Comment.ID)
 		assert.Equal(t, AudienceAdmins, got[1].Audience, "only the release announcements are checked again")
+	})
+}
+
+// countingStore is a mockStore that counts the reads of user details
+type countingStore struct {
+	mockStore
+	emails, telegrams atomic.Int32
+}
+
+func (m *countingStore) GetUserEmail(siteID, userID string) (string, error) {
+	m.emails.Add(1)
+	return m.mockStore.GetUserEmail(siteID, userID)
+}
+
+func (m *countingStore) GetUserTelegram(siteID, userID string) (string, error) {
+	m.telegrams.Add(1)
+	return m.mockStore.GetUserTelegram(siteID, userID)
+}
+
+// TestService_ReadsEachAuthorOnce replies under a thread where one author wrote two of the comments above: each
+// author's email and Telegram are read once, and both lists still name every author above but the replier
+func TestService_ReadsEachAuthorOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dest := &MockDest{id: 1}
+		ds := &countingStore{mockStore: mockStore{data: map[string]store.Comment{}, userDetails: map[string]string{}}}
+		ds.data["p1"] = store.Comment{ID: "p1", User: store.User{ID: "u1"}}
+		ds.data["p2"] = store.Comment{ID: "p2", ParentID: "p1", User: store.User{ID: "u2"}}
+		ds.data["p3"] = store.Comment{ID: "p3", ParentID: "p2", User: store.User{ID: "u1"}}
+		ds.userDetails["u1"], ds.userDetails["u2"] = "u1@example.com", "u2@example.com"
+
+		s := NewService(ds, 1, dest)
+		s.Submit(Request{Comment: store.Comment{ID: "r", ParentID: "p3", User: store.User{ID: "u3"}}})
+		synctest.Wait()
+		s.Close()
+
+		require.Len(t, dest.Get(), 1)
+		got := dest.Get()[0]
+		assert.Equal(t, []string{"u1@example.com", "u2@example.com"}, got.Emails)
+		assert.Equal(t, []string{"u1@example.com", "u2@example.com"}, got.Telegrams)
+		assert.Equal(t, int32(2), ds.emails.Load(), "one email read per author")
+		assert.Equal(t, int32(2), ds.telegrams.Load(), "one Telegram read per author")
+	})
+}
+
+// stalledDest never finishes a delivery by itself, as an smtp server that accepted the connection and went quiet
+type stalledDest struct{ noVerification }
+
+func (stalledDest) Send(ctx context.Context, _ Request) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (stalledDest) String() string { return "stalled" }
+
+// a destination that doesn't answer holds a delivery for deliveryTimeout only, so the notifications behind it
+// still reach the destinations that work
+func TestService_StalledDestinationReleasedByDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		healthy := &MockDest{id: 1}
+		s := NewService(nil, 10, stalledDest{}, healthy)
+		s.Submit(Request{Comment: store.Comment{ID: "1"}})
+		s.Submit(Request{Comment: store.Comment{ID: "2"}})
+
+		time.Sleep(deliveryTimeout - time.Second)
+		synctest.Wait()
+		assert.Len(t, healthy.Get(), 1, "the second waits for the stalled delivery of the first")
+
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		assert.Len(t, healthy.Get(), 2, "the deadline released the first delivery")
+		s.Close()
 	})
 }

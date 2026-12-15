@@ -97,22 +97,22 @@
       <rule pattern="(\d+\.\d*|\.\d+|\d+[fF])[fF]?">
         <token type="LiteralNumberFloat"/>
       </rule>
-      <rule pattern="([0-9]+)|(\&#39;h)[0-9a-fA-F]+">
-        <token type="LiteralNumberHex"/>
-      </rule>
-      <rule pattern="([0-9]+)|(\&#39;b)[01]+">
+      <rule pattern="([1-9][_0-9]*)?\s*\&#39;[sS]?[bB]\s*[xXzZ?01][_xXzZ?01]*">
         <token type="LiteralNumberBin"/>
       </rule>
-      <rule pattern="([0-9]+)|(\&#39;d)[0-9]+">
+      <rule pattern="([1-9][_0-9]*)?\s*\&#39;[sS]?[oO]\s*[xXzZ?0-7][_xXzZ?0-7]*">
+        <token type="LiteralNumberOct"/>
+      </rule>
+      <rule pattern="([1-9][_0-9]*)?\s*\&#39;[sS]?[dD]\s*[xXzZ?0-9][_xXzZ?0-9]*">
         <token type="LiteralNumberInteger"/>
       </rule>
-      <rule pattern="([0-9]+)|(\&#39;o)[0-7]+">
-        <token type="LiteralNumberOct"/>
+      <rule pattern="([1-9][_0-9]*)?\s*\&#39;[sS]?[hH]\s*[xXzZ?0-9a-fA-F][_xXzZ?0-9a-fA-F]*">
+        <token type="LiteralNumberHex"/>
       </rule>
       <rule pattern="\&#39;[01xz]">
         <token type="LiteralNumber"/>
       </rule>
-      <rule pattern="\d+[Ll]?">
+      <rule pattern="[0-9][_0-9]*">
         <token type="LiteralNumberInteger"/>
       </rule>
       <rule pattern="\*/">

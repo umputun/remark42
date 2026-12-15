@@ -14,6 +14,22 @@
 
 
 
+
+<a name="v0.15.0"></a>
+## [v0.15.0] - 2026-11-29
+### Fix
+- Use a package random source instead of reseeding math/rand ([#163](https://github.com/montanaflynn/stats/issues/163))
+- Avoid Entropy overflow and validate negative and zero inputs ([#159](https://github.com/montanaflynn/stats/issues/159))
+- Reject negative sample sizes ([#161](https://github.com/montanaflynn/stats/issues/161))
+- Use incomplete beta symmetry above convergence bound ([#160](https://github.com/montanaflynn/stats/issues/160))
+
+### Performance
+- Speed up Variance, Skewness, Kurtosis and Correlation ([#162](https://github.com/montanaflynn/stats/issues/162))
+
+### Chore
+- Group scoped and perf commits in release notes ([#165](https://github.com/montanaflynn/stats/issues/165))
+
+
 <a name="v0.14.0"></a>
 ## [v0.14.0] - 2026-10-25
 ### Fix
@@ -674,7 +690,8 @@
 - Merge pull request [#4](https://github.com/montanaflynn/stats/issues/4) from saromanov/sample
 
 
-[Unreleased]: https://github.com/montanaflynn/stats/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/montanaflynn/stats/compare/v0.15.0...HEAD
+[v0.15.0]: https://github.com/montanaflynn/stats/compare/v0.14.0...v0.15.0
 [v0.14.0]: https://github.com/montanaflynn/stats/compare/v0.13.0...v0.14.0
 [v0.13.0]: https://github.com/montanaflynn/stats/compare/v0.12.7...v0.13.0
 [v0.12.7]: https://github.com/montanaflynn/stats/compare/v0.12.6...v0.12.7

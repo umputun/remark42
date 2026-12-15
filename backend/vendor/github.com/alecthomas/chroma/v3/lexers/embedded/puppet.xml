@@ -38,6 +38,9 @@
       <rule pattern="[^\S\n]+">
         <token type="Text"/>
       </rule>
+      <rule pattern="\n">
+        <token type="TextWhitespace"/>
+      </rule>
     </state>
     <state name="comments">
       <rule pattern="\s*#.*$">

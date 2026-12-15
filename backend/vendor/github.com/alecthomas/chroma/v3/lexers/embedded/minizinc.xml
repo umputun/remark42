@@ -20,7 +20,7 @@
       <rule pattern="\\\n">
         <token type="Text"/>
       </rule>
-      <rule pattern="\%(.*?)\n">
+      <rule pattern="\%(.*?)(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/(\\\n)?[*](.|\n)*?[*](\\\n)?/">

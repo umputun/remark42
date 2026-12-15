@@ -62,7 +62,10 @@ func (f *CommentFormatter) FormatText(txt string, raw bool) (res string) {
 		}
 	}()
 	mdExt, rend := GetMdExtensionsAndRenderer(raw)
-	res = string(bf.Run([]byte(txt), bf.WithExtensions(mdExt), bf.WithRenderer(plainCodeOnPanic{rend})))
+	res = string(bf.Run([]byte(txt), bf.WithExtensions(mdExt), bf.WithRenderer(addressAsWritten{
+		Renderer: plainCodeOnPanic{rend},
+		plain:    bf.NewHTMLRenderer(bf.HTMLRendererParameters{}),
+	})))
 	return f.FormatHTML(strings.ReplaceAll(res, "&amp;mdash;", "—"))
 }
 
@@ -193,6 +196,51 @@ func GetMdExtensionsAndRenderer(raw bool) (bf.Extensions, *bfchroma.Renderer) {
 
 	extRend := bfchroma.NewRenderer(bfchroma.Extend(rend), bfchroma.ChromaOptions(html.WithClasses(true)))
 	return markdown.Extensions, extRend
+}
+
+// addressAsWritten renders the text of a link that shows its own address, such as a URL typed on its own,
+// without SmartyPants: an address is not prose, and the typography would change what it reads. The digits
+// around a slash, as in ".../2026/78844", would become a fraction, and two hyphens a dash. Such text is
+// rendered as written, escaped as other text is, and it stays equal to the link's address, which is how
+// shortenAutoLinks finds the links to shorten.
+//
+// An address that holds a quote is typeset as before. SmartyPants pairs quotes across the whole comment,
+// so leaving one out would change how the quotes after the link are typeset, and the autolinker takes the
+// quote closing a quoted URL into the link, with any punctuation after it, where only SmartyPants pairs it
+// with the opening one.
+type addressAsWritten struct {
+	bf.Renderer
+	plain bf.Renderer // the renderer without SmartyPants
+}
+
+// RenderNode satisfies the Renderer interface
+func (r addressAsWritten) RenderNode(w io.Writer, node *bf.Node, entering bool) bf.WalkStatus {
+	if node.Type != bf.Text || !isLinkAddress(node) || hasQuote(node.Literal) {
+		return r.Renderer.RenderNode(w, node, entering)
+	}
+	// escaped as text outside a link is: blackfriday's escaping of link text decodes the entities in it
+	// first, and some need no semicolon, so "&region=" in an address would show as "®ion="
+	text := bf.NewNode(bf.Text)
+	text.Literal, text.Parent = node.Literal, bf.NewNode(bf.Paragraph)
+	return r.plain.RenderNode(w, text, entering)
+}
+
+// hasQuote reports whether the text holds a quote SmartyPants pairs across the comment: a straight quote,
+// an apostrophe, the &quot; entity or two backticks
+func hasQuote(text []byte) bool {
+	return bytes.ContainsAny(text, `"'`) || bytes.Contains(text, []byte("&quot;")) || bytes.Contains(text, []byte("``"))
+}
+
+// isLinkAddress reports whether the text node is the whole text of a link and reads as the link's address,
+// with the mailto: scheme of an email link left out
+func isLinkAddress(node *bf.Node) bool {
+	link := node.Parent
+	if link == nil || link.Type != bf.Link || link.FirstChild != node || node.Next != nil {
+		return false
+	}
+	text := string(node.Literal)
+	dest := string(link.Destination)
+	return text == dest || "mailto:"+text == dest
 }
 
 // plainCodeOnPanic renders a code block as plain code when its highlighting fails or panics, and writes

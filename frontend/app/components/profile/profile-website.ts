@@ -2,7 +2,7 @@
 // websites, a form to add, change or remove it. mountProfileWebsite fills an element the caller owns, and update()
 // redraws it in place.
 
-import { element, placeChildren } from '../../common/dom.ts';
+import { element, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { getMyWebsite, setMyWebsite } from '../../common/api.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
@@ -73,6 +73,9 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
   });
 
   async function store(next: string) {
+    if (saving) {
+      return;
+    }
     saving = true;
     invalid = false;
     render();
@@ -118,8 +121,9 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
     if (props.isCurrent && enabled) {
       if (editing) {
         input.toggleAttribute('aria-invalid', invalid);
-        save.disabled = saving;
-        remove.disabled = saving;
+        // the pressed button keeps the focus while the website is saved
+        setUnavailable(save, saving);
+        setUnavailable(remove, saving);
         placeChildren(actions, href ? [save, cancel, remove] : [save, cancel]);
         placeChildren(form, invalid ? [input, error, actions] : [input, actions]);
         placeChildren(root, [form]);

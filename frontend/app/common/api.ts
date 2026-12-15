@@ -1,8 +1,8 @@
 import { siteId, url } from './settings.ts';
 import { API_BASE, BASE_URL } from './constants.ts';
 import type {
+  BlockDuration,
   BlockedUser,
-  BlockTTL,
   Comment,
   Config,
   EmailSubVerificationStatus,
@@ -194,7 +194,7 @@ export const removeComment = (id: Comment['id']): Promise<void> => adminFetcher.
 
 export const blockUser = (
   id: User['id'],
-  ttl: BlockTTL,
+  ttl: BlockDuration,
 ): Promise<{
   block: boolean;
   site_id: string;

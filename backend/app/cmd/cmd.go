@@ -146,11 +146,17 @@ func (o SupportCmdOpts) adminRequest(ctx context.Context, method, endpoint strin
 	return handle(resp)
 }
 
-// logResponse logs the status and body of a completed admin request
+// logResponse logs the status and body of an admin request. Import and remap answer 202 once they start in the
+// background, and the server log says how they end
 func logResponse(resp *http.Response) error {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("can't get response: %w", err)
+	}
+	if resp.StatusCode == http.StatusAccepted {
+		log.Printf("[INFO] accepted, the server runs it in the background and logs how it ends, status=%d, %s",
+			resp.StatusCode, string(body))
+		return nil
 	}
 	log.Printf("[INFO] completed, status=%d, %s", resp.StatusCode, string(body))
 	return nil

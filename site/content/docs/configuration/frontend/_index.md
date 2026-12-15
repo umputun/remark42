@@ -24,6 +24,7 @@ aliases:
 - **`locale`** `: enum` (optional, `'en'` by default) – interface localization, [check possible localizations](#locales)
 - **`show_email_subscription`** `: boolean` (optional, `true` by default) – shows the email subscription control when email notifications for users are enabled on the backend; `false` hides it from readers and does not affect admin notifications
 - **`show_telegram_subscription`** `: boolean` (optional, `true` by default) – shows Telegram subscription controls when Telegram user notifications are enabled on the backend
+- **`show_subscription_offer`** `: boolean` (optional, `true` by default) – offers a registered reader with no email or Telegram subscription to subscribe to replies, in a box under the comment they have just posted, see [Notifications](/docs/configuration/notifications/); `false` turns the box off and leaves the subscription line under the comment form as it is
 - **`show_rss_subscription`** `: boolean` (optional, `true` by default) – enables RSS subscription feature in interface
 - **`simple_view`** `: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
 - **`no_footer`** `: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
@@ -47,6 +48,7 @@ var remark_config = {
   locale: "es",
   show_email_subscription: false,
   show_telegram_subscription: false,
+  show_subscription_offer: false,
   show_rss_subscription: false,
   simple_view: true,
   no_footer: false,
@@ -195,6 +197,8 @@ Do you want to translate Remark42 to other locales? Please see [this documentati
 ### What the widget keeps in the reader's browser
 
 The widget uses the browser's `localStorage` to save the sort order, collapsed threads, hidden users, the email address used for a successful email sign-in, and the text of comments that were typed and not sent.
+
+It also keeps, for each of the last 500 pages with the widget that the reader opened, the time of the newest comment the page had then, and marks the comments posted after it with the `comment_new` class the next time the reader opens the page. Nothing is marked on a reader's first visit to a page, on the comments of the reader who is signed in, on comments awaiting approval, or in a browser that keeps the widget from storing anything. The time stays in that browser: another device has its own, and the server is not told.
 
 Unsent text is saved per page for a new comment and per comment for a reply or an edit. The draft of a new comment returns after a reload, and the draft of a reply returns when the reply form is opened again; an edit form shows the published text. Drafts are not tied to an account: signing out clears the saved email address and leaves the drafts, so whoever opens the same page in the same browser profile finds them. A reader on a shared computer should empty the comment forms they used before leaving.
 

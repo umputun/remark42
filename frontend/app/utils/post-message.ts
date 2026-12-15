@@ -3,14 +3,20 @@ import type { ProfileRequest, Theme } from '../common/types.ts';
 type ParentMessage = {
   /** the iframe document bootstrapped: drives placeholder removal and iframe reveal */
   inited?: true;
+  /** the frame's title in the reader's language, which the host page puts on the iframe */
+  frameTitle?: string;
   scrollTo?: number;
   height?: number;
   signout?: true;
   profile?: ProfileRequest | null;
+  /** the profile frame drew its profile and closes on Escape: the page behind it may go out of reach */
+  profileMounted?: true;
 };
 
 type ChildMessage = {
   clickOutside?: true;
+  /** the profile closed: the focus goes back to the control that opened it */
+  profileClosed?: true;
   hash?: string;
   title?: string;
   theme?: Theme;

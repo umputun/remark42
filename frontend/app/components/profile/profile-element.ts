@@ -1,16 +1,18 @@
 // The profile page in plain TypeScript: the user, their comments a page at a time, and for the
-// reader's own profile the sign-out and the request to delete their data. mountProfile places the
+// reader's own profile the users they hid, the sign-out and the request to delete their data. mountProfile places the
 // profile after a node the caller owns once there is somebody to show and keeps it current. It
 // lives as long as its frame: the page closes the profile by removing the frame.
 
 import { getUserComments } from '../../common/api.ts';
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import { classes, element, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { requestDeletion } from '../../utils/email.ts';
 import { parseQuery } from '../../utils/parse-query.ts';
 import { setStyles } from '../../utils/set-dom-props.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
+import { getHiddenUsers } from '../../utils/hidden-users.ts';
+import { IS_STORAGE_AVAILABLE } from '../../common/constants.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { askReader } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
@@ -18,6 +20,7 @@ import { mountProfileWebsite } from './profile-website.ts';
 import { type CommentProps, mountComment } from '../comment/comment-element.ts';
 import { preloaderElement } from '../preloader-element.ts';
 import { spinnerElement } from '../spinner/spinner-element.ts';
+import { mountSettings } from '../settings/user-lists.ts';
 import { crossIcon, signOutIcon } from '../icons.ts';
 import { iconButtonElement } from '../icon-button/icon-button-element.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
@@ -43,6 +46,13 @@ function signout() {
   postMessageToParent({ profile: null, signout: true });
 }
 
+/** whether the element's transform moves over time, so that a transitionend is coming */
+function hasTransition(node: HTMLElement) {
+  const { transitionDuration, transitionProperty } = getComputedStyle(node);
+  const moves = transitionDuration.split(',').some((duration) => parseFloat(duration) > 0);
+  return moves && /\b(all|transform)\b/.test(transitionProperty);
+}
+
 /** @param anchor  the profile goes right after it, in the same parent */
 export function mountProfile(anchor: Node) {
   const query = parseQuery();
@@ -65,6 +75,8 @@ export function mountProfile(anchor: Node) {
   let deletionFailed = false;
 
   let root: HTMLDivElement | undefined;
+  // the users the reader hid, on their own profile only, as the settings of the widget list them
+  let hiddenUsers: HTMLElement | undefined;
   const mounted: Array<{ article: HTMLElement; comment: ReturnType<typeof mountComment> }> = [];
 
   const say = (name: keyof typeof messages) => intl.formatMessage(messages[name]);
@@ -165,6 +177,11 @@ export function mountProfile(anchor: Node) {
     }
     root.classList.remove('profile_appear');
     root.classList.add('profile_disappear');
+    // with no slide to wait for, under reduced motion or a site's own styles, no transition ends
+    if (!hasTransition(root)) {
+      postMessageToParent({ profile: null });
+      return;
+    }
     // the page removes the frame on the message, so the listener goes with it. transitionend
     // bubbles, and the close button's own transition ends first
     root.addEventListener('transitionend', (evt) => {
@@ -175,6 +192,9 @@ export function mountProfile(anchor: Node) {
   }
 
   function handleClickLogout() {
+    if (isSigningOut) {
+      return;
+    }
     isSigningOut = true;
     render();
     signout();
@@ -232,7 +252,8 @@ export function mountProfile(anchor: Node) {
 
     const headerParts: Node[] = [avatarBox, info];
     if (isCurrent) {
-      signoutButton.disabled = isSigningOut;
+      // the button keeps the focus until the profile closes and gives it back to the widget
+      setUnavailable(signoutButton, isSigningOut);
       placeChildren(signoutButton, [isSigningOut ? (signoutSpinner ??= spinnerElement()) : signoutIcon]);
       headerParts.push(signoutButton);
     }
@@ -280,6 +301,10 @@ export function mountProfile(anchor: Node) {
         contentParts.push(emptyState);
       }
     }
+    // after the comments, in the part that scrolls
+    if (isCurrent && hiddenUsers) {
+      contentParts.push(hiddenUsers);
+    }
     placeChildren(content, contentParts);
     sidebarParts.push(content);
 
@@ -291,9 +316,46 @@ export function mountProfile(anchor: Node) {
     placeChildren(root, [closeWrapper, sidebar]);
   }
 
+  /**
+   * Lists the users the reader hid, once their own profile is shown and when there are any. The
+   * list is the one the profile opened with: a user shown again stays in it, dimmed, with the action
+   * that hides them again. The widget follows each change through the browser's storage
+   */
+  function listHiddenUsers() {
+    if (hiddenUsers || !IS_STORAGE_AVAILABLE) {
+      return;
+    }
+    // an entry written by something else may be no user at all, and the list would throw on it
+    const hidden = Object.fromEntries(
+      Object.entries(getHiddenUsers()).filter(([, user]) => typeof user === 'object' && user !== null),
+    );
+    if (Object.keys(hidden).length === 0) {
+      return;
+    }
+    hiddenUsers = element('div');
+    mountSettings(hiddenUsers, { user: null, blockedUsers: [], hiddenUsers: hidden, onUnblockSomeone: () => {} });
+  }
+
   /** draws the profile for the first time, then lets it fade in */
   function appear() {
+    const first = !root;
     render();
+    // the dialog starts at its close button: the page moves the focus into this frame once it
+    // shows it, and the frame's focus is where the document had it
+    if (first && root) {
+      close.focus();
+      // a frame the page still hides takes no focus, so the close button takes it when the page
+      // shows the frame and moves the focus into it
+      window.addEventListener(
+        'focus',
+        () => {
+          if (document.activeElement === document.body) {
+            close.focus();
+          }
+        },
+        { once: true },
+      );
+    }
     if (root && !root.classList.contains('profile_appear') && !root.classList.contains('profile_disappear')) {
       // the class starts the transition, so the browser first takes the profile as it is without it
       void root.offsetWidth;
@@ -305,6 +367,8 @@ export function mountProfile(anchor: Node) {
   setStyles(document.documentElement, pageStyles);
   setStyles(document.body, pageStyles);
   document.addEventListener('keydown', handleKeydown);
+  // the page keeps the content behind the profile in reach until now, as the frame had no way to close before
+  postMessageToParent({ profileMounted: true });
 
   appear();
   fetchComments();
@@ -315,6 +379,7 @@ export function mountProfile(anchor: Node) {
         if (reader) {
           user = reader;
           isCurrent = true;
+          listHiddenUsers();
           appear();
           fetchComments();
         } else {
@@ -324,6 +389,9 @@ export function mountProfile(anchor: Node) {
         return;
       }
       isCurrent = reader?.id === query.id;
+      if (isCurrent) {
+        listHiddenUsers();
+      }
       render();
     });
   }

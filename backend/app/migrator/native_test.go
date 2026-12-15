@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -303,7 +304,10 @@ func TestNative_ImportWithMapperBadRecord(t *testing.T) {
 			inp := `{"version":1}` + "\n" + good + "\n" + tt.bad + "\n" + strings.ReplaceAll(good, `"c1"`, `"c3"`) + "\n"
 			size, err := (&Native{DataStore: b}).Import(WithMapper(strings.NewReader(inp), mapper), "radio-t")
 			require.Error(t, err, "a record the mapper can't read fails the import")
-			assert.Equal(t, 1, size)
+			assert.Equal(t, 0, size)
+			comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+			require.NoError(t, err)
+			assert.Len(t, comments, 2, "the site keeps its comments")
 		})
 	}
 }
@@ -421,39 +425,134 @@ func TestNative_ImportMalformedStream(t *testing.T) {
 		{"invalid json", `{"id":"c2", text}` + "\n" + `{"id":"c3","text":"x","locator":{"site":"radio-t","url":"https://radio-t.com"}}`},
 	}
 	for _, tt := range tbl {
-		t.Run(tt.name, func(t *testing.T) {
-			b := prep(t)
-			inp := `{"version":1,"users":[{"id":"user1","blocked":{"status":false},"verified":true}],"posts":[]}
+		inp := `{"version":1,"users":[{"id":"user3","blocked":{"status":false},"verified":true}],"posts":[]}
 	{"id":"c1","text":"some text","user":{"name":"user name","id":"user1"},"locator":{"site":"radio-t","url":"https://radio-t.com"},"time":"2017-12-20T15:18:22-06:00"}
 	` + tt.tail
+		readers := []struct {
+			name string
+			make func() io.Reader
+		}{
+			{"seekable", func() io.Reader { return strings.NewReader(inp) }},
+			{"stream", func() io.Reader { return io.MultiReader(strings.NewReader(inp)) }},
+		}
+		for _, rd := range readers {
+			t.Run(tt.name+", "+rd.name, func(t *testing.T) {
+				b := prep(t)
+				size, err := (&Native{DataStore: b}).Import(rd.make(), "radio-t")
+				require.ErrorIs(t, err, ErrBackupDamaged)
+				assert.Contains(t, err.Error(), "can't decode comment after 1 records")
+				assert.Equal(t, 0, size)
 
-			type result struct {
-				size int
-				err  error
-			}
-			done := make(chan result, 1)
-			go func() {
-				r := Native{DataStore: b}
-				size, err := r.Import(strings.NewReader(inp), "radio-t")
-				done <- result{size, err}
-			}()
-			var res result
-			require.Eventually(t, func() bool {
-				select {
-				case res = <-done:
-					return true
-				default:
-					return false
-				}
-			}, 30*time.Second, 10*time.Millisecond, "import of a malformed stream must finish")
+				comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+				require.NoError(t, err)
+				assert.Len(t, comments, 2, "the site keeps its comments")
+				assert.False(t, b.IsVerified("radio-t", "user3"), "no metadata from the damaged backup")
+				require.ErrorIs(t, CheckNativeBackup(strings.NewReader(inp), "radio-t"), ErrBackupDamaged)
+			})
+		}
+	}
+}
 
-			require.Error(t, res.err)
-			assert.Contains(t, res.err.Error(), "can't decode comment after 1 records")
-			assert.NotContains(t, res.err.Error(), "failed to save")
-			assert.Equal(t, 1, res.size)
-			assert.True(t, b.IsVerified("radio-t", "user1"), "metas are restored")
+func TestNative_ImportRefusesDamagedFirstRecord(t *testing.T) {
+	// the header names the site, so the site check passes without reading the first comment
+	inp := `{"version":1,"site":"radio-t","users":[],"posts":[]}` + "\n" + `{"id":"c1","text":"some te`
+	b := prep(t)
+	_, err := readNativeHead(json.NewDecoder(strings.NewReader(inp)), "radio-t")
+	require.NoError(t, err, "the start of the backup is fine")
+	require.ErrorIs(t, CheckNativeBackup(strings.NewReader(inp), "radio-t"), ErrBackupDamaged)
+
+	size, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
+	require.ErrorIs(t, err, ErrBackupDamaged)
+	assert.Equal(t, 0, size)
+	comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+	require.NoError(t, err)
+	assert.Len(t, comments, 2, "the site keeps its comments")
+}
+
+func TestNative_ImportRefusesFailedExport(t *testing.T) {
+	// a streamed export that fails part way ends with the error of the response, as it had started already
+	head := `{"version":1,"site":"radio-t","users":[],"posts":[]}` + "\n"
+	comment := `{"id":"c1","locator":{"site":"radio-t","url":"https://radio-t.com"}}` + "\n"
+	failure := `{"code":0,"details":"export failed","error":"can't get list of posts"}` + "\n"
+	for name, inp := range map[string]string{"after the header": head + failure, "after a comment": head + comment + failure} {
+		t.Run(name, func(t *testing.T) {
+			b := prep(t)
+			require.ErrorIs(t, CheckNativeBackup(strings.NewReader(inp), "radio-t"), ErrBackupDamaged)
+			_, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
+			require.ErrorIs(t, err, ErrBackupDamaged)
+			assert.Contains(t, err.Error(), "the export that wrote it failed part way")
+			comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+			require.NoError(t, err)
+			assert.Len(t, comments, 2, "the site keeps its comments")
 		})
 	}
+}
+
+func TestNative_ImportRefusesForeignFormat(t *testing.T) {
+	commento, err := os.ReadFile("testdata/commento.json")
+	require.NoError(t, err)
+	tbl := []struct{ name, inp string }{
+		{"commento export", string(commento)},
+		{"first native layout, comments inside the header", `{"version":1, "comments":[` + "\n" +
+			`{"id":"c1","locator":{"site":"radio-t","url":"https://radio-t.com"}}` + "\n" + `],` + "\n" + `"meta":{"users":[],"posts":[]}}`},
+		{"version only", `{"version":1}`},
+		{"empty object", `{}`},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			b := prep(t)
+			require.ErrorIs(t, CheckNativeBackup(strings.NewReader(tt.inp), "radio-t"), ErrNotNativeBackup)
+
+			size, err := (&Native{DataStore: b}).Import(strings.NewReader(tt.inp), "radio-t")
+			require.ErrorIs(t, err, ErrNotNativeBackup)
+			assert.Equal(t, 0, size)
+			comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+			require.NoError(t, err)
+			assert.Len(t, comments, 2, "the site keeps its comments")
+		})
+	}
+}
+
+func TestNative_ImportVersionZero(t *testing.T) {
+	// the backups written before the metadata line was added hold the comments alone
+	b := prep(t)
+	inp := `{"id":"c1","text":"text","user":{"name":"user name","id":"user1"},` +
+		`"locator":{"site":"radio-t","url":"https://radio-t.com/3"},"time":"2017-12-20T15:18:22-06:00"}` + "\n" +
+		`{"id":"c2","text":"text","user":{"name":"user name","id":"user1"},` +
+		`"locator":{"site":"radio-t","url":"https://radio-t.com/3"},"time":"2017-12-20T15:18:23-06:00"}`
+	size, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
+	require.NoError(t, err)
+	assert.Equal(t, 2, size, "the first comment is restored too")
+	comments, err := b.Last("radio-t", 10, time.Time{}, store.User{})
+	require.NoError(t, err)
+	assert.Len(t, comments, 2, "the backup's comments replace the site's")
+
+	_, err = (&Native{DataStore: prep(t)}).Import(strings.NewReader(strings.ReplaceAll(inp, `"radio-t"`, `"other"`)), "radio-t")
+	require.ErrorIs(t, err, ErrSiteMismatch, "the site of its first comment is checked")
+}
+
+func TestNative_ImportHeaderWithoutVersion(t *testing.T) {
+	b := prep(t)
+	inp := `{"users":[{"id":"user3","blocked":{"status":true,"until":"2100-01-01T00:00:00Z"}}],"posts":[]}` + "\n" +
+		`{"id":"c1","text":"text","user":{"name":"user name","id":"user1"},` +
+		`"locator":{"site":"radio-t","url":"https://radio-t.com/3"},"time":"2017-12-20T15:18:22-06:00"}`
+	size, err := (&Native{DataStore: b}).Import(strings.NewReader(inp), "radio-t")
+	require.NoError(t, err, "a metadata line without a version is read as version 0")
+	assert.Equal(t, 1, size)
+	assert.True(t, b.IsBlocked("radio-t", "user3"), "metadata restored")
+}
+
+func TestNative_ImportReadsSeekableInputFromItsPosition(t *testing.T) {
+	b := prep(t)
+	inp := "junk before the backup" + `{"version":1,"users":[],"posts":[]}` + "\n" +
+		`{"id":"c1","text":"text","user":{"name":"user name","id":"user1"},` +
+		`"locator":{"site":"radio-t","url":"https://radio-t.com/3"},"time":"2017-12-20T15:18:22-06:00"}`
+	rd := strings.NewReader(inp)
+	_, err := rd.Seek(int64(len("junk before the backup")), io.SeekStart)
+	require.NoError(t, err)
+	size, err := (&Native{DataStore: b}).Import(rd, "radio-t")
+	require.NoError(t, err)
+	assert.Equal(t, 1, size, "the second read starts where the first one did")
 }
 
 func TestNative_ImportRestoresMetasWhenCommentRejected(t *testing.T) {
@@ -687,12 +786,19 @@ func TestNative_ImportWaitsForFreeWriter(t *testing.T) {
 			_ = pw.Close()
 		}()
 
+		// Import reads the whole backup before it writes anything, so the writing stage is driven directly
 		var size int
 		var err error
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			size, err = (&Native{DataStore: st, Concurrent: 2}).Import(pr, "radio-t")
+			dec := json.NewDecoder(pr)
+			head, e := readNativeHead(dec, "radio-t")
+			if e != nil {
+				err = e
+				return
+			}
+			size, err = (&Native{DataStore: st, Concurrent: 2}).restore(dec, head, "radio-t")
 		}()
 
 		synctest.Wait()
@@ -728,4 +834,19 @@ func (*blockingStore) Metas(string) ([]service.UserMetaData, []service.PostMetaD
 
 func (*blockingStore) SetMetas(string, []service.UserMetaData, []service.PostMetaData) error {
 	return nil
+}
+
+func TestNative_ExportImportKeepsReadOnlyPostWithoutComments(t *testing.T) {
+	src := prep(t)
+	closed := store.Locator{SiteID: "radio-t", URL: "https://radio-t.com/closed-before-comments"}
+	require.NoError(t, src.SetReadOnly(closed, true))
+	buf := &bytes.Buffer{}
+	_, err := (&Native{DataStore: src}).Export(buf, "radio-t")
+	require.NoError(t, err)
+
+	dst := prep(t) // a separate database, as on a new server
+	require.False(t, dst.IsReadOnly(closed))
+	_, err = (&Native{DataStore: dst}).Import(buf, "radio-t")
+	require.NoError(t, err)
+	assert.True(t, dst.IsReadOnly(closed), "the post stays closed after a restore")
 }

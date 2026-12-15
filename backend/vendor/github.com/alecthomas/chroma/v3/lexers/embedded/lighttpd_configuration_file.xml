@@ -7,7 +7,7 @@
   </config>
   <rules>
     <state name="root">
-      <rule pattern="#.*\n">
+      <rule pattern="#.*(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/\S*">

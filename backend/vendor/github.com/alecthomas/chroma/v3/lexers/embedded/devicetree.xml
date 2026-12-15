@@ -18,7 +18,7 @@
       <rule pattern="\\\n">
         <token type="Text" />
       </rule>
-      <rule pattern="//(\n|[\w\W]*?[^\\]\n)">
+      <rule pattern="//(\n|$|[\w\W]*?[^\\](?:\n|$))">
         <token type="CommentSingle" />
       </rule>
       <rule pattern="/(\\\n)?[*][\w\W]*?[*](\\\n)?/">

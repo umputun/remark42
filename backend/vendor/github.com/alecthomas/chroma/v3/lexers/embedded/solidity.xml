@@ -27,6 +27,9 @@
       <rule pattern="0[xX][0-9a-fA-F]+">
         <token type="LiteralNumberHex"/>
       </rule>
+      <rule pattern="(?&lt;![0-9.])([0-9]+\.[0-9]+|\.[0-9]+)([eE]-?[0-9]+)?(?![.0-9])|[0-9]+[eE]-?[0-9]+">
+        <token type="LiteralNumberFloat"/>
+      </rule>
       <rule pattern="[0-9]+">
         <token type="LiteralNumberInteger"/>
       </rule>
@@ -216,7 +219,7 @@
       </rule>
     </state>
     <state name="comments">
-      <rule pattern="//([\w\W]*?\n)">
+      <rule pattern="//([\w\W]*?(?:\n|$))">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/[*][\w\W]*?[*]/">

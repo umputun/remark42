@@ -58,6 +58,14 @@ func Transport() *http.Transport {
 	dialer := &net.Dialer{Timeout: 30 * time.Second}
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = func(req *http.Request) (*url.URL, error) {
+		// a name this idna refuses can still be one net/http converts by its own copy, which may differ, and
+		// then dials an address none of the checks below has seen, a proxy's included; such a name is refused,
+		// and reported as the resolver reports a name it doesn't know, so callers treat it as final, as before
+		if host := req.URL.Hostname(); host != "" {
+			if _, err := toASCII(host); err != nil {
+				return nil, fmt.Errorf("can't resolve host %s: %w", host, &net.DNSError{Err: err.Error(), Name: host, IsNotFound: true})
+			}
+		}
 		proxyURL, err := proxyFunc(req.URL)
 		if err != nil {
 			return nil, err
@@ -127,17 +135,23 @@ func hostPort(u *url.URL) string {
 	return net.JoinHostPort(asciiHost(u.Hostname()), port)
 }
 
-// asciiHost returns host IDNA-encoded unless it is already ASCII, the form http.Transport dials and resolves
+// asciiHost returns host IDNA-encoded unless it is already ASCII, the form http.Transport dials and resolves,
+// and host as it is when it can't be encoded
 func asciiHost(host string) string {
-	for i := range len(host) {
-		if host[i] >= utf8.RuneSelf {
-			if v, err := idna.Lookup.ToASCII(host); err == nil {
-				return v
-			}
-			return host
-		}
+	if v, err := toASCII(host); err == nil {
+		return v
 	}
 	return host
+}
+
+// toASCII returns host IDNA-encoded unless it is already ASCII, or the error of encoding it
+func toASCII(host string) (string, error) {
+	for i := range len(host) {
+		if host[i] >= utf8.RuneSelf {
+			return idna.Lookup.ToASCII(host)
+		}
+	}
+	return host, nil
 }
 
 // nonPublic lists ranges that are reachable only inside a network, which the stdlib does not classify

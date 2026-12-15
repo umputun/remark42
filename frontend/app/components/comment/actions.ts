@@ -3,7 +3,7 @@
 // and destroy() stops the countdown. Each button calls the handler of the latest props, so a
 // caller may pass new functions on every update.
 
-import { element, placeChildren } from '../../common/dom.ts';
+import { element, isUnavailable, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
 import { countdown } from '../countdown.ts';
@@ -99,7 +99,7 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
   reply.addEventListener('click', () => props.onToggleReplying());
   edit.addEventListener('click', () => props.onToggleEditing());
   hide.addEventListener('click', () => props.onHideUser());
-  copy.addEventListener('click', () => props.onCopy());
+  copy.addEventListener('click', () => isUnavailable(copy) || props.onCopy());
   pin.addEventListener('click', () => props.onTogglePin());
   approve.addEventListener('click', () => props.onToggleApprove());
   unblock.addEventListener('click', () => props.onUnblockUser());
@@ -128,7 +128,8 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
     reply.textContent = say(replying ? 'cancel' : 'reply');
     edit.textContent = say(editing ? 'cancel' : 'edit');
     copy.textContent = say(copied ? 'copied' : 'copy');
-    copy.disabled = Boolean(copied);
+    // Copied keeps the focus the reader pressed Copy with
+    setUnavailable(copy, Boolean(copied));
     pin.textContent = say(pinned ? 'unpin' : 'pin');
     approve.textContent = say(pendingApproval ? 'approve' : 'disapprove');
     // a new select each time it comes back, so after a block and an unblock it offers the periods
@@ -152,7 +153,6 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
         top.push(timer);
       }
     }
-    top.push(additional);
 
     const more: Node[] = [];
     if (!currentUser) {
@@ -170,6 +170,10 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
     }
 
     placeChildren(additional, more);
+    // an empty block would still draw its bullet after Reply
+    if (more.length > 0) {
+      top.push(additional);
+    }
     placeChildren(root, top);
 
     // last, since reaching the deadline calls back into the caller

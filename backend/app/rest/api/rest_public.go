@@ -98,7 +98,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 			comments = []store.Comment{} // error should clear comments and continue for post info
 		}
 
-		unfilteredComments := slices.Clone(comments)
+		unfilteredComments := comments // FilterVisibleTo returns a copy and leaves these for the tree
 		comments = s.premoderator.FilterVisibleTo(unfilteredComments, user)
 
 		var commentsInfo store.PostInfo

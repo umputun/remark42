@@ -43,6 +43,10 @@ type RemarkConfig = {
   // Optional, 'true' by default. Shows the Telegram subscription control when Telegram notifications for users
   // are enabled on the backend; 'false' hides it from readers and does not affect admin notifications.
   show_telegram_subscription?: boolean;
+  // Optional, 'true' by default. Offers a registered reader with no email or Telegram subscription to subscribe
+  // to replies, in a box under the comment they have just posted; 'false' turns the box off and leaves the
+  // subscription controls under the comment form as they are.
+  show_subscription_offer?: boolean;
   // Optional, 'true' by default. Enables RSS subscription feature in interface.
   show_rss_subscription?: boolean;
   // Optional, 'false' by default. Simplifies the comment form, hiding the formatting toolbar and the

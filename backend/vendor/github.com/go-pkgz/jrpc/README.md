@@ -187,6 +187,9 @@ The application exits on its own, the plugin keeps listening until stopped with 
     throttler rejects the call
   * a failed http call or a response that can't be decoded is returned with the method name added, wrapping the
     underlying error
+  * a `null` response is returned as `empty response for <method>`, and a response without an error whose `id` is set
+    to a value other than the request's as `response id <id> does not match request id <id> for <method>`. A response
+    without `id`, or with `0`, is accepted
 
   The client doesn't retry, and a call waits as long as `http.Client` allows, so set its `Timeout`.
 

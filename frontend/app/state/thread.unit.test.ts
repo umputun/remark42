@@ -5,13 +5,16 @@ import { describe, it } from 'node:test';
 import { refuseStorage } from '../tests/browser-globals.ts';
 import { LS_COLLAPSE_KEY } from '../common/constants.ts';
 import type { Comment } from '../common/types.ts';
-import { setRedraw, state } from './state.ts';
+import { siteId, url } from '../common/settings.ts';
+import { change, setRedraw, state } from './state.ts';
 import {
   collapsedFrom,
+  countReplies,
   isThreadCollapsed,
   normalizeCollapsed,
   readCollapsed,
   setCollapse,
+  unfoldForLink,
   withCollapse,
   writeCollapsed,
 } from './thread.ts';
@@ -89,6 +92,39 @@ describe('a fold the reader makes', () => {
 
     assert.equal(state.collapsedThreads.c2, true);
     assert.equal(draws, 1);
+  });
+});
+
+describe('a link to a comment inside folded threads', () => {
+  it("opens them for the page view and keeps the reader's folds stored", () => {
+    localStorage.removeItem(LS_COLLAPSE_KEY);
+    change((s) => {
+      s.collapsedThreads = {};
+      s.comments = {
+        ...s.comments,
+        allComments: {
+          folded: { id: 'folded', score: 10 } as Comment,
+          low: { id: 'low', score: -100 } as Comment,
+          open: { id: 'open', score: 10 } as Comment,
+        },
+      };
+    });
+    setCollapse('folded', true);
+
+    unfoldForLink(['folded', 'low', 'open']);
+
+    assert.equal(isThreadCollapsed(state, state.comments.allComments.folded), false);
+    assert.equal(isThreadCollapsed(state, state.comments.allComments.low), false);
+    assert.equal(state.collapsedThreads.open, undefined, 'a thread that was open got a fold of its own');
+
+    // a fold made elsewhere afterwards rewrites the stored list, which keeps the reader's fold
+    setCollapse('elsewhere', true);
+    const stored = () => readCollapsed(JSON.parse(String(localStorage.getItem(LS_COLLAPSE_KEY))), siteId, url);
+    assert.deepEqual(stored().sort(), ['elsewhere', 'folded']);
+
+    // folding it again by hand and opening it by hand is the reader's choice, stored as made
+    setCollapse('folded', false);
+    assert.deepEqual(stored(), ['elsewhere']);
   });
 });
 
@@ -196,5 +232,22 @@ describe('writeCollapsed', () => {
     const stored = { site: { '/one': ['a', 'b'] } };
 
     assert.deepEqual(writeCollapsed(stored, 'site', '/one', ['c']), { site: { '/one': ['c'] } });
+  });
+});
+
+describe('replies a folded thread hides', () => {
+  it('counts the replies at every depth', () => {
+    const childComments = { a: ['b', 'c'], b: ['d'], d: ['e'], x: ['y'] };
+    assert.equal(countReplies(childComments, 'a'), 4);
+    assert.equal(countReplies(childComments, 'b'), 2);
+  });
+
+  it('counts none for a comment without replies', () => {
+    assert.equal(countReplies({ a: ['b'] }, 'b'), 0);
+    assert.equal(countReplies({}, 'a'), 0);
+  });
+
+  it('counts a reply the state holds twice once, and stops at a loop', () => {
+    assert.equal(countReplies({ a: ['b', 'b'], b: ['a'] }, 'a'), 1);
   });
 });

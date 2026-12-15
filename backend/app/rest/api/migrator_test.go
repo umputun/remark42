@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1087,5 +1088,88 @@ func TestMigrator_WaitStopsWhenClientGoes(t *testing.T) {
 		cancel()
 		<-done
 		assert.Equal(t, time.Second, time.Since(start), "waiting ends when the client disconnects, not at the 15 minute timeout")
+	})
+}
+
+func TestMigrator_ImportRefusesWhatWouldClearTheSite(t *testing.T) {
+	commento, err := os.ReadFile("../../migrator/testdata/commento.json")
+	require.NoError(t, err)
+	tbl := []struct{ name, body, want string }{
+		{name: "commento export as native", body: string(commento), want: "not a remark42 backup"},
+		{name: "truncated first record", body: `{"version":1,"site":"remark42","users":[],"posts":[]}` + "\n" +
+			`{"id":"c1","text":"cut of`, want: "damaged backup"},
+		{name: "truncated later record", body: `{"version":1,"site":"remark42","users":[],"posts":[]}` + "\n" +
+			`{"id":"c1","locator":{"site":"remark42","url":"https://radio-t.com/blah1"}}` + "\n" + `{"id":"c2","te`,
+			want: "damaged backup"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts, srv := startupT(t)
+			const postURL = "https://radio-t.com/blah-before-import"
+			addComment(t, store.Comment{Text: "existing comment", Locator: store.Locator{SiteID: "remark42", URL: postURL}}, ts)
+
+			body, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42", tt.body, adminPasswd)
+			assert.Equal(t, http.StatusBadRequest, code, "refused before the import starts")
+			assert.Contains(t, body, tt.want)
+			assert.False(t, srv.Migrator.isBusy("remark42"), "a refused import frees the site")
+			res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url="+postURL)
+			require.Equal(t, http.StatusOK, code)
+			assert.Contains(t, res, "existing comment", "the site keeps its comments")
+		})
+	}
+}
+
+func TestMigrator_ExportAndImportExcludeEachOther(t *testing.T) {
+	ts, release := startupWithGatedImport(t)
+	body := `{"version":1,"site":"remark42","users":[],"posts":[]}` + "\n" +
+		`{"id":"c1","locator":{"site":"remark42","url":"https://radio-t.com/blah1"},"time":"2018-04-30T01:37:00Z"}`
+	_, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42", body, adminPasswd)
+	require.Equal(t, http.StatusAccepted, code)
+
+	res, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/export?site=remark42&mode=file", "", adminPasswd)
+	assert.Equal(t, http.StatusConflict, code, "no export of a site an import is replacing")
+	assert.Contains(t, res, "import or remap in progress")
+	release()
+	waitForMigrationCompletion(t, ts)
+	_, code = call(t, http.MethodGet, ts.URL+"/api/v1/admin/export?site=remark42&mode=file", "", adminPasswd)
+	assert.Equal(t, http.StatusOK, code, "the export runs once the import ends")
+}
+
+func TestMigrator_StartExport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &Migrator{}
+		require.True(t, m.setBusyIfFree("site1"), "an import of site1 starts")
+
+		var exportStarted atomic.Bool
+		var done func()
+		var err error
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			done, err = m.StartExport(t.Context(), "site1")
+			exportStarted.Store(true)
+		}()
+		synctest.Wait()
+		assert.False(t, exportStarted.Load(), "the export waits for the import")
+
+		other, err2 := m.StartExport(t.Context(), "site2")
+		require.NoError(t, err2, "another site is not held up")
+		other()
+
+		m.clearBusy("site1")
+		<-finished
+		require.NoError(t, err)
+		assert.False(t, m.setBusyIfFree("site1"), "no import starts while the export runs")
+		done()
+		done() // a second call changes nothing
+		assert.True(t, m.setBusyIfFree("site1"), "the import starts once the export ends")
+
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			synctest.Wait()
+			cancel()
+		}()
+		_, err = m.StartExport(ctx, "site1")
+		require.ErrorIs(t, err, context.Canceled, "a backup stopped while it waits returns")
 	})
 }

@@ -119,6 +119,28 @@
   margin-bottom: 12px;
 }
 
+/* the "Stay signed in" choice of the email and anonymous forms, a label holding its checkbox */
+.auth-stay {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  margin: -2px 0 10px;
+  font-size: 14px;
+  line-height: 20px;
+  color: rgb(var(--primary-text-color));
+  cursor: pointer;
+}
+
+.auth-stay-checkbox {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: rgb(var(--primary-color));
+  cursor: inherit;
+}
+
 .auth-back {
   flex: 0;
 }

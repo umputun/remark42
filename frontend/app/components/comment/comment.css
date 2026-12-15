@@ -28,10 +28,13 @@
   }
 }
 
+/* 24 pixels a side, the smallest target a finger or a shaky hand is sure to hit; the margin keeps
+   the arrow where it stood when the link was 16 */
 .comment-thread-starter {
   display: inline-flex;
-  height: 1rem;
-  width: 1rem;
+  height: 24px;
+  width: 24px;
+  margin-inline: -4px;
   color: rgb(var(--lighter-text-color));
   justify-content: center;
   align-items: center;
@@ -77,6 +80,11 @@
     @media (pointer: coarse) and (width <= 768px) {
       border-color: rgb(var(--secondary-background-color));
     }
+  }
+
+  /* posted since the reader's last visit. Before the link's highlight, which wins over it while it lasts */
+  &.comment_new {
+    background: rgb(var(--primary-color), 0.07);
   }
 
   &.comment_highlighting {
@@ -178,6 +186,18 @@
   }
 }
 
+.comment-collapsed-note {
+  font-size: 14px;
+  font-style: italic;
+  color: rgb(var(--secondary-text-color));
+  cursor: pointer;
+
+  &:hover {
+    color: rgb(var(--primary-text-color));
+    text-decoration: underline;
+  }
+}
+
 .comment-hidden-note {
   font-size: 14px;
   font-style: italic;
@@ -232,7 +252,8 @@
 }
 
 .comment_useless {
-  & .comment-body {
+  /* a folded comment shows no text to fade, and its note, which says how to open it, stays clear */
+  &:not(.comment_collapsed) .comment-body {
     opacity: 0.35;
 
     /* the keyboard brings it back as the pointer does, so a question asked in it and its focus ring are clear */
@@ -247,6 +268,10 @@
 .comment-user .comment-username {
   color: rgb(var(--lighter-text-color));
 }
+
+/* the comment of a reader signed in without an account: no built-in style, a site's custom.css
+   marks it as it likes */
+.comment_anonymous {}
 
 /* over the color every comment's name has above, and under the dark theme's hover color */
 .comment.comment_view-admin .comment-username {
@@ -299,5 +324,11 @@
 
   & .comment-user .comment-username:hover {
     color: rgb(var(--link-hover-color));
+  }
+
+  /* a tint that shows on the dark background, and still not over the link's highlight. Any more of
+     it takes Reply, in the primary color, further below the 4.3:1 it has on the plain background */
+  & .comment_new:not(.comment_highlighting) {
+    background: rgb(var(--primary-color), 0.1);
   }
 }

@@ -6,7 +6,7 @@
 FROM denoland/deno:bin-2.9.8 AS deno
 
 # go builds the backend and the widget; deno, one binary, runs the widget's unit tests
-FROM golang:1.27.4-bookworm
+FROM golang:1.27.5-bookworm
 COPY --from=deno /deno /usr/local/bin/deno
 
 # CI=true is set as GitHub Actions sets it, so the tools here run as they do in CI. deno asks

@@ -42,6 +42,27 @@
         <token type="LiteralStringDouble"/>
       </rule>
     </state>
+    <state name="multi-dollar-string">
+      <rule pattern="\\[tbnr&#39;&#34;\\\$]">
+        <token type="LiteralStringEscape"/>
+      </rule>
+      <rule pattern="\\u[0-9a-fA-F]{4}">
+        <token type="LiteralStringEscape"/>
+      </rule>
+      <rule pattern="&#34;">
+        <token type="LiteralStringDouble"/>
+        <pop depth="1"/>
+      </rule>
+      <rule>
+        <include state="multi-dollar-string-interpol"/>
+      </rule>
+      <rule pattern="[^\n\\&#34;$]+">
+        <token type="LiteralStringDouble"/>
+      </rule>
+      <rule pattern="\$">
+        <token type="LiteralStringDouble"/>
+      </rule>
+    </state>
     <state name="package">
       <rule pattern="\S+">
         <token type="NameNamespace"/>
@@ -106,7 +127,30 @@
       <rule pattern="\$(?:[_\p{L}][_\p{L}\p{N}]*|`@?[_\p{L}][_\p{L}\p{N}]+`)">
         <token type="LiteralStringInterpol"/>
       </rule>
-      <rule pattern="\${[^}\n]*}">
+      <rule pattern="\$\{">
+        <token type="LiteralStringInterpol"/>
+        <push state="interpolation"/>
+      </rule>
+    </state>
+    <state name="multi-dollar-string-interpol">
+      <rule pattern="\$\$+(?:[_\p{L}][_\p{L}\p{N}]*|`@?[_\p{L}][_\p{L}\p{N}]+`)">
+        <token type="LiteralStringInterpol"/>
+      </rule>
+      <rule pattern="\$\$+\{">
+        <token type="LiteralStringInterpol"/>
+        <push state="interpolation"/>
+      </rule>
+    </state>
+    <state name="interpolation">
+      <rule pattern="\{">
+        <token type="LiteralStringInterpol"/>
+        <push/>
+      </rule>
+      <rule pattern="\}">
+        <token type="LiteralStringInterpol"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="[^{}]+">
         <token type="LiteralStringInterpol"/>
       </rule>
     </state>
@@ -164,6 +208,14 @@
 
       <rule pattern="[{}]">
         <token type="Punctuation"/>
+      </rule>
+      <rule pattern="\$+&#34;&#34;&#34;">
+        <token type="LiteralString"/>
+        <push state="multi-dollar-rawstring"/>
+      </rule>
+      <rule pattern="\$+&#34;">
+        <token type="LiteralStringDouble"/>
+        <push state="multi-dollar-string"/>
       </rule>
       <rule pattern="&#34;&#34;&#34;">
         <token type="LiteralString"/>
@@ -267,7 +319,7 @@
       </rule>
     </state>
     <state name="rawstring">
-      <rule pattern="&#34;&#34;&#34;">
+      <rule pattern="&#34;{3,}">
         <token type="LiteralString"/>
         <pop depth="1"/>
       </rule>
@@ -276,6 +328,21 @@
       </rule>
       <rule>
         <include state="string-interpol"/>
+      </rule>
+      <rule pattern="\$">
+        <token type="LiteralString"/>
+      </rule>
+    </state>
+    <state name="multi-dollar-rawstring">
+      <rule pattern="&#34;{3,}">
+        <token type="LiteralString"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern="(?:[^$&#34;]+|\&#34;{1,2}(?=[^&#34;]))+">
+        <token type="LiteralString"/>
+      </rule>
+      <rule>
+        <include state="multi-dollar-string-interpol"/>
       </rule>
       <rule pattern="\$">
         <token type="LiteralString"/>

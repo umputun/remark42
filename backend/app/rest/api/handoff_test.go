@@ -108,12 +108,21 @@ func newHandoffEnv(t *testing.T, hooks ...func(srv *Rest)) *handoffEnv {
 // newHandoffEnvWith is newHandoffEnv with a provider of the caller's
 func newHandoffEnvWith(t *testing.T, idp *httptest.Server, hooks ...func(srv *Rest)) *handoffEnv {
 	t.Helper()
+	return newHandoffEnvMapping(t, idp, nil, hooks...)
+}
+
+// newHandoffEnvMapping is newHandoffEnvWith calling onMap, when not nil, as the provider's user is mapped
+func newHandoffEnvMapping(t *testing.T, idp *httptest.Server, onMap func(), hooks ...func(srv *Rest)) *handoffEnv {
+	t.Helper()
 	hooks = append([]func(srv *Rest){func(srv *Rest) {
 		srv.handoffWait = 50 * time.Millisecond
 		srv.Authenticator.AddCustomProvider("fake", auth.Client{Cid: "cid", Csecret: "csecret"}, provider.CustomHandlerOpt{
 			Endpoint: oauth2.Endpoint{AuthURL: idp.URL + "/authorize", TokenURL: idp.URL + "/token", AuthStyle: oauth2.AuthStyleInParams},
 			InfoURL:  idp.URL + "/user",
 			MapUserFn: func(data provider.UserData, _ []byte) token.User {
+				if onMap != nil {
+					onMap()
+				}
 				return token.User{ID: "fake_" + data.Value("id"), Name: data.Value("name")}
 			},
 		})
@@ -746,13 +755,17 @@ func TestHandoff_StartKeepsCopies(t *testing.T) {
 	}
 }
 
-// TestHandoff_CallbackPastTheTimeout checks a callback that finishes after the auth routes' timeout
-// completes nothing. The popup got a 504 and no session, so the frame must not be told it signed in:
-// it would redeem a session of its own where the reader has none
+// TestHandoff_CallbackPastTheTimeout checks a callback still waiting on the provider when the auth routes'
+// timeout passes completes nothing and stops calling the provider. The popup got a 504 and no session, so
+// the frame must not be told it signed in: it would redeem a session of its own where the reader has none
 func TestHandoff_CallbackPastTheTimeout(t *testing.T) {
 	gate := make(chan struct{})
+	exchanging := make(chan struct{})
+	canceled := make(chan struct{})
 	served := make(chan struct{})
-	var once sync.Once
+	markExchanging := sync.OnceFunc(func() { close(exchanging) })
+	markCanceled := sync.OnceFunc(func() { close(canceled) })
+	markServed := sync.OnceFunc(func() { close(served) })
 	idp := fakeIDP(t, gate)
 	// registered after the provider's own cleanup, so it runs first: a test failing before the gate
 	// opens would otherwise leave the provider's Close waiting on the parked token request for good
@@ -760,45 +773,167 @@ func TestHandoff_CallbackPastTheTimeout(t *testing.T) {
 	t.Cleanup(release)
 	inner := idp.Config.Handler
 	idp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			// the form is read first, so the server notices when the client drops the request
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			markExchanging()
+			select {
+			case <-r.Context().Done():
+				markCanceled()
+				return
+			case <-gate:
+			}
+		}
 		inner.ServeHTTP(w, r)
 		if r.URL.Path == "/user" {
-			once.Do(func() { close(served) })
+			markServed()
 		}
 	})
 	e := newHandoffEnvWith(t, idp, func(srv *Rest) { srv.authTimeout = 200 * time.Millisecond })
-	verifier, challenge := newVerifier(t)
-	data := e.start(challenge)
 
-	resp, _, body := e.do(e.popup, "GET", data["next"], nil, nil)
-	require.Equal(t, http.StatusFound, resp.StatusCode, body)
-	resp, _, _ = e.do(browserJar{}, "GET", resp.Header.Get("Location")+"&as=bob", nil, nil)
-	require.Equal(t, http.StatusFound, resp.StatusCode)
-	callback, set, _ := e.do(e.popup, "GET", resp.Header.Get("Location"), nil, nil)
-	require.Equal(t, http.StatusGatewayTimeout, callback.StatusCode, "the callback waits on the provider past the timeout")
-	assert.NotContains(t, set, "JWT", "the popup gets no session")
-
-	// the callback goes on once the provider answers, and writes its redirect to a response already sent
-	release()
-	select {
-	case <-served:
-	case <-time.After(waitTimeout):
-		t.Fatal("the callback never asked the provider for the user")
+	// the timeout also bounds what the callback does before the code exchange, so on a slow machine it can
+	// pass before the exchange starts: the sign-in then starts again until a callback waits in the exchange
+	verifiers := map[string]string{} // the verifier of each sign-in started, by its transaction
+	deadline := time.Now().Add(waitTimeout)
+	for reached := false; !reached; {
+		if time.Now().After(deadline) {
+			t.Fatal("no callback reached the code exchange before its timeout")
+		}
+		verifier, challenge := newVerifier(t)
+		data := e.start(challenge)
+		verifiers[data["txn"]] = verifier
+		resp, _, body := e.do(e.popup, "GET", data["next"], nil, nil)
+		if resp.StatusCode == http.StatusGatewayTimeout {
+			continue // the login itself ran past the timeout
+		}
+		require.Equal(t, http.StatusFound, resp.StatusCode, body)
+		resp, _, _ = e.do(browserJar{}, "GET", resp.Header.Get("Location")+"&as=bob", nil, nil)
+		require.Equal(t, http.StatusFound, resp.StatusCode)
+		callback, set, _ := e.do(e.popup, "GET", resp.Header.Get("Location"), nil, nil)
+		require.Equal(t, http.StatusGatewayTimeout, callback.StatusCode, "the callback waits on the provider past the timeout")
+		assert.NotContains(t, set, "JWT", "the popup gets no session")
+		select {
+		case <-exchanging:
+			reached = true
+		default:
+		}
 	}
+
+	// the callback stops calling the provider when its timeout passes: the code exchange is canceled, and the
+	// provider is not asked for the user even once it answers
+	select {
+	case <-canceled:
+	case <-time.After(waitTimeout):
+		t.Fatal("the code exchange was not canceled when the callback's timeout passed")
+	}
+	release()
+	require.Never(t, func() bool {
+		select {
+		case <-served:
+			return true
+		default:
+			return false
+		}
+	}, 500*time.Millisecond, pollInterval, "the callback asked the provider for the user past the timeout")
+	// a callback of an earlier attempt can be the one that goes on, so every sign-in started is checked
 	h := e.srv.handoffsForTest()
-	txnState := func() handoffState {
+	anySettled := func() bool {
 		h.store.mu.Lock()
 		defer h.store.mu.Unlock()
-		rec, ok := h.store.recs[data["txn"]]
-		if !ok {
-			return -1
+		for txn := range verifiers {
+			if rec, ok := h.store.recs[txn]; !ok || rec.state != handoffPending {
+				return true
+			}
 		}
-		return rec.state
+		return false
 	}
-	require.Never(t, func() bool { return txnState() != handoffPending }, 500*time.Millisecond, pollInterval,
-		"a callback the popup never got must leave the sign-in pending")
-	code, status, _ := e.status(data["txn"], verifier)
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "pending", status)
+	require.Never(t, anySettled, 500*time.Millisecond, pollInterval, "a callback the popup never got must leave every sign-in pending")
+	for txn, verifier := range verifiers {
+		code, status, _ := e.status(txn, verifier)
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, "pending", status)
+	}
+}
+
+// TestHandoff_LateRedirectCompletesNothing checks a callback that writes its redirect after the auth routes'
+// timeout completes nothing. The provider answers in time, and mapping its user, which the request's
+// context does not bound, runs past the timeout. The popup got a 504 and no session, so the frame must not
+// be told it signed in
+func TestHandoff_LateRedirectCompletesNothing(t *testing.T) {
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	mapped := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	onMap := sync.OnceFunc(func() {
+		close(entered)
+		<-gate
+		close(mapped)
+	})
+	e := newHandoffEnvMapping(t, fakeIDP(t), onMap, func(srv *Rest) { srv.authTimeout = 200 * time.Millisecond })
+
+	// the timeout also bounds the code exchange and the user request before the mapping, so on a slow machine
+	// it can pass before the callback reaches the mapping: that attempt leaves its sign-in unmapped, and the
+	// sign-in starts again until one callback waits in the mapping when its timeout passes
+	verifiers := map[string]string{} // the verifier of each sign-in started, by its transaction
+	deadline := time.Now().Add(waitTimeout)
+	for reached := false; !reached; {
+		if time.Now().After(deadline) {
+			t.Fatal("no callback reached the user mapping before its timeout")
+		}
+		verifier, challenge := newVerifier(t)
+		data := e.start(challenge)
+		verifiers[data["txn"]] = verifier
+		resp, _, body := e.do(e.popup, "GET", data["next"], nil, nil)
+		if resp.StatusCode == http.StatusGatewayTimeout {
+			continue // the login itself ran past the timeout
+		}
+		require.Equal(t, http.StatusFound, resp.StatusCode, body)
+		resp, _, _ = e.do(browserJar{}, "GET", resp.Header.Get("Location")+"&as=bob", nil, nil)
+		require.Equal(t, http.StatusFound, resp.StatusCode)
+		callback, set, _ := e.do(e.popup, "GET", resp.Header.Get("Location"), nil, nil)
+		require.Equal(t, http.StatusGatewayTimeout, callback.StatusCode, "the callback runs past the timeout")
+		assert.NotContains(t, set, "JWT", "the popup gets no session")
+		select {
+		case <-entered:
+			reached = true
+		default:
+		}
+	}
+
+	// the callback goes on once the user is mapped, and writes its redirect to a response already sent
+	release()
+	select {
+	case <-mapped:
+	case <-time.After(waitTimeout):
+		t.Fatal("the callback never mapped the user")
+	}
+	require.Eventually(t, func() bool {
+		e.srv.requests.mu.Lock()
+		defer e.srv.requests.mu.Unlock()
+		return e.srv.requests.n == 0
+	}, waitTimeout, pollInterval, "the callback never finished after the mapping")
+	// a callback of an earlier attempt can be the one that goes on, so every sign-in started is checked
+	h := e.srv.handoffsForTest()
+	anySettled := func() bool {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		for txn := range verifiers {
+			if rec, ok := h.store.recs[txn]; !ok || rec.state != handoffPending {
+				return true
+			}
+		}
+		return false
+	}
+	require.Never(t, anySettled, 500*time.Millisecond, pollInterval, "a callback the popup never got must leave every sign-in pending")
+	for txn, verifier := range verifiers {
+		code, status, _ := e.status(txn, verifier)
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, "pending", status)
+	}
 }
 
 // TestHandoff_WaitersAreCapped fills every waiting slot and checks a further status request answers

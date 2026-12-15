@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -19,7 +18,8 @@ const RedisValueSizeLimit = 512 * 1024 * 1024
 // RedisCache implements LoadingCache for Redis.
 type RedisCache[V any] struct {
 	Workers[V]
-	CacheStat
+	CacheStat // not updated, Stat reports the statistics
+	counters
 	backend redis.UniversalClient
 	loads   loadGroup[V]
 }
@@ -44,8 +44,9 @@ func NewRedisCache[V any](backend redis.UniversalClient, opts ...Option[V]) (*Re
 	}
 
 	// check if underlying type is string, so we can safely store it in Redis
+	// the type is taken from a nil *V, as reflect.TypeOf of a zero V is nil for an interface type
 	var v V
-	if reflect.TypeOf(v).Kind() != reflect.String {
+	if reflect.TypeOf((*V)(nil)).Elem().Kind() != reflect.String {
 		return nil, fmt.Errorf("can't store non-string types in Redis cache")
 	}
 	switch any(v).(type) {
@@ -82,13 +83,13 @@ func (c *RedisCache[V]) Get(key string, fn func() (V, error)) (data V, err error
 	switch {
 	// RedisClient returns nil when find a key in DB
 	case getErr == nil:
-		atomic.AddInt64(&c.Hits, 1)
+		c.hits.Add(1)
 		return c.toV(v), nil
 	// RedisClient returns redis.Nil when doesn't find a key in DB, load it below
 	case errors.Is(getErr, redis.Nil):
 		// RedisClient returns !nil when something goes wrong while get data
 	default:
-		atomic.AddInt64(&c.Errors, 1)
+		c.errors.Add(1)
 		return c.toV(v), getErr
 	}
 
@@ -97,27 +98,27 @@ func (c *RedisCache[V]) Get(key string, fn func() (V, error)) (data V, err error
 		cached, cachedErr := c.backend.Get(context.Background(), c.fullKey(key)).Result()
 		switch {
 		case cachedErr == nil:
-			atomic.AddInt64(&c.Hits, 1) // filled by the load we were waiting for
+			c.hits.Add(1) // filled by the load we were waiting for
 			return c.toV(cached), nil
 		case !errors.Is(cachedErr, redis.Nil): // a broken backend is not a miss, same as above
-			atomic.AddInt64(&c.Errors, 1)
+			c.errors.Add(1)
 			var empty V // cached holds no value here, no point running StrToV over it
 			return empty, cachedErr
 		}
 
 		data, err := fn()
 		if err != nil {
-			atomic.AddInt64(&c.Errors, 1)
+			c.errors.Add(1)
 			return data, err
 		}
-		atomic.AddInt64(&c.Misses, 1)
+		c.misses.Add(1)
 
 		if !c.allowed(key, data) {
 			return data, nil
 		}
 
 		if _, setErr := c.backend.Set(context.Background(), c.fullKey(key), c.toRedis(data), c.ttl).Result(); setErr != nil {
-			atomic.AddInt64(&c.Errors, 1)
+			c.errors.Add(1)
 			return data, setErr
 		}
 
@@ -197,13 +198,12 @@ func (c *RedisCache[V]) Keys() (res []string) {
 
 // Stat returns cache statistics
 func (c *RedisCache[V]) Stat() CacheStat {
-	return CacheStat{
-		Hits:   c.Hits,
-		Misses: c.Misses,
-		Size:   c.size(),
-		Keys:   c.keys(),
-		Errors: c.Errors,
-	}
+	return c.stat(c.size(), c.keys())
+}
+
+// String formats the hits, misses and errors, with no call to the backend, so it is safe in an OnEvicted handler
+func (c *RedisCache[V]) String() string {
+	return c.stat(0, 0).String()
 }
 
 // Close closes underlying connections

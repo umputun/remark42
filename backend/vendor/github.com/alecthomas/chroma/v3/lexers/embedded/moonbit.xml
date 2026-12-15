@@ -22,9 +22,9 @@
       <rule pattern="0(x|X)[0-9a-fA-F][0-9a-fA-F_]*\.[0-9a-fA-F][0-9a-fA-F_]*"><token type="LiteralNumberFloat"/></rule>
       <rule pattern="0(x|X)[0-9a-fA-F][0-9a-fA-F_]*\."><token type="LiteralNumberFloat"/></rule>
       <rule pattern="0(x|X)[0-9a-fA-F][0-9a-fA-F_]*"><token type="LiteralNumberHex"/></rule>
+      <rule pattern="\d(_|\d)*\.\d(_|\d)*([eE][+-]?\d+)?"><token type="LiteralNumberFloat"/></rule>
       <rule pattern="\d(_|\d)*U?L"><token type="LiteralNumberIntegerLong"/></rule>
       <rule pattern="\d(_|\d)*U?"><token type="LiteralNumberInteger"/></rule>
-      <rule pattern="\d+(.\d+)?"><token type="LiteralNumber"/></rule>
       <rule words="type type! enum struct trait typealias traitalias" suffix="\b"><token type="KeywordDeclaration"/></rule>
       <rule words="async fn const let mut impl with derive fnalias" suffix="\b"><token type="KeywordDeclaration"/></rule>
       <rule words="self Self" suffix="\b"><token type="Keyword"/></rule>

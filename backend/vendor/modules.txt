@@ -7,7 +7,7 @@ github.com/Depado/bfchroma/v3
 # github.com/PuerkitoBio/goquery v1.14.0
 ## explicit; go 1.26.0
 github.com/PuerkitoBio/goquery
-# github.com/alecthomas/chroma/v3 v3.1.0
+# github.com/alecthomas/chroma/v3 v3.1.1
 ## explicit; go 1.25
 github.com/alecthomas/chroma/v3
 github.com/alecthomas/chroma/v3/formatters/html
@@ -33,7 +33,7 @@ github.com/didip/tollbooth/v8
 github.com/didip/tollbooth/v8/errors
 github.com/didip/tollbooth/v8/libstring
 github.com/didip/tollbooth/v8/limiter
-# github.com/dlclark/regexp2/v2 v2.13.3
+# github.com/dlclark/regexp2/v2 v2.14.0
 ## explicit; go 1.25
 github.com/dlclark/regexp2/v2
 github.com/dlclark/regexp2/v2/helpers
@@ -43,7 +43,7 @@ github.com/dlclark/regexp2/v2/syntax
 github.com/go-oauth2/oauth2/v4
 github.com/go-oauth2/oauth2/v4/errors
 github.com/go-oauth2/oauth2/v4/server
-# github.com/go-pkgz/auth/v2 v2.7.0
+# github.com/go-pkgz/auth/v2 v2.7.1
 ## explicit; go 1.25.0
 github.com/go-pkgz/auth/v2
 github.com/go-pkgz/auth/v2/avatar
@@ -58,23 +58,23 @@ github.com/go-pkgz/email
 # github.com/go-pkgz/expirable-cache/v3 v3.2.1
 ## explicit; go 1.23
 github.com/go-pkgz/expirable-cache/v3
-# github.com/go-pkgz/jrpc v0.5.0
+# github.com/go-pkgz/jrpc v0.5.1
 ## explicit; go 1.25.0
 github.com/go-pkgz/jrpc
-# github.com/go-pkgz/lcw/v2 v2.1.3
+# github.com/go-pkgz/lcw/v2 v2.1.4
 ## explicit; go 1.21
 github.com/go-pkgz/lcw/v2
 github.com/go-pkgz/lcw/v2/eventbus
-# github.com/go-pkgz/lgr v0.14.0
+# github.com/go-pkgz/lgr v0.14.1
 ## explicit; go 1.21
 github.com/go-pkgz/lgr
-# github.com/go-pkgz/notify v1.6.1
-## explicit; go 1.25.0
+# github.com/go-pkgz/notify v1.6.2
+## explicit; go 1.26.0
 github.com/go-pkgz/notify
 # github.com/go-pkgz/repeater/v2 v2.3.0
 ## explicit; go 1.23
 github.com/go-pkgz/repeater/v2
-# github.com/go-pkgz/rest v1.26.0
+# github.com/go-pkgz/rest v1.26.1
 ## explicit; go 1.24.0
 github.com/go-pkgz/rest
 github.com/go-pkgz/rest/internal/requestid
@@ -125,7 +125,7 @@ github.com/kyokomi/emoji/v2
 ## explicit; go 1.19
 github.com/microcosm-cc/bluemonday
 github.com/microcosm-cc/bluemonday/css
-# github.com/montanaflynn/stats v0.14.0
+# github.com/montanaflynn/stats v0.15.0
 ## explicit; go 1.17
 github.com/montanaflynn/stats
 # github.com/redis/go-redis/v9 v9.24.1
@@ -174,7 +174,7 @@ github.com/stretchr/testify/assert/yaml
 github.com/stretchr/testify/internal/difflib
 github.com/stretchr/testify/internal/spew
 github.com/stretchr/testify/require
-# github.com/xdg-go/scram v1.4.0
+# github.com/xdg-go/scram v1.4.1
 ## explicit; go 1.24
 github.com/xdg-go/scram
 # github.com/xdg-go/stringprep v1.0.5
@@ -183,8 +183,8 @@ github.com/xdg-go/stringprep
 # github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78
 ## explicit; go 1.17
 github.com/youmark/pkcs8
-# go.etcd.io/bbolt v1.5.0
-## explicit; go 1.25.0
+# go.etcd.io/bbolt v1.5.1
+## explicit; go 1.26.0
 go.etcd.io/bbolt
 go.etcd.io/bbolt/errors
 go.etcd.io/bbolt/internal/common
@@ -249,7 +249,7 @@ go.uber.org/goleak/internal/stack
 # go.yaml.in/yaml/v3 v3.0.6
 ## explicit; go 1.16
 go.yaml.in/yaml/v3
-# golang.org/x/crypto v0.60.0
+# golang.org/x/crypto v0.61.0
 ## explicit; go 1.26.0
 golang.org/x/crypto/acme
 golang.org/x/crypto/acme/autocert
@@ -260,7 +260,7 @@ golang.org/x/crypto/blowfish
 golang.org/x/crypto/ocsp
 golang.org/x/crypto/pbkdf2
 golang.org/x/crypto/scrypt
-# golang.org/x/image v0.48.0
+# golang.org/x/image v0.49.0
 ## explicit; go 1.26.0
 golang.org/x/image/draw
 golang.org/x/image/math/f64
@@ -268,7 +268,7 @@ golang.org/x/image/riff
 golang.org/x/image/vp8
 golang.org/x/image/vp8l
 golang.org/x/image/webp
-# golang.org/x/net v0.63.0
+# golang.org/x/net v0.65.0
 ## explicit; go 1.26.0
 golang.org/x/net/html
 golang.org/x/net/html/atom
@@ -295,18 +295,18 @@ golang.org/x/oauth2/yandex
 ## explicit; go 1.26.0
 golang.org/x/sync/errgroup
 golang.org/x/sync/singleflight
-# golang.org/x/sys v0.50.0
+# golang.org/x/sys v0.51.0
 ## explicit; go 1.26.0
 golang.org/x/sys/cpu
 golang.org/x/sys/unix
 golang.org/x/sys/windows
 golang.org/x/sys/windows/registry
-# golang.org/x/text v0.44.0
+# golang.org/x/text v0.45.0
 ## explicit; go 1.26.0
 golang.org/x/text/secure/bidirule
 golang.org/x/text/transform
 golang.org/x/text/unicode/bidi
 golang.org/x/text/unicode/norm
-# golang.org/x/time v0.14.0
-## explicit; go 1.24.0
+# golang.org/x/time v0.16.0
+## explicit; go 1.26.0
 golang.org/x/time/rate

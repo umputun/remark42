@@ -28,6 +28,7 @@
       <rule words="\ &#39;"><token type="Text"/></rule>
       <rule pattern="\`([,%`abfnrtv\-+;])"><token type="LiteralStringEscape"/></rule>
       <rule><include state="garbage"/></rule>
+      <rule pattern="\n"><token type="TextWhitespace"/></rule>
     </state>
     <state name="incomment">
       <rule pattern="^\s*\*/"><token type="CommentMultiline"/><pop depth="1"/></rule>

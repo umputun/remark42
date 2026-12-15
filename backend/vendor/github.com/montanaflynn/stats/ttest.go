@@ -86,20 +86,37 @@ func sumOfSquaredDeviations(input Float64Data, mean float64) float64 {
 // tSf is the survival function for Student's t-distribution.
 // It computes 1 - CDF(t, df) using the regularized incomplete beta function.
 func tSf(t float64, df float64) float64 {
-	x := df / (df + t*t)
-	return 0.5 * regIncBeta(df/2.0, 0.5, x)
+	t2 := t * t
+	// 1-x is computed directly: for small t, x rounds toward 1 and
+	// subtracting it from 1 would lose most of the significant digits.
+	return 0.5 * regIncBeta(df/2.0, 0.5, df/(df+t2), t2/(df+t2))
 }
 
-// regIncBeta computes the regularized incomplete beta function I_x(a, b)
-// using a continued fraction approximation (Lentz's algorithm).
-func regIncBeta(a, b, x float64) float64 {
-	if x == 0 || x == 1 {
-		return x
+// regIncBeta computes the regularized incomplete beta function I_x(a, b).
+// The continued fraction below only converges for x < (a+1)/(a+b+2); for
+// larger x it is evaluated through the symmetry I_x(a, b) = 1 - I_{1-x}(b, a)
+// (Numerical Recipes 3rd ed., betai). The caller passes y = 1-x so that it
+// can compute it without cancellation when x is close to 1.
+func regIncBeta(a, b, x, y float64) float64 {
+	if x == 0 {
+		return 0
+	}
+	if x == 1 && y == 0 {
+		return 1
 	}
 
-	lbeta := lgammaBeta(a, b)
-	front := math.Exp(math.Log(x)*a+math.Log(1-x)*b-lbeta) / a
+	front := math.Exp(math.Log(x)*a + math.Log(y)*b - lgammaBeta(a, b))
 
+	if x >= (a+1.0)/(a+b+2.0) {
+		return 1.0 - front/b*regIncBetaCF(b, a, y)
+	}
+	return front / a * regIncBetaCF(a, b, x)
+}
+
+// regIncBetaCF evaluates Lentz's continued fraction for the regularized
+// incomplete beta function. It converges only for x < (a+1)/(a+b+2), which
+// regIncBeta guarantees.
+func regIncBetaCF(a, b, x float64) float64 {
 	// Use Lentz's continued fraction algorithm
 	f := 1.0
 	c := 1.0
@@ -129,7 +146,7 @@ func regIncBeta(a, b, x float64) float64 {
 		}
 	}
 
-	return front * f
+	return f
 }
 
 // clampTiny prevents division by zero in Lentz's continued fraction

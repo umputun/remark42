@@ -4,12 +4,14 @@
 import * as api from '../common/api.ts';
 import { LS_SORT_KEY } from '../common/constants.ts';
 import { setItem } from '../common/local-storage.ts';
-import type { Comment, Sorting } from '../common/types.ts';
+import type { Comment, Sorting, Tree } from '../common/types.ts';
 import { CommentMode } from '../common/types.ts';
 import { insertComment, patchComment as patch, replaceComment } from './comments-data.ts';
 import { createThreadLoading } from './loading.ts';
 import { change, state } from './state.ts';
-import type { CommentsState } from './state.ts';
+import type { CommentsState, State } from './state.ts';
+import { rememberVisit } from './visits.ts';
+import { offersAfterPosting } from './subscription-offer.ts';
 
 /**
  * how many comments the widget asks for at a time. The server answers with whole top-level threads,
@@ -18,27 +20,67 @@ import type { CommentsState } from './state.ts';
  */
 export const COMMENTS_PAGE_SIZE = 100;
 
-/**
- * - fetchComments: the first page; a preloader takes the place of the list until it arrives. With
- *   `keepLoaded`, the part of the thread that is loaded already
- * - reloadComments: the loaded part again, kept on screen until the new tree replaces it
- * - loadMoreComments: the threads after the loaded ones: a page of them, or with `rest` all that are left
- */
-export const { fetchComments, reloadComments, loadMoreComments, threadSettled } = createThreadLoading({
+const loading = createThreadLoading({
   getPostComments: (sort, params) => api.getPostComments(sort, params),
   pageSize: COMMENTS_PAGE_SIZE,
   state,
   change,
 });
 
-export async function addComment(text: string, title: string, pid?: Comment['id']): Promise<void> {
-  const comment = await api.addComment({ text, title, pid });
-  change((s) => insertComment(s.comments, comment));
+/** a load of fetchComments or reloadComments that succeeded moves the reader's visit to the post's info it brought */
+function seen(data: Tree): Tree {
+  rememberVisit(data.info.last_time);
+  return data;
 }
 
-export async function updateComment(id: Comment['id'], text: string): Promise<void> {
+/** the first page; a preloader takes the place of the list until it arrives. With `keepLoaded`, the part of the thread that is loaded already */
+export const fetchComments: typeof loading.fetchComments = (options) => loading.fetchComments(options).then(seen);
+
+/** the loaded part again, kept on screen until the new tree replaces it */
+export const reloadComments: typeof loading.reloadComments = () => loading.reloadComments().then(seen);
+
+/** the threads after the loaded ones: a page of them, or with `rest` all that are left */
+export const { loadMoreComments, threadSettled } = loading;
+
+/** whether the server counts the comment in the post's count, which leaves out held and deleted ones */
+function counted(comment: Pick<Comment, 'delete' | 'pendingApproval'> | undefined): number {
+  return comment && !comment.delete && !comment.pendingApproval ? 1 : 0;
+}
+
+/**
+ * Moves the post's count by what a change of one comment changes in the server's count, so the
+ * count read out with the thread follows the reader's own changes until the next load brings the
+ * server's. Called inside change()
+ */
+function recount(s: State, before: Comment | undefined, after: Comment | undefined) {
+  const delta = counted(after) - counted(before);
+  if (delta !== 0) {
+    s.info = { ...s.info, count: Math.max(0, s.info.count + delta) };
+  }
+}
+
+/** @returns the comment as the server took it, which says whether it waits for a moderator */
+export async function addComment(text: string, title: string, pid?: Comment['id']): Promise<Comment> {
+  const comment = await api.addComment({ text, title, pid });
+  // a newer comment takes the offer over, and one posted after subscribing takes it away
+  const offer = offersAfterPosting(state.user);
+  change((s) => {
+    insertComment(s.comments, comment);
+    recount(s, undefined, comment);
+    s.subscriptionOffer = offer ? comment.id : null;
+  });
+  return comment;
+}
+
+/** @returns the comment as the server took it: an edit can hold a published comment again */
+export async function updateComment(id: Comment['id'], text: string): Promise<Comment> {
   const comment = await api.updateComment({ id, text });
-  change((s) => replaceComment(s.comments, comment));
+  change((s) => {
+    const before = s.comments.allComments[id];
+    replaceComment(s.comments, comment);
+    recount(s, before, comment);
+  });
+  return comment;
 }
 
 export async function setPinState(id: Comment['id'], value: boolean): Promise<void> {
@@ -61,7 +103,11 @@ export async function approveComment(id: Comment['id'], text: string, approved: 
     throw e;
   }
   const author = state.comments.allComments[res.id]?.user?.id;
-  change((s) => patch(s.comments, { id: res.id, pendingApproval: !res.approved }));
+  change((s) => {
+    const before = s.comments.allComments[res.id];
+    patch(s.comments, { id: res.id, pendingApproval: !res.approved });
+    recount(s, before, s.comments.allComments[res.id]);
+  });
   const othersHeld = Object.values(state.comments.allComments).some(
     (c) => c.id !== res.id && c.pendingApproval && !c.delete && author !== undefined && c.user?.id === author,
   );
@@ -73,7 +119,11 @@ export async function approveComment(id: Comment['id'], text: string, approved: 
 export async function removeComment(id: Comment['id']): Promise<void> {
   if (!state.user) return;
   await (state.user.admin ? api.removeComment(id) : api.removeMyComment(id));
-  change((s) => replaceComment(s.comments, { ...s.comments.allComments[id], delete: true }));
+  change((s) => {
+    const before = s.comments.allComments[id];
+    replaceComment(s.comments, { ...before, delete: true });
+    recount(s, before, s.comments.allComments[id]);
+  });
 }
 
 /** some fields of one comment, as a vote changes its score */

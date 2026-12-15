@@ -362,3 +362,86 @@ func (*failingExporter) Export(w io.Writer, _ string) (int, error) {
 	}
 	return 0, errors.New("export failed")
 }
+
+func TestBackup_NegativeKeepMaxRemovesNothing(t *testing.T) {
+	loc := t.TempDir()
+	for i := 1; i <= 2; i++ {
+		require.NoError(t, os.WriteFile(fmt.Sprintf("%s/backup-site1-201712%02d.gz", loc, i), []byte("blah"), 0o600))
+	}
+	bk := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: -1, Exporter: &mockExporter{}}
+	require.NotPanics(t, func() {
+		_, err := bk.makeBackup(t.Context(), time.Date(2017, 12, 25, 10, 0, 0, 0, time.Local), false)
+		require.NoError(t, err)
+	})
+	assert.Equal(t, []string{"backup-site1-20171201.gz", "backup-site1-20171202.gz", "backup-site1-20171225.gz"},
+		dirNames(t, loc), "the earlier backups and the new one are kept")
+}
+
+func TestBackup_MakeBackupWaitsForGuard(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loc := t.TempDir()
+		exporter := &mockExporter{}
+		guard := &gateGuard{release: make(chan struct{})}
+		bk := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: 3, Exporter: exporter, Guard: guard}
+
+		var err error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, err = bk.makeBackup(t.Context(), time.Now(), false)
+		}()
+		synctest.Wait()
+		assert.Equal(t, int32(0), exporter.calls.Load(), "no export while an import holds the site")
+		assert.Empty(t, dirNames(t, loc))
+
+		close(guard.release)
+		<-done
+		require.NoError(t, err)
+		assert.Equal(t, int32(1), exporter.calls.Load(), "the export runs once the import ends")
+		assert.Equal(t, int32(1), guard.ended.Load(), "the export ends its hold on the site")
+		assert.Equal(t, []string{"site1"}, guard.sites)
+	})
+}
+
+func TestBackup_MakeBackupGuardCanceled(t *testing.T) {
+	loc := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	exporter := &mockExporter{}
+	bk := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: 3, Exporter: exporter,
+		Guard: &gateGuard{release: make(chan struct{})}}
+	_, err := bk.makeBackup(ctx, time.Now(), false)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, int32(0), exporter.calls.Load())
+}
+
+// gateGuard is a SiteGuard that holds every export until release is closed
+type gateGuard struct {
+	release chan struct{}
+	ended   atomic.Int32
+	sites   []string
+}
+
+func (g *gateGuard) StartExport(ctx context.Context, siteID string) (func(), error) {
+	g.sites = append(g.sites, siteID)
+	select {
+	case <-g.release:
+		return func() { g.ended.Add(1) }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestBackup_MakeBackupGivesUpOnLongImport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loc := t.TempDir()
+		exporter := &mockExporter{}
+		bk := AutoBackup{BackupLocation: loc, SiteID: "site1", KeepMax: 3, Exporter: exporter,
+			Guard: &gateGuard{release: make(chan struct{})}}
+		start := time.Now()
+		_, err := bk.makeBackup(t.Context(), start, false)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, guardWait, time.Since(start), "the backup waits an hour for the import, then gives up")
+		assert.Equal(t, int32(0), exporter.calls.Load())
+	})
+}

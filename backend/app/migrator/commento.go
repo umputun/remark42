@@ -123,7 +123,8 @@ func (d *Commento) convert(r io.Reader, siteID string, emit func(store.Comment) 
 			parentID = ""
 		}
 
-		commentURL, err := url.JoinPath("https://", comment.Domain, comment.Path)
+		// the page address comes from the export the admin imports and is stored as an address, never opened as a path
+		commentURL, err := url.JoinPath("https://", comment.Domain, comment.Path) //nolint:gosec // see above
 		if err != nil {
 			log.Printf("[WARN] can't construct comment URL in commento import, %s", err)
 		}

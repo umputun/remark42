@@ -1,7 +1,16 @@
 // The comments widget in plain TypeScript: the auth panel, the form for a new comment, the pinned
 // comments, the sort picker and the threads, drawn from the state whenever it changes.
 
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import {
+  classes,
+  element,
+  FOCUSABLE,
+  focusInto,
+  focusLost,
+  isUnavailable,
+  placeChildren,
+  setUnavailable,
+} from '../../common/dom.ts';
 import { keyedParts } from '../../common/list.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
@@ -10,9 +19,12 @@ import { maxShownComments, noFooter, siteId, url } from '../../common/settings.t
 import { getComment } from '../../common/api.ts';
 import { setRedraw, state } from '../../state/state.ts';
 import { fetchBlockedUsers, fetchUser, signout } from '../../state/user.ts';
+import { showNewSince, startVisit } from '../../state/visits.ts';
 import { addComment, fetchComments, loadMoreComments, threadSettled } from '../../state/comments.ts';
 import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
+import { announce, setAnnouncer } from '../../utils/announce.ts';
+import { focusProfileOpener } from '../../utils/profile-opener.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
 import { mountAuthPanel } from '../auth-panel/panel.ts';
@@ -22,6 +34,7 @@ import { preloaderElement } from '../preloader-element.ts';
 import { mountSettings } from '../settings/user-lists.ts';
 import { mountSortPicker } from '../sort-picker-element.ts';
 import { mountThread } from '../thread/thread-element.ts';
+import { unfoldForLink } from '../../state/thread.ts';
 
 const messages = defineMessages({
   pinnedComments: {
@@ -36,21 +49,29 @@ const messages = defineMessages({
     id: 'root.powered-by',
     defaultMessage: 'Powered by <a>Remark42</a>',
   },
+  heading: {
+    id: 'root.heading',
+    defaultMessage: 'Comments: {count}',
+  },
+  moreShown: {
+    id: 'root.more-shown',
+    defaultMessage: 'More comments are shown.',
+  },
   // the profile's, for the same failure: a list that did not load and a way to ask again
   retry: { id: 'retry', defaultMessage: 'Retry' },
 });
 
-/** The top of the thread a reply to a collapsed comment is in, from the id in a link. */
-function getCollapsedParent(hash: string) {
+/** The comments a comment is a reply to, from its parent up to the top of its thread. */
+function ancestorsOf(id: string): string[] {
   const parents: Record<string, string> = {};
   for (const [key, children] of Object.entries(state.comments.childComments)) {
     children.forEach((child) => (parents[child] = key));
   }
-  let id = hash.replace(`#${COMMENT_NODE_CLASSNAME_PREFIX}`, '');
-  while (parents[id]) {
-    id = parents[id];
+  const ancestors: string[] = [];
+  for (let parent = parents[id]; parent && !ancestors.includes(parent); parent = parents[parent]) {
+    ancestors.push(parent);
   }
-  return id;
+  return ancestors;
 }
 
 /**
@@ -112,6 +133,15 @@ export function mountRoot(node: HTMLElement) {
 
   const widget = element('div');
   node.append(widget);
+
+  // the count heads the widget for a screen reader, which lists the headings of a page and jumps
+  // between them; the page shows the count its own way, if at all
+  const heading = element('h2', { class: 'root-title' });
+  // what changed out of the reader's sight is said here, politely: a comment posted, a vote the
+  // server refused, more comments shown. It stays on the page from the start, since a region
+  // added with its text in it is not read out
+  const announcements = element('div', { class: 'root-announcement', role: 'status' });
+  setAnnouncer(announcements);
 
   const preloader = preloaderElement('root-preloader');
 
@@ -188,11 +218,32 @@ export function mountRoot(node: HTMLElement) {
   retryButton.textContent = intl.formatMessage(messages.retry);
   // the link the page was opened with is followed once the thread is there, as after a first load
   retryButton.addEventListener('click', () => {
-    void loadComments().then((loaded) => loaded && window.setTimeout(() => checkUrlHash()));
+    // the button goes while the thread loads; the focus it had goes to the first thread, or back to the
+    // button when the load fails again
+    const held = retryButton.ownerDocument.activeElement === retryButton;
+    void loadComments().then((loaded) => {
+      if (held && focusLost(retryButton.ownerDocument)) {
+        // an empty thread leaves the form, at the top of the widget
+        const first = threadList.isConnected ? threadList.querySelector('article') : null;
+        if (!loaded) {
+          if (retryButton.isConnected) {
+            retryButton.focus();
+          }
+        } else if (first) {
+          focusInto(first);
+        } else {
+          main.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+        }
+      }
+      if (loaded) {
+        window.setTimeout(() => checkUrlHash());
+      }
+    });
   });
 
   const footerText = element('span', { 'data-nosnippet': 'true' });
-  const footer = element('p', { class: 'root-copyright', role: 'contentinfo' }, [footerText]);
+  // a line of the widget, not the footer of the page it is on, so it claims no landmark
+  const footer = element('p', { class: 'root-copyright' }, [footerText]);
   const powered = intl.formatMessage(messages.poweredBy, {
     a: (title: string) => element('a', { class: 'root-copyright-link', href: 'https://remark42.com/' }, [title]),
   });
@@ -244,7 +295,8 @@ export function mountRoot(node: HTMLElement) {
       children.push(threadList);
     }
     if (isShowMoreButtonVisible) {
-      showMoreButton.disabled = isLoadingMore;
+      // the button keeps the focus while the next page loads
+      setUnavailable(showMoreButton, isLoadingMore);
       children.push(showMoreButton);
     }
     placeChildren(threadsBox, children);
@@ -256,8 +308,10 @@ export function mountRoot(node: HTMLElement) {
     widget.setAttribute('dir', getDirection(intl.locale));
     widget.className = classes('root', state.theme);
 
+    heading.textContent = intl.formatMessage(messages.heading, { count: String(state.info.count) });
+
     // the elements go on the page first, and the parts are drawn into them after
-    const children: Node[] = [];
+    const children: Node[] = [heading];
     const inMain: Node[] = [];
     let pinnedComments: ReturnType<typeof pinnedShown> = [];
     let mainShown = false;
@@ -294,6 +348,7 @@ export function mountRoot(node: HTMLElement) {
     if (!noFooter) {
       children.push(footer);
     }
+    children.push(announcements);
     placeChildren(widget, children);
 
     authPanel.settle((panel) => panel.update(authPanelProps()));
@@ -349,14 +404,46 @@ export function mountRoot(node: HTMLElement) {
     );
   }
 
+  /**
+   * the first control of the root thread at `index` in the list, where the focus goes when the button that
+   * showed the thread had it: the thread is drawn above the button, and the button may go
+   */
+  function firstThreadNotIn(before: Set<Element>) {
+    return Array.from(threadList.children).find((item) => !before.has(item))?.querySelector('article') ?? null;
+  }
+
+  /**
+   * moves the focus from Show more to the first thread it showed, unless the reader has moved it. A page that
+   * comes can reorder the threads already loaded, so the thread is found among those not drawn before
+   */
+  function focusShown(before: Set<Element>) {
+    const doc = showMoreButton.ownerDocument;
+    if (!doc.hasFocus() || !(doc.activeElement === showMoreButton || doc.activeElement === doc.body)) {
+      return;
+    }
+    const first = firstThreadNotIn(before);
+    if (first) {
+      focusInto(first);
+    }
+  }
+
   /** reveals the loaded threads that are hidden, and once there are none, loads the next page */
   function showMore() {
+    if (isUnavailable(showMoreButton)) {
+      return;
+    }
     const loaded = threadIds().length;
     const shown = commentsShown;
+    const held = showMoreButton.ownerDocument.activeElement === showMoreButton;
+    const before = new Set(Array.from(threadList.children));
 
     if (shown < loaded) {
       commentsShown = shown + MAX_SHOWN_ROOT_COMMENTS;
       render();
+      announce(intl.formatMessage(messages.moreShown));
+      if (held) {
+        focusShown(before);
+      }
       return;
     }
 
@@ -364,9 +451,16 @@ export function mountRoot(node: HTMLElement) {
     render();
     loadMoreComments()
       .then(
-        () => {
+        (added) => {
           commentsShown = Math.max(shown, loaded) + MAX_SHOWN_ROOT_COMMENTS;
           render();
+          // a page a change of sort overtook is dropped, and the thread starts again from the top
+          if (added) {
+            announce(intl.formatMessage(messages.moreShown));
+            if (held) {
+              focusShown(before);
+            }
+          }
         },
         // the button stays for another try
         (err) => console.error('Remark42: failed to load more comments', err),
@@ -376,6 +470,11 @@ export function mountRoot(node: HTMLElement) {
         render();
       });
   }
+
+  /** the scroll to a linked comment that waits for the comment to be drawn */
+  let pendingScroll = 0;
+  /** how many links the widget has started to follow, the last one's number */
+  let linksFollowed = 0;
 
   function toMessage(hash: string) {
     // the hash comes from the embedding page and the answer goes back to it, so it is looked up
@@ -397,46 +496,62 @@ export function mountRoot(node: HTMLElement) {
    * `restTries` counts the loads of the rest of the thread made for this link, up to two. A load of
    * the thread from its start, made by a change of sort or a reload, drops or replaces the threads
    * loaded meanwhile, so a link whose comment is not drawn is followed once no such load is on its
-   * way, which `settled` says
+   * way, which `settled` says. `link` numbers the link followed: a call that goes on with an older
+   * one than the last stops, so a link followed meanwhile is not followed again
    */
-  function checkUrlHash(e?: (Event & { newURL: string }) | undefined, restTries: number = 0, settled: boolean = false) {
+  function checkUrlHash(
+    e?: (Event & { newURL: string }) | undefined,
+    restTries: number = 0,
+    settled: boolean = false,
+    link: number = ++linksFollowed,
+  ) {
+    if (link !== linksFollowed) {
+      return;
+    }
     const hash = e ? `#${e.newURL.split('#')[1]}` : window.location.hash;
 
     if (hash.indexOf(`#${COMMENT_NODE_CLASSNAME_PREFIX}`) !== 0) {
       return;
     }
     if (e) e.preventDefault();
+    // a newer link wins over the scroll an older one is still waiting for
+    window.clearTimeout(pendingScroll);
 
     if (document.getElementById(hash.slice(1))) {
       toMessage(hash);
       return;
     }
     if (!settled) {
-      void threadSettled().then(() => checkUrlHash(undefined, restTries, true));
+      void threadSettled().then(() => checkUrlHash(undefined, restTries, true, link));
       return;
     }
-    const id = getCollapsedParent(hash);
+    const linked = hash.slice(COMMENT_NODE_CLASSNAME_PREFIX.length + 1);
+    const ancestors = ancestorsOf(linked);
+    // the top of the thread the comment is in
+    const id = ancestors[ancestors.length - 1] ?? linked;
     const topComments = threadIds();
     if (restTries < 2 && topComments.indexOf(id) === -1 && state.comments.page.countLeft > 0) {
       // the comment is on a page not loaded yet: the rest of the thread comes first, and then the
       // link is followed again from the location, which holds the same hash. Only for a comment of
       // this thread: with several widgets on the page the link reaches all of them, and the others
       // would load their whole threads for a comment none of them holds
-      getComment(hash.slice(COMMENT_NODE_CLASSNAME_PREFIX.length + 1)).then(
+      getComment(linked).then(
         () =>
           loadMoreComments({ rest: true }).then(
-            () => checkUrlHash(undefined, restTries + 1),
+            () => checkUrlHash(undefined, restTries + 1, false, link),
             (err) => console.error('Remark42: failed to load the linked comment', err),
           ),
         () => undefined,
       );
       return;
     }
+    // a thread folded around the comment, by the reader or by its score, is opened for this view
+    unfoldForLink(ancestors);
     const indexHash = topComments.findIndex((item) => item === id);
     const multiplierCollapsed = Math.ceil(indexHash / MAX_SHOWN_ROOT_COMMENTS);
     commentsShown += MAX_SHOWN_ROOT_COMMENTS * multiplierCollapsed;
     render();
-    window.setTimeout(() => toMessage(hash), 500);
+    pendingScroll = window.setTimeout(() => toMessage(hash), 500);
   }
 
   function onMessage(event: MessageEvent) {
@@ -450,6 +565,11 @@ export function mountRoot(node: HTMLElement) {
     if (data.signout === true) {
       signout();
     }
+    // the page has given the focus back to this frame: it goes to the control the profile was
+    // opened with
+    if (data.profileClosed === true) {
+      focusProfileOpener();
+    }
   }
 
   // set before the first drawing, so a change made while the widget is drawn is drawn too
@@ -460,8 +580,12 @@ export function mountRoot(node: HTMLElement) {
   // left with an unbounded frame
   window.setTimeout(startHeightReporting, 5000);
 
+  // read before the thread's first load moves it. The comments are marked once the reader is known,
+  // so a signed-in reader's own comments are never marked on the way
+  const lastVisit = startVisit();
   const userLoading = fetchUser().finally(() => {
     isUserLoading = false;
+    showNewSince(lastVisit);
     render();
     startHeightReporting();
   });

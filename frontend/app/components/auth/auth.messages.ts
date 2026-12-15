@@ -60,6 +60,10 @@ export const messages = defineMessages<string>({
     id: 'auth.loading',
     defaultMessage: 'Loading...',
   },
+  staySignedIn: {
+    id: 'auth.stay-signed-in',
+    defaultMessage: 'Stay signed in on this device',
+  },
   submit: {
     id: 'auth.submit',
     defaultMessage: 'Confirm',

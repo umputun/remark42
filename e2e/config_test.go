@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -67,6 +66,10 @@ func TestConfig_CustomPropertiesReachTheWidget(t *testing.T) {
 	assert.Equal(t, "Georgia", value, "custom_properties never reached the widget document")
 }
 
+// darkDefaultFill stands for the dark theme's own button fill, the default --primary-color mixed
+// 70/30 with the default background, which the test reads from the browser
+const darkDefaultFill = "the dark theme's own fill"
+
 // TestConfig_ThemeDecidesTheTextColors covers the colors text is rendered in. Each theme has its
 // own, the light one dark enough to read on white, keyed on a class of the widget document's root
 // element. A color an integrator passes in custom_properties is an inline style on that element,
@@ -84,14 +87,16 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 	}{
 		{name: "light", config: map[string]any{"theme": "light"},
 			link: "rgb(0, 117, 117)", button: "rgb(0, 117, 117)", label: "rgb(255, 255, 255)"},
+		// the dark theme's own fill is its teal taken 30% towards the background, for white text
+		// to read on; a fill a site sets is used as it is
 		{name: "dark", config: map[string]any{"theme": "dark"},
-			link: "rgb(0, 170, 170)", button: "rgb(0, 153, 153)", label: "rgb(255, 255, 255)"},
+			link: "rgb(0, 197, 197)", button: darkDefaultFill, label: "rgb(255, 255, 255)"},
 		{name: "an integrator's link color in light",
 			config: map[string]any{"theme": "light", "custom_properties": map[string]any{"--link-color": "1, 2, 3"}},
 			link:   "rgb(1, 2, 3)", button: "rgb(0, 117, 117)", label: "rgb(255, 255, 255)"},
 		{name: "an integrator's link color in dark",
 			config: map[string]any{"theme": "dark", "custom_properties": map[string]any{"--link-color": "1, 2, 3"}},
-			link:   "rgb(1, 2, 3)", button: "rgb(0, 153, 153)", label: "rgb(255, 255, 255)"},
+			link:   "rgb(1, 2, 3)", button: darkDefaultFill, label: "rgb(255, 255, 255)"},
 		{name: "an integrator's primary color in light",
 			config: map[string]any{"theme": "light", "custom_properties": map[string]any{"--primary-color": "1, 2, 3"}},
 			link:   "rgb(0, 117, 117)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)"},
@@ -99,13 +104,17 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 		{name: "an integrator's primary color in dark",
 			config: map[string]any{"theme": "dark", "custom_properties": map[string]any{
 				"--primary-color": "1, 2, 3", "--inverse-text-color": "4, 5, 6"}},
-			link: "rgb(0, 170, 170)", button: "rgb(1, 2, 3)", label: "rgb(4, 5, 6)"},
+			link: "rgb(0, 197, 197)", button: "rgb(1, 2, 3)", label: "rgb(4, 5, 6)"},
 		{name: "an integrator's primary color after a switch to dark",
 			config:   map[string]any{"theme": "light", "custom_properties": map[string]any{"--primary-color": "1, 2, 3"}},
 			switchTo: "dark",
-			link:     "rgb(0, 170, 170)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)",
+			link:     "rgb(0, 197, 197)", button: "rgb(1, 2, 3)", label: "rgb(255, 255, 255)",
 			// a color the dark theme sets on the root element and the light one does not
 			text: "rgb(241, 245, 249)"},
+		// a fill passed at the dark theme's own value is the site's choice, and is not darkened
+		{name: "an integrator's primary color at the dark default",
+			config: map[string]any{"theme": "dark", "custom_properties": map[string]any{"--primary-color": "0, 153, 153"}},
+			link:   "rgb(0, 197, 197)", button: "rgb(0, 153, 153)", label: "rgb(255, 255, 255)"},
 		{name: "an integrator's dark primary color in light",
 			config: map[string]any{"theme": "light",
 				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
@@ -115,13 +124,13 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 			config: map[string]any{"theme": "dark",
 				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
 				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
-			link: "rgb(0, 170, 170)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)"},
+			link: "rgb(0, 197, 197)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)"},
 		{name: "an integrator's dark primary color after a switch to dark",
 			config: map[string]any{"theme": "light",
 				"custom_properties":      map[string]any{"--primary-color": "1, 2, 3"},
 				"custom_properties_dark": map[string]any{"--primary-color": "7, 8, 9"}},
 			switchTo: "dark",
-			link:     "rgb(0, 170, 170)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)",
+			link:     "rgb(0, 197, 197)", button: "rgb(7, 8, 9)", label: "rgb(255, 255, 255)",
 			text: "rgb(241, 245, 249)"},
 	}
 
@@ -155,7 +164,21 @@ func TestConfig_ThemeDecidesTheTextColors(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.link, color(`a[href="markdown-help.html"]`, "color"), "the link under the comment form")
-			assert.Equal(t, tt.button, color(".auth-button", "backgroundColor"), "the fill of the sign-in button")
+			button := tt.button
+			if button == darkDefaultFill {
+				// the browser's own writing of the mix, which is not an rgb() triplet
+				v, err := frame.Locator("body").Evaluate(`(body) => {
+					const probe = document.createElement('div');
+					probe.style.backgroundColor = 'color-mix(in srgb, rgb(0, 153, 153) 70%, rgb(38, 38, 38))';
+					body.append(probe);
+					const value = getComputedStyle(probe).backgroundColor;
+					probe.remove();
+					return value;
+				}`, nil)
+				require.NoError(t, err)
+				button, _ = v.(string)
+			}
+			assert.Equal(t, button, color(".auth-button", "backgroundColor"), "the fill of the sign-in button")
 			assert.Equal(t, tt.label, color(".auth-button", "color"), "the label of the sign-in button")
 			if tt.text != "" {
 				assert.Equal(t, tt.text, color("#remark42 ."+tt.switchTo, "color"), "the text of the widget")
@@ -286,20 +309,7 @@ func TestConfig_LocaleCodesUseTheStandardTag(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			url := threadURL(t)
-			body, err := json.Marshal(map[string]any{"text": "dated " + runID, "locator": map[string]string{"site": "remark", "url": url}})
-			require.NoError(t, err)
-			req, err := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
-			require.NoError(t, err)
-			req.Header.Set("Content-Type", "application/json")
-			req.SetBasicAuth("admin", "password")
-			resp, err := probeClient.Do(req)
-			require.NoError(t, err)
-			var posted struct {
-				Time string `json:"time"`
-			}
-			require.NoError(t, json.NewDecoder(resp.Body).Decode(&posted))
-			require.NoError(t, resp.Body.Close())
-			require.Equal(t, http.StatusCreated, resp.StatusCode, "could not post the comment")
+			posted := seedPosted(t, url, "dated "+runID, "")
 
 			// a code the browser does not know falls back to the browser's own language, so that is
 			// pinned: under an en-GB default a raw bp would already read 28/11/2026
@@ -336,7 +346,7 @@ func TestConfig_LocaleCodesUseTheStandardTag(t *testing.T) {
 				}
 			})
 			embedConfig(t, page, map[string]any{"url": url, "locale": tc.code})
-			// not widget(): it finds the form by its aria-label, which is translated
+			// the field itself, whose placeholder is what this reads
 			frame := page.FrameLocator("#remark42 iframe")
 			textarea := frame.Locator("form textarea").First()
 			waitVisible(t, textarea)

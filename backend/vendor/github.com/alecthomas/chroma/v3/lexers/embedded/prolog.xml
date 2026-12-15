@@ -44,7 +44,7 @@
       <rule words=":- --&gt;">
         <token type="Punctuation"/>
       </rule>
-      <rule pattern="&#34;(?:\\x[0-9a-fA-F]+\\|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|\\[0-7]+\\|\\[&#34;\nabcefnrstv]|[^\\&#34;])*&#34;">
+      <rule pattern="&#34;(?:\\x[0-9a-fA-F]+\\|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|\\[0-7]+\\|\\[&#34;\\abcefnrstv]|[^\\&#34;])*&#34;">
         <token type="LiteralStringDouble"/>
       </rule>
       <rule pattern="&#39;(?:&#39;&#39;|[^&#39;])*&#39;">

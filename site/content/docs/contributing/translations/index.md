@@ -65,6 +65,7 @@ below to have your translation available to all remark42 users and included in t
 1. Run `make frontend-translations` in the root directory of your fork. It needs Docker and installs nothing: it reads the messages out of the widget's code and writes them into every catalogue, creating the file for the new language. It stops when a message in `en.json` is no longer in the code; if you removed that message on purpose, run `make frontend-translations ARGS=--allow-removal`. With [deno](https://deno.com) installed, `deno task translation:extract` and then `deno task translation:generate` in the `frontend` folder do the same without Docker
 1. Translate all values in the newly created JSON file in
    [backend/app/webassets/assets/](https://github.com/umputun/remark42/tree/master/backend/app/webassets/assets)
+1. Run `make frontend-translations` again (or `deno task translation:generate` in `frontend`). It copies the translated names of the comments and profile frames into `frontend/app/common/frame-names.ts`, which the embed script uses to name the frames for screen readers
 1. Run `make frontend-checks CHECKS=translation:check` in the root directory of your fork (or `deno task translation:check` in `frontend`) to validate the translation keys, tags and placeholders
 1. Update the [documented locale list](https://github.com/umputun/remark42/blob/master/site/content/docs/configuration/frontend/_index.md#locales) with the language name and code
 1. Commit all changes above in your fork

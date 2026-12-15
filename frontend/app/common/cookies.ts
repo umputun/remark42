@@ -1,5 +1,11 @@
 import { IS_THIRD_PARTY } from './constants.ts';
-import { authCookieOptions as optionsFor, type CookieOptions, readCookie, serializeCookie } from './cookie-format.ts';
+import {
+  authCookieOptions as optionsFor,
+  type CookieOptions,
+  readCookie,
+  readCookies,
+  serializeCookie,
+} from './cookie-format.ts';
 
 /**
  * Where cookie strings meet `document`. The strings themselves, and the attributes that decide
@@ -42,4 +48,8 @@ export function clearAuthCookie(name: string, bothForms = false) {
 
 export function getCookie(name: string) {
   return readCookie(document.cookie, name);
+}
+
+export function getCookies(name: string) {
+  return readCookies(document.cookie, name);
 }

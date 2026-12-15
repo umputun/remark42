@@ -10,7 +10,7 @@ For a better experience while using our Service, we may require you to provide u
 
 ## How users may request deletion of that data
 
-Comments and the pictures in them, your avatar and notification address are kept until they are deleted at your request. By default, the sign-in cookie lasts 200 hours after your last visit.
+Comments and the pictures in them, your avatar and notification address are kept until they are deleted at your request. By default, the sign-in cookie lasts 200 hours after your last visit. A sign-in by email or as an anonymous user lasts only for the browser session, unless you tick “Stay signed in on this device” when you sign in.
 
 To request deletion, click "Request deletion of my data" on your profile page and send the email it prepares to the site administrator. If you commented anonymously, there is no such button; ask the site administrator. When the administrator opens the link in that email, your comments, your name on them, the pictures you uploaded that those comments still show, your notification addresses and your avatar are removed. A picture that another commenter’s comment on the same page also shows is kept. The votes you gave on other comments stay counted and are kept under your user ID. Other commenters cannot see how you voted, but administrators can get it from exports and backups. Backups made before then keep your comments and notification addresses until they are replaced; by default the ten most recent daily backups are kept.
 
@@ -20,7 +20,7 @@ We want to inform you that whenever you visit our Service, we collect informatio
 
 ## Cookies
 
-Cookies are files with a small amount of data that is commonly used as an anonymous unique identifier. These are sent to your browser from the website that you visit and are stored on your computer’s hard drive. Our website uses these “cookies” to confirm user identity. You have the option to either accept or refuse these cookies, and know when a cookie is being sent to your computer. If you choose to refuse our cookies, you may not be able to use some portions of our Service. The comment widget also keeps some data in your browser’s local storage: the email address you signed in with, until you sign out, your unsent comment, and display settings such as sort order and hidden users.
+Cookies are files with a small amount of data that is commonly used as an anonymous unique identifier. These are sent to your browser from the website that you visit and are stored on your computer’s hard drive. Our website uses these “cookies” to confirm user identity. You have the option to either accept or refuse these cookies, and know when a cookie is being sent to your computer. If you choose to refuse our cookies, you may not be able to use some portions of our Service. The comment widget also keeps some data in your browser’s local storage: the email address you signed in with, until you sign out, your unsent comment, display settings such as sort order and hidden users, for each page you open with the comment widget on it, the time of its newest comment, to highlight the ones posted after it on your next visit, and the sites where you chose not to be asked again about reply notifications.
 
 ## Service Providers
 
@@ -30,7 +30,7 @@ We may employ third-party companies and individuals due to the following reasons
 - To provide the Service on our behalf
 - To perform Service-related services
 
-If you sign in by email, Remark42 sends the sign-in code through the mail server the site operator set up, and sends an MD5 hash of your address to Gravatar to look up your picture. If the operator turns on notifications, the commenter’s name, the text of the comment and of the comment it answers, and the page address are sent to the services the operator configured, such as a mail server, Telegram, Slack or a webhook; if you subscribed to replies, they are delivered to your email address or Telegram account. The login provider you choose knows that you signed in. Pictures that commenters embed from other sites are loaded by your browser from those sites, unless the operator set Remark42 to fetch and serve them itself. On remark42.com, your browser asks GitHub for the latest release number.
+If you sign in by email, Remark42 sends the sign-in code through the mail server the site operator set up, and sends an MD5 hash of your address to Gravatar to look up your picture. If your comments were imported from WordPress, an MD5 hash of the email address you left there was sent to Gravatar the same way. If the operator turns on notifications, the commenter’s name, the text of the comment and of the comment it answers, and the page address are sent to the services the operator configured, such as a mail server, Telegram, Slack or a webhook; if you subscribed to replies, they are delivered to your email address or Telegram account. The login provider you choose knows that you signed in. Pictures that commenters embed from other sites are loaded by your browser from those sites, unless the operator set Remark42 to fetch and serve them itself. On remark42.com, your browser asks GitHub for the latest release number.
 
 ## Security
 

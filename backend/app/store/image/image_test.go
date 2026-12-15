@@ -770,6 +770,71 @@ func TestService_SaveWithIDWebP(t *testing.T) {
 	assert.Equal(t, webp, store.SaveCalls()[0].Img, "no-resize path must return bytes verbatim")
 }
 
+// TestService_resizeTurnsJpegUpright resizes a jpeg with each EXIF orientation: the png it makes, which carries no
+// orientation, shows the picture the way the jpeg was shown, and the fit is checked on that shown size
+func TestService_resizeTurnsJpegUpright(t *testing.T) {
+	red, green := color.RGBA{R: 255, A: 255}, color.RGBA{G: 255, A: 255}
+	blue, white := color.RGBA{B: 255, A: 255}, color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	// 40x20, one color per quadrant
+	src := image.NewRGBA(image.Rect(0, 0, 40, 20))
+	for y := range 20 {
+		for x := range 40 {
+			c := map[[2]bool]color.RGBA{{false, false}: red, {true, false}: green, {false, true}: blue, {true, true}: white}[[2]bool{x >= 20, y >= 10}]
+			src.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	require.NoError(t, jpeg.Encode(&buf, src, &jpeg.Options{Quality: 100}))
+
+	tbl := []struct {
+		orientation uint16
+		quadrants   [4]color.RGBA // top left, top right, bottom left, bottom right as shown
+	}{
+		{1, [4]color.RGBA{red, green, blue, white}},
+		{2, [4]color.RGBA{green, red, white, blue}},
+		{3, [4]color.RGBA{white, blue, green, red}},
+		{4, [4]color.RGBA{blue, white, red, green}},
+		{5, [4]color.RGBA{red, blue, green, white}},
+		{6, [4]color.RGBA{blue, red, white, green}},
+		{7, [4]color.RGBA{white, green, blue, red}},
+		{8, [4]color.RGBA{green, white, red, blue}},
+	}
+	for _, tt := range tbl {
+		t.Run(strconv.Itoa(int(tt.orientation)), func(t *testing.T) {
+			out := resize(withExifOrientation(t, buf.Bytes(), binary.BigEndian, tt.orientation), 10, 10)
+			require.NotNil(t, out)
+			img, format, err := image.Decode(bytes.NewReader(out))
+			require.NoError(t, err)
+			require.Equal(t, "png", format)
+			w, h := img.Bounds().Dx(), img.Bounds().Dy()
+			if tt.orientation >= 5 {
+				assert.Equal(t, [2]int{5, 10}, [2]int{w, h}, "turned a quarter, so shown tall")
+			} else {
+				assert.Equal(t, [2]int{10, 5}, [2]int{w, h})
+			}
+			near := func(a, b color.Color) bool {
+				ar, ag, ab, _ := a.RGBA()
+				br, bg, bb, _ := b.RGBA()
+				d := func(x, y uint32) bool { return max(x, y)-min(x, y) < 0x4000 }
+				return d(ar, br) && d(ag, bg) && d(ab, bb)
+			}
+			got := [4]color.Color{img.At(w/4, h/4), img.At(w*3/4, h/4), img.At(w/4, h*3/4), img.At(w*3/4, h*3/4)}
+			for i, want := range tt.quadrants {
+				assert.True(t, near(want, got[i]), "quadrant %d: want %v, got %v", i, want, got[i])
+			}
+		})
+	}
+
+	// a gif's first frame smaller than its screen is scaled by its own size, as before, not stretched to the screen's
+	frame, _, err := image.DecodeConfig(bytes.NewReader(resize(gifWithFrame(t, 300, 100, image.Rect(0, 0, 100, 100)), 90, 90)))
+	require.NoError(t, err)
+	assert.Equal(t, [2]int{90, 90}, [2]int{frame.Width, frame.Height}, "gif frame smaller than its screen")
+
+	// a picture that fits once turned is kept as it is, with its EXIF, as the browser turns it
+	small := withExifOrientation(t, buf.Bytes(), binary.BigEndian, 6) // 40x20 shown as 20x40
+	assert.Equal(t, small, resize(small, 25, 45), "fits as shown")
+}
+
 // TestService_resizeRejectsDecompressionBomb verifies the dimension-cap defense.
 // Builds a tiny GIF that declares 65535x65535 (4 gigapixels) in its logical-screen
 // header — image.DecodeConfig reads the dimensions, the int64 product overflows

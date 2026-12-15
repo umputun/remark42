@@ -3,12 +3,13 @@
 // settings and read-only switches. mountAuthPanel fills an element the caller owns; update()
 // redraws it in place and destroy() takes the sign-in form down with it.
 
-import { element, placeChildren } from '../../common/dom.ts';
+import { element, FOCUSABLE, focusLost, placeChildren } from '../../common/dom.ts';
 import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { setCommentsReadOnlyState } from '../../state/comments.ts';
 import { signout } from '../../state/user.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
+import { rememberProfileOpener } from '../../utils/profile-opener.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
@@ -18,6 +19,7 @@ import { signOutIcon } from '../icons.ts';
 import { messages as authMessages } from '../auth/auth.messages.ts';
 import { mountSignIn } from '../auth/sign-in.ts';
 import type { PostInfo, User } from '../../common/types.ts';
+import { webAssetUrl } from '../../common/web-asset.ts';
 
 interface AuthPanelProps {
   user: User | null;
@@ -51,6 +53,7 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   profileButton.addEventListener('click', () => {
     // the page embedding the widget receives this message, so it names nobody: the profile frame
     // asks this frame who the reader is
+    rememberProfileOpener(profileButton);
     postMessageToParent({ profile: { token: issueReaderToken() } });
   });
   const signOut = iconButtonElement();
@@ -69,7 +72,8 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
     'a',
     {
       class: 'auth-panel-text-link',
-      href: `${window.location.origin}/web/comments.html${window.location.search}`,
+      // the instance's address, path included: one served under a path keeps it in the link
+      href: `${webAssetUrl('comments.html')}${window.location.search}`,
       target: '_blank',
       rel: 'noreferrer',
     },
@@ -115,6 +119,18 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
     } else if (signIn) {
       signIn.form.update();
     }
+    // the reader who signs out from the keyboard is not sent back to the top: the button goes, and the focus
+    // goes on to the control that follows the panel, the sign-in button of the form once it is drawn
+    const doc = root.ownerDocument;
+    if (!user && userBox.contains(doc.activeElement)) {
+      requestAnimationFrame(() => {
+        if (focusLost(doc)) {
+          Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE))
+            .find((el) => root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+            ?.focus();
+        }
+      });
+    }
     placeChildren(userColumn, user ? [userBox] : signIn ? [signIn.host] : []);
 
     const columns: Node[] = [userColumn];
@@ -131,7 +147,10 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
     readOnly.textContent = say(isCommentsDisabled ? 'enableComments' : 'disableComments');
 
     const shown: Node[] = [];
-    if (Object.keys(hiddenUsers).length > 0 || admin || settingsShown) {
+    // a signed-in reader finds the users they hid in their profile, which reads them from the
+    // browser's storage; an admin comes here for the blocked ones, and a reader who is not signed
+    // in has no profile. Without storage the list lives in this page alone, and only here
+    if (((!user || !IS_STORAGE_AVAILABLE) && Object.keys(hiddenUsers).length > 0) || admin || settingsShown) {
       shown.push(settingsBox);
     }
     if (admin) {

@@ -6,6 +6,39 @@
   margin-inline-start: 17px;
 }
 
+/* the first replies stand 24 pixels in, so the button of the thread above them has the margin to
+   itself: it cannot reach past the edge of the widget */
+.thread:not(.thread_indented) > [role='list'] > .thread_indented {
+  margin-inline-start: 24px;
+}
+
+/* the button that folds the thread: 24 pixels a side, after the comment and before the replies,
+   over the top of the line drawn beside them, which is what the reader sees. It sits in the margin
+   of the replies and reaches into no comment */
+.thread-collapse-button {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: -7px;
+  width: 24px;
+  height: 24px;
+}
+
+.thread:not(.thread_indented) > .thread-collapse-button {
+  inset-inline-start: 0;
+}
+
+/* inside the button: at the edge of the widget an outline drawn outside it is cut off */
+.thread-collapse-button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* over the box drawn in place of a folded thread, beside the name */
+.thread-collapse-button_collapsed,
+.thread:not(.thread_indented) > .thread-collapse-button_collapsed {
+  top: 9px;
+  inset-inline-start: 0;
+}
+
 .thread-collapse {
   height: calc(100% - 50px);
   width: 11px;
@@ -29,6 +62,18 @@
     border-inline-start: 3px solid rgb(var(--lighter-text-color));
     z-index: 10;
   }
+}
+
+/* the line answers its button as it answers the pointer */
+.thread-collapse-button:hover ~ .thread-collapse::after,
+.thread-collapse-button:focus-visible ~ .thread-collapse::after {
+  transform: translateX(-1px);
+  border-inline-start: 3px solid rgb(var(--lighter-text-color));
+  z-index: 10;
+}
+
+.thread-collapse-button:hover ~ .thread-collapse_collapsed {
+  opacity: 1;
 }
 
 .thread-collapse_collapsed {
@@ -89,11 +134,18 @@
       border-color: rgb(var(--lighter-text-color));
     }
   }
+
+  & .thread-collapse-button:hover ~ .thread-collapse::after,
+  & .thread-collapse-button:focus-visible ~ .thread-collapse::after {
+    border-color: rgb(var(--lighter-text-color));
+  }
 }
 
 /* the hover thickening above grows the connecting line from its inline-start edge; in rtl that
    edge is the physical right, so the compensating shift has to flip sign to still cancel out
    the border-width change instead of doubling it */
-[dir='rtl'] .thread-collapse:hover::after {
+[dir='rtl'] .thread-collapse:hover::after,
+[dir='rtl'] .thread-collapse-button:hover ~ .thread-collapse::after,
+[dir='rtl'] .thread-collapse-button:focus-visible ~ .thread-collapse::after {
   transform: translateX(1px);
 }

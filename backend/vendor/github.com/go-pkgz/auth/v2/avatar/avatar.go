@@ -4,6 +4,7 @@ package avatar
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5" //nolint gosec
 	"encoding/hex"
 	"fmt"
@@ -154,10 +155,19 @@ func redactAvatarURL(raw string) string {
 // maxAvatarFetchSize. The bytes are passed straight to resize without an
 // intermediate Reader wrapper so we don't pay for buffering twice.
 func (p *Proxy) load(url string, client *http.Client) ([]byte, error) {
+	// the client's timeout bounds all attempts together, reading the body included, not each of them
+	ctx, cancel := context.Background(), context.CancelFunc(func() {})
+	if client.Timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, client.Timeout)
+	}
+	defer cancel()
 	var resp *http.Response
-	err := retry(5, time.Second, func() error {
-		var e error
-		resp, e = client.Get(url)
+	err := retry(5, time.Second, client.Timeout, func() error {
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+		if e != nil {
+			return e
+		}
+		resp, e = client.Do(req) //nolint:gosec // the url is the user's picture, fetched as before
 		return e
 	})
 	if err != nil {
@@ -396,13 +406,22 @@ func generateAvatar(user string, size int) ([]byte, error) {
 
 // GetGravatarURL returns url to gravatar picture for given email
 func GetGravatarURL(email string) (res string, err error) {
+	return GetGravatarURLContext(context.Background(), email)
+}
 
+// GetGravatarURLContext returns url to gravatar picture for given email, checking it exists with a request that
+// ends with ctx or after five seconds
+func GetGravatarURLContext(ctx context.Context, email string) (res string, err error) {
 	hash := md5.Sum([]byte(strings.ToLower(strings.TrimSpace(email))))
 	hexHash := hex.EncodeToString(hash[:])
 
 	client := http.Client{Timeout: 5 * time.Second}
 	res = "https://www.gravatar.com/avatar/" + hexHash
-	resp, err := client.Get(res + "?d=404&s=80")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, res+"?d=404&s=80", http.NoBody)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -413,10 +432,16 @@ func GetGravatarURL(email string) (res string, err error) {
 	return res, nil
 }
 
-func retry(retries int, delay time.Duration, fn func() error) (err error) {
-	for range retries {
+// retry calls fn up to retries times, waiting delay after a failed call, until it succeeds. A positive budget
+// limits the time spent: no wait starts that would end past it, and there is no wait after the last call.
+func retry(retries int, delay, budget time.Duration, fn func() error) (err error) {
+	start := time.Now()
+	for i := range retries {
 		if err = fn(); err == nil {
 			return nil
+		}
+		if i == retries-1 || (budget > 0 && time.Since(start)+delay >= budget) {
+			break
 		}
 		time.Sleep(delay)
 	}

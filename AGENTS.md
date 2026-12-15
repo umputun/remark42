@@ -17,7 +17,7 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
 - **Backend Testing**:
   - Run all tests: `cd backend/app && go test -timeout=300s -count 1 ./...`
   - Run single test: `cd backend/app && go test -run TestName ./path/to/package`
-  - **IMPORTANT**: Run example tests: `cd backend/_example/memory_store && go test -race ./... && go build -race ./...`
+  - Example tests: `cd backend/_example/memory_store && go test -race ./... && go build -race ./...`
 - **Frontend**: the widget has no `package.json` and installs no packages, on the host or in an image.
   Go builds it; one deno binary does the rest, as the tasks in `frontend/deno.json`. Node is not used.
   - Development: `cd frontend && go -C build run . -serve`
@@ -45,9 +45,11 @@ The same rules as `CONTRIBUTING.md`, for an agent working on behalf of someone w
 - **End-to-end**: `make e2e` drives the widget in a real browser; see `e2e/README.md`. Build-tagged, so `go test ./...` never runs it.
 - **Lint**:
   - Backend: `cd backend && golangci-lint run`
-  - **IMPORTANT**: Example lint: `cd backend/_example/memory_store && golangci-lint run --config ../../.golangci.yml`
+  - Example lint: `cd backend/_example/memory_store && golangci-lint run --config ../../.golangci.yml`
   - Frontend: `make frontend-checks`
-  - **Before committing**: Always run tests and linter on both main backend AND examples
+  - **Before committing**: run the tests and the linter on both the backend and `backend/_example/memory_store`.
+    The example builds against the backend through a `replace` directive, so a backend change can break it,
+    and CI checks it in a step of its own.
 - **Go module changes**:
   - **Any** change to `backend/go.mod` or `backend/go.sum` requires `go mod tidy` in `backend/_example/memory_store` in the same commit. That covers dependency bumps, adding or removing a dependency, and changing the `go` directive, not only version updates.
   - Only `go mod tidy` there, not `go mod vendor`: the example's vendor directory is gitignored (`.gitignore:26`), so its output is never committed, while a stale local copy silently becomes what the example resolves against.
@@ -62,7 +64,7 @@ Backend tests must never depend on how fast the machine is. CI runs them under `
 - **Polling closures must not touch `*testing.T`.** testify runs them on a separate goroutine, where `t.FailNow` is undefined behaviour. Assert on the `*assert.CollectT` that `EventuallyWithT` hands the closure, so the real error also lands in the failure message.
 - **Mind the rate limiter when polling over HTTP.** Route groups are capped independently and most of the caps are hard-coded in `rest.go`, out of reach of a test: `/auth/` at 2 req/s and the admin, protected and image routes at 10 req/s, with the routes every widget calls as it loads raised through `widgetLoadLimiter`: `GET /auth/status` and, for a signed-in reader, `/user` at 20, and `GET /config` and `/find` at the open-route limit or 20, whichever is higher (100 under `startupT`). Two are settable: the open-route group via `openRouteLimiter` (100 in `startupT`), and the comment, vote, subscription and picture upload routes via the exported `UpdateLimiter` (10 when unset). Poll with the existing constants rather than a new number, `httpPoll` for anything issuing an HTTP request and `pollInterval` only for in-process or filesystem checks, or the poll manufactures the 429s it then has to interpret.
 - **When a test needs time to have passed, pin the clock input rather than waiting for it:** `os.Chtimes` for file ages, an explicit `store.Comment.Timestamp` for anything that formats a timestamp.
-- **Prefer a `testing/synctest` bubble** where the code under test has no real I/O. Inside one the clock is fake, so `time.Sleep` is instant and deterministic. `app/notify`, `app/store/service`, `app/store/image`, `app/store/engine`, `app/providers`, `app/migrator`, `app/rest/api`, `app/cmd` and `_example/memory_store/accessor` already use it, and most surviving `time.Sleep` calls live in them.
+- **Prefer a `testing/synctest` bubble** where the code under test has no real I/O. Inside one the clock is fake, so `time.Sleep` is instant and deterministic. `app/notify`, `app/store/service`, `app/store/image`, `app/store/engine`, `app/providers`, `app/migrator`, `app/rest/api`, `app/rest/proxy`, `app/cmd` and `_example/memory_store/accessor` already use it, and most surviving `time.Sleep` calls live in them.
 - **Helpers fail loudly.** A wait that gives up must call `t.Fatal`/`require` naming what it was waiting for, never return silently and leave the next assertion to fail with something unrelated. Because these packages run `goleak.VerifyTestMain`, a failing helper also exits the test goroutine, so anything that started a server in a goroutine must `defer cancel()` or `defer srv.Shutdown()` right after launching it; otherwise a failed readiness wait is reported as a goroutine leak rather than the failure that caused it.
 - **Take ports and paths from outside the test.** Ports come from the kernel with `net.Listen("tcp", "127.0.0.1:0")`, files from `t.TempDir()`. `go test ./...` runs package binaries concurrently, so a number out of a fixed range or a fixed name under `/tmp` lets two of them collide. Probe on 127.0.0.1, not `:0`: on macOS a wildcard bind succeeds on a port another process holds on 127.0.0.1 only, and the test's requests then reach that process.
 - **Close idle connections before shutting a test server down.** Clients built as `http.Client{Timeout: x}` share `http.DefaultTransport`, and `Shutdown` waits on their keep-alive connections until its own deadline expires.
@@ -91,7 +93,7 @@ git push origin backend/vX.Y.Z
 
 GoReleaser must ignore `backend/*` tags in `.goreleaser.yml` so release notes and current-tag detection use only product tags. Docker image publishing stays separate and is handled by the existing Docker workflow.
 
-For local artifact runs, install GoReleaser and Go 1.27, then use `make release`; the release assets are compiled by the Go program in `frontend/build` and need no package install. The target runs a snapshot/no-publish GoReleaser build, leaves local artifacts and metadata in `dist/`, and cleans generated frontend embed files after GoReleaser exits. Do not run raw `goreleaser release` for local artifacts unless you also run `./scripts/cleanup-release-assets.sh` afterward.
+For local artifact runs, install GoReleaser and the Go version `backend/go.mod` names, then use `make release`; the release assets are compiled by the Go program in `frontend/build` and need no package install. The target runs a snapshot/no-publish GoReleaser build, leaves local artifacts and metadata in `dist/`, and cleans generated frontend embed files after GoReleaser exits. Do not run raw `goreleaser release` for local artifacts unless you also run `./scripts/cleanup-release-assets.sh` afterward.
 
 ## Milestones and Issue Labels
 

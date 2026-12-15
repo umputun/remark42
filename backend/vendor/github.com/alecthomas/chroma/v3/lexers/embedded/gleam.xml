@@ -10,10 +10,10 @@
       <rule pattern="\s+">
         <token type="TextWhitespace"/>
       </rule>
-      <rule pattern="///(.*?)\n">
+      <rule pattern="///(.*?)(?:\n|$)">
         <token type="LiteralStringDoc"/>
       </rule>
-      <rule pattern="//(.*?)\n">
+      <rule pattern="//(.*?)(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule words="as assert case opaque panic pub todo" suffix="\b">

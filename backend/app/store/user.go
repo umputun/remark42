@@ -13,16 +13,17 @@ import (
 
 // User holds user-related info
 type User struct {
-	Name              string `json:"name"`
-	ID                string `json:"id"`
-	Picture           string `json:"picture"`
-	IP                string `json:"ip,omitempty"`
-	Admin             bool   `json:"admin"`
-	Blocked           bool   `json:"block,omitempty"`
-	Verified          bool   `json:"verified,omitempty"`
-	EmailSubscription bool   `json:"email_subscription,omitempty"`
-	SiteID            string `json:"site_id,omitempty"`
-	PaidSub           bool   `json:"paid_sub,omitempty"`
+	Name                 string `json:"name"`
+	ID                   string `json:"id"`
+	Picture              string `json:"picture"`
+	IP                   string `json:"ip,omitempty"`
+	Admin                bool   `json:"admin"`
+	Blocked              bool   `json:"block,omitempty"`
+	Verified             bool   `json:"verified,omitempty"`
+	EmailSubscription    bool   `json:"email_subscription,omitempty"`
+	TelegramSubscription bool   `json:"telegram_subscription,omitempty"`
+	SiteID               string `json:"site_id,omitempty"`
+	PaidSub              bool   `json:"paid_sub,omitempty"`
 	// Website is the user's own site, set by the user when the feature is enabled (--user-website).
 	// It lives in the user details store and is added to comments on read; never part of the token.
 	Website string `json:"website,omitempty"`

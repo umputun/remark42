@@ -7,9 +7,8 @@
 // node stays, so a field keeps its focus and caret.
 
 import { getSignedInUser, getUser } from '../../common/api.ts';
-import { element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
-import { getCookie } from '../../common/cookies.ts';
-import { XSRF_COOKIE } from '../../common/fetcher.ts';
+import { element, placeChildren, setUnavailable, SVG_NS, svgElement } from '../../common/dom.ts';
+import { readXsrfToken, XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';
 import { signin } from '../../state/user.ts';
 import { RequestError } from '../../utils/errorUtils.ts';
@@ -32,7 +31,14 @@ import {
 import { messages } from './auth.messages.ts';
 import { signInErrorText } from './sign-in-error.ts';
 import { prepareHandoff } from './auth.handoff.ts';
-import { getProviders, getTokenInvalidReason, isCompleteToken, persistEmail } from './auth.utils.ts';
+import {
+  getProviders,
+  getTokenInvalidReason,
+  isCompleteToken,
+  persistEmail,
+  tokenStaysSignedIn,
+} from './auth.utils.ts';
+import { sha1Hex } from '../../common/sha1.ts';
 import type { User } from '../../common/types.ts';
 
 const USERNAME_PATTERN = String.raw`\s*[\p{L}\d_.\-][\p{L}\d _.\-]{1,62}[\p{L}\d_.\-]\s*`;
@@ -55,6 +61,9 @@ export function mountSignIn(root: HTMLElement) {
   let shown = false;
   let telegramParams: { bot: string; token: string } | null = null;
   let sentTo = '';
+  // whether the reader ticked "Stay signed in" on the form. It starts clear on every tab and every
+  // opening, and nothing stores it. The token step reads the choice from the token instead
+  let stay = false;
   let verifying = false;
   let signedIn = false;
   let destroyed = false;
@@ -76,6 +85,9 @@ export function mountSignIn(root: HTMLElement) {
 
   /** @param cause  the click that opened it, which must not also count as a click outside */
   function setShown(next: boolean, cause?: Event) {
+    if (!next) {
+      stay = false;
+    }
     shown = next;
     render(cause);
   }
@@ -155,6 +167,12 @@ export function mountSignIn(root: HTMLElement) {
       email = emailField.value;
     });
     const emailRow = element('div', { class: 'auth-row' }, [emailField]);
+
+    const stayBox = element('input', { class: 'auth-stay-checkbox', type: 'checkbox', name: 'stay' });
+    stayBox.addEventListener('change', () => {
+      stay = stayBox.checked;
+    });
+    const stayRow = element('label', { class: 'auth-stay' }, [stayBox, intl.formatMessage(messages.staySignedIn)]);
 
     const error = element('div', { class: 'auth-error' });
     const submit = buttonElement({ className: 'auth-submit' });
@@ -294,7 +312,8 @@ export function mountSignIn(root: HTMLElement) {
       }
 
       error.textContent = message ?? '';
-      submit.disabled = loading;
+      // the button keeps the focus while the form is sent, and handleSubmit ignores a second press
+      setUnavailable(submit, loading);
       placeChildren(submit, [loading ? spinner : submitLabel]);
       const footer = message ? [error, submit] : [submit];
 
@@ -302,7 +321,7 @@ export function mountSignIn(root: HTMLElement) {
       if (telegram && backParts) {
         children = [backParts.row, ...telegram.nodes()];
       } else if (token && backParts) {
-        token.field.textarea.disabled = loading;
+        token.field.textarea.readOnly = loading;
         children = [backParts.row, token.row, ...footer];
       } else {
         children = [];
@@ -343,7 +362,9 @@ export function mountSignIn(root: HTMLElement) {
             }
             children.push(emailRow);
           }
-          children.push(...footer);
+          stayBox.checked = stay;
+          stayBox.disabled = loading;
+          children.push(stayRow, ...footer);
         }
       }
       placeChildren(form, children);
@@ -418,10 +439,10 @@ export function mountSignIn(root: HTMLElement) {
       return;
     }
 
-    let seen = getCookie(XSRF_COOKIE);
+    let seen = readXsrfToken(XSRF_COOKIE);
 
     async function check() {
-      const current = getCookie(XSRF_COOKIE);
+      const current = readXsrfToken(XSRF_COOKIE);
 
       if (!current || current === seen || verifying || signedIn) {
         return;
@@ -435,6 +456,11 @@ export function mountSignIn(root: HTMLElement) {
       try {
         const user = await getSignedInUser();
         signedIn = true;
+        // the link in the email signed in the account of the address typed here; a session from
+        // another tab is another account, and the address is not kept for it
+        if (sentTo && user.id === `email_${sha1Hex(sentTo)}`) {
+          persistEmail(sentTo);
+        }
         signin(user);
       } catch (e) {
         // a refusal is the answer for this cookie, and the token from the email still works. A
@@ -492,6 +518,7 @@ export function mountSignIn(root: HTMLElement) {
     const value = (evt.currentTarget as HTMLInputElement).value;
     formView = value;
     view = value;
+    stay = false;
     reason = null;
     render();
   }
@@ -509,7 +536,7 @@ export function mountSignIn(root: HTMLElement) {
     try {
       let user: User | null;
       try {
-        user = await verifyEmailSignin(value);
+        user = await verifyEmailSignin(value, tokenStaysSignedIn(value));
         persistEmail(sentTo);
       } catch (e) {
         // a token refused as used may be the one that signed this browser in: its first request
@@ -568,6 +595,15 @@ export function mountSignIn(root: HTMLElement) {
     const data = new FormData(evt.target as HTMLFormElement);
 
     evt.preventDefault();
+    if (loading) {
+      return;
+    }
+    // the fields are disabled while the form is sent, and a disabled field drops the focus: the
+    // button takes it, so the reader is still in the form when it answers
+    const sent = evt.target as HTMLFormElement;
+    if (sent.contains(sent.ownerDocument.activeElement)) {
+      sent.querySelector<HTMLElement>('.auth-submit')?.focus();
+    }
     loading = true;
     reason = null;
     render();
@@ -578,7 +614,7 @@ export function mountSignIn(root: HTMLElement) {
           // the field is trimmed on blur, which pressing Enter skips, and the server refuses a
           // space at either end
           const name = (data.get('username') as string).trim();
-          const user = await anonymousSignin(name);
+          const user = await anonymousSignin(name, stay);
           signin(user);
           break;
         }
@@ -586,7 +622,7 @@ export function mountSignIn(root: HTMLElement) {
           const address = data.get('email') as string;
           const name = (data.get('username') as string).trim();
           sentTo = address;
-          await emailSignin(address, name);
+          await emailSignin(address, name, stay);
           view = 'token';
           break;
         }

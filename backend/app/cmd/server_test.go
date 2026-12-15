@@ -155,6 +155,28 @@ func TestServerApp_ImportersStoreAvatars(t *testing.T) {
 	commento, ok := app.restSrv.Migrator.CommentoImporter.(*migrator.Commento)
 	require.True(t, ok)
 	assert.Same(t, proxy, commento.Avatars, "commento photos are stored by the avatar proxy")
+	wordpress, ok := app.restSrv.Migrator.WordPressImporter.(*migrator.WordPress)
+	require.True(t, ok)
+	assert.Same(t, proxy, wordpress.Avatars, "gravatar pictures of wordpress commenters are stored by the avatar proxy")
+}
+
+// premoderation is off unless PREMODERATION turns it on, so a site with no admin keeps publishing comments
+func TestServerApp_PremoderationOffByDefault(t *testing.T) {
+	t.Setenv("PREMODERATION", "links") // restored after the test
+	require.NoError(t, os.Unsetenv("PREMODERATION"))
+	app := startServerApp(t, nil)
+	assert.Equal(t, "none", app.Premoderation)
+	assert.False(t, app.restSrv.Premoderator.Active(), "premoderation is on without PREMODERATION set")
+
+	t.Setenv("PREMODERATION", "")
+	app = startServerApp(t, nil)
+	assert.False(t, app.restSrv.Premoderator.Active(), "premoderation is on with PREMODERATION empty")
+
+	app = startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Premoderation = "links"
+		return o
+	})
+	assert.True(t, app.restSrv.Premoderator.Active(), "PREMODERATION=links leaves premoderation off")
 }
 
 func TestServerApp_AnonMode(t *testing.T) {
@@ -441,6 +463,8 @@ func TestServerApp_Failed(t *testing.T) {
 			err: "failed to create backup store: can't make directory /dev/null/not-writable: mkdir /dev/null: not a directory"},
 		{name: "invalid url", url: "demo.remark42.com", args: []string{"--backup=" + tmp, "--store.bolt.path=" + tmp},
 			err: "invalid remark42 url demo.remark42.com"},
+		{name: "negative number of backups to keep", args: []string{"--backup=" + tmp, "--max-back=-1"},
+			err: "invalid --max-back (MAX_BACKUP_FILES) -1, set the number of automatic backups to keep, 0 or more"},
 		{name: "invalid trusted proxy fails before any resource is created", args: []string{"--backup=" + tmp, "--trusted-proxy=nonsense"},
 			err: `invalid --trusted-proxy: invalid trusted proxy "nonsense"`},
 		{name: "wrong store type", args: []string{"--backup=" + tmp}, storeType: "blah",
@@ -779,7 +803,7 @@ func TestServerApp_RunStopsHTTPWhenHTTPSCannotStart(t *testing.T) {
 	go func() { errCh <- app.run(ctx) }()
 	select {
 	case err := <-errCh:
-		assert.NoError(t, err)
+		assert.ErrorContains(t, err, "rest server failed", "the failed https listener is returned")
 	case <-time.After(serverStopTimeout):
 		t.Fatal("server app did not return after its https server failed to start")
 	}
@@ -795,8 +819,8 @@ func TestServerApp_RunStopsHTTPWhenHTTPSCannotStart(t *testing.T) {
 	}, serverStopTimeout, serverStartPoll)
 }
 
-// TestServerApp_RunReturnsWhenServerCannotStart checks run returns when the http server stops on its own,
-// here because the port is taken, while the context is still live
+// TestServerApp_RunReturnsWhenServerCannotStart checks run returns the error when the http server stops on its
+// own, here because the port is taken, while the context is still live
 func TestServerApp_RunReturnsWhenServerCannotStart(t *testing.T) {
 	app, ctx, cancel := prepServerApp(t, nil)
 	defer cancel()
@@ -809,7 +833,7 @@ func TestServerApp_RunReturnsWhenServerCannotStart(t *testing.T) {
 	go func() { errCh <- app.run(ctx) }()
 	select {
 	case err := <-errCh:
-		assert.NoError(t, err)
+		assert.ErrorContains(t, err, "rest server failed", "the failed http listener is returned")
 	case <-time.After(serverStopTimeout):
 		t.Fatal("server app did not return after its http server failed to start")
 	}
@@ -2230,6 +2254,39 @@ func TestServerApp_ClearSecretEnv(t *testing.T) {
 	assert.Empty(t, blank.Notify.Webhook.Headers)
 }
 
+// the redis_pub_sub cache owns its event bus: closing the cache closes the bus, and so does a failed cache setup
+func TestServerApp_MakeCacheClosesRedisBus(t *testing.T) {
+	var buses []*fakeRedisBus
+	orig := newRedisBus
+	newRedisBus = func(string, string) (redisBus, error) {
+		bus := &fakeRedisBus{}
+		buses = append(buses, bus)
+		return bus, nil
+	}
+	t.Cleanup(func() { newRedisBus = orig })
+
+	opts := ServerCommand{}
+	parseCmd(t, &opts, "https://demo.remark42.com", "--cache.type=redis_pub_sub")
+	c, err := opts.makeCache()
+	require.NoError(t, err)
+	require.Len(t, buses, 1)
+	assert.False(t, buses[0].closed)
+	require.NoError(t, c.Close())
+	assert.True(t, buses[0].closed, "closing the cache closes its bus")
+
+	opts.Cache.Max.Items = -1 // refused by the cache
+	_, err = opts.makeCache()
+	require.Error(t, err)
+	require.Len(t, buses, 2)
+	assert.True(t, buses[1].closed, "a failed setup closes the bus it opened")
+}
+
+type fakeRedisBus struct{ closed bool }
+
+func (b *fakeRedisBus) Publish(string, string) error         { return nil }
+func (b *fakeRedisBus) Subscribe(func(string, string)) error { return nil }
+func (b *fakeRedisBus) Close() error                         { b.closed = true; return nil }
+
 func TestServerApp_MakeCacheKeepsLargeValuesByDefault(t *testing.T) {
 	// the test is about the defaults, so the caller's environment must not supply cache options
 	for _, name := range []string{"CACHE_TYPE", "CACHE_MAX_ITEMS", "CACHE_MAX_VALUE", "CACHE_MAX_SIZE"} {
@@ -2289,7 +2346,7 @@ func TestServerCommand_identiconSize(t *testing.T) {
 			require.NoError(t, err)
 
 			avatars := avatar.NewLocalFS(t.TempDir())
-			authenticator := cmd.getAuthenticator(nil, avatars, nil, nil)
+			authenticator := cmd.getAuthenticator(nil, avatars, nil, nil, nil)
 			avatarURL, err := authenticator.AvatarProxy().Put(token.User{ID: "anonymous_1", Name: "anon"}, nil)
 			require.NoError(t, err)
 
@@ -2491,7 +2548,7 @@ func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	cmd := ServerCommand{RemarkURL: "https://remark42.example.com/"} // a picture URL has no double slash
 	cmd.Notify.Users = []string{"email"}
 	cmd.Notify.Email.From = "notify@example.com"
-	authenticator := cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil)
+	authenticator := cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil, nil)
 
 	destinations, err := cmd.makeNotifyDestinations(authenticator)
 	require.NoError(t, err)
@@ -2510,7 +2567,7 @@ func TestServerCommand_makeNotifyDestinationsAvatarURLs(t *testing.T) {
 	cmd = ServerCommand{RemarkURL: "https://комменты.example.com"}
 	cmd.Notify.Users = []string{"email"}
 	cmd.Notify.Email.From = "notify@example.com"
-	authenticator = cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil)
+	authenticator = cmd.getAuthenticator(nil, avatar.NewLocalFS(t.TempDir()), nil, nil, nil)
 	destinations, err = cmd.makeNotifyDestinations(authenticator)
 	require.NoError(t, err)
 	require.Len(t, destinations, 1)
@@ -2908,4 +2965,166 @@ func TestAuthRefreshCache_SetReplaces(t *testing.T) {
 	got, ok := c.Get("tkn")
 	require.True(t, ok)
 	assert.Equal(t, "second", got.User.ID, "a later refresh of the same token replaces the cached one")
+}
+
+func TestCheckPicturesDirs(t *testing.T) {
+	tmp := t.TempDir()
+	staging := filepath.Join(tmp, "pictures.staging")
+	require.NoError(t, os.MkdirAll(staging, 0o750))
+	link := filepath.Join(tmp, "link")
+	require.NoError(t, os.Symlink(staging, link))
+
+	tbl := []struct {
+		name, location, staging string
+		refused                 bool
+	}{
+		{name: "separate directories, as by default", location: filepath.Join(tmp, "pictures"), staging: staging},
+		{name: "staging inside the pictures", location: tmp, staging: staging},
+		{name: "same directory", location: staging, staging: staging, refused: true},
+		{name: "same directory spelled with a trailing slash", location: staging + "/", staging: staging, refused: true},
+		{name: "pictures inside staging", location: filepath.Join(staging, "permanent"), staging: staging, refused: true},
+		{name: "pictures through a symlink to staging", location: link, staging: staging, refused: true},
+		{name: "sibling with a common prefix", location: staging + "-permanent", staging: staging},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkPicturesDirs(tt.location, tt.staging)
+			if tt.refused {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "set two separate directories")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+
+	t.Run("server refuses to start", func(t *testing.T) {
+		opts := ServerCommand{}
+		parseCmd(t, &opts, "https://demo.remark42.com", "--backup="+tmp, "--store.bolt.path="+tmp,
+			"--image.fs.path="+staging, "--image.fs.staging="+staging)
+		_, err := opts.newServerApp(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "set two separate directories")
+	})
+
+	t.Run("one directory is fine with no edit time, which turns the cleanup off", func(t *testing.T) {
+		opts := ServerCommand{}
+		parseCmd(t, &opts, "https://demo.remark42.com", "--edit-time=0", "--image.fs.path="+staging, "--image.fs.staging="+staging)
+		_, err := opts.makePicturesStore()
+		require.NoError(t, err)
+	})
+}
+
+func TestRunPicturesCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var attempts, cleanups atomic.Int32
+		resubmit := func() error {
+			if attempts.Add(1) < 3 {
+				return errors.New("store not ready")
+			}
+			return nil
+		}
+		cleanup := func(ctx context.Context) {
+			cleanups.Add(1)
+			<-ctx.Done()
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runPicturesCleanup(ctx, resubmit, cleanup, time.Minute)
+		}()
+
+		synctest.Wait()
+		assert.Equal(t, int32(1), attempts.Load())
+		assert.Equal(t, int32(0), cleanups.Load(), "no cleanup while the resubmit fails")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(2), attempts.Load(), "the resubmit runs again after the retry interval")
+		assert.Equal(t, int32(0), cleanups.Load())
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(3), attempts.Load())
+		assert.Equal(t, int32(1), cleanups.Load(), "the cleanup starts once the resubmit succeeds")
+		cancel()
+		<-done
+	})
+
+	t.Run("stopped before the resubmit succeeds", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			var cleanups atomic.Int32
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				runPicturesCleanup(ctx, func() error { return errors.New("failed") },
+					func(context.Context) { cleanups.Add(1) }, time.Minute)
+			}()
+			synctest.Wait()
+			cancel()
+			<-done
+			assert.Equal(t, int32(0), cleanups.Load())
+		})
+	})
+}
+
+func TestStagingRecoveryStart(t *testing.T) {
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	assert.Equal(t, at, stagingRecoveryStart(&fakeStagingSince{since: at}))
+	assert.Equal(t, time.Time{}, stagingRecoveryStart(&fakeStagingSince{since: at, err: errors.New("staging can't be read")}),
+		"when staging can't be read, the recovery goes through all comments")
+}
+
+func TestStartPicturesRecoveryReadsStagingBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+		ds := &fakeStagingSince{since: at, release: make(chan struct{}), resubmitted: make(chan time.Time, 1)}
+		cleaned := make(chan struct{})
+		returned := make(chan struct{})
+		go func() {
+			startPicturesRecovery(t.Context(), ds, []string{"site1"}, func(context.Context) { close(cleaned) })
+			close(returned)
+		}()
+
+		synctest.Wait()
+		select {
+		case <-returned:
+			t.Error("returned before staging was read, so the server, started next, could answer a preview first")
+		default:
+		}
+		close(ds.release)
+		<-returned
+		assert.Equal(t, at, <-ds.resubmitted, "the recovery goes through the comments from the time read then")
+		<-cleaned
+	})
+}
+
+// fakeStagingSince answers since and err, after release is closed when it is set
+type fakeStagingSince struct {
+	since       time.Time
+	err         error
+	release     chan struct{}
+	resubmitted chan time.Time
+}
+
+func (f *fakeStagingSince) ResubmitStagingImagesSince(_ []string, since time.Time) error {
+	f.resubmitted <- since
+	return nil
+}
+
+func (f *fakeStagingSince) StagingImagesSince() (time.Time, error) {
+	if f.release != nil {
+		<-f.release
+	}
+	return f.since, f.err
+}
+
+func TestServerApp_HotlinkProtection(t *testing.T) {
+	app := startServerApp(t, nil)
+	assert.False(t, app.restSrv.HotlinkProtection, "off by default")
+	app = startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Image.HotlinkProtection = true
+		return o
+	})
+	assert.True(t, app.restSrv.HotlinkProtection)
 }

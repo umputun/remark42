@@ -32,7 +32,7 @@ func TestCustomCSS_OwnRuleBeatsALongerBuiltInOne(t *testing.T) {
 				_, err := page.Goto(probeURL + "/web/iframe.html?site_id=remark&theme=" + tc.theme)
 				require.NoError(t, err)
 
-				footer := page.Locator(`[role="contentinfo"]`)
+				footer := page.Locator(`.root-copyright`)
 				waitVisible(t, footer)
 				waitVisible(t, footer.Locator("a").First())
 
@@ -46,9 +46,9 @@ func TestCustomCSS_OwnRuleBeatsALongerBuiltInOne(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, true, loaded, "the widget's document did not load custom.css")
 
-				assert.Equal(t, "rgb(12, 34, 56)", color(`[role="contentinfo"]`),
+				assert.Equal(t, "rgb(12, 34, 56)", color(`.root-copyright`),
 					"the rule of custom.css lost to the built-in one with the longer selector")
-				assert.Equal(t, tc.link, color(`[role="contentinfo"] a`),
+				assert.Equal(t, tc.link, color(`.root-copyright a`),
 					"the built-in rule custom.css leaves alone is not in effect")
 			})
 		}

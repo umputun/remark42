@@ -62,10 +62,10 @@ const (
 ## Authorization
 
 - `GET /auth/{provider}/login?from=http://url&site=site_id&session=1` - perform "social" login with one of [supported providers](https://remark42.com/docs/configuration/authorization/#oauth-providers) and redirect to `url`. The host of `url` has to be the `REMARK_URL` host (any port) or one of `ALLOWED_HOSTS`, where entries with `*` do not count; for another host, the login completes without the redirect. A non-empty `session` value other than `0` makes the cookies session-only instead of using the default expiration
-- `GET /auth/email/login?site=site-id&user=name&address=user@example.org` - send a sign-in token to the address, with `AUTH_EMAIL_ENABLE` set; see [email authentication](https://remark42.com/docs/configuration/email/). Returns `{"user": "name", "address": "user@example.org"}`. The address has to be a bare one: with a display name, a comment, a group, a quoted local part, a second address or spaces around it the call gets 403. `GET /auth/email/login?token=token` then signs the user in, within 30 minutes; a token used once gets 403
+- `GET /auth/email/login?site=site-id&user=name&address=user@example.org&session=1` - send a sign-in token to the address, with `AUTH_EMAIL_ENABLE` set; see [email authentication](https://remark42.com/docs/configuration/email/). Returns `{"user": "name", "address": "user@example.org"}`. The address has to be a bare one: with a display name, a comment, a group, a quoted local part, a second address or spaces around it the call gets 403. `GET /auth/email/login?token=token&session=1` then signs the user in, within 30 minutes; a token used once gets 403. `session` works as for the social login, and each step reads its own: the sign-in link in the email keeps the value the first request had, and the token step uses the one it is sent with
 - `GET /email/login.html?tkn=token` - the page the sign-in link in the login email opens, answers with an HTML page. `GET` shows whom the link signs in, and `POST` with the same query signs in the browser that sends it. The link works once, within 30 minutes, and leaves the token to paste valid
 - `GET /auth/telegram/login?site=site-id` - start Telegram sign-in, with `AUTH_TELEGRAM` set. Returns `{"token": "token", "bot": "bot-name"}`; the user sends `/start token` to the bot. `GET /auth/telegram/login?site=site-id&token=token` then signs the user in. Both steps have to finish within 10 minutes; the call answers 404 while the bot has no message, and for an unknown, expired or already used token
-- `GET /auth/anonymous/login?user=name&aud=site-id` - sign in anonymously, with `AUTH_ANON` set. The [authorization page](https://remark42.com/docs/configuration/authorization/#anonymous) describes the accepted names
+- `GET /auth/anonymous/login?user=name&aud=site-id&session=1` - sign in anonymously, with `AUTH_ANON` set; `session` works as for the social login. The [authorization page](https://remark42.com/docs/configuration/authorization/#anonymous) describes the accepted names
 - `GET /auth/user` - the signed-in user as stored in the token, 401 without a valid token or for a session the server refuses, such as a blocked user's. Admin Basic credentials, accepted when `ADMIN_PASSWD` is set, take precedence over the token and return the admin user
 - `GET /auth/status` - returns `{"status": "logged in", "user": "name"}` or `{"status": "not logged in"}`, with the same checks as `/auth/user`
 - `GET /auth/list` - list of enabled providers
@@ -185,16 +185,17 @@ type PostInfo struct {
 
 ```go
 type User struct {
-    Name              string `json:"name"`
-    ID                string `json:"id"`
-    Picture           string `json:"picture"`
-    IP                string `json:"ip,omitempty"` // hashed client IP, in comments shown to site admins only
-    Admin             bool   `json:"admin"`
-    Blocked           bool   `json:"block,omitempty"`
-    Verified          bool   `json:"verified,omitempty"`
-    EmailSubscription bool   `json:"email_subscription,omitempty"`
-    SiteID            string `json:"site_id,omitempty"`
-    PaidSub           bool   `json:"paid_sub,omitempty"` // is paid Patreon subscriber
+    Name                 string `json:"name"`
+    ID                   string `json:"id"`
+    Picture              string `json:"picture"`
+    IP                   string `json:"ip,omitempty"` // hashed client IP, in comments shown to site admins only
+    Admin                bool   `json:"admin"`
+    Blocked              bool   `json:"block,omitempty"`
+    Verified             bool   `json:"verified,omitempty"`
+    EmailSubscription    bool   `json:"email_subscription,omitempty"`    // replies come by email, with site set
+    TelegramSubscription bool   `json:"telegram_subscription,omitempty"` // replies come by Telegram, with site set
+    SiteID               string `json:"site_id,omitempty"`
+    PaidSub              bool   `json:"paid_sub,omitempty"` // is paid Patreon subscriber
 }
 ```
 
@@ -279,7 +280,7 @@ data: {"url":"https://radio-t.com/blah1","count":9,"first_time":"2019-06-18T12:5
 
 ## Images Management
 
-- `GET /api/v1/picture/{user}/{id}` - load stored image. A malformed or unknown ID gets 400, and stored content that is not an image gets 415
+- `GET /api/v1/picture/{user}/{id}` - load stored image. A malformed or unknown ID gets 400, and stored content that is not an image gets 415. With `IMAGE_HOTLINK_PROTECTION` set, a request whose `Referer` is a web page on a host other than the `REMARK_URL` host and those in `ALLOWED_HOSTS` gets 403, see [Hotlink protection](https://remark42.com/docs/configuration/parameters/#hotlink-protection)
 - `POST /api/v1/picture?site=site-id` - upload and store image, uses post form with `FormFile("file")`. Returns `{"id": "user/imgid"}`, _auth required_. Accepts GIF, JPEG, PNG and WebP. A file larger than `IMAGE_MAX_SIZE` bytes, reported as `max_image_size` in `/api/v1/config`, a file in another format, a malformed image or one over 16,777,216 pixels is rejected with 400; a form that cannot be parsed, a request over 32 MiB included, gets 500. With `IMAGE_DISABLE` set, every upload gets 403
 
 _returned ID should be appended to load image URL on the caller side_
@@ -334,8 +335,8 @@ type BlockedUser struct {
 }
 ```
 
-- `GET /api/v1/admin/export?site=site-id&mode=[stream|file]` - export all comments to JSON stream or gz file
-- `POST /api/v1/admin/import?site=site-id&provider=native` - import comments from the backup, uses post body. `provider` is `native` (the default when omitted), `disqus`, `wordpress` or `commento`; any other value is rejected with 400. `remark` is accepted as `native`. Returns 202 once the upload is saved and runs the import in the background; while another import or remap runs on the site, the answer is 409. A native backup of another site is refused with 400 before anything is changed, and so is one whose metadata line names no site and whose first comment can't be read for one
+- `GET /api/v1/admin/export?site=site-id&mode=[stream|file]` - export all comments to JSON stream or gz file; while an import or remap runs on the site, the answer is 409
+- `POST /api/v1/admin/import?site=site-id&provider=native` - import comments from the backup, uses post body. `provider` is `native` (the default when omitted), `disqus`, `wordpress` or `commento`; any other value is rejected with 400. `remark` is accepted as `native`. Returns 202 once the upload is saved and runs the import in the background; while another import or remap, or an export or automatic backup, runs on the site, the answer is 409. A native backup of another site is refused with 400 before anything is changed, and so is one whose metadata line names no site and whose first comment can't be read for one, a file that is not a native backup, one with a damaged or incomplete record, and one that ends with the error of a failed export
 - `POST /api/v1/admin/import/form?site=site-id&provider=native` - import comments from the backup sent as `multipart/form-data` in the part named `file`, `provider` and responses as above
 - `POST /api/v1/admin/remap?site=site-id` - remap comments to different URLs. Expect a list of "from-url new-url" pairs separated by \n. From-url and new-url parts are separated by space. If URLs end with an asterisk (\*), it means matching the prefix. Remap procedure based on export/import chain so make the backup first
 

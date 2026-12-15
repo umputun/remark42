@@ -1631,3 +1631,33 @@ func TestAdmin_ApproveCommentsNotificationsFirst(t *testing.T) {
 	assert.Equal(t, map[string]notify.Audience{firstID: notify.AudienceUsers, secondID: notify.AudienceUsers},
 		released, "each released comment is announced to its readers, and the other author's comment stays held")
 }
+
+// TestAdmin_Access pins who gets through to an admin route: only an admin of the site, by session or basic auth
+func TestAdmin_Access(t *testing.T) {
+	ts, srv := startupT(t)
+	expired, err := srv.Authenticator.TokenService().Token(token.Claims{
+		Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42",
+		NotBefore: jwt.NewNumericDate(time.Now().Add(-time.Hour)), ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
+		User: &token.User{ID: "github_ef0f706a79cc24b17bbbb374cd234a691d034128", Name: "umputun", Attributes: map[string]any{"admin": true}},
+	})
+	require.NoError(t, err)
+
+	tbl := []struct {
+		name, site, cred string
+		code             int
+	}{
+		{"no session", "remark42", "", http.StatusUnauthorized},
+		{"reader", "remark42", devToken, http.StatusForbidden},
+		{"admin session", "remark42", adminUmputunToken, http.StatusOK},
+		{"basic auth admin", "remark42", adminPasswd, http.StatusOK},
+		{"expired admin session", "remark42", expired, http.StatusUnauthorized},
+		{"admin of another site", "another", adminUmputunToken, http.StatusForbidden},
+		{"reader of another audience", "remark42", devTokenBadAud, http.StatusForbidden},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			body, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/blocked?site="+tt.site, "", tt.cred)
+			assert.Equal(t, tt.code, code, body)
+		})
+	}
+}

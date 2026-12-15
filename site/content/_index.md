@@ -19,6 +19,7 @@ Remark42 allows you to have a self-hosted, lightweight, and simple (yet function
 - Moderators can remove comments and block users
 - Voting, pinning and verification system
 - Sortable comments
+- Comments posted since the reader's last visit are highlighted
 - Images upload with drag-and-drop
 - Extractor for recent comments, cross-post
 - RSS for all comments and each post

@@ -315,39 +315,58 @@ func (s *DataStore) DeleteUserDetail(siteID, userID string, detail engine.UserDe
 	})
 }
 
-// ResubmitStagingImages commits the images of comments posted before a restart. An image gets its staging
-// time from its upload, from the submit of its comment right after the comment is posted, and from previews
-// and uploads while the comment is edited, so its comment is at most one edit window older than it. The
-// comments posted from two edit windows before the oldest staged image on are gone through, the second
-// window covering a submit that resets the time just as its comment's window ends. Comments still in their
-// edit window are gone through as well, staged images or not: an edit after the restart can add an image,
-// and their submit commits the text as it is once the window ends.
-// Images of a comment whose edit window is over are committed right away: a submit would move their
-// staging time to now, and should the server stop before the commit, they would be out of that range on
-// the next start.
-func (s *DataStore) ResubmitStagingImages(sites []string) error {
+// StagingImagesSince returns the time to go through the comments from, for ResubmitStagingImagesSince. An image gets
+// its staging time from its upload, from the submit of its comment right after the comment is posted, and from
+// previews and uploads while the comment is edited, so its comment is at most one edit window older than it. The
+// comments posted from two edit windows before the oldest staged image on are gone through, the second window
+// covering a submit that resets the time just as its comment's window ends. Comments still in their edit window are
+// gone through as well, staged images or not: an edit after the restart can add an image, and their submit commits
+// the text as it is once the window ends. The server reads it before it answers requests and keeps it through
+// retries, as a preview moves the staging time of the images it shows
+func (s *DataStore) StagingImagesSince() (time.Time, error) {
 	info, err := s.ImageService.Info()
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	since := time.Now().Add(-s.EditDuration)
 	if ts := info.FirstStagingImageTS; !ts.IsZero() && ts.Add(-2*s.EditDuration).Before(since) {
 		since = ts.Add(-2 * s.EditDuration)
 	}
+	return since, nil
+}
+
+// ResubmitStagingImagesSince commits the images of comments posted or edited since since, before a restart. Images of
+// a comment whose edit window is over are committed right away: a submit would move their staging time to now, and
+// should the server stop before the commit, they would be out of the range on the next start; the others are
+// submitted for the commit at the end of the window. It reads the comments post by post, held ones included, as their pictures have to be kept as well: the site's last comments
+// are capped, and a held comment doesn't move the time of its post's last comment, so neither can tell which posts
+// to skip. A comment edited after since counts too, as an administrator can edit a comment long after it was posted.
+// Each post's comments are handled before the next post is read, so the whole site is never held at once
+func (s *DataStore) ResubmitStagingImagesSince(sites []string, since time.Time) error {
 	var errs []error
 	for _, site := range sites {
-		// the comments as stored, held ones included, as their pictures have to be kept as well
-		req := engine.FindRequest{Locator: store.Locator{SiteID: site}, Sort: "time", Since: since, AdminRequest: true}
-		comments, err := s.Engine.Find(req)
+		posts, err := s.Engine.Info(engine.InfoRequest{Locator: store.Locator{SiteID: site}})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("problem finding comments for site %s: %w", site, err))
+			continue
 		}
-		for _, c := range comments {
-			if time.Since(c.Timestamp) >= s.EditDuration {
-				s.commitImages(c)
+		for _, p := range posts {
+			req := engine.FindRequest{Locator: store.Locator{SiteID: site, URL: p.URL}, AdminRequest: true}
+			comments, e := s.Engine.Find(req)
+			if e != nil {
+				errs = append(errs, fmt.Errorf("problem finding comments for site %s: post %s: %w", site, p.URL, e))
 				continue
 			}
-			s.submitImages(c)
+			for _, c := range comments {
+				if !c.Timestamp.After(since) && (c.Edit == nil || !c.Edit.Timestamp.After(since)) {
+					continue
+				}
+				if time.Since(c.Timestamp) >= s.EditDuration {
+					s.commitImages(c)
+					continue
+				}
+				s.submitImages(c)
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -488,7 +507,9 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 		maxVotes = UnlimitedVotes
 	}
 
-	if maxVotes >= 0 && len(comment.Votes) >= maxVotes {
+	// the cap is on voters, so it stops a new one only: a voter who already voted can take the vote back, unless
+	// voting is off
+	if maxVotes >= 0 && (maxVotes == 0 || !voted) && len(comment.Votes) >= maxVotes {
 		return comment, fmt.Errorf("maximum number of votes exceeded for comment %s", req.CommentID)
 	}
 
@@ -644,6 +665,13 @@ type EditRequest struct {
 
 // EditComment to edit text and update Edit info
 func (s *DataStore) EditComment(locator store.Locator, commentID string, req EditRequest) (comment store.Comment, err error) {
+	if s.ImageService != nil && !req.Delete {
+		// the uploads of the new text are committed once it is stored; an upload staged long before, as for an
+		// administrator's edit after the edit window, gets a full cleanup period until then, as a preview gives it
+		for _, id := range s.ImageService.ExtractNonProxiedPictures(req.Text) {
+			_ = s.ImageService.ResetCleanupTimer(id)
+		}
+	}
 	comment, res, err := s.editComment(locator, commentID, req)
 
 	// the admin store, which may be a remote one, is told with the post unlocked, and also when the write failed
@@ -667,9 +695,20 @@ func (s *DataStore) EditComment(locator store.Locator, commentID string, req Edi
 	}
 	s.deleteRemovedPictures(locator, commentID, comment.User.ID, res.oldText, newText)
 	if !req.Delete {
-		// the comment's delayed commit, submitted when it was posted, reads the edited text; the external
-		// images the edit added have to be fetched before it. An imported comment was committed at once and has
-		// no delayed commit, so its images are committed as soon as they are fetched
+		// the pictures uploaded for the edit are committed now: the comment's delayed commit, submitted when it
+		// was posted, has run already for an administrator's edit after the edit window, an imported comment has
+		// none, and a commit at the end of the window races an edit made just before it
+		if s.ImageService != nil {
+			// the uploads of the text just stored, leaving out the external images the image proxy stores,
+			// which are committed once they are fetched
+			uploads := s.ImageService.ExtractNonProxiedPictures(comment.Text)
+			if err := s.ImageService.Commit(func() []string { return uploads }); err != nil {
+				log.Printf("[WARN] failed to commit pictures of edited comment %s, %v", commentID, err)
+			}
+		}
+		// the comment's delayed commit reads the edited text; the external images the edit added have to be
+		// fetched before it. An imported comment was committed at once and has no delayed commit, so its images
+		// are committed as soon as they are fetched
 		posted := comment.Timestamp
 		if comment.Imported {
 			posted = time.Time{}
@@ -1125,7 +1164,11 @@ func (s *DataStore) BlockedUsers(siteID string) (res []store.BlockedUser, err er
 		return nil, fmt.Errorf("can't get list of blocked users for %s: %w", siteID, e)
 	}
 	for _, v := range blocked {
-		res = append(res, v.(store.BlockedUser))
+		b, ok := v.(store.BlockedUser)
+		if !ok {
+			return nil, fmt.Errorf("can't get list of blocked users for %s: unexpected entry %T", siteID, v)
+		}
+		res = append(res, b)
 	}
 	return res, nil
 }
@@ -1350,6 +1393,11 @@ func (s *DataStore) Count(locator store.Locator) (int, error) {
 	return s.Engine.Count(req)
 }
 
+// readOnlyLister is an engine that lists the read-only posts of a site, as the bolt engine does
+type readOnlyLister interface {
+	ReadOnlyURLs(siteID string) ([]string, error)
+}
+
 // Metas returns metadata for users and posts
 func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMetaData, err error) {
 	umetas = []UserMetaData{}
@@ -1364,6 +1412,24 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 	for _, p := range posts {
 		if s.IsReadOnly(store.Locator{SiteID: siteID, URL: p.URL}) {
 			pmetas = append(pmetas, PostMetaData{URL: p.URL, ReadOnly: true})
+		}
+	}
+	// a post set read-only before it has comments is not among the posts listed above. The bolt engine lists
+	// the read-only posts themselves; with other engines such a post stays out of the backup
+	if lister, ok := s.Engine.(readOnlyLister); ok {
+		urls, e := lister.ReadOnlyURLs(siteID)
+		if e != nil {
+			return nil, nil, fmt.Errorf("can't get list of read-only posts for %s: %w", siteID, e)
+		}
+		listed := map[string]bool{}
+		for _, p := range pmetas {
+			listed[p.URL] = true
+		}
+		for _, postURL := range urls {
+			if !listed[postURL] {
+				pmetas = append(pmetas, PostMetaData{URL: postURL, ReadOnly: true})
+				listed[postURL] = true
+			}
 		}
 	}
 
@@ -1391,7 +1457,10 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 		return nil, nil, fmt.Errorf("can't get list of verified users for %s: %w", siteID, err)
 	}
 	for _, vi := range verified {
-		v := vi.(string)
+		v, isID := vi.(string)
+		if !isID {
+			return nil, nil, fmt.Errorf("can't get list of verified users for %s: unexpected entry %T", siteID, vi)
+		}
 		val, ok := m[v]
 		if !ok {
 			val = UserMetaData{ID: v}

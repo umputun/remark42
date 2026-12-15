@@ -101,7 +101,7 @@ Things to know:
 - `TRACE` will be filtered unless `lgr.Trace` option defined
 - `DEBUG` will be filtered unless `lgr.Debug` or `lgr.Trace` options defined
 - `INFO` and `WARN` don't have any special behavior attached
-- `ERROR` sends messages to both out and err writers, once when both are the same file or writer
+- `ERROR` sends messages to both out and err writers, once when both refer to the same file or the writers compare equal; writers that can't be compared are treated as distinct
 - `FATAL` sends messages to both out and err writers and calls `os.Exit(1)`
 - `PANIC` does the same as `FATAL` but in addition sends dump of callers and runtime info to err.
 

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -411,6 +412,37 @@ func TestProfile_SlidesInAndClosesOnEscape(t *testing.T) {
 	assert.Empty(t, logged, "the host page's console printed something while keys were pressed")
 }
 
+// TestProfile_FailedConfigRequestClosesTheProfile covers the profile's request for the instance's
+// configuration failing. The profile shows nothing without it, and the page it is opened over has
+// its scrolling locked and no control of its own to close it, so the profile closes and gives the
+// page back
+func TestProfile_FailedConfigRequestClosesTheProfile(t *testing.T) {
+	t.Parallel()
+
+	page, frame, _ := quietReader(t, threadURL(t), "profileconfig")
+	var failed atomic.Bool
+	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
+		if f := route.Request().Frame(); f != nil && strings.Contains(f.URL(), "page=profile") {
+			failed.Store(true)
+			_ = route.Fulfill(playwright.RouteFulfillOptions{
+				Status:      new(http.StatusInternalServerError),
+				ContentType: new("application/json"),
+				Body:        `{"code":0,"error":"can't load the config","details":"can't load the config"}`,
+			})
+			return
+		}
+		_ = route.Fallback()
+	}))
+
+	require.NoError(t, frame.Locator(`[title="Open your profile"]`).Click())
+	eventually(t, waitTimeout, "the profile never asked for the configuration", failed.Load)
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the profile stayed open after its configuration failed")
+	eventually(t, waitTimeout, "the page stayed locked after the profile closed", func() bool {
+		overflow, err := page.Evaluate(`() => document.body.style.overflow`)
+		return err == nil && overflow == ""
+	})
+}
+
 // TestProfile_FailedDeletionRequestSaysSo covers a refused request to delete the reader's data,
 // which used to leave the button doing nothing at all. The profile has to say it failed and keep
 // the reader signed in: signing out is what follows a request that went through.
@@ -561,4 +593,51 @@ func TestProfile_CommentsOfferNoActionsThatDoNothing(t *testing.T) {
 	n, err := listed.Locator(".comment-actions").Count()
 	require.NoError(t, err)
 	assert.Zero(t, n, "a comment in the profile has an actions row with nothing in it that works")
+}
+
+// TestProfile_ListsTheUsersTheReaderHid covers the users a signed-in reader hid, which their own
+// profile lists in place of the widget's settings. The profile is a document of its own, so showing
+// a user there has to reach the widget, which brings their comments back without a reload
+func TestProfile_ListsTheUsersTheReaderHid(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	text := "hidden from the profile " + runID
+	authorName := anonName("hiddenauthor")
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, authorName)
+	postComment(t, authorFrame, text)
+
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	signInAnon(t, page, frame, anonName("hider"))
+	waitVisible(t, comment(frame, text))
+
+	// hiding asks for confirmation
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Hide user")`).Click())
+	waitHidden(t, comment(frame, text), "the comment of the user just hidden is still shown")
+
+	settings, err := frame.Locator(`button:has-text("Show settings")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, settings, "a signed-in reader who is not an admin is still sent to the settings for hidden users")
+
+	// the record is anybody's to write on the widget's origin, and an entry that is no user must not
+	// keep the profile from opening
+	_, err = frame.Locator("body").Evaluate(`() => {
+		const record = JSON.parse(localStorage.getItem('__remarkHiddenUsers'));
+		record.junk = null;
+		localStorage.setItem('__remarkHiddenUsers', JSON.stringify(record));
+	}`, nil)
+	require.NoError(t, err)
+
+	profile := profileFrame(t, page, frame)
+	hidden := profile.Locator(`[role="region"][aria-label="Hidden users"]`)
+	waitVisible(t, hidden.GetByText(authorName, playwright.LocatorGetByTextOptions{Exact: new(true)}))
+	// the restore control is a span, matched exactly inside the list
+	require.NoError(t, hidden.GetByText("show", playwright.LocatorGetByTextOptions{Exact: new(true)}).Click())
+
+	// the widget is open beside the profile and follows it, with no reload
+	waitVisible(t, comment(frame, text))
 }

@@ -57,6 +57,7 @@
       <rule pattern="&amp;"><token type="Punctuation" /></rule>
       <rule pattern="\|"><token type="Punctuation" /></rule>
       <rule pattern="\s+"><token type="TextWhitespace" /></rule>
+      <rule pattern="\d+\.\d+([eE][+-]?\d+)?\b"><token type="LiteralNumberFloat" /></rule>
       <rule pattern="\d+\b"><token type="LiteralNumber" /></rule>
       <rule pattern="[^=\s\[\]{}()$&quot;\&#x27;`\\&lt;&amp;|;]+"><token
           type="Text"
@@ -112,6 +113,7 @@
       <rule pattern="\d+#[\da-zA-Z]+"><token type="LiteralNumber" /></rule>
       <rule pattern="\d+#(?! )"><token type="LiteralNumber" /></rule>
       <rule pattern="0[xX][\da-fA-F]+"><token type="LiteralNumber" /></rule>
+      <rule pattern="\d+\.\d+([eE][+-]?\d+)?"><token type="LiteralNumberFloat" /></rule>
       <rule pattern="\d+"><token type="LiteralNumber" /></rule>
       <rule pattern="[a-zA-Z_]\w*"><token type="NameVariable" /></rule>
       <rule><include state="root" /></rule>

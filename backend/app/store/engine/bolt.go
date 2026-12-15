@@ -393,6 +393,18 @@ func (b *BoltDB) ListFlags(req FlagRequest) (res []any, err error) {
 	return res, nil
 }
 
+// ReadOnlyURLs returns the urls of the site's posts set read-only, posts without comments included.
+// It is not part of Interface, where read-only is not a listable flag; the backup uses it when the engine has it
+func (b *BoltDB) ReadOnlyURLs(siteID string) (urls []string, err error) {
+	err = b.view(siteID, func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(readonlyBucketName)).ForEach(func(k, _ []byte) error {
+			urls = append(urls, string(k))
+			return nil
+		})
+	})
+	return urls, err
+}
+
 // Delete post(s), user, comment, user details, or everything
 func (b *BoltDB) Delete(req DeleteRequest) error {
 	bdb, e := b.db(req.Locator.SiteID)
@@ -555,29 +567,23 @@ func (b *BoltDB) userComments(siteID, userID string, limit, skip int, withDelete
 func (b *BoltDB) countUserComments(tx *bolt.Tx, userIDBkt *bolt.Bucket, adminReq bool) (count int, err error) {
 	postsBkt := tx.Bucket([]byte(postsBucketName))
 	err = userIDBkt.ForEach(func(_, ref []byte) error {
-		live, e := b.isLiveRef(postsBkt, ref)
-		if e != nil {
-			return e
-		}
-
 		url, commentID, e := b.parseRef(ref)
 		if e != nil {
 			log.Printf("[WARN] skip user comment reference %s: %v", ref, e)
 			return nil
 		}
-		comment := store.Comment{}
 		postBkt := postsBkt.Bucket([]byte(url))
 		if postBkt == nil {
 			return nil
 		}
+		comment := store.Comment{}
 		if loadErr := b.load(postBkt, commentID, &comment); loadErr != nil {
 			return loadErr
 		}
-
-		if live && (adminReq || !comment.PendingApproval) {
+		if !comment.Deleted && (adminReq || !comment.PendingApproval) {
 			count++
 		}
-		return e
+		return nil
 	})
 	return count, err
 }

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -69,6 +70,7 @@ type Rest struct {
 	DisableFancyTextFormatting bool // disables SmartyPants in the comment text rendering of the posted comments
 	DisableImages              bool // refuses image uploads. the comment formatter is expected to strip images from the comment text
 	ExternalImageProxy         bool
+	HotlinkProtection          bool // serve uploaded pictures to pages on the RemarkURL and AllowedAncestors hosts and to requests without a web page referer only
 	Premoderator               Premoderator
 
 	SSLConfig         SSLConfig
@@ -128,8 +130,16 @@ type treeWithInfo struct {
 	Pinned []store.Comment `json:"pinned,omitempty"`
 }
 
-// Run the lister and request's router, activate rest server
+// Run the lister and request's router, activate rest server. It logs why the server stopped; Serve returns it
 func (s *Rest) Run(address string, port int) {
+	if err := s.Serve(address, port); err != nil {
+		log.Printf("[WARN] rest server failed, %s", err)
+	}
+}
+
+// Serve starts the rest server and blocks until it stops. It returns nil when Shutdown stopped it, or when
+// Shutdown was called before it started, and the error of the main listener otherwise, as when its port is taken
+func (s *Rest) Serve(address string, port int) error {
 	if address == "*" {
 		address = ""
 	}
@@ -154,7 +164,7 @@ func (s *Rest) Run(address string, port int) {
 		httpsServer = s.makeHTTPSServer(address, s.SSLConfig.Port, s.routes(), m)
 		httpHandler, httpName = s.httpRouter(m), "http challenge"
 	default:
-		return
+		return fmt.Errorf("unknown ssl mode %v", s.SSLConfig.SSLMode)
 	}
 
 	httpServer := s.makeHTTPServer(address, port, httpHandler)
@@ -167,7 +177,7 @@ func (s *Rest) Run(address string, port int) {
 	if s.shutdownRequested {
 		s.lock.Unlock()
 		log.Print("[WARN] rest server start canceled")
-		return
+		return nil
 	}
 	s.httpServer, s.httpsServer = httpServer, httpsServer
 	s.lock.Unlock()
@@ -175,7 +185,7 @@ func (s *Rest) Run(address string, port int) {
 	if httpsServer == nil {
 		err := httpServer.ListenAndServe()
 		log.Printf("[WARN] http server terminated, %s", err)
-		return
+		return listenErr(err)
 	}
 
 	go func() {
@@ -186,6 +196,15 @@ func (s *Rest) Run(address string, port int) {
 
 	err := httpsServer.ListenAndServeTLS(certFile, keyFile)
 	log.Printf("[WARN] https server terminated, %s", err)
+	return listenErr(err)
+}
+
+// listenErr returns the error a server's listen ended with, or nil when Shutdown or Close ended it
+func listenErr(err error) error {
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 // requestStopWait is how long Shutdown waits, after the drain, for the requests it cancels to end. A canceled
@@ -394,15 +413,17 @@ func (s *Rest) routes() http.Handler {
 		waiters: make(chan struct{}, handoffMaxWaiters)}
 	s.handoffs = ho
 
-	// on the groups where the auth library writes its cookies: sign-in and sign-out under /auth,
-	// renewal and reset by the auth middleware under /api/v1, and the handoff's redeem
-	authCookies := func(next http.Handler) http.Handler { return next }
+	// on the groups where the auth library reads and writes its cookies: sign-in and sign-out under
+	// /auth, renewal and reset by the auth middleware under /api/v1, and the handoff's redeem. The
+	// xsrf token is narrowed to one first, over http as well, see pickXSRFToken
+	pickXSRF := pickXSRFToken(s.Authenticator.TokenService())
+	authCookies := pickXSRF
 	if strings.HasPrefix(s.RemarkURL, "https://") {
 		// a partitioned cookie has to be Secure, so over http a framed widget has no session of its
 		// own. With AUTH_SEND_JWT_HEADER on or off: the header only adds a copy of the token for
 		// script. The names are the auth library's defaults, which the server does not override
 		authCookies = func(next http.Handler) http.Handler {
-			return partitionedAuthCookies(authJWTCookie, authXSRFCookie)(ho.sessions(next))
+			return pickXSRF(partitionedAuthCookies(authJWTCookie, authXSRFCookie)(ho.sessions(next)))
 		}
 	}
 
@@ -487,7 +508,7 @@ func (s *Rest) routes() http.Handler {
 		ropen.Use(rateLimiter(10))
 		ropen.Use(authMiddleware.Trace, logInfoWithBody)
 		ropen.HandleFunc("GET /img", s.ImageProxy.Handler)
-		ropen.HandleFunc("GET /picture/{user}/{id}", s.pubRest.loadPictureCtrl)
+		ropen.With(refuseHotlinks(s.HotlinkProtection, s.RemarkURL, s.AllowedAncestors)).HandleFunc("GET /picture/{user}/{id}", s.pubRest.loadPictureCtrl)
 		ropen.HandleFunc("GET /qr/telegram", s.pubRest.telegramQrCtrl)
 	})
 
@@ -514,7 +535,7 @@ func (s *Rest) routes() http.Handler {
 	// admin routes, require auth and admin users only
 	rapi.Mount("/admin").Route(func(radmin *routegroup.Bundle) {
 		radmin.Use(rateLimiter(10))
-		radmin.Use(authMiddleware.Auth, authMiddleware.AdminOnly, matchSiteID)
+		radmin.Use(authMiddleware.AdminOnly, matchSiteID) // AdminOnly authenticates the request itself
 		radmin.Use(R.NoCache, logInfoWithBody)
 
 		// bounded admin operations return small responses and get the enforcing request timeout

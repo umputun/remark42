@@ -67,7 +67,7 @@ services:
 | avatar.rsz-lmt                 | AVATAR_RESIZE                  | `0` (disabled)          | max avatar width and height in pixels; larger avatars are scaled down on save, keeping the aspect ratio |
 | image.type                     | IMAGE_TYPE                     | `fs`                    | type of image storage, `fs`, `bolt` or `rpc`             |
 | image.fs.path                  | IMAGE_FS_PATH                  | `./var/pictures`        | permanent location of images                             |
-| image.fs.staging               | IMAGE_FS_STAGING               | `./var/pictures.staging` | staging location of images                               |
+| image.fs.staging               | IMAGE_FS_STAGING               | `./var/pictures.staging` | staging location of images; must not be `image.fs.path` or contain it, unless `edit-time` is 0 |
 | image.fs.partitions            | IMAGE_FS_PARTITIONS            | `100`                   | number of image partitions                               |
 | image.bolt.file                | IMAGE_BOLT_FILE                | `./var/pictures.db`     | images bolt file location                                |
 | image.rpc.api                  | IMAGE_RPC_API                  |                         | rpc extension api url                                    |
@@ -75,6 +75,7 @@ services:
 | image.rpc.auth_user            | IMAGE_RPC_AUTH_USER            |                         | basic auth user name                                     |
 | image.rpc.auth_passwd          | IMAGE_RPC_AUTH_PASSWD          |                         | basic auth user password                                 |
 | image.disable                  | IMAGE_DISABLE                  | `false`                 | disable image uploads and strip images from new and edited comments; see [Disabling images](#disabling-images) for what it leaves alone |
+| image.hotlink-protection       | IMAGE_HOTLINK_PROTECTION       | `false`                 | refuse uploaded images to web pages on hosts other than the `REMARK_URL` host and `ALLOWED_HOSTS`; see [Hotlink protection](#hotlink-protection) |
 | image.max-size                 | IMAGE_MAX_SIZE                 | `5000000`               | max size of image file                                   |
 | image.resize-width             | IMAGE_RESIZE_WIDTH             | `2400`                  | width of a resized image                                 |
 | image.resize-height            | IMAGE_RESIZE_HEIGHT            | `900`                   | height of a resized image                                |
@@ -169,13 +170,13 @@ services:
 | admin-edit                     | ADMIN_EDIT                     | `false`                 | let admins edit and delete their own comments at any time, `EDIT_TIME=0` included |
 | user-website                   | USER_WEBSITE                   | `false`                 | let users set a website, shown in their profile          |
 | read-age                       | READONLY_AGE                   | `0`                     | read-only age of comments, days                          |
-| premoderation                  | PREMODERATION                  | `links`                 | hold comments for approval, see [Premoderation](https://remark42.com/docs/configuration/premoderation/). `none` approves every comment, `all` holds every comment, `first` holds a user's comments until one of them is approved, and `links` holds a comment that contains a link. Admins and verified users are never held |
+| premoderation                  | PREMODERATION                  | `none`                  | hold comments for approval, see [Premoderation](https://remark42.com/docs/configuration/premoderation/). `none` approves every comment, `all` holds every comment, `first` holds a user's comments until one of them is approved, and `links` holds a comment that contains a link until its author has a published comment with a link. Admins and verified users are never held |
 | image-proxy.http2https         | IMAGE_PROXY_HTTP2HTTPS         | `false`                 | enable HTTP->HTTPS proxy for images; has no effect when `REMARK_URL` is http |
 | image-proxy.cache-external     | IMAGE_PROXY_CACHE_EXTERNAL     | `false`                 | proxy external images, store the ones posted comments show |
 | emoji                          | EMOJI                          | `false`                 | enable emoji support; an `emoji.json` in the web root replaces the emoji table of both the comment form and the server |
 | simple-view                    | SIMPLE_VIEW                    | `false`                 | simplified comment form, without the formatting toolbar and preview |
 | proxy-cors                     | PROXY_CORS                     | `false`                 | disable internal CORS and delegate it to proxy; the proxy has to cover `/web/` as well as `/api/`, since a host page loads the widget scripts from there |
-| allowed-hosts                  | ALLOWED_HOSTS                  | enable all              | hosts allowed to embed comments, via CSP `frame-ancestors`, any host when empty, _multi_. Plain host entries, with the host of `REMARK_URL`, also limit the address a sign-in returns to; CSP keywords and entries with `*` do not count there. Page titles are fetched only from addresses on the listed domains and their subdomains and on the domain formed by the last two labels of the `REMARK_URL` host name and its subdomains; every redirect target is checked against the same domains |
+| allowed-hosts                  | ALLOWED_HOSTS                  | enable all              | hosts allowed to embed comments, via CSP `frame-ancestors`, any host when empty, _multi_. Plain host entries, with the host of `REMARK_URL`, also limit the address a sign-in returns to; CSP keywords and entries with `*` do not count there. Page titles are fetched only from addresses on the listed domains and their subdomains and on the domain formed by the last two labels of the `REMARK_URL` host name and its subdomains; every redirect target is checked against the same domains. With `IMAGE_HOTLINK_PROTECTION` set, pages on the listed hosts also get uploaded images |
 | address                        | REMARK_ADDRESS                 | all interfaces          | web server listening address                             |
 | port                           | REMARK_PORT                    | `8080`                  | web server port                                          |
 | web-root                       | REMARK_WEB_ROOT                | `./web`                 | web server root, supplies the frontend when it exists    |
@@ -269,6 +270,16 @@ Caveats:
 - **Trusted networks and `X-Forwarded-For`.** When the client IP comes from `X-Forwarded-For`, every entry inside `--trusted-proxy` is taken for a proxy that reported its own client. If a visitor's connection reaches your proxy from such an address, the entry before it is used, and that entry the visitor can write. The Docker gateway is such an address when Docker itself relays the connection, as it does for IPv6 visitors while the Docker network has no IPv6. A proxy that sets `X-Real-IP` is not affected; for one that does not, put the proxy's own address in `--trusted-proxy` instead of the whole Docker network.
 - **Private client addresses.** From a trusted proxy, a private, shared (`100.64.0.0/10`), link-local or loopback address is used like any other, so visitors on an intranet or behind a VPN are told apart. Without `--trusted-proxy` such an address is skipped and the next header is tried.
 
+## Running several instances
+
+Several Remark42 processes can serve the same sites when they share an `rpc` store and the `redis_pub_sub` cache: configure every process with the same `SECRET`, `STORE_TYPE=rpc`, `STORE_RPC_API`, `CACHE_TYPE=redis_pub_sub` and `CACHE_REDIS_ADDR`. Each process keeps its own cache, and Redis tells the others which cached values to drop. Redis does not keep these messages, so a process that is disconnected from Redis while another one writes keeps serving the values it held until they are evicted.
+
+By default each process stores pictures and avatars on its own disk. For shared pictures, set `IMAGE_TYPE=rpc` with `IMAGE_RPC_API` pointing at the shared image service, or use `IMAGE_TYPE=fs` and place `IMAGE_FS_PATH` and `IMAGE_FS_STAGING` on a shared volume. For shared avatars, use `AVATAR_TYPE=fs` with a shared `AVATAR_FS_PATH`, or set `AVATAR_TYPE=uri` with a MongoDB connection string in `AVATAR_URI`, naming the database in its `ava_db` parameter (`test` when left out), for example `mongodb://mongo:27017/?ava_db=remark42`. Each process still needs its own `BACKUP_PATH`: processes writing their automatic backups to one directory overwrite each other's files.
+
+Comment locks are local to each process, so concurrent updates to the same comment, votes included, can overwrite each other. Route all requests that change comments on a given site to the same process.
+
+With the `redis_pub_sub` cache the processes also share the record of used email sign-in links, so each link signs in once. They keep it as expiring `remark42-confirmation:*` keys, so the Redis at `CACHE_REDIS_ADDR` has to accept writes as well as pub/sub: not a read-only replica, and no ACL that limits the user to pub/sub. While Redis is unreachable or refuses the write, email sign-in is refused. For an OAuth sign-in from a widget embedded on another site, route each reader's `/auth/` requests, including the popup callback and the `/auth/handoff/` requests, to the same process throughout the sign-in, for example by client address: that process keeps the pending sign-in in memory. Telegram sign-in and subscriptions work with a single process only: the process that starts one keeps it in memory and has to receive the reader's message to the bot, while Telegram gives the bot's updates to one process.
+
 ## Disabling images
 
 `--image.disable` (`IMAGE_DISABLE`) keeps images posted from now on off the instance. It is a single setting for the whole instance: there is no per-site or per-user control, and uploads stay enabled unless you turn it on.
@@ -286,6 +297,12 @@ What it does not do:
 - **The image proxy and cache are unchanged.** `--image-proxy.http2https` and `--image-proxy.cache-external` still apply to images in comments that were posted earlier.
 - **The markdown you typed is stored as typed.** The rendered comment has no image, but the edit form still shows the markdown you wrote, image line included, and saving it again removes the image again.
 - **The help page is generic.** The markdown help page the form links to still describes image syntax, since it is a static page that does not know the setting.
+
+## Hotlink protection
+
+`--image.hotlink-protection` (`IMAGE_HOTLINK_PROTECTION`) keeps other sites from embedding the images readers uploaded to Remark42. Uploaded images are shown only in the comments frame, which Remark42 serves from the `REMARK_URL` host: the last comments widget shows the text of comments, and notifications leave images out. With the setting on, a request for an uploaded image (`/api/v1/picture/...`) whose `Referer` is a web page on any other host gets `403`, other hosts of the same domain included, unless `ALLOWED_HOSTS` lists that host; an entry of the form `*.example.com` covers the subdomains of `example.com`, and keywords such as `'self'` add nothing.
+
+A request without a `Referer`, or with one that is not a web page, such as a mobile app's, is served as before. That covers an image opened on its own and readers whose browser or extension hides the referer. A web feed reader that shows the [RSS feeds](https://remark42.com/docs/contributing/api/#rss-feeds) on its own page sends that page as the referer, so it gets `403` for uploaded images in comments; desktop and mobile feed readers usually send none. A site determined to hotlink can hide its referer too, so this stops casual embedding on forums and social networks, not deliberate copying. Images linked from other sites through the image proxy are not covered.
 
 ## Outbound proxy
 

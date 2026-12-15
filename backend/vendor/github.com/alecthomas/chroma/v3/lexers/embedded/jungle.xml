@@ -43,7 +43,7 @@
       <rule pattern="\n">
         <token type="Text"/>
       </rule>
-      <rule pattern="#(\n|[\w\W]*?[^#]\n)">
+      <rule pattern="#(\n|$|[\w\W]*?[^#](?:\n|$))">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="^(?=\S)">
@@ -84,7 +84,7 @@
       <rule pattern="[;\[\]\(\)\$]">
         <token type="Punctuation"/>
       </rule>
-      <rule pattern="#(\n|[\w\W]*?[^#]\n)">
+      <rule pattern="#(\n|$|[\w\W]*?[^#](?:\n|$))">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="[\w_\-\.\/\\]+">

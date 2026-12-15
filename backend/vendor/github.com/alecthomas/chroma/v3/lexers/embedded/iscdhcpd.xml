@@ -19,7 +19,7 @@
       </rule>
     </state>
     <state name="root">
-      <rule pattern="#.*?\n">
+      <rule pattern="#.*?(?:\n|$)">
         <token type="Comment"/>
       </rule>
       <rule words="hardware packet leased-address host-decl-name lease-time max-lease-time client-state config-option option filename next-server allow deny match ignore" suffix="\b">

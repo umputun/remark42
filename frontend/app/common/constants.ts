@@ -14,11 +14,17 @@ export const LS_SAVED_COMMENT_VALUE = '__remark_comment_value';
 /** locastorage key for hidden users */
 export const LS_HIDDEN_USERS_KEY = '__remarkHiddenUsers';
 
+/** localstorage key for the newest comment's time each page had when its thread last loaded */
+export const LS_LAST_VISIT_KEY = '__remarkLastVisit';
+
 /** localstorage key under which sort preference resides */
 export const LS_SORT_KEY = '__remarkSort';
 
 /** localstorage key for email of logged in user */
 export const LS_EMAIL_KEY = '__remarkEmail';
+
+/** localstorage key for the sites where the reader pressed "Don't ask again" on the subscription offer */
+export const LS_NO_SUBSCRIPTION_OFFER_KEY = '__remarkNoSubscriptionOffer';
 
 export const THEMES: Theme[] = ['light', 'dark'];
 export const IS_MOBILE = /Android|webOS|iPhone|iPad|iPod|Opera Mini|Windows Phone/i.test(navigator.userAgent);

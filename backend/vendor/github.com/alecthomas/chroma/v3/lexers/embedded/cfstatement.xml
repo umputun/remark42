@@ -7,7 +7,7 @@
   </config>
   <rules>
     <state name="root">
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule pattern="/\*(?:.|\n)*?\*/">
@@ -40,6 +40,9 @@
       </rule>
       <rule pattern="&#39;.*?&#39;">
         <token type="LiteralStringSingle"/>
+      </rule>
+      <rule pattern="\d+\.\d+">
+        <token type="LiteralNumberFloat"/>
       </rule>
       <rule pattern="\d+">
         <token type="LiteralNumber"/>

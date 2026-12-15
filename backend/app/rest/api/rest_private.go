@@ -403,6 +403,12 @@ func (s *private) userInfoCtrl(w http.ResponseWriter, r *http.Request) {
 		if email != "" {
 			user.EmailSubscription = true
 		}
+
+		telegram, err := s.dataService.GetUserTelegram(siteID, user.ID)
+		if err != nil {
+			log.Printf("[WARN] can't read telegram for %s, %v", user.ID, err)
+		}
+		user.TelegramSubscription = telegram != ""
 	}
 
 	R.RenderJSON(w, user)
@@ -826,19 +832,29 @@ func (s *private) renderEmailLoginPage(w http.ResponseWriter, page emailLoginPag
 // for. The cookie is read directly: TokenService().Get wants the XSRF header the page has no way to send, and
 // that header guards actions taken with a session, while this only tells the reader they are signed in already.
 // A token past its short expiry still counts: the cookie outlives it, and the next request of the
-// comments renews it. That token may be older than a block, so the block is read from the store
+// comments renews it. That token may be older than a block, so the block is read from the store.
+// A site that sets a cookie of the same name on its parent domain gives the request several, so each
+// is tried, up to maxXSRFCandidates of them
 func (s *private) hasSession(r *http.Request, userID, userName, siteID string) bool {
-	c, err := r.Cookie(s.authenticator.TokenService().JWTCookieName)
-	if err != nil {
-		return false
+	name, seen := s.authenticator.TokenService().JWTCookieName, 0
+	for _, c := range r.Cookies() {
+		if c.Name != name {
+			continue
+		}
+		seen++
+		if seen > maxXSRFCandidates {
+			break
+		}
+		claims, err := s.authenticator.TokenService().Parse(c.Value)
+		if err != nil || claims.User == nil || claims.User.BoolAttr("blocked") {
+			continue
+		}
+		if claims.User.ID == userID && claims.User.Name == userName &&
+			slices.Equal(claims.Audience, jwt.ClaimStrings{siteID}) {
+			return !s.dataService.IsBlocked(siteID, userID)
+		}
 	}
-	claims, err := s.authenticator.TokenService().Parse(c.Value)
-	if err != nil || claims.User == nil || claims.User.BoolAttr("blocked") {
-		return false
-	}
-	return claims.User.ID == userID && claims.User.Name == userName &&
-		slices.Equal(claims.Audience, jwt.ClaimStrings{siteID}) &&
-		!s.dataService.IsBlocked(siteID, userID)
+	return false
 }
 
 // errBlockedSession is what redeemEmailLogin reports for a session the provider issued marked as blocked,
@@ -873,6 +889,11 @@ func (s *private) redeemEmailLogin(w http.ResponseWriter, r *http.Request, tkn s
 	if resp.status >= http.StatusInternalServerError {
 		return false, fmt.Errorf("email login failed with status %d", resp.status)
 	}
+	// the provider refuses with a 403 also when its store of used confirmations fails, as the Redis one does
+	// while Redis is unreachable or refuses the write; that is no used link either
+	if resp.status == http.StatusForbidden && resp.errorMessage() == confirmationStoreUnavailable {
+		return false, errors.New("email login failed: the store of used confirmations is unavailable")
+	}
 	// a confirmation made with a "from" address answers with a redirect to it, which this page replaces
 	if resp.status != http.StatusOK && resp.status != http.StatusSeeOther {
 		return false, nil
@@ -901,6 +922,22 @@ func (s *private) redeemEmailLogin(w http.ResponseWriter, r *http.Request, tkn s
 type capturedResponse struct {
 	header http.Header
 	status int
+	body   []byte // the start of the body, enough for an error message
+}
+
+// confirmationStoreUnavailable is the error the email provider answers with when its store of used
+// confirmations fails
+const confirmationStoreUnavailable = "confirmation token store unavailable"
+
+// errorMessage is the error of a JSON error response, empty for any other body
+func (c *capturedResponse) errorMessage() string {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(c.body, &e) != nil {
+		return ""
+	}
+	return e.Error
 }
 
 func (c *capturedResponse) Header() http.Header { return c.header }
@@ -913,6 +950,9 @@ func (c *capturedResponse) WriteHeader(code int) {
 
 func (c *capturedResponse) Write(b []byte) (int, error) {
 	c.WriteHeader(http.StatusOK)
+	if room := 4096 - len(c.body); room > 0 {
+		c.body = append(c.body, b[:min(room, len(b))]...)
+	}
 	return len(b), nil
 }
 

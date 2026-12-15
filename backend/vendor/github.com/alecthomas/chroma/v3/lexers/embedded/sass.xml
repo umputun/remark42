@@ -149,15 +149,15 @@
       <rule pattern="\#[a-z0-9]{1,6}">
         <token type="LiteralNumberHex"/>
       </rule>
-      <rule pattern="(-?\d+)(\%|[a-z]+)?">
-        <bygroups>
-          <token type="LiteralNumberInteger"/>
-          <token type="KeywordType"/>
-        </bygroups>
-      </rule>
       <rule pattern="(-?\d*\.\d+)(\%|[a-z]+)?">
         <bygroups>
           <token type="LiteralNumberFloat"/>
+          <token type="KeywordType"/>
+        </bygroups>
+      </rule>
+      <rule pattern="(-?\d+)(\%|[a-z]+)?">
+        <bygroups>
+          <token type="LiteralNumberInteger"/>
           <token type="KeywordType"/>
         </bygroups>
       </rule>
@@ -246,6 +246,18 @@
     <state name="root">
       <rule pattern="[ \t]*\n">
         <token type="Text"/>
+      </rule>
+      <rule pattern="[ \t]+">
+        <token type="TextWhitespace"/>
+      </rule>
+      <rule pattern="//[^\n]*">
+        <token type="CommentSingle"/>
+      </rule>
+      <rule pattern="/\*[\s\S]*?\*/">
+        <token type="CommentMultiline"/>
+      </rule>
+      <rule pattern="/\*[^\n]*">
+        <token type="CommentMultiline"/>
       </rule>
       <rule pattern="@import">
         <token type="Keyword"/>

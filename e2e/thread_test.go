@@ -100,7 +100,7 @@ func TestThread_CollapsePersistsAcrossReload(t *testing.T) {
 	id, err := comment(frame, parent).GetAttribute("id")
 	require.NoError(t, err)
 	require.NotEmpty(t, id)
-	controlSel := fmt.Sprintf(`[role="listitem"]:has(> article#%s) > [role="button"]`, id)
+	controlSel := fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, id)
 
 	control := frame.Locator(controlSel)
 	expanded, err := pollAttr(control, "aria-expanded")
@@ -128,6 +128,133 @@ func TestThread_CollapsePersistsAcrossReload(t *testing.T) {
 	})
 
 	assert.Equal(t, 1, articleCount(t, frame), "a collapsed thread should not render its replies after reload")
+}
+
+// TestThread_FoldedCommentSaysItIsFolded covers what a folded comment shows in place of its text.
+// Its text is hidden, and without a line saying so a folded comment with no replies reads as an
+// empty one. The line counts the replies the fold hides and opens the thread on a click.
+func TestThread_FoldedCommentSaysItIsFolded(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	parent := "folded parent " + runID
+	postComment(t, frame, parent)
+	require.NoError(t, actions(frame, parent).Locator(`button:has-text("Reply")`).Click())
+	reply := "folded reply " + runID
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+	single := "folded single " + runID
+	postComment(t, frame, single)
+
+	parentID, err := comment(frame, parent).GetAttribute("id")
+	require.NoError(t, err)
+	singleID, err := comment(frame, single).GetAttribute("id")
+	require.NoError(t, err)
+	parentNote := frame.Locator("article#" + parentID + " .comment-collapsed-note")
+	folded, err := frame.Locator(".comment-collapsed-note").Count()
+	require.NoError(t, err)
+	assert.Equal(t, 0, folded, "no comment is folded yet")
+
+	control := frame.Locator(fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, parentID))
+	require.NoError(t, control.Click())
+	waitVisible(t, parentNote)
+	text, err := pollText(parentNote)
+	require.NoError(t, err)
+	assert.Equal(t, "Collapsed. Show the comment and its replies (1)", text)
+	hidden, err := parentNote.GetAttribute("aria-hidden")
+	require.NoError(t, err)
+	assert.Equal(t, "true", hidden, "the thread's button speaks for the fold, the line is for the pointer")
+
+	// a comment with no replies has no fold control until it is folded, which a stored fold does,
+	// as one made in an earlier version of the widget did
+	_, err = frame.Locator("body").Evaluate(`(_body, id) => {
+		const stored = JSON.parse(localStorage.getItem('__remarkCollapsed'));
+		const site = Object.keys(stored)[0];
+		const url = Object.keys(stored[site])[0];
+		stored[site][url].push(id);
+		localStorage.setItem('__remarkCollapsed', JSON.stringify(stored));
+	}`, strings.TrimPrefix(singleID, "remark42__comment-"))
+	require.NoError(t, err)
+	frame = reload(t, page)
+	parentNote = frame.Locator("article#" + parentID + " .comment-collapsed-note")
+	singleNote := frame.Locator("article#" + singleID + " .comment-collapsed-note")
+	waitVisible(t, singleNote)
+	text, err = pollText(singleNote)
+	require.NoError(t, err)
+	assert.Equal(t, "Collapsed. Show the comment", text)
+	waitVisible(t, parentNote)
+
+	require.NoError(t, singleNote.Click())
+	waitVisible(t, comment(frame, single))
+	waitHidden(t, singleNote, "the line stays after the comment is opened")
+
+	require.NoError(t, parentNote.Click())
+	waitVisible(t, comment(frame, reply))
+	waitHidden(t, parentNote, "the line stays after the thread is opened")
+}
+
+// TestThread_LinkOpensTheFoldedThreadsAroundTheComment covers a link to a reply inside a thread the
+// reader folded, followed on the open page and on a page opened at the link. The widget opens the
+// thread to show the reply, for this view only: the fold is the reader's, and a later visit finds
+// it as they left it
+func TestThread_LinkOpensTheFoldedThreadsAroundTheComment(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	parent := "folded parent " + runID
+	postComment(t, frame, parent)
+	require.NoError(t, actions(frame, parent).Locator(`button:has-text("Reply")`).Click())
+	reply := "linked reply " + runID
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+	parentID, err := comment(frame, parent).GetAttribute("id")
+	require.NoError(t, err)
+	replyID, err := comment(frame, reply).GetAttribute("id")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(replyID, "remark42__comment-"), "unexpected comment id %q", replyID)
+
+	control := func(frame playwright.FrameLocator) playwright.Locator {
+		return frame.Locator(fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, parentID))
+	}
+	folded := func(frame playwright.FrameLocator, want string) {
+		t.Helper()
+		eventually(t, waitTimeout, "the parent's toggle did not read aria-expanded="+want, func() bool {
+			v, aerr := pollAttr(control(frame), "aria-expanded")
+			return aerr == nil && v == want
+		})
+	}
+	highlighted := func(frame playwright.FrameLocator) {
+		t.Helper()
+		eventually(t, waitTimeout, "the linked reply was not shown and highlighted", func() bool {
+			class, cerr := pollAttr(frame.Locator("#"+replyID), "class")
+			return cerr == nil && strings.Contains(class, "comment_highlighting")
+		})
+	}
+
+	require.NoError(t, control(frame).Click())
+	folded(frame, "false")
+	waitHidden(t, frame.Locator("#"+replyID), "the reply stayed after its thread was folded")
+
+	// followed on the open page
+	_, err = page.Evaluate(`id => { window.location.hash = '#' + id; }`, replyID)
+	require.NoError(t, err)
+	highlighted(frame)
+	folded(frame, "true")
+
+	// the page opened at the link, which the address still holds, with the fold still stored
+	frame = reload(t, page)
+	highlighted(frame)
+	folded(frame, "true")
+
+	// and opened without it: the reader's fold is as they left it
+	frame = openURL(t, page, threadURL(t))
+	folded(frame, "false")
 }
 
 // TestThread_HideUserLeavesALineAndTheReplies covers hiding an author, which is a reader-side
@@ -317,21 +444,43 @@ func TestThread_WidgetDocumentServesItsOwnChunks(t *testing.T) {
 // than it is worth typing, and returns its id. pid makes it a reply
 func seedComment(t *testing.T, url, text, pid string) string {
 	t.Helper()
+	return seedPosted(t, url, text, pid).ID
+}
+
+// seeded is what the server answers a post with, as far as the tests read it
+type seeded struct {
+	ID   string `json:"id"`
+	Time string `json:"time"`
+}
+
+// seedPosted posts a comment as seedComment does and returns the server's id and time for it. All
+// the posts the tests send through the API come from one address and share the instance's limit on
+// posts, which two tests seeding a hundred comments each at once go past, so a post the limiter
+// refuses is sent again until waitTimeout runs out
+func seedPosted(t *testing.T, url, text, pid string) seeded {
+	t.Helper()
 	body, err := json.Marshal(map[string]any{"text": text, "pid": pid, "locator": map[string]string{"site": "remark", "url": url}})
 	require.NoError(t, err)
-	req, err := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	req.SetBasicAuth("admin", "password")
-	resp, err := probeClient.Do(req)
-	require.NoError(t, err)
+	post := func() *http.Response {
+		req, rerr := http.NewRequest(http.MethodPost, probeURL+"/api/v1/comment?site=remark", bytes.NewReader(body))
+		require.NoError(t, rerr)
+		req.Header.Set("Content-Type", "application/json")
+		req.SetBasicAuth("admin", "password")
+		resp, rerr := probeClient.Do(req)
+		require.NoError(t, rerr)
+		return resp
+	}
+	resp := post()
+	for deadline := time.Now().Add(waitTimeout); resp.StatusCode == http.StatusTooManyRequests && time.Now().Before(deadline); {
+		_ = resp.Body.Close()
+		time.Sleep(100 * time.Millisecond)
+		resp = post()
+	}
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode, "could not post %q", text)
-	var posted struct {
-		ID string `json:"id"`
-	}
+	var posted seeded
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&posted))
-	return posted.ID
+	return posted
 }
 
 // TestThread_LoadsInPages covers the paging of /find behind the thread (#782). The widget asks for

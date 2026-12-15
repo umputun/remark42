@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-pkgz/auth/v2/token"
@@ -28,6 +30,30 @@ import (
 
 	"github.com/umputun/remark42/backend/app/rest"
 )
+
+// TestAtMostEvery checks the call runs at most once an interval, not within the first one, and once for
+// concurrent calls
+func TestAtMostEvery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		sweep := atMostEvery(time.Minute, func() { calls.Add(1) })
+		sweep()
+		assert.Equal(t, int32(0), calls.Load(), "not within the first interval")
+		time.Sleep(time.Minute)
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Go(sweep)
+		}
+		wg.Wait()
+		assert.Equal(t, int32(1), calls.Load(), "once for concurrent calls after the interval")
+		time.Sleep(30 * time.Second)
+		sweep()
+		assert.Equal(t, int32(1), calls.Load(), "not again within the interval")
+		time.Sleep(30 * time.Second)
+		sweep()
+		assert.Equal(t, int32(2), calls.Load(), "again after the interval")
+	})
+}
 
 // TestRateLimiter covers the middleware guarding every route group: a burst past the per-second
 // allowance is refused with 429, and a client under the allowance is not. The limiter keys on
@@ -1562,4 +1588,218 @@ func TestRest_makeHTTPServerWriteByteTimeout(t *testing.T) {
 	assert.Equal(t, writeStallTimeout, srv.HTTP2.WriteByteTimeout)
 	srv = (&Rest{writeStallTimeout: time.Second}).makeHTTPServer("127.0.0.1", 8080, http.NotFoundHandler())
 	assert.Equal(t, time.Second, srv.HTTP2.WriteByteTimeout)
+}
+
+// a site that sets its own XSRF-TOKEN on its parent domain gives the widget on a subdomain two
+// cookies of the name. The widget sends both, and the request is let in on the one that is its
+// session's, wherever it stands in the list, over http and https alike. A list without it, or a
+// single foreign token, is still refused
+func TestRest_XSRFTokenList(t *testing.T) {
+	for _, remarkURL := range []string{"https://demo.remark42.com", "http://demo.remark42.com"} {
+		t.Run(remarkURL, func(t *testing.T) {
+			ts, srv := startupT(t, func(srv *Rest) { srv.RemarkURL = remarkURL })
+			claims, err := srv.Authenticator.TokenService().Parse(devToken)
+			require.NoError(t, err)
+			id := claims.ID
+			require.NotEmpty(t, id)
+
+			client := http.Client{Timeout: 5 * time.Second}
+			defer client.CloseIdleConnections()
+			post := func(cookie, xsrf string) int {
+				body := `{"text": "test 123", "locator":{"url": "https://radio-t.com/xsrf-list", "site": "remark42"}}`
+				req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", strings.NewReader(body))
+				require.NoError(t, err)
+				req.Header.Set("Cookie", cookie)
+				req.Header.Set("X-XSRF-TOKEN", xsrf)
+				resp, err := client.Do(req)
+				require.NoError(t, err)
+				require.NoError(t, resp.Body.Close())
+				return resp.StatusCode
+			}
+
+			ours := "JWT=" + devToken
+			for _, tc := range []struct {
+				name, cookie, xsrf string
+				want               int
+			}{
+				{"the site's token first", "XSRF-TOKEN=site; " + ours + "; XSRF-TOKEN=" + id, "site, " + id, http.StatusCreated},
+				{"the site's token last", ours, id + ", site", http.StatusCreated},
+				{"without spaces", ours, "site," + id, http.StatusCreated},
+				{"the session's alone", ours, id, http.StatusCreated},
+				{"a list without the session's", ours, "site, other", http.StatusUnauthorized},
+				{"a foreign token alone", ours, "site", http.StatusUnauthorized},
+				{"commas only", ours, ", ,", http.StatusUnauthorized},
+			} {
+				assert.Equal(t, tc.want, post(tc.cookie, tc.xsrf), tc.name)
+			}
+		})
+	}
+}
+
+func TestPickXSRFToken(t *testing.T) {
+	tokens := token.NewService(token.Opts{SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+		TokenDuration: time.Hour, CookieDuration: time.Hour})
+	sign := func(id string) string {
+		tkn, err := tokens.Token(token.Claims{ID: id, Audience: jwt.ClaimStrings{"remark42"},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)), User: &token.User{ID: "u1", Name: "u"}})
+		require.NoError(t, err)
+		return tkn
+	}
+
+	var got []string
+	h := pickXSRFToken(tokens)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = r.Header.Values("X-XSRF-TOKEN")
+	}))
+	run := func(cookie, xsrf string) []string {
+		got = nil
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/comment", http.NoBody)
+		if cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+		if xsrf != "" {
+			req.Header.Set("X-XSRF-TOKEN", xsrf)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return got
+	}
+
+	ours, embedded := sign("id-ours"), sign("id-embedded")
+	assert.Equal(t, []string{"id-ours"}, run("JWT="+ours, "site, id-ours"))
+	assert.Equal(t, []string{"id-ours"}, run("JWT="+ours, "id-ours, site"))
+	assert.Equal(t, []string{"id-embedded"}, run(embeddedJWTCookie+"="+embedded, "site, id-embedded"),
+		"the embedded session's token counts as well")
+	assert.Equal(t, []string{"id-ours"}, run("JWT=garbage; JWT="+ours, "site, id-ours"),
+		"a JWT cookie that does not parse is passed over")
+	assert.Equal(t, []string{"site"}, run("JWT="+ours, "site, other"), "with no match the first is kept")
+	assert.Equal(t, []string{"site"}, run("", "site, id-ours"), "with no session the first is kept")
+	assert.Nil(t, run("JWT="+ours, " , "), "a list of nothing leaves no header")
+	assert.Equal(t, []string{"just-one"}, run("JWT="+ours, "just-one"), "a single token is left as it is")
+	assert.Nil(t, run("JWT="+ours, ""))
+
+	// the list and the cookies read are bounded
+	long := strings.Repeat("x, ", maxXSRFCandidates) + "id-ours"
+	assert.Equal(t, []string{"x"}, run("JWT="+ours, long), "a token past the bound is not looked at")
+	many := strings.Repeat("JWT=garbage; ", maxXSRFCandidates) + "JWT=" + ours
+	assert.Equal(t, []string{"site"}, run(many, "site, id-ours"), "a JWT cookie past the bound is not read")
+}
+
+func TestHotlinkHost(t *testing.T) {
+	for _, tc := range []struct {
+		remarkURL, referer, host string
+		refused                  bool
+	}{
+		{"https://remark42.example.com", "", "", false},
+		{"https://remark42.example.com", "https://remark42.example.com/web/iframe.html", "", false},
+		{"https://remark42.example.com", "http://REMARK42.example.com.:8080/web/", "", false},
+		{"https://remark42.example.com", "android-app://com.google.android.gm/", "", false},
+		{"https://remark42.example.com", "not a url %zz", "", false},
+		{"https://remark42.example.com", "https://example.com/post", "example.com", true},
+		{"https://remark42.example.com", "https://blog.example.com/post", "blog.example.com", true},
+		{"https://remark42.example.com", "https://remark42.example.com.evil.io/", "remark42.example.com.evil.io", true},
+		{"https://remark42.example.com", "https://forum.example.net/thread", "forum.example.net", true},
+		// a browser writes an internationalised name in its ASCII form, and an IP address in its shortest
+		{"https://b\u00fccher.example/remark42", "https://xn--bcher-kva.example/remark42/web/", "", false},
+		{"http://[0:0:0:0:0:0:0:1]:8080", "http://[::1]:8080/web/", "", false},
+		{"http://remark42:8080", "http://remark42:8080/web/", "", false},
+		{"http://remark42:8080", "http://127.0.0.1:8080/web/", "127.0.0.1", true},
+	} {
+		host, refused := hotlinkHost(tc.referer, pictureHosts(tc.remarkURL, nil))
+		assert.Equal(t, tc.refused, refused, "%s from %s", tc.remarkURL, tc.referer)
+		assert.Equal(t, tc.host, host, "%s from %s", tc.remarkURL, tc.referer)
+	}
+	assert.Empty(t, pictureHosts("not a url %zz", nil))
+}
+
+// the ALLOWED_HOSTS entries count as well, in every form the option takes: with or without a scheme and a port,
+// a single label, an IP address, a CSP wildcard for subdomains, an internationalised name; keywords do not
+func TestHotlinkHost_AllowedHosts(t *testing.T) {
+	allowed := []string{"'self'", "'none'", "https://blog.example.net", "intranet:8080", "http://[2001:db8:0:0:0:0:0:1]",
+		"*.wild.net", "https://*.cdn.example.org", "B\u00dcCHER.example", " shop.example.com ", "any-port.example.com:*",
+		"https://*.anyport.example.com:*", "https://path.example.com:*/", "10.0.0.1:*80"}
+	hosts := pictureHosts("https://remark42.example.com", allowed)
+	assert.Equal(t, []string{"remark42.example.com", "blog.example.net", "intranet", "2001:db8::1", "*.wild.net",
+		"*.cdn.example.org", "xn--bcher-kva.example", "shop.example.com", "any-port.example.com", "*.anyport.example.com", "path.example.com"}, hosts, "a port of * and digits names no host")
+	for referer, refused := range map[string]bool{
+		"https://remark42.example.com/web/":  false,
+		"https://blog.example.net/post":      false,
+		"http://intranet:8080/page":          false,
+		"http://[2001:db8::1]/page":          false,
+		"https://a.wild.net/":                false,
+		"https://a.b.wild.net/":              false,
+		"https://wild.net/":                  true, // as in CSP, *.wild.net covers the subdomains only
+		"https://img.cdn.example.org/":       false,
+		"https://xn--bcher-kva.example/":     false,
+		"https://shop.example.com/":          false,
+		"https://any-port.example.com:8443/": false,
+		"https://a.anyport.example.com/":     false,
+		"https://other.example.net/":         true,
+		"https://example.net/":               true,
+	} {
+		_, got := hotlinkHost(referer, hosts)
+		assert.Equal(t, refused, got, referer)
+	}
+}
+
+func TestRest_PictureHotlinks(t *testing.T) {
+	// load returns the status and the headers of the answer to a request for the picture from a page at referer
+	load := func(t *testing.T, ts *httptest.Server, id, referer string) (int, http.Header) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/picture/"+id, http.NoBody)
+		require.NoError(t, err)
+		if referer != "" {
+			req.Header.Set("Referer", referer)
+		}
+		client := http.Client{Timeout: 5 * time.Second}
+		defer client.CloseIdleConnections()
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		return resp.StatusCode, resp.Header
+	}
+	upload := func(t *testing.T, ts *httptest.Server) string {
+		t.Helper()
+		bodyBuf, contentType := multipartFile(t, "picture.png", gopherPNG())
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/picture?site=remark42", bodyBuf)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("X-JWT", devToken)
+		client := http.Client{Timeout: 5 * time.Second}
+		defer client.CloseIdleConnections()
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		m := map[string]string{}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&m))
+		require.NotEmpty(t, m["id"])
+		return m["id"]
+	}
+
+	t.Run("protected", func(t *testing.T) {
+		ts, _ := startupT(t, func(srv *Rest) { // REMARK_URL is https://demo.remark42.com
+			srv.HotlinkProtection = true
+			srv.AllowedAncestors = []string{"'self'", "https://blog.example.net"}
+		})
+		id := upload(t, ts)
+		for _, referer := range []string{"", "https://demo.remark42.com/web/iframe.html", "android-app://com.google.android.gm/",
+			"https://blog.example.net/post"} {
+			status, hdr := load(t, ts, id, referer)
+			assert.Equal(t, http.StatusOK, status, "referer %q", referer)
+			assert.Contains(t, hdr.Values("Vary"), "Referer", "a cache keeps the answers to different referers apart")
+		}
+		status, hdr := load(t, ts, id, "https://forum.example.net/thread")
+		assert.Equal(t, http.StatusForbidden, status)
+		status, _ = load(t, ts, id, "https://remark42.com/post")
+		assert.Equal(t, http.StatusForbidden, status, "a page on another host of the same domain is another site's")
+		assert.Equal(t, "no-store", hdr.Get("Cache-Control"))
+		assert.Contains(t, hdr.Values("Vary"), "Referer")
+	})
+
+	t.Run("off by default", func(t *testing.T) {
+		ts, _ := startupT(t)
+		id := upload(t, ts)
+		status, hdr := load(t, ts, id, "https://forum.example.net/thread")
+		assert.Equal(t, http.StatusOK, status)
+		assert.NotContains(t, hdr.Values("Vary"), "Referer")
+	})
 }

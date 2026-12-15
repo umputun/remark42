@@ -131,6 +131,38 @@ func TestRemote_ListFlag(t *testing.T) {
 	assert.Equal(t, []store.BlockedUser{{ID: "id1"}, {ID: "id2"}}, blockedUsers)
 }
 
+func TestRemote_ListFlagOfAnotherKind(t *testing.T) {
+	tbl := []struct {
+		name   string
+		flag   Flag
+		result string
+		want   []any
+		err    bool
+	}{
+		{name: "ids for blocked users", flag: Blocked, result: `["id1","id2"]`, err: true},
+		{name: "records for verified users", flag: Verified, result: `[{"ID":"id1"}]`, err: true},
+		{name: "ids for verified users", flag: Verified, result: `["id1","id2"]`, want: []any{"id1", "id2"}},
+		{name: "empty list for blocked users", flag: Blocked, result: `[]`, want: []any{}},
+		{name: "null for verified users", flag: Verified, result: `null`, want: []any{}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"result":`+tt.result+`,"id":1}`)
+			}))
+			defer ts.Close()
+			c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}
+			res, err := c.ListFlags(FlagRequest{Locator: store.Locator{SiteID: "site_id"}, Flag: tt.flag})
+			if tt.err {
+				require.Error(t, err, "a list of the wrong kind is an error, not entries of another type")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, res)
+		})
+	}
+}
+
 func TestRemote_UserDetail(t *testing.T) {
 	c := RPC{Client: rpcForTest(t, `{"method":"store.user_detail","params":{"detail":"email","locator":{"url":"http://example.com/url"},"user_id":"username"},"id":1}`, `{"result":[{"user_id":"u1","email":"test_email@example.com"}]}`)}
 
@@ -241,8 +273,12 @@ func rpcForTest(t *testing.T, req, resp string) jrpc.Client {
 // a remote engine written in Go answers with null for a nil slice, as the memory_store example does for a
 // site without user details: a list call reads that as empty, a call that has to return a value fails
 func TestRemote_NullResult(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprint(w, `{"result":null,"id":1}`)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID uint64 `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_, _ = fmt.Fprintf(w, `{"result":null,"id":%d}`, req.ID)
 	}))
 	defer ts.Close()
 	c := RPC{Client: jrpc.Client{API: ts.URL, Client: http.Client{}}}

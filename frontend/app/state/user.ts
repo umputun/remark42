@@ -5,13 +5,14 @@ import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { dropSession } from '../common/fetcher.ts';
 import { setItem } from '../common/local-storage.ts';
-import type { BlockedUser, BlockTTL, Theme, User } from '../common/types.ts';
+import type { BlockDuration, BlockedUser, Theme, User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
 import { ttlToTime } from '../utils/ttl-to-time.ts';
 import { reloadComments } from './comments.ts';
 import { patchComments } from './comments-data.ts';
+import { noteReader } from './visits.ts';
 import { createReaderSync } from './reader-sync.ts';
 import { change, state } from './state.ts';
 import type { State } from './state.ts';
@@ -23,9 +24,12 @@ import { addBlocked, addHidden, removeBlocked, removeHidden, setSubscribed } fro
  * a failed request leaves the comments loaded before it on screen
  */
 function showReader(user: User | null, closeForm: boolean) {
+  noteReader(user);
   change((s) => {
     s.user = user;
     if (closeForm) s.comments.activeComment = null;
+    // the offer was made to the reader who posted the comment
+    s.subscriptionOffer = null;
   });
   reloadComments().catch((e: unknown) => {
     console.error('Remark42: failed to reload comments', e);
@@ -41,6 +45,7 @@ const readerSync = createReaderSync({
     if (changed) {
       showReader(user, true);
     } else {
+      noteReader(user);
       change((s) => {
         s.user = user;
       });
@@ -53,13 +58,22 @@ export const followReaderAcrossFrames = readerSync.follow;
 
 export async function fetchUser(): Promise<User | null> {
   const user = await api.getUser();
+  noteReader(user);
   change((s) => {
     s.user = user;
   });
   return user;
 }
 
+/** how many sign-ins this frame completed itself, as opposed to one another frame reported */
+let signInsHere = 0;
+
+export function signInsCompletedHere(): number {
+  return signInsHere;
+}
+
 export async function signin(user: User): Promise<void> {
+  signInsHere += 1;
   showReader(user, false);
   readerSync.announce('signin');
 }
@@ -76,8 +90,8 @@ export async function signout(): Promise<void> {
   readerSync.announce('signout');
 }
 
-export function setUserSubscribed(subscribed: boolean): void {
-  change((s) => setSubscribed(s, subscribed));
+export function setUserSubscribed(channel: 'email' | 'telegram', subscribed: boolean): void {
+  change((s) => setSubscribed(s, channel, subscribed));
 }
 
 export function setTheme(theme: Theme): void {
@@ -105,7 +119,7 @@ export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
   return blocked;
 }
 
-export async function blockUser(id: User['id'], name: string, ttl: BlockTTL): Promise<void> {
+export async function blockUser(id: User['id'], name: string, ttl: BlockDuration): Promise<void> {
   await api.blockUser(id, ttl);
   change((s) => addBlocked(s, { id, name, time: ttlToTime(ttl) }));
 }
@@ -128,6 +142,24 @@ export function fetchHiddenUsers(): void {
   const hidden = getHiddenUsers();
   change((s) => {
     s.hiddenUsers = hidden;
+  });
+}
+
+/**
+ * Makes this frame follow the hidden users another one changes: the reader's profile, a document of
+ * its own, or the widget in another tab. The browser tells every other frame of the origin when the
+ * record changes, and the comments are loaded again, since loading is what marks the hidden ones
+ */
+export function followHiddenUsersAcrossFrames(): void {
+  window.addEventListener('storage', (event) => {
+    // a key of null is the whole storage cleared
+    if (event.key !== LS_HIDDEN_USERS_KEY && event.key !== null) {
+      return;
+    }
+    fetchHiddenUsers();
+    reloadComments().catch((e: unknown) => {
+      console.error('Remark42: failed to reload comments', e);
+    });
   });
 }
 

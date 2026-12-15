@@ -68,7 +68,7 @@
       <rule pattern="\d\d\d\d-\d\d-\d\d([T ]\d\d:\d\d:\d\d(\.\d+)?(Z|\s+[-+]\d+)?)?">
         <token type="LiteralDate"/>
       </rule>
-      <rule pattern="[+\-]?(0x[\da-f]+|0o[0-7]+|(\d+(?:\.\d*)?|\.\d+)(e[\+\-]?\d+)?|\.inf|\.nan)(?=[ \t]*(?:$|[\r\n\],}])|[ \t]+#)">
+      <rule pattern="[+\-]?(0x[\da-fA-F]+|0o[0-7]+|(\d+(?:\.\d*)?|\.\d+)([eE][\+\-]?\d+)?|\.(?:inf|Inf|INF|nan|NaN|NAN))(?=[ \t]*(?:$|[\r\n\],}])|[ \t]+#)">
         <token type="LiteralNumber"/>
       </rule>
       <rule pattern="((?:[^\{\}\[\]\?,\:\!\-\*&amp;\@]|[?:\-]\S).*)( )(#.*)">

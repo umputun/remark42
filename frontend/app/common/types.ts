@@ -6,7 +6,10 @@ export type User = {
   admin: boolean;
   block: boolean;
   verified: boolean;
+  /** replies to the reader come by email; set by GET /user with a site */
   email_subscription?: boolean;
+  /** replies to the reader come by Telegram; set by GET /user with a site */
+  telegram_subscription?: boolean;
   paid_sub?: boolean;
   /** user's own website, present only when the server enables USER_WEBSITE and the user set one */
   website?: string;
@@ -147,8 +150,10 @@ export interface Config {
   user_website?: boolean;
 }
 
-export type Sorting = '-time' | '+time' | '-active' | '+active' | '-score' | '+score' | '-controversy' | '+controversy';
+export type { Sorting } from './sorting.ts';
 export type BlockTTL = 'permanently' | '43200m' | '10080m' | '1440m';
+/** a block's length as the server takes it: one of the choices offered, or any number of minutes */
+export type BlockDuration = BlockTTL | `${number}m`;
 export type Theme = 'light' | 'dark';
 /** a theme as the host page sets it: 'auto' follows the visitor's system preference */
 export type ThemeSetting = Theme | 'auto';

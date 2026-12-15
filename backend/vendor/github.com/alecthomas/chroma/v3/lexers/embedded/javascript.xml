@@ -40,7 +40,24 @@
         <token type="LiteralStringBacktick"/>
       </rule>
     </state>
+    <state name="expression">
+      <rule pattern="\{">
+        <token type="Punctuation"/>
+        <push state="expression" state="slashstartsregex"/>
+      </rule>
+      <rule pattern="\}">
+        <token type="Punctuation"/>
+        <pop depth="1"/>
+      </rule>
+      <rule>
+        <include state="root"/>
+      </rule>
+    </state>
     <state name="interp-inside">
+      <rule pattern="\{">
+        <token type="Punctuation"/>
+        <push state="expression" state="slashstartsregex"/>
+      </rule>
       <rule pattern="\}">
         <token type="LiteralStringInterpol"/>
         <pop depth="1"/>
@@ -99,16 +116,16 @@
       <rule pattern="\d+(\.\d*([eE][+\-]?\d+)?|[eE][+\-]?\d+)">
         <token type="LiteralNumberFloat"/>
       </rule>
-      <rule pattern="0[bB][01]+">
+      <rule pattern="0[bB][01](?:_?[01])*n?">
         <token type="LiteralNumberBin"/>
       </rule>
-      <rule pattern="0[oO][0-7]+">
+      <rule pattern="0[oO][0-7](?:_?[0-7])*n?">
         <token type="LiteralNumberOct"/>
       </rule>
-      <rule pattern="0[xX][0-9a-fA-F]+">
+      <rule pattern="0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*n?">
         <token type="LiteralNumberHex"/>
       </rule>
-      <rule pattern="[0-9][0-9_]*">
+      <rule pattern="[0-9][0-9_]*n?">
         <token type="LiteralNumberInteger"/>
       </rule>
       <rule words="... =&gt;">
@@ -157,6 +174,9 @@
       <rule pattern="`">
         <token type="LiteralStringBacktick"/>
         <push state="interp"/>
+      </rule>
+      <rule pattern="@(?:[$_\p{L}]|\\u[a-fA-F0-9]{4})(?:[$_\p{L}\p{N}\p{Mn}\p{Mc}]|\\u[a-fA-F0-9]{4})*(?:\.(?:[$_\p{L}]|\\u[a-fA-F0-9]{4})(?:[$_\p{L}\p{N}\p{Mn}\p{Mc}]|\\u[a-fA-F0-9]{4})*)*">
+        <token type="NameDecorator"/>
       </rule>
       <rule pattern="#(?:[$_]|[\p{L}\p{Nl}\p{Other_ID_Start}-[\p{Pattern_Syntax}]])(?:\$|[\w\p{Nl}\p{Mc}\p{Other_ID_Start}\p{Other_ID_Continue}\u30fb\uff65-[\p{Pattern_Syntax}]])*">
         <token type="Name"/>

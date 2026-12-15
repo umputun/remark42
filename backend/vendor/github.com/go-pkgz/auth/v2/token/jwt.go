@@ -305,8 +305,9 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 
 	if j.PartitionedCookies {
 		// a pair written before the option was turned on is a different cookie to the browser and
-		// stays next to the partitioned one. It is sent first, so Get keeps reading it and the refresh
-		// in middleware keeps writing fresh claims into a partitioned pair nothing reads, until the
+		// stays next to the partitioned one. It is sent first, and Get reads it whenever the XSRF header
+		// carries its ID, as from a client that sends the first XSRF-TOKEN value, so the refresh in
+		// middleware keeps writing fresh claims into a partitioned pair nothing reads, until the
 		// legacy cookie runs out its CookieDuration. Expiring it moves the session over on the first
 		// refresh. The expiry goes before the live pair: a browser without CHIPS ignores Partitioned,
 		// so both address the same cookie there and the later header wins
@@ -328,6 +329,8 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 // When a user token is read from a cookie, XSRF protection requires the request header to match
 // the token claim ID (the value Set also writes to the XSRF cookie), unless DisableXSRF is set,
 // the request method is in XSRFIgnoreMethods, or the claims carry no user.
+// With several JWT cookies, Get uses the one whose claim ID equals the XSRF header, or else the
+// first that parses, out of the first eight.
 func (j *Service) Get(r *http.Request) (Claims, string, error) {
 
 	fromCookie := false
@@ -348,11 +351,11 @@ func (j *Service) Get(r *http.Request) (Claims, string, error) {
 	// try to get from JWT cookie
 	if tokenString == "" {
 		fromCookie = true
-		jc, err := r.Cookie(j.JWTCookieName)
+		jc, err := j.jwtCookie(r)
 		if err != nil {
 			return Claims{}, "", fmt.Errorf("token cookie was not presented: %w", err)
 		}
-		tokenString = jc.Value
+		tokenString = jc
 	}
 
 	claims, err := j.Parse(tokenString)
@@ -386,6 +389,47 @@ func (j *Service) Get(r *http.Request) (Claims, string, error) {
 	return claims, tokenString, nil
 }
 
+// maxJWTCookies caps how many cookies named JWTCookieName jwtCookie parses in one request
+const maxJWTCookies = 8
+
+// jwtCookie returns the value of the JWT cookie Get reads. A browser sends every cookie of that name
+// it holds, so a cookie the site sets on its parent domain, or one a sibling subdomain sets there,
+// can come before the one this service set. With more than one, jwtCookie parses the first
+// maxJWTCookies and takes the one whose claim ID equals the XSRF header, or else the first that
+// parses, so the XSRF check in Get still compares the header with the token it uses. When none
+// parses it returns the first value, and Get reports its parse error as for a single cookie
+func (j *Service) jwtCookie(r *http.Request) (string, error) {
+	cookies := r.CookiesNamed(j.JWTCookieName)
+	if len(cookies) == 0 {
+		return "", http.ErrNoCookie
+	}
+	if len(cookies) == 1 {
+		return cookies[0].Value, nil
+	}
+
+	xsrf := r.Header.Get(j.XSRFHeaderKey)
+	parsed := ""
+	for _, c := range cookies[:min(len(cookies), maxJWTCookies)] {
+		claims, err := j.Parse(c.Value)
+		if err != nil {
+			continue
+		}
+		if xsrf != "" && claims.ID == xsrf {
+			return c.Value, nil
+		}
+		if parsed == "" {
+			parsed = c.Value
+			if xsrf == "" {
+				break
+			}
+		}
+	}
+	if parsed != "" {
+		return parsed, nil
+	}
+	return cookies[0].Value, nil
+}
+
 // IsExpired returns true if claims expired
 func (j *Service) IsExpired(claims Claims) bool {
 	validator := jwt.NewValidator(jwt.WithExpirationRequired())
@@ -407,9 +451,9 @@ func (j *Service) Reset(w http.ResponseWriter) {
 	if j.PartitionedCookies {
 		// a partitioned expiry does not match an unpartitioned cookie, so any pair written before
 		// the option was turned on survives this. The browser then sends both, sorted oldest
-		// first, and Request.Cookie returns the first occurrence: Get reads the legacy one, which
-		// is expired but still validly signed, and the refresh in middleware turns it back into a
-		// live session. Clearing both forms is what actually signs the reader out
+		// first, and Get can read the legacy one, which is expired but still validly signed, and
+		// the refresh in middleware turns it back into a live session. Clearing both forms is what
+		// actually signs the reader out
 		j.expireLegacyCookies(w)
 	}
 

@@ -64,10 +64,10 @@
       <rule pattern="\n">
         <token type="Text"/>
       </rule>
-      <rule pattern="rem\b.*?\n">
+      <rule pattern="rem\b.*?(?:\n|$)">
         <token type="Comment"/>
       </rule>
-      <rule pattern="&#39;.*?\n">
+      <rule pattern="&#39;.*?(?:\n|$)">
         <token type="Comment"/>
       </rule>
       <rule pattern="#If\s.*?\sThen|#ElseIf\s.*?\sThen|#Else|#End\s+If|#Const|#ExternalSource.*?\n|#End\s+ExternalSource|#Region.*?\n|#End\s+Region|#ExternalChecksum">
@@ -117,6 +117,12 @@
       <rule words="AddressOf And AndAlso As GetType In Is IsNot Like Mod Or OrElse TypeOf Xor" prefix="(?&lt;!\.)" suffix="\b">
         <token type="OperatorWord"/>
       </rule>
+      <rule pattern="&amp;H[0-9a-f]+([SILDFR]|US|UI|UL)?">
+        <token type="LiteralNumberInteger"/>
+      </rule>
+      <rule pattern="&amp;O[0-7]+([SILDFR]|US|UI|UL)?">
+        <token type="LiteralNumberInteger"/>
+      </rule>
       <rule pattern="&amp;=|[*]=|/=|\\=|\^=|\+=|-=|&lt;&lt;=|&gt;&gt;=|&lt;&lt;|&gt;&gt;|:=|&lt;=|&gt;=|&lt;&gt;|[-&amp;*/\\^+=&lt;&gt;\[\]]">
         <token type="Operator"/>
       </rule>
@@ -127,7 +133,7 @@
       <rule pattern="_\n">
         <token type="Text"/>
       </rule>
-      <rule pattern="[_\w][\w]*">
+      <rule pattern="(?!\d)[_\w][\w]*">
         <token type="Name"/>
       </rule>
       <rule pattern="#.*?#">
@@ -137,12 +143,6 @@
         <token type="LiteralNumberFloat"/>
       </rule>
       <rule pattern="\d+([SILDFR]|US|UI|UL)?">
-        <token type="LiteralNumberInteger"/>
-      </rule>
-      <rule pattern="&amp;H[0-9a-f]+([SILDFR]|US|UI|UL)?">
-        <token type="LiteralNumberInteger"/>
-      </rule>
-      <rule pattern="&amp;O[0-7]+([SILDFR]|US|UI|UL)?">
         <token type="LiteralNumberInteger"/>
       </rule>
     </state>

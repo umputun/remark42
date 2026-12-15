@@ -19,9 +19,9 @@ import (
 // TestSettings_BlockedUserIsUnblockedAndBlockedAgain covers the blocked users list in the
 // settings, which no other case opens: the admin finds a user blocked from a comment there, with
 // the period of the block, unblocks them and blocks them again from the same row. The row stays
-// in the list after the unblock and its action turns into the way back. The row flips before the
-// server answers, so the case reads the requests themselves: each one for the user the comment
-// blocked, and each one answered with success
+// in the list after the unblock and its action turns into the way back, which gives the user back
+// the block they had for the time it had left. The case reads the requests themselves: each one for
+// the user the comment blocked, and each one answered with success
 func TestSettings_BlockedUserIsUnblockedAndBlockedAgain(t *testing.T) {
 	t.Parallel()
 
@@ -36,10 +36,16 @@ func TestSettings_BlockedUserIsUnblockedAndBlockedAgain(t *testing.T) {
 	admin := newPage(t)
 	frame := openURL(t, admin, threadURL(t))
 	signInDev(t, admin, frame)
-	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	var mu sync.Mutex
+	var dialogs []string // the questions asked, read only after the requests they lead to are seen
+	admin.OnDialog(func(d playwright.Dialog) {
+		mu.Lock()
+		dialogs = append(dialogs, d.Message())
+		mu.Unlock()
+		_ = d.Accept()
+	})
 
 	// each request with the user it names and the status the server answered it with
-	var mu sync.Mutex
 	var sent []string
 	admin.OnResponse(func(r playwright.Response) {
 		u, err := neturl.Parse(r.URL())
@@ -95,11 +101,15 @@ func TestSettings_BlockedUserIsUnblockedAndBlockedAgain(t *testing.T) {
 	got := requests()
 	require.Len(t, got, 3)
 	user := strings.Fields(got[0])[0]
-	assert.Equal(t, []string{
-		user + " block=1 ttl=1440m 200",
-		user + " block=0 ttl= 200",
-		user + " block=1 ttl= 200",
-	}, got, "a block from the comment, then the unblock and the permanent block from the settings, all for that user")
+	assert.Equal(t, []string{user + " block=1 ttl=1440m 200", user + " block=0 ttl= 200"}, got[:2],
+		"a block for a day from the comment, then the unblock from the settings, both for that user")
+	// a block given back for what was left of the day, a few seconds less than a day; never a permanent one,
+	// which would delete the user's comments
+	assert.Regexp(t, `^`+regexp.QuoteMeta(user)+` block=1 ttl=14[34]\dm 200$`, got[2])
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, dialogs)
+	assert.Contains(t, dialogs[len(dialogs)-1], "again until", "the question says until when the user is blocked again")
 }
 
 // TestSettings_ClosingAfterAnUnblockLoadsTheThreadAgain covers what closing the settings does once
@@ -156,4 +166,69 @@ func TestSettings_ClosingAfterAnUnblockLoadsTheThreadAgain(t *testing.T) {
 		n, cerr := frame.Locator("article").Count()
 		return cerr == nil && n == 2
 	})
+}
+
+// TestSettings_SignedOutReaderKeepsTheHiddenUsersInTheSettings covers a reader who hides a user
+// without signing in. They have no profile, so the widget's settings stay where they find the list
+func TestSettings_SignedOutReaderKeepsTheHiddenUsersInTheSettings(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	text := "hidden while signed out " + runID
+	authorName := anonName("hiddenbyguest")
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, authorName)
+	postComment(t, authorFrame, text)
+
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	waitVisible(t, comment(frame, text))
+
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Hide user")`).Click())
+	waitHidden(t, comment(frame, text), "the comment of the user just hidden is still shown")
+
+	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Click())
+	hidden := frame.Locator(`[role="region"][aria-label="Hidden users"]`)
+	waitVisible(t, hidden.GetByText(authorName, playwright.LocatorGetByTextOptions{Exact: new(true)}))
+}
+
+// TestSettings_SignedInReaderWithoutStorageKeepsTheHiddenUsersInTheSettings covers a signed-in
+// reader whose browser refuses the widget its storage, as Firefox does with every third-party cookie
+// blocked. The users they hide live in the page alone, the profile cannot read them, and the
+// settings stay the place to show one again. The reader signs in with storage, and the reload that
+// takes it away keeps the session, which is a cookie
+func TestSettings_SignedInReaderWithoutStorageKeepsTheHiddenUsersInTheSettings(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	text := "hidden without storage " + runID
+	authorName := anonName("hiddennostorage")
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, authorName)
+	postComment(t, authorFrame, text)
+
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	signInAnon(t, page, frame, anonName("nostorage"))
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		if (location.pathname.startsWith('/web/') && window !== window.top) {
+			Object.defineProperty(window, 'localStorage', {
+				get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+			});
+		}
+	`)}))
+	frame = reload(t, page)
+	waitVisible(t, frame.Locator(`[title="Open your profile"]`))
+	waitVisible(t, comment(frame, text))
+
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Hide user")`).Click())
+	waitHidden(t, comment(frame, text), "the comment of the user just hidden is still shown")
+
+	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Click())
+	hidden := frame.Locator(`[role="region"][aria-label="Hidden users"]`)
+	waitVisible(t, hidden.GetByText(authorName, playwright.LocatorGetByTextOptions{Exact: new(true)}))
 }

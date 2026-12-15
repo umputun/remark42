@@ -21,6 +21,9 @@
       <rule pattern="--.*?$">
         <token type="CommentSingle"/>
       </rule>
+      <rule pattern="/\*[\s\S]*?\*/">
+        <token type="CommentMultiline"/>
+      </rule>
       <rule pattern="&#39;(U|X|0|1|Z|W|L|H|-)&#39;">
         <token type="LiteralStringChar"/>
       </rule>
@@ -151,11 +154,11 @@
       <rule pattern="\d{1,2}#[0-9a-f_]+#?">
         <token type="LiteralNumberInteger"/>
       </rule>
+      <rule pattern="\d[\d_]*\.\d[\d_]*(E[+-]?\d+)?|\d[\d_]*E[+-]?\d+">
+        <token type="LiteralNumberFloat"/>
+      </rule>
       <rule pattern="\d+">
         <token type="LiteralNumberInteger"/>
-      </rule>
-      <rule pattern="(\d+\.\d*|\.\d+|\d+)E[+-]?\d+">
-        <token type="LiteralNumberFloat"/>
       </rule>
       <rule pattern="X&#34;[0-9a-f_]+&#34;">
         <token type="LiteralNumberHex"/>

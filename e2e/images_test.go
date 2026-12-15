@@ -366,6 +366,14 @@ func TestImages_DropAndPasteAreIgnored(t *testing.T) {
 			assert.Equal(t, true, drop["dragoverCancelled"], "the drag over the form was not claimed")
 			assert.Equal(t, true, drop["canceled"], "the drop was left to the browser, which would open the file")
 
+			// the form takes no other image while it uploads one: its field is read-only until the upload ends
+			if !in.disabled {
+				field := frame.Locator(commentFormSel).First().Locator("textarea")
+				eventually(t, waitTimeout, "the dropped image did not finish uploading", func() bool {
+					busy, err := field.Evaluate(`el => el.readOnly`, nil)
+					return uploads.Load() >= 1 && err == nil && busy == false
+				})
+			}
 			paste := dispatchImageEvents(t, frame, "paste")
 
 			if in.disabled {

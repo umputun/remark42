@@ -10,7 +10,7 @@
       <rule pattern="\s+">
         <token type="TextWhitespace"/>
       </rule>
-      <rule pattern="//(.*?)\n">
+      <rule pattern="//(.*?)(?:\n|$)">
         <token type="CommentSingle"/>
       </rule>
       <rule words="class value union trait impl annotation" suffix="\b">

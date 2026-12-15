@@ -44,6 +44,51 @@ export function element(
   return node;
 }
 
+/** the controls of the widget the focus can be moved to */
+export const FOCUSABLE =
+  'button:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled), input:not(:disabled)';
+
+/**
+ * whether this document has the focus and no element in it holds it: the control that had it was taken off the
+ * page or disabled. The frame's document reports its body as active while the reader is on the host page too, so
+ * that alone says nothing
+ */
+export function focusLost(doc: Document) {
+  return doc.hasFocus() && (doc.activeElement === null || doc.activeElement === doc.body);
+}
+
+/**
+ * moves the focus to the first control in the element, or, for an element with none, such as the comment of an
+ * author the reader hid, to the element itself
+ */
+export function focusInto(el: HTMLElement) {
+  const control = el.querySelector<HTMLElement>(FOCUSABLE);
+  if (control) {
+    control.focus();
+    return;
+  }
+  el.tabIndex = -1;
+  el.focus();
+}
+
+/**
+ * Marks a button that cannot act right now, while it keeps the focus. A disabled button loses the focus to the
+ * page, and a reader who pressed it from the keyboard starts again from the top; this one stays where it is, says
+ * it is unavailable, and its handler checks `isUnavailable` and ignores the press
+ */
+export function setUnavailable(button: HTMLElement, off: boolean) {
+  if (off) {
+    button.setAttribute('aria-disabled', 'true');
+  } else {
+    button.removeAttribute('aria-disabled');
+  }
+}
+
+/** whether setUnavailable marked the button as unable to act */
+export function isUnavailable(button: HTMLElement) {
+  return button.getAttribute('aria-disabled') === 'true';
+}
+
 /** The class names that are set, joined with spaces, in the order given. */
 export function classes(...names: Array<string | false | null | undefined>) {
   return names.filter(Boolean).join(' ');

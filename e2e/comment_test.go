@@ -3,9 +3,12 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/png" // registers the decoder image.Decode uses for screenshots
 	"maps"
 	"net/http"
 	neturl "net/url"
@@ -142,6 +145,12 @@ func TestComment_EditExpiresAfterTheDeadline(t *testing.T) {
 	}
 	require.NoError(t, editButton.WaitFor(expiry))
 	require.NoError(t, timer.WaitFor(expiry))
+
+	// with the edit window gone the author has no action past Reply left, and the block that
+	// holds the others, which draws a bullet before them, should be gone with them
+	n, err := actions(frame, text).Locator(".comment-actions-additional").Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "an empty block of further actions is left after Reply")
 
 	// the button going away is only the widget being polite. the deadline is enforced by the
 	// backend, and without asking it directly this test would still pass with that guard
@@ -543,11 +552,19 @@ func TestComment_BlockedAuthorCannotPost(t *testing.T) {
 	adminFrame := openURL(t, admin, threadURL(t))
 	signInDev(t, admin, adminFrame)
 
-	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	var question atomic.Value
+	admin.OnDialog(func(d playwright.Dialog) {
+		question.Store(d.Message())
+		_ = d.Accept()
+	})
 	_, err := actions(adminFrame, text).Locator("select").SelectOption(playwright.SelectOptionValues{
 		Values: &[]string{"permanently"},
 	})
 	require.NoError(t, err)
+	// a permanent block deletes the author's comments on the site, and the question says so
+	eventually(t, waitTimeout, "the block was not asked about", func() bool { return question.Load() != nil })
+	assert.Contains(t, question.Load(), "A permanent block deletes all of their comments on this site.",
+		"the question for a permanent block did not say it deletes the comments")
 
 	// the author's own page still believes it can post, which is the point: the refusal has to
 	// come back from the server and be shown
@@ -713,6 +730,96 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 	// write succeeded or threw
 	require.NoError(t, additional.Locator(`button:has-text("Copy")`).Click())
 	waitVisible(t, additional.Locator(`button:has-text("Copied!")`))
+}
+
+// TestComment_AdminViewWrapsCleanlyOnAPhone covers #746: on a 320px phone the moderation actions do not
+// fit beside Reply, and they wrapped into a block of their own beside it, with Reply centered against the
+// block and the bullet before its first line; the admin's switches above the form broke the same way, the
+// second one starting its line with a bullet. Now the actions take lines of their own from Reply's edge,
+// the switches move as one under the reader's name, and the bullet that would start a line is clipped.
+// The switches' bullet is not looked for on the screen: their line starts at the frame's edge, which
+// would hide it whether the widget clips it or not
+//
+// Touch emulation matters: a pointer that hovers hides the actions until it hovers over them, and the
+// bullet checks would then pass on a blank row
+func TestComment_AdminViewWrapsCleanlyOnAPhone(t *testing.T) {
+	t.Parallel()
+
+	text := "admin view on a phone " + runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("phone"))
+	postComment(t, authorFrame, text)
+
+	admin := newPageInContext(t, browser, playwright.BrowserNewContextOptions{
+		Viewport: &playwright.Size{Width: 320, Height: 800},
+		IsMobile: new(true),
+		HasTouch: new(true),
+	})
+	adminFrame := openURL(t, admin, threadURL(t))
+	signInDev(t, admin, adminFrame)
+
+	row := actions(adminFrame, text)
+	first := row.Locator(".comment-actions-additional > *").First()
+	waitVisible(t, first)
+	// boxes and the screen are read in the viewport, which the comment sits below
+	require.NoError(t, row.ScrollIntoViewIfNeeded())
+	reply := box(t, row.Locator("> button").First())
+	moved := box(t, first)
+	assert.GreaterOrEqual(t, moved.Y, reply.Y+reply.Height,
+		"the moderation actions should start a line under Reply on a 320px phone, Reply %+v, first action %+v",
+		reply, moved)
+	assert.InDelta(t, reply.X, moved.X, 1,
+		"the line of moderation actions should start at Reply's edge, not indented beside it")
+	assert.True(t, blank(t, admin, moved.X-14, moved.Y, 12, moved.Height),
+		"a bullet is drawn before the line of moderation actions")
+
+	panel := adminFrame.Locator(".auth-panel")
+	require.NoError(t, panel.ScrollIntoViewIfNeeded())
+	user := box(t, panel.Locator(".auth-panel-user"))
+	switches := panel.Locator(".auth-panel-column_separated > *")
+	waitVisible(t, switches.Nth(1))
+	settings, readOnly := box(t, switches.Nth(0)), box(t, switches.Nth(1))
+	assert.GreaterOrEqual(t, settings.Y, user.Y+user.Height,
+		"the admin's switches should move under the reader's name when they do not fit beside it")
+	assert.InDelta(t, settings.Y, readOnly.Y, 1,
+		"the two switches should share a line, the second one at %+v broke away from the first at %+v",
+		readOnly, settings)
+}
+
+// box is the element's place in the viewport, failing the test where it has none
+func box(t *testing.T, loc playwright.Locator) playwright.Rect {
+	t.Helper()
+	b, err := loc.BoundingBox()
+	require.NoError(t, err)
+	require.NotNil(t, b, "the element is not laid out")
+	return *b
+}
+
+// blank reports whether the page draws a single color across the rectangle, so nothing such as a bullet
+// is drawn there. It reads the screen, since a bullet drawn in CSS has no element to find
+func blank(t *testing.T, page playwright.Page, x, y, width, height float64) bool {
+	t.Helper()
+	shot, err := page.Screenshot(playwright.PageScreenshotOptions{
+		Clip: &playwright.Rect{X: x, Y: y, Width: width, Height: height},
+	})
+	require.NoError(t, err)
+	img, _, err := image.Decode(bytes.NewReader(shot))
+	require.NoError(t, err)
+	return uniform(img)
+}
+
+func uniform(img image.Image) bool {
+	b := img.Bounds()
+	r0, g0, b0, _ := img.At(b.Min.X, b.Min.Y).RGBA()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if r, g, bl, _ := img.At(x, y).RGBA(); r != r0 || g != g0 || bl != b0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // TestComment_HeldCommentWithPremoderationOff covers a comment held before PREMODERATION was set to none,
@@ -899,14 +1006,15 @@ func TestComment_ReplyKeepsItsTextWhileTheCommentDrawsAgain(t *testing.T) {
 		require.NoError(t, err)
 		waitText(t, score(frame, text), strconv.Itoa(want+1), "the vote did not count")
 		// the score shows at once, before the answer; the comment draws again with the vote the
-		// store keeps once the answer is in, which is the only state with Vote up disabled and
-		// Vote down enabled: both are disabled while the vote is in flight. The two are read in one
+		// store keeps once the answer is in, which is the only state with Vote up unavailable and
+		// Vote down available: both are unavailable while the vote is in flight. The two are read in one
 		// call, so a change between two reads cannot pass for that state
 		eventually(t, waitTimeout, "the stored vote did not draw the comment again", func() bool {
 			drawn, evalErr := target.Evaluate(`el => {
 				const up = el.querySelector('button[title="Vote up"]');
 				const down = el.querySelector('button[title="Vote down"]');
-				return Boolean(up && down && up.disabled && !down.disabled);
+				const off = (b) => b.getAttribute('aria-disabled') === 'true';
+				return Boolean(up && down && off(up) && !off(down));
 			}`, nil)
 			return evalErr == nil && drawn == true
 		})
@@ -963,4 +1071,37 @@ func TestComment_UnchangedEditSendsNothing(t *testing.T) {
 	frame = reload(t, page)
 	assert.Zero(t, edits.Load(), "saving an unchanged edit sent it to the server")
 	waitVisible(t, comment(frame, text))
+}
+
+// TestComment_AnonymousAuthorIsMarked checks the class a site's custom.css finds the comments of
+// anonymous readers by: on a comment of one, and not on a comment of a reader with an account
+func TestComment_AnonymousAuthorIsMarked(t *testing.T) {
+	t.Parallel()
+
+	url := threadURL(t)
+	registered := "registered " + runID
+	anonymous := "anonymous " + runID
+
+	page := newPage(t)
+	frame := openURL(t, page, url)
+	signInDev(t, page, frame)
+	postComment(t, frame, registered)
+
+	page = newPage(t)
+	frame = openURL(t, page, url)
+	signInAnon(t, page, frame, anonName("anonauthor"))
+	postComment(t, frame, anonymous)
+
+	// as a third reader, signed in as neither
+	page = newPage(t)
+	frame = openURL(t, page, url)
+	classOf := func(text string) []string {
+		loc := comment(frame, text)
+		waitVisible(t, loc)
+		class, err := loc.GetAttribute("class")
+		require.NoError(t, err)
+		return strings.Fields(class)
+	}
+	assert.Contains(t, classOf(anonymous), "comment_anonymous", "the comment of an anonymous reader is not marked")
+	assert.NotContains(t, classOf(registered), "comment_anonymous", "the comment of a reader with an account is marked")
 }

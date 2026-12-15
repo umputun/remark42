@@ -40,6 +40,83 @@ func TestFormatter_FormatText(t *testing.T) {
 			"<p>something <a href=\"https://amp.dw.com/ru/%D0%B8%D0%BB%D0%BE%D0%BD-%D0%BC%D0%B0%D1%81%D0%BA-%D0%BA%D1%83%D0%BF%D0%B8%D0%BB-twitter/a-61590911\" rel=\"nofollow\">https://amp.dw.com/ru/илон-маск-купил-twitter...</a></p>\n!converted", "links",
 		},
 		{
+			"hacked\n\nhttps://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems-updated-december-9-2026/78844",
+			"<p>hacked</p>\n\n<p><a href=\"https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems-updated-december-9-2026/78844\" rel=\"nofollow\">" +
+				"https://discuss.hashicorp.com/t/hcsec-2026-64...</a></p>\n!converted",
+			"address with digits around a slash, not a fraction, and shortened",
+		},
+		{
+			"see https://example.com/a--b/1/2 \"now\" 1/2",
+			"<p>see <a href=\"https://example.com/a--b/1/2\" rel=\"nofollow\">https://example.com/a--b/1/2</a> «now» <sup>1</sup>⁄<sub>2</sub></p>\n!converted",
+			"address as written, the text around it typeset",
+		},
+		{
+			"<https://example.com/a--b/2026/78844>",
+			"<p><a href=\"https://example.com/a--b/2026/78844\" rel=\"nofollow\">https://example.com/a--b/2026/78844</a></p>\n!converted",
+			"address in angle brackets",
+		},
+		{
+			"[https://example.com/a--b](https://example.com/a--b)",
+			"<p><a href=\"https://example.com/a--b\" rel=\"nofollow\">https://example.com/a--b</a></p>\n!converted",
+			"link whose text is its address",
+		},
+		{
+			"https://example.com/?a=1&b=2--3",
+			"<p><a href=\"https://example.com/?a=1&amp;b=2--3\" rel=\"nofollow\">https://example.com/?a=1&amp;b=2--3</a></p>\n!converted",
+			"address with an ampersand, escaped",
+		},
+		{
+			"https://console.example.com/ec2?tab=1&region=us-east-1&copy=2",
+			"<p><a href=\"https://console.example.com/ec2?tab=1®ion=us-east-1©=2\" rel=\"nofollow\">" +
+				"https://console.example.com/ec2?tab=1&amp;region=us-east-1&amp;copy=2</a></p>\n!converted",
+			"address with query parameters that read as entities without a semicolon",
+		},
+		{
+			"<john--doe@example.com>",
+			"<p><a href=\"mailto:john--doe@example.com\" rel=\"nofollow\">john--doe@example.com</a></p>\n!converted",
+			"email address",
+		},
+		{
+			"\"https://example.com/a--b\"\n\n\"`x`\"",
+			"<p>«<a href=\"https://example.com/a--b%22\" rel=\"nofollow\">https://example.com/a—b»</a></p>\n\n<p>«<code>x</code>»</p>\n!converted",
+			"quoted address typeset as before, the quotes after it too",
+		},
+		{
+			"see 'https://example.com/a--b' here",
+			"<p>see ‘<a href=\"https://example.com/a--b&#39;\" rel=\"nofollow\">https://example.com/a—b’</a> here</p>\n!converted",
+			"address in single quotes",
+		},
+		{
+			"read 'https://example.com/Ender's_Game' first\n\n'`x`'",
+			"<p>read ‘<a href=\"https://example.com/Ender&#39;s_Game&#39;\" rel=\"nofollow\">https://example.com/Ender’s_Game’</a> first</p>\n\n<p>‘<code>x</code>’</p>\n!converted",
+			"single-quoted address with an apostrophe typeset as before",
+		},
+		{
+			"see &quot;https://example.com/a--b&quot; here",
+			"<p>see «<a href=\"https://example.com/a--b%22\" rel=\"nofollow\">https://example.com/a—b»</a> here</p>\n!converted",
+			"address in &quot; entities typeset as before",
+		},
+		{
+			"\"see https://example.com/a\"b\n\n\"`x`\"",
+			"<p>«see <a href=\"https://example.com/a%22b\" rel=\"nofollow\">https://example.com/a»b</a></p>\n\n<p>«<code>x</code>»</p>\n!converted",
+			"address with a quote inside typeset as before, the quotes after it too",
+		},
+		{
+			"Did you mean \"https://example.com/a--b\"?",
+			"<p>Did you mean «<a href=\"https://example.com/a--b%22?\" rel=\"nofollow\">https://example.com/a—b»?</a></p>\n!converted",
+			"quoted address with punctuation after it typeset as before",
+		},
+		{
+			"see https://example.com/a``b`` and ``x''",
+			"<p>see <a href=\"https://example.com/a%60%60b%60%60\" rel=\"nofollow\">https://example.com/a”b”</a> and “x”</p>\n!converted",
+			"address with double backticks typeset as before",
+		},
+		{
+			"[a \"quoted\" 1/2 -- text](https://example.com/x)",
+			"<p><a href=\"https://example.com/x\" rel=\"nofollow\">a «quoted» <sup>1</sup>⁄<sub>2</sub> — text</a></p>\n!converted",
+			"link text other than its address typeset",
+		},
+		{
 			"something <img src=\"some.png\"/>  _aaa_",
 			"<p>something <img src=\"some.png\" loading=\"lazy\"/>  <em>aaa</em></p>\n!converted",
 			"lazy image",

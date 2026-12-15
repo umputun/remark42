@@ -4,22 +4,35 @@
 // its focus, caret and undo history while the form redraws.
 
 import { getPreview as fetchPreview, uploadImage as sendImage } from '../../common/api.ts';
-import { classes, element, placeChildren } from '../../common/dom.ts';
+import {
+  classes,
+  element,
+  focusLost,
+  isUnavailable,
+  placeChildren,
+  setUnavailable,
+  SVG_NS,
+  svgElement,
+} from '../../common/dom.ts';
 import { intl } from '../../common/intl.ts';
 import { sizeImages } from '../../common/sized-images.ts';
-import { isEmailSubscription, isRssSubscription, isTelegramSubscription, pageTitle } from '../../common/settings.ts';
+import { replyChannels } from '../../common/reply-channels.ts';
+import { isRssSubscription, pageTitle } from '../../common/settings.ts';
 import { StaticStore } from '../../common/static-store.ts';
 import { errorMessages, extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { mountSignIn } from '../auth/sign-in.ts';
 import { buttonElement } from '../button/button-element.ts';
 import { textareaElement } from '../textarea-element.ts';
+import { announce } from '../../utils/announce.ts';
+import { signInsCompletedHere } from '../../state/user.ts';
 import { mountSubscribeByEmail } from './__subscribe-by-email/subscribe-by-email-element.ts';
 import { mountSubscribeByRss } from './__subscribe-by-rss/subscribe-by-rss-element.ts';
 import { mountSubscribeByTelegram } from './__subscribe-by-telegram/subscribe-by-telegram-element.ts';
 import { messages } from './comment-form.messages.ts';
 import { getPersistedComment, removePersistedComment, updatePersistedComments } from './comment-form.persist.ts';
 import { emojiCompletion } from './emoji-completion.ts';
+import { isSubscribedMessage, messages as lineMessages, repliesMessage } from './subscription-line.ts';
 import { markdownToolbar } from './markdown-toolbar-element.ts';
 import type { Image, User } from '../../common/types.ts';
 
@@ -28,6 +41,9 @@ const IMAGE_MIME = /image\//i;
 const UPLOAD_DELAY = 5000;
 /** a wait for the field to show new text before its caret is placed in it */
 const SETTLE_DELAY = 100;
+
+/** numbers the fields, so each label names its own; the reply form and the main one can be on the page at once */
+let fieldCount = 0;
 
 export interface CommentFormProps {
   /** the comment, reply or page the text is kept under while it is a draft */
@@ -77,6 +93,8 @@ function mounted<T extends { update: (...args: never[]) => void; destroy: () => 
       }
       return current.root;
     },
+    /** the part while it is shown */
+    part: () => current?.part ?? null,
     destroy() {
       current?.part.destroy();
       current = null;
@@ -84,9 +102,16 @@ function mounted<T extends { update: (...args: never[]) => void; destroy: () => 
   };
 }
 
+/**
+ * the form whose sign-in the reader pressed last, and the sign-ins this frame had completed then: the focus moves to
+ * that form's field once a sign-in completes here. A sign-in another frame reports does not count, as Firefox keeps
+ * an unfocused frame's active element where it was, and neither does a form the reader did not sign in from
+ */
+let signInStart: { form: HTMLFormElement; signIns: number } | null = null;
+
 interface CommentFormHandlers {
-  /** sends the text */
-  onSubmit: (text: string, pageTitle: string) => Promise<void>;
+  /** sends the text; a new comment comes back as the server took it */
+  onSubmit: (text: string, pageTitle: string) => Promise<{ pendingApproval?: boolean } | void>;
   /** closes a reply or an edit */
   onCancel?: () => void;
 }
@@ -133,7 +158,8 @@ export function mountCommentForm(
 
   root.setAttribute('data-nosnippet', 'true');
   const form = element('form', { class: formClass(), 'aria-label': intl.formatMessage(messages.newComment) });
-  form.addEventListener('submit', (evt) => send(evt));
+  // the sign-in and subscription forms sit inside this one, and their submits bubble up to it
+  form.addEventListener('submit', (evt) => evt.target === form && send(evt));
   form.addEventListener('dragover', onDragOver);
   form.addEventListener('drop', onDrop);
 
@@ -152,6 +178,10 @@ export function mountCommentForm(
     { onInput, controlled: true },
   );
   const field = area.textarea;
+  field.id = `remark42-comment-field-${++fieldCount}`;
+  // the field's name, read out where the placeholder would be all a screen reader has, and kept
+  // once the reader has typed
+  const fieldLabel = element('label', { class: 'comment-form-label', for: field.id });
   field.addEventListener('keydown', onKeyDown);
   field.addEventListener('paste', onPaste);
   // the text the field was last sized for
@@ -168,7 +198,7 @@ export function mountCommentForm(
   const actions = element('div', { class: 'comment-form-actions' });
   const previewButton = buttonElement({ kind: 'secondary', size: 'large', className: 'comment-form-button' });
   previewButton.textContent = intl.formatMessage(messages.preview);
-  previewButton.addEventListener('click', () => getPreview());
+  previewButton.addEventListener('click', () => isUnavailable(previewButton) || getPreview());
   const submitButton = buttonElement({
     kind: 'primary',
     size: 'large',
@@ -190,12 +220,44 @@ export function mountCommentForm(
     (Array.isArray(tip) ? tip : [tip]).map((part) => (part instanceof Node ? part : String(part))),
   );
 
-  const subscribeBy = document.createTextNode(`${intl.formatMessage(messages.subscribeBy)} `);
-  const or = ` ${intl.formatMessage(messages.subscribeOr)} `;
-  const orBeforeEmail = document.createTextNode(or);
-  const orBeforeTelegram = document.createTextNode(or);
+  const replies = element('div', { class: 'comment-form-replies' });
+  const tick = svgElement(
+    'svg',
+    {
+      class: 'comment-form-replies-icon',
+      width: '11',
+      height: '9',
+      viewBox: '0 0 11 9',
+      xmlns: SVG_NS,
+      'aria-hidden': 'true',
+    },
+    [
+      svgElement('path', {
+        d: 'M1 4.5l3 3 6-6.5',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '1.8',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      }),
+    ],
+  );
+  const feed = element('div', { class: 'comment-form-feed' });
+  /** what each sentence was last drawn from, so a redraw that changes nothing keeps its nodes */
+  let drawnReplies: unknown[] = [];
+  let drawnFeed: unknown[] = [];
 
   const signIn = mounted((node) => mountSignIn(node));
+  /** the sign-in form as the last render placed it */
+  let signInShown: HTMLDivElement | null = null;
+  // the focus entering a form's sign-in counts as a press: a token pasted from the keyboard makes no click
+  for (const type of ['click', 'submit', 'focusin']) {
+    form.addEventListener(type, (evt) => {
+      if (signInShown?.contains(evt.target as Node)) {
+        signInStart = { form, signIns: signInsCompletedHere() };
+      }
+    });
+  }
   const rssSubscription = mounted((node) => mountSubscribeByRss(node, props.user));
   const emailSubscription = mounted((node) => mountSubscribeByEmail(node, props.user));
   const telegramSubscription = mounted((node) => mountSubscribeByTelegram(node, props.user));
@@ -247,6 +309,11 @@ export function mountCommentForm(
   }
 
   async function onPaste(evt: ClipboardEvent) {
+    // the field is read-only while a comment is sent or an image uploads, and keeps the focus
+    if (state.isDisabled) {
+      evt.preventDefault();
+      return;
+    }
     if (imagesDisabled()) {
       return;
     }
@@ -260,7 +327,7 @@ export function mountCommentForm(
   async function send(evt?: Event) {
     const { text } = state;
     evt?.preventDefault();
-    if (!text || !text.trim()) {
+    if (state.isDisabled || !text || !text.trim()) {
       return;
     }
     // the Send button is drawn for a signed-in reader only, while the keyboard shortcut works in a
@@ -278,12 +345,15 @@ export function mountCommentForm(
       setState({ preview: null });
       return;
     }
+    // the field keeps the focus while the comment is sent, so no blur closes the emoji list
+    completion?.close();
     setState({ isDisabled: true, isErrorShown: false, text });
     // a string only: until iframe.html sets the global, the name resolves to an element of the
     // document with that id, which a comment's markup can carry
     const hostPageTitle = typeof window.remark42HostPageTitle === 'string' ? window.remark42HostPageTitle : '';
+    let sent: { pendingApproval?: boolean } | void;
     try {
-      await onSubmit(text, pageTitle || hostPageTitle);
+      sent = await onSubmit(text, pageTitle || hostPageTitle);
     } catch (err) {
       setState({
         isDisabled: false,
@@ -294,6 +364,13 @@ export function mountCommentForm(
     }
     removePersistedComment(props.id);
     setState({ isDisabled: false, preview: null, text: '' });
+    // the comment appears where the reader is not looking, and a reply's form goes with the reply
+    const held = Boolean(sent && sent.pendingApproval);
+    if (props.mode === 'edit') {
+      announce(intl.formatMessage(held ? messages.savedHeld : messages.saved));
+    } else {
+      announce(intl.formatMessage(held ? messages.postedHeld : messages.posted));
+    }
   }
 
   function getPreview() {
@@ -380,12 +457,15 @@ export function mountCommentForm(
   }
 
   async function uploadImages(files: File[]) {
-    if (!canUpload()) {
+    if (!canUpload() || state.isDisabled) {
       return;
     }
     // a human-readable size limit, such as 5.00MB
     const maxImageSize = `${(StaticStore.config.max_image_size / 1024 / 1024).toFixed(2)}MB`;
 
+    // the field keeps the focus while the images upload, so no blur closes the emoji list: a key that picks
+    // from it would move the text the placeholders are put into
+    completion?.close();
     setState({
       errorLock: true,
       errorMessage: null,
@@ -443,32 +523,82 @@ export function mountCommentForm(
   }
 
   /**
-   * The subscriptions after the markdown tip, as text and their dropdowns: none when the page
-   * turned them all off, and null when they are not wanted, which takes down any that were shown.
+   * Fills a sentence with its text and its controls, the tag of each control in the message
+   * becoming the control with the tagged text on it. Kept as it is while nothing it is drawn from
+   * changed, so an open panel stays where it is.
    */
-  function renderSubscriptions(wanted: boolean) {
-    const { config } = StaticStore;
-    const byEmail = Boolean(config.email_notifications && isEmailSubscription);
-    const byTelegram = Boolean(config.telegram_notifications && isTelegramSubscription);
-    const byRss = isRssSubscription;
+  function fillSentence(
+    node: HTMLDivElement,
+    drawn: unknown[],
+    key: keyof typeof lineMessages,
+    controls: Record<string, { root: HTMLDivElement | null; retitle: (title: string) => void }>,
+    lead: Node[] = [],
+  ): unknown[] {
+    const from = [key, props.user, ...Object.values(controls).map((control) => control.root)];
+    if (from.length === drawn.length && from.every((value, i) => value === drawn[i])) {
+      return drawn;
+    }
+    const handlers: Record<string, (chunk: string) => Node> = {};
+    for (const [tag, control] of Object.entries(controls)) {
+      handlers[tag] = (chunk) => {
+        control.retitle(chunk);
+        return control.root as HTMLDivElement;
+      };
+    }
+    const text = intl.formatMessage(lineMessages[key], handlers);
+    const parts = (Array.isArray(text) ? text : [text]).map((part) =>
+      part instanceof Node ? part : document.createTextNode(String(part))
+    );
+    placeChildren(node, [...lead, ...parts]);
+    return from;
+  }
 
-    const rssRoot = rssSubscription.place(wanted && byRss, (part) => part.update(props.user));
-    const emailRoot = emailSubscription.place(wanted && byEmail, (part) => part.update(props.user));
-    const telegramRoot = telegramSubscription.place(wanted && byTelegram, (part) => part.update(props.user));
+  /**
+   * The sentences after the markdown tip: replies to the reader by email or Telegram, in the form
+   * of a new comment and of a reply, and the page's feed, in the form of a new comment only. None
+   * when the page turned them all off, and null when they are not wanted, which takes down any
+   * controls that were shown.
+   */
+  function renderSubscriptions(mode: CommentFormProps['mode'] | 'none') {
+    const { user } = props;
+    const main = mode === 'main';
+    const wanted = main || mode === 'reply';
+    const { email: byEmail, telegram: byTelegram } = replyChannels();
+    const byRss = main && isRssSubscription;
+
+    const rssRoot = rssSubscription.place(wanted && byRss, (part) => part.update(user));
+    const emailRoot = emailSubscription.place(wanted && byEmail, () => undefined);
+    const telegramRoot = telegramSubscription.place(wanted && byTelegram, () => undefined);
     if (!wanted) {
+      drawnReplies = [];
+      drawnFeed = [];
       return null;
     }
-    if (!byRss && !byEmail && !byTelegram) {
-      return [];
+
+    const sentences: Node[] = [];
+    const key = repliesMessage({
+      email: byEmail,
+      telegram: byTelegram,
+      emailOn: Boolean(user?.email_subscription),
+      telegramOn: Boolean(user?.telegram_subscription),
+    });
+    if (key) {
+      const subscribed = isSubscribedMessage(key);
+      drawnReplies = fillSentence(replies, drawnReplies, key, {
+        email: { root: emailRoot, retitle: (title) => emailSubscription.part()?.update(user, title) },
+        telegram: { root: telegramRoot, retitle: (title) => telegramSubscription.part()?.update(user, title) },
+      }, subscribed ? [tick] : []);
+      sentences.push(replies);
+    } else {
+      drawnReplies = [];
     }
-    return [
-      subscribeBy,
-      rssRoot,
-      byRss && byEmail ? orBeforeEmail : null,
-      emailRoot,
-      (byRss && byTelegram) || (byEmail && byTelegram) ? orBeforeTelegram : null,
-      telegramRoot,
-    ].filter((node) => node !== null);
+    if (byRss) {
+      drawnFeed = fillSentence(feed, drawnFeed, 'feed', { rss: { root: rssRoot, retitle: () => undefined } });
+      sentences.push(feed);
+    } else {
+      drawnFeed = [];
+    }
+    return sentences;
   }
 
   function renderErrors() {
@@ -522,10 +652,19 @@ export function mountCommentForm(
     // top-level comment or a reply, so its placeholder matches whichever one it already is
     const replyPlaceholder = mode === 'reply' || (mode === 'edit' && props.isReply);
     field.placeholder = intl.formatMessage(replyPlaceholder ? messages.replyPlaceholder : messages.placeholder);
+    fieldLabel.textContent = intl.formatMessage(replyPlaceholder ? messages.replyFieldLabel : messages.fieldLabel);
+    // each form on the page has a name of its own
+    form.setAttribute(
+      'aria-label',
+      intl.formatMessage(mode === 'reply' ? messages.reply : mode === 'edit' ? messages.editForm : messages.newComment),
+    );
     if (!cutPending && field.value !== state.text) {
       field.value = state.text;
     }
-    field.disabled = state.isDisabled;
+    // while a comment is sent or an image uploads, the field takes no typing and the buttons no press, and
+    // whichever of them has the focus keeps it
+    field.readOnly = state.isDisabled;
+    setUnavailable(field, state.isDisabled);
     if (config.emoji_enabled) {
       completion ??= emojiCompletion(field);
     } else if (completion) {
@@ -535,23 +674,39 @@ export function mountCommentForm(
     const charactersLeft = config.max_comment_size - state.text.length;
     counter.textContent = String(charactersLeft);
     const emojiList = completion?.openList();
-    placeChildren(fieldWrapper, [field, ...(emojiList ? [emojiList] : []), ...(charactersLeft < 100 ? [counter] : [])]);
+    placeChildren(fieldWrapper, [
+      fieldLabel,
+      field,
+      ...(emojiList ? [emojiList] : []),
+      ...(charactersLeft < 100 ? [counter] : []),
+    ]);
 
-    // the buttons, or the sign-in form for a guest
+    // the buttons, or the sign-in form for a guest. A reader who signs in from the keyboard goes on to
+    // the field, as the sign-in form they were in goes
+    const doc = form.ownerDocument;
+    const signedInHere = Boolean(user && signInStart?.form === form && signInsCompletedHere() > signInStart.signIns);
+    const signInHadFocus = signedInHere && Boolean(signInShown?.contains(doc.activeElement) || focusLost(doc));
+    // the reader this form shows has signed in: the press is spent, whether or not the focus moved
+    if (user && signInStart?.form === form) {
+      signInStart = null;
+    }
     const signInRoot = signIn.place(!user, (part) => part.update());
+    signInShown = signInRoot;
     if (user) {
-      previewButton.disabled = state.isDisabled;
+      setUnavailable(previewButton, state.isDisabled);
       const labels = { main: messages.send, edit: messages.save, reply: messages.reply };
       submitButton.textContent = state.buttonText || intl.formatMessage(labels[mode || 'main']);
-      submitButton.disabled = state.isDisabled;
+      setUnavailable(submitButton, state.isDisabled);
       placeChildren(buttons, simple ? [submitButton] : [previewButton, submitButton]);
-      const subscriptions = renderSubscriptions(mode === 'main');
-      if (subscriptions) {
-        placeChildren(rss, [markdownTip, ...subscriptions]);
+      const subscriptions = renderSubscriptions(mode ?? 'none');
+      // the form of a new comment keeps its markdown tip; a reply form only gains the line about replies
+      const footer = subscriptions === null ? null : mode === 'reply' ? subscriptions : [markdownTip, ...subscriptions];
+      if (footer) {
+        placeChildren(rss, footer);
       }
-      placeChildren(actions, subscriptions ? [buttons, rss] : [buttons]);
+      placeChildren(actions, footer && footer.length > 0 ? [buttons, rss] : [buttons]);
     } else {
-      renderSubscriptions(false);
+      renderSubscriptions('none');
       placeChildren(actions, [signInRoot as HTMLDivElement, markdownTip]);
     }
 
@@ -574,12 +729,21 @@ export function mountCommentForm(
       sizedFor = state.text;
       area.resize();
     }
+    if (signInHadFocus && field.isConnected) {
+      field.focus();
+    }
   }
 
   render();
   root.append(form);
   sizedFor = state.text;
   area.resize();
+  // a browser honours autofocus as a document loads, and on a field added later only while nothing
+  // else has the focus: Reply pressed from the keyboard keeps it, and the reader would have to find
+  // the field. Only a field on the page can take it
+  if (props.autofocus && field.isConnected) {
+    field.focus();
+  }
 
   return {
     /**

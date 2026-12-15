@@ -9,6 +9,14 @@
   </config>
   <rules>
     <state name="root">
+      <rule pattern="(union)(\s+)([^\W\d]\w*)">
+        <bygroups>
+          <token type="KeywordDeclaration"/>
+          <token type="TextWhitespace"/>
+          <token type="NameClass"/>
+        </bygroups>
+        <push state="union"/>
+      </rule>
       <rule words="query mutation subscription fragment scalar implements interface union enum input type" suffix="\b">
         <token type="KeywordDeclaration"/>
         <push state="type"/>
@@ -38,6 +46,10 @@
         <token type="Punctuation"/>
         <push state="type"/>
       </rule>
+      <rule pattern="&amp;">
+        <token type="Punctuation"/>
+        <push state="type"/>
+      </rule>
       <rule pattern="[\(\)\{\}\[\],!\|=]">
         <token type="Punctuation"/>
       </rule>
@@ -61,6 +73,73 @@
       </rule>
       <rule pattern="#[^\r\n]*">
         <token type="Comment"/>
+      </rule>
+    </state>
+    <state name="union">
+      <rule pattern="[\r\n\s]+">
+        <token type="TextWhitespace"/>
+      </rule>
+      <rule pattern="#[^\r\n]*">
+        <token type="Comment"/>
+      </rule>
+      <rule pattern="\@\w+">
+        <token type="NameDecorator"/>
+      </rule>
+      <rule pattern="\(">
+        <token type="Punctuation"/>
+        <push state="union-directive-arguments"/>
+      </rule>
+      <rule pattern="=">
+        <token type="Punctuation"/>
+        <push state="union-member"/>
+      </rule>
+      <rule>
+        <pop depth="1"/>
+      </rule>
+    </state>
+    <state name="union-directive-arguments">
+      <rule pattern="\)">
+        <token type="Punctuation"/>
+        <pop depth="1"/>
+      </rule>
+      <rule pattern=":">
+        <token type="Punctuation"/>
+      </rule>
+      <rule>
+        <include state="root"/>
+      </rule>
+    </state>
+    <state name="union-member">
+      <rule pattern="[\r\n\s]+">
+        <token type="TextWhitespace"/>
+      </rule>
+      <rule pattern="#[^\r\n]*">
+        <token type="Comment"/>
+      </rule>
+      <rule pattern="\|">
+        <token type="Punctuation"/>
+      </rule>
+      <rule pattern="[^\W\d]\w*">
+        <token type="NameClass"/>
+        <push state="union-separator"/>
+      </rule>
+      <rule>
+        <pop depth="2"/>
+      </rule>
+    </state>
+    <state name="union-separator">
+      <rule pattern="[\r\n\s]+">
+        <token type="TextWhitespace"/>
+      </rule>
+      <rule pattern="#[^\r\n]*">
+        <token type="Comment"/>
+      </rule>
+      <rule pattern="\|">
+        <token type="Punctuation"/>
+        <pop depth="1"/>
+      </rule>
+      <rule>
+        <pop depth="3"/>
       </rule>
     </state>
     <state name="type">

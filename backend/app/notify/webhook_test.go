@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -116,7 +117,40 @@ func TestWebhook_String(t *testing.T) {
 	assert.NotNil(t, wh)
 
 	str := wh.String()
-	assert.Equal(t, "webhook notification with timeout 5m0s to https://example.org/webhook", str)
+	assert.Equal(t, "webhook notification with timeout 5m0s to https://example.org", str, "the path stays out")
+}
+
+// the path and the query of a webhook URL are often its secret, so neither the name of the destination nor the
+// error of a failed delivery, both of which are logged, carries them
+func TestWebhook_URLSecretNotLogged(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	host := ts.URL
+	ts.Close() // a request to it fails, and the http client's error names the URL
+
+	for _, tt := range []struct{ hookURL, shown string }{
+		{host + "/services/T000/B000/secret-in-path?token=secret-in-query", host},
+		{host + "/services/secret in path?token=secret in query", host},       // the client spells this one differently
+		{host + "/services/secret-in-path?token=secret\"in-query", host},      // and the error quotes this one
+		{host + "/services/T000/B000/secret-in-path\n", "the configured URL"}, // as read from a file, it can't be parsed
+	} {
+		wh, err := NewWebhook(WebhookParams{URL: tt.hookURL})
+		require.NoError(t, err)
+		assert.Equal(t, "webhook notification with timeout 5s to "+tt.shown, wh.String(), tt.hookURL)
+
+		err = wh.Send(context.Background(), Request{Comment: store.Comment{Text: "test"}})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), tt.shown, "what is shown tells which destination failed")
+		assert.NotContains(t, err.Error(), "secret")
+		assert.NotContains(t, err.Error(), "token")
+		var urlErr *url.Error
+		assert.ErrorAs(t, err, &urlErr, "the cause stays reachable")
+	}
+
+	wh, err := NewWebhook(WebhookParams{URL: "::not a url/secret"})
+	require.NoError(t, err)
+	assert.NotContains(t, wh.String(), "secret")
 }
 
 // a comment held for premoderation is announced without its text, and a custom template can't read the

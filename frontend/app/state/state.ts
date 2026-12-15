@@ -17,6 +17,7 @@ import type { BlockedUser, Comment, CommentMode, PostInfo, Sorting, Theme, User 
 import { LS_SORT_KEY } from '../common/constants.ts';
 import { defaultSort, theme } from '../common/settings.ts';
 import { getItem } from '../common/local-storage.ts';
+import { parseSorting } from '../common/sorting.ts';
 
 /** where the loaded part of the thread ends */
 export interface CommentsPage {
@@ -59,7 +60,14 @@ export interface State {
   info: PostInfo;
   /** threads the reader collapsed (true) or expanded (false) by hand */
   collapsedThreads: Record<Comment['id'], boolean>;
+  /**
+   * the newest comment's time the post had when the reader last read its thread on this device;
+   * the comments after it are new. Null on the first visit and until the reader is known
+   */
+  lastVisit: string | null;
   comments: CommentsState;
+  /** the comment the reader has just posted that holds the offer of a subscription to replies */
+  subscriptionOffer: Comment['id'] | null;
 }
 
 export function createState(): State {
@@ -70,8 +78,11 @@ export function createState(): State {
     theme,
     info: { url: '', count: 0, read_only: false, first_time: '', last_time: '' },
     collapsedThreads: {},
+    lastVisit: null,
     comments: {
-      sort: (getItem(LS_SORT_KEY) as Sorting) || defaultSort,
+      // the stored value is whatever the browser holds, and one the picker does not offer would go
+      // to the server as it is
+      sort: parseSorting(getItem(LS_SORT_KEY)) ?? defaultSort,
       isFetching: false,
       loadError: null,
       page: { countLeft: 0, lastComment: '', loaded: 0, undeleted: 0 },
@@ -82,6 +93,7 @@ export function createState(): State {
       pinnedComments: [],
       revision: 0,
     },
+    subscriptionOffer: null,
   };
 }
 

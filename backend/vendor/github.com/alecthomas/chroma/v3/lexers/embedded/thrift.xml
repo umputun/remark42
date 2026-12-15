@@ -129,7 +129,7 @@
       <rule pattern="#.*$">
         <token type="Comment"/>
       </rule>
-      <rule pattern="//.*?\n">
+      <rule pattern="//.*?(?:\n|$)">
         <token type="Comment"/>
       </rule>
       <rule pattern="/\*[\w\W]*?\*/">

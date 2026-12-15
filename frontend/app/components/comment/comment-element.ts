@@ -19,17 +19,22 @@ import {
   type User,
 } from '../../common/types.ts';
 import * as comments from '../../state/comments.ts';
+import { setCollapse } from '../../state/thread.ts';
 import * as users from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
+import { rememberProfileOpener } from '../../utils/profile-opener.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
 import { verificationIcon } from '../icons.ts';
 import { type CommentFormProps, mountCommentForm } from '../comment-form/comment-form-element.ts';
 import { getBlockingDurations } from './getBlockingDurations.ts';
 import { mountVotes } from './votes.ts';
+import { isSchemaItem, SCHEMA_COMMENT, SCHEMA_PERSON } from './schema-item.ts';
 import { type ActionsProps, mountActions } from './actions.ts';
 import { mountConfirmDialog } from '../confirm-dialog/confirm-dialog.ts';
+import { mountSubscriptionOffer } from '../subscription-offer/subscription-offer.ts';
+import { closeSubscriptionOffer, declineSubscriptionOffer } from '../../state/subscription-offer.ts';
 
 // the controls the keyboard can be returned to after an inline question
 const FOCUSABLE =
@@ -57,8 +62,27 @@ export interface CommentProps {
   /** a copy shown outside the thread, with no id of its own */
   disabled?: boolean;
   collapsed?: boolean;
+  /** the replies the folded thread hides, at every depth */
+  collapsedReplies?: number;
+  /** posted since the reader last read the thread on this device */
+  isNew?: boolean;
+  /** the comment holds the offer of a subscription to replies, made after the reader posted it */
+  subscriptionOffer?: boolean;
   level?: number;
   mix?: string;
+  /** the ids of the direct replies drawn on the page, separated by spaces, which its schema.org item lists as its comments */
+  replyIds?: string;
+  /** the comment it replies to is a schema.org item, which lists this one among its comments */
+  parentItem?: boolean;
+}
+
+/** sets an attribute, or removes it for null, touching the node only when it changes */
+function setAttr(node: Element, name: string, value: string | null) {
+  if (value === null) {
+    node.removeAttribute(name);
+  } else if (node.getAttribute(name) !== value) {
+    node.setAttribute(name, value);
+  }
 }
 
 /** @param root  an empty article; its attributes and children are this component's */
@@ -85,7 +109,10 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const titleLink = element('a', { class: 'comment-title-link' });
   const title = element('div', { class: 'comment-title' }, [titleLink]);
 
+  // the author, the time and the score, in the comment's header. data-nosnippet keeps them out of
+  // search snippets, and search engines read it on a div, a span or a section only
   const info = element('div', { class: 'comment-info', 'data-nosnippet': 'true' });
+  const header = element('header', {}, [info]);
 
   const avatarBox = element('div', { class: 'comment-avatar' });
   // made when it is first shown: a collapsed comment or one in a profile shows none
@@ -129,22 +156,44 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
   const hiddenNote = element('div', { class: 'comment-hidden-note', 'data-nosnippet': 'true' }, [say('hiddenComment')]);
 
+  // what a folded comment shows in place of its text, so that it does not read as an empty comment.
+  // It opens the thread for the pointer, as the line beside the thread does; the keyboard and a
+  // screen reader have the thread's own button, which says whether it is folded
+  const collapsedNote = element('div', {
+    class: 'comment-collapsed-note',
+    'aria-hidden': 'true',
+    'data-nosnippet': 'true',
+  });
+  collapsedNote.addEventListener('click', () => setCollapse(props.data.id, false));
+
   const body = element('div', { class: 'comment-body' });
   const text = element('div', { class: 'comment-text raw-content', dir: 'auto' });
   let textHtml: string | undefined;
 
-  let votes: { root: HTMLSpanElement; votes: ReturnType<typeof mountVotes> } | undefined;
+  let votes: { root: HTMLDivElement; votes: ReturnType<typeof mountVotes> } | undefined;
   let actions: { root: HTMLDivElement; actions: ReturnType<typeof mountActions> } | undefined;
   /** the question asked inline, with the action it guards and the control the reader asked it from */
   let confirmation: { message: string; action: () => unknown; opener: HTMLElement | null } | undefined;
   let dialog: { root: HTMLDivElement; dialog: ReturnType<typeof mountConfirmDialog> } | undefined;
+  let offer: { root: HTMLDivElement; offer: ReturnType<typeof mountSubscriptionOffer> } | undefined;
   let form:
     | {
       mode: CommentMode;
       root: HTMLDivElement;
       form?: ReturnType<typeof mountCommentForm>;
+      /** the control the form was opened with */
+      opener: HTMLElement | null;
+      /** whether the form takes the focus as it mounts: opened by the reader, not drawn again with the comment */
+      focusField: boolean;
     }
     | undefined;
+  /**
+   * whether the reader opened the form with Reply or Edit on this comment, so its field takes the focus. A comment
+   * drawn again with its form open, after a change of sort or a fold above it, leaves the focus where it is
+   */
+  let formRequested = false;
+  /** the opener of a form that closed with the focus in it, until the focus is given back */
+  let formClosedFrom: HTMLElement | null | undefined;
 
   function deadlineFor(p: CommentProps) {
     // the reader is taken from the props the deadline is computed for: a comment stays mounted
@@ -193,10 +242,12 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   }
 
   function toggleReplying() {
+    formRequested = props.editMode !== CommentMode.Reply;
     setReplyEditState(props.editMode === CommentMode.Reply ? CommentMode.None : CommentMode.Reply);
   }
 
   function toggleEditing() {
+    formRequested = props.editMode !== CommentMode.Edit;
     setReplyEditState(props.editMode === CommentMode.Edit ? CommentMode.None : CommentMode.Edit);
   }
 
@@ -205,6 +256,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     // shows and nothing else of the record, which for an admin holds the commenter's IP hash. Nor
     // does it say whether the author is the reader: the profile frame asks this frame that itself
     const { id, name, picture, website } = props.data.user;
+    rememberProfileOpener(username);
     postMessageToParent({ profile: { id, name, picture, ...(website ? { website } : {}), token: issueReaderToken() } });
   }
 
@@ -313,10 +365,13 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       // only the first letter is lowered, so the label reads mid-sentence while languages that
       // capitalise nouns, such as German, keep them capitalised
       const duration = blockDuration.label;
-      const question = say('blockUser', {
-        userName: author.name,
-        duration: duration.charAt(0).toLowerCase() + duration.slice(1),
-      });
+      // a permanent block deletes the author's comments on the site too, which the question says
+      const question = ttl === 'permanently'
+        ? say('blockUserPermanently', { userName: author.name })
+        : say('blockUser', {
+          userName: author.name,
+          duration: duration.charAt(0).toLowerCase() + duration.slice(1),
+        });
       confirmThen(question, () => users.blockUser(author.id, author.name, ttl));
     }, BLOCK_WAIT_MS);
   }
@@ -408,7 +463,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         user: props.user,
         mode: 'reply',
         mix: 'comment-input',
-        autofocus: true,
+        autofocus: Boolean(form?.focusField),
       }
       : {
         id: o.id,
@@ -418,7 +473,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         isReply: Boolean(o.pid),
         mix: 'comment-input',
         errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
-        autofocus: true,
+        autofocus: Boolean(form?.focusField),
       };
     return p;
   }
@@ -428,15 +483,17 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     return mode === CommentMode.Reply
       ? {
         onSubmit: async (value: string, pageTitle: string) => {
-          await comments.addComment(value, pageTitle, props.data.id);
+          const added = await comments.addComment(value, pageTitle, props.data.id);
           setReplyEditState(CommentMode.None);
+          return added;
         },
         onCancel: toggleReplying,
       }
       : {
         onSubmit: async (value: string) => {
-          await comments.updateComment(props.data.id, value);
+          const saved = await comments.updateComment(props.data.id, value);
           setReplyEditState(CommentMode.None);
+          return saved;
         },
         onCancel: toggleEditing,
       };
@@ -447,6 +504,11 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     const mode = props.editMode ?? CommentMode.None;
     const wanted = props.view === 'main' && mode !== CommentMode.None ? mode : CommentMode.None;
     if (form && form.mode !== wanted) {
+      // a form that goes while it holds the focus, sent, cancelled or closed with Escape, gives it back
+      // to the control it was opened with once it is off the page
+      if (form.root.contains(root.ownerDocument.activeElement)) {
+        formClosedFrom = form.opener;
+      }
       form.form?.destroy();
       form = undefined;
     }
@@ -458,8 +520,12 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       return;
     }
     // mounted by mountPlacedForm once its element is on the page: the form sizes its field to the
-    // text when it mounts, and a detached field has no height to measure
-    form = { mode: wanted, root: element('div') };
+    // text when it mounts, and a detached field has no height to measure. Reply or Edit has the
+    // focus as the form opens, save in Safari, which focuses no button on a click
+    const active = root.ownerDocument.activeElement;
+    const opener = active instanceof HTMLElement && actions?.root.contains(active) ? active : null;
+    form = { mode: wanted, root: element('div'), opener, focusField: formRequested };
+    formRequested = false;
   }
 
   /** mounts a form placeForm made, now that its element is on the page */
@@ -468,6 +534,39 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       return;
     }
     form.form = mountCommentForm(form.root, formProps(form.mode), formHandlers(form.mode));
+  }
+
+  /** the offer of a subscription under the comment the reader has just posted, in the thread only */
+  function placeOffer() {
+    if (!(props.subscriptionOffer && props.view === 'main' && !props.collapsed && !props.data.delete)) {
+      offer?.offer.destroy();
+      offer = undefined;
+      return;
+    }
+    const offerProps = { id: props.data.id, user: props.user };
+    if (offer) {
+      offer.offer.update(offerProps);
+      return;
+    }
+    const offerRoot = element('div');
+    offer = {
+      root: offerRoot,
+      // the box leaves with the control the keyboard was on, which then goes to the comment's actions
+      offer: mountSubscriptionOffer(offerRoot, offerProps, {
+        onClose: (keyboard) => {
+          closeSubscriptionOffer();
+          if (keyboard) {
+            restoreFocus(null);
+          }
+        },
+        onDecline: (keyboard) => {
+          declineSubscriptionOffer();
+          if (keyboard) {
+            restoreFocus(null);
+          }
+        },
+      }),
+    };
   }
 
   function placeVotes() {
@@ -487,7 +586,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       votes.votes.update(votesProps);
       return;
     }
-    const votesRoot = element('span');
+    // the buttons and the score are blocks, which a span may not hold
+    const votesRoot = element('div');
     votes = { root: votesRoot, votes: mountVotes(votesRoot, votesProps) };
   }
 
@@ -605,6 +705,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       setId(id);
       destroyParts();
       placeChildren(root, [hiddenNote]);
+      describe(false, false);
       return;
     }
 
@@ -626,7 +727,9 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     const rootClass = classes(
       'comment',
       viewClass,
+      isUserAnonymous(o.user) && 'comment_anonymous',
       isUseless && 'comment_useless',
+      props.view === 'main' && props.isNew && 'comment_new',
       props.view === 'main' && isReplying && 'comment_replying',
       props.view === 'main' && isEditing && 'comment_editing',
       props.collapsed && 'comment_collapsed',
@@ -716,7 +819,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       infoParts.push(votes.root);
     }
     placeChildren(info, infoParts);
-    top.push(info);
+    top.push(header);
 
     const bodyParts: Node[] = [];
     if (!props.collapsed || props.view === 'pinned') {
@@ -735,6 +838,12 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         text.removeAttribute('data-nosnippet');
       }
       bodyParts.push(text);
+    } else if (props.view === 'main') {
+      const replies = props.collapsedReplies ?? 0;
+      collapsedNote.textContent = replies > 0
+        ? say('collapsedThread', { count: String(replies) })
+        : say('collapsedComment');
+      bodyParts.push(collapsedNote);
     }
     placeActions();
     if (actions) {
@@ -743,6 +852,10 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     placeDialog();
     if (dialog) {
       bodyParts.push(dialog.root);
+    }
+    placeOffer();
+    if (offer) {
+      bodyParts.push(offer.root);
     }
     placeChildren(body, bodyParts);
     top.push(body);
@@ -754,6 +867,38 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
     placeChildren(root, top);
     mountPlacedForm();
+    // the copies in the pinned block and in a profile are not described: the thread holds the
+    // comment itself
+    describe(props.view === 'main' && !props.disabled && isSchemaItem(o), bodyParts.includes(text));
+    if (formClosedFrom !== undefined) {
+      const opener = formClosedFrom;
+      formClosedFrom = undefined;
+      restoreFocus(opener);
+    }
+  }
+
+  /**
+   * Describes the comment with schema.org microdata, or takes the description off: a Comment with
+   * its author, the time it was written, its address and its text. A reply stands beside the
+   * comment it answers, not inside it, so the comment answered names its replies by id
+   *
+   * @param withText  the text is on the page; a folded comment's is not
+   */
+  function describe(item: boolean, withText: boolean) {
+    const replies = item && props.replyIds
+      ? props.replyIds.split(' ').map((reply) => `${COMMENT_NODE_CLASSNAME_PREFIX}${reply}`)
+      : [];
+    setAttr(root, 'itemscope', item ? '' : null);
+    setAttr(root, 'itemtype', item ? SCHEMA_COMMENT : null);
+    setAttr(root, 'itemprop', item && props.parentItem ? 'comment' : null);
+    setAttr(root, 'itemref', replies.length > 0 ? replies.join(' ') : null);
+    setAttr(user, 'itemprop', item ? 'author' : null);
+    setAttr(user, 'itemscope', item ? '' : null);
+    setAttr(user, 'itemtype', item ? SCHEMA_PERSON : null);
+    setAttr(username, 'itemprop', item ? 'name' : null);
+    setAttr(time, 'itemprop', item ? 'url' : null);
+    setAttr(timeText, 'itemprop', item && timeText.hasAttribute('datetime') ? 'dateCreated' : null);
+    setAttr(text, 'itemprop', item && withText ? 'text' : null);
   }
 
   function setId(id: string | undefined) {
@@ -775,6 +920,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     dialog = undefined;
     form?.form?.destroy();
     form = undefined;
+    offer?.offer.destroy();
+    offer = undefined;
   }
 
   render();
@@ -813,9 +960,20 @@ const messages = defineMessages({
   verifyUser: { id: 'comment.verify-user', defaultMessage: 'Do you want to verify {userName}?' },
   unverifyUser: { id: 'comment.unverify-user', defaultMessage: 'Do you want to unverify {userName}?' },
   blockUser: { id: 'comment.block-user', defaultMessage: 'Do you want to block {userName} {duration}?' },
+  // the settings list asks the same, in the same words
+  blockUserPermanently: {
+    id: 'settings.block-user-permanently',
+    defaultMessage:
+      'Do you want to block {userName} permanently? A permanent block deletes all of their comments on this site.',
+  },
   unblockUser: { id: 'comment.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
   deletedComment: { id: 'comment.deleted-comment', defaultMessage: 'This comment was deleted' },
   hiddenComment: { id: 'comment.hidden-comment', defaultMessage: 'Comment by a user you have hidden' },
+  collapsedComment: { id: 'comment.collapsed', defaultMessage: 'Collapsed. Show the comment' },
+  collapsedThread: {
+    id: 'comment.collapsed-thread',
+    defaultMessage: 'Collapsed. Show the comment and its replies ({count})',
+  },
   toggleVerification: { id: 'comment.toggle-verification', defaultMessage: 'Toggle verification' },
   verifiedUser: { id: 'comment.verified-user', defaultMessage: 'Verified user' },
   unverifiedUser: { id: 'comment.unverified-user', defaultMessage: 'Unverified user' },

@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/sha1" //nolint:gosec // the auth library's id scheme
+	"errors"
 	"html"
 	"io"
 	"net/http"
@@ -222,6 +223,19 @@ func TestRest_EmailLoginLink(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	assert.Contains(t, string(b), "Signed in as <b>reader one</b>", "a session past its token's expiry is not counted")
 
+	// a site that sets its own JWT cookie on the parent domain gives the request two, its own listed first
+	req, err = http.NewRequest(http.MethodGet, ts+link, http.NoBody)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: "site-session"})
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: otherSite})
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: expired})
+	resp, err = other.Do(req)
+	require.NoError(t, err)
+	b, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Contains(t, string(b), "Signed in as <b>reader one</b>", "the session behind the site's own JWT cookie is missed")
+
 	// the link works once: another browser gets the refusal and no session
 	status, body, hdr = do(other, http.MethodPost, link)
 	assert.Equal(t, http.StatusForbidden, status)
@@ -380,6 +394,28 @@ func TestRest_EmailLoginLinkProviderFailure(t *testing.T) {
 	notADir := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(notADir, nil, 0o600))
 	ts, _, sent := startupWithEmailLogin(t, func(o *auth.Opts) { o.AvatarStore = avatar.NewLocalFS(notADir) })
+	link, _ := requestLoginEmail(t, ts, sent, "reader@example.com")
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	resp, err := client.Post(ts+link, "", http.NoBody)
+	require.NoError(t, err)
+	b, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode, string(b))
+	assert.NotContains(t, string(b), "already used")
+	assert.Empty(t, resp.Header.Values("Set-Cookie"))
+}
+
+// TestRest_EmailLoginLinkConfirmationStoreFailure redeems a link while the store of used confirmations fails,
+// as the Redis one does while Redis is unreachable: the reader gets a server error, not a used link
+func TestRest_EmailLoginLinkConfirmationStoreFailure(t *testing.T) {
+	ts, _, sent := startupWithEmailLogin(t, func(o *auth.Opts) {
+		o.VerifConfirmationStore = provider.VerifConfirmationStoreFunc(func(string, time.Duration) (bool, error) {
+			return false, errors.New("redis is down")
+		})
+	})
 	link, _ := requestLoginEmail(t, ts, sent, "reader@example.com")
 
 	client := &http.Client{Timeout: 10 * time.Second}

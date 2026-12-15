@@ -33,6 +33,14 @@
   transition: transform 0.5s ease-in;
 }
 
+/* no slide for a reader who asked for less motion: the profile is there, and goes, at once */
+@media (prefers-reduced-motion: reduce) {
+  .profile,
+  .profile_disappear {
+    transition: none;
+  }
+}
+
 .profile-sidebar {
   position: relative;
   display: flex;

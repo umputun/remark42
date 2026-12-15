@@ -8,14 +8,16 @@ With `PREMODERATION` set to anything but `none`, a new comment can be held for a
 
 The parameter takes one of four values:
 
-| Value   | What is held                                                                                                        |
-| ------- | ------------------------------------------------------------------------------------------------------------------- |
-| `none`  | nothing, every comment is approved on arrival                                                                       |
-| `links` | a comment that contains a link, the default                                                                         |
-| `first` | every comment of a user until one of their comments is approved, after which their comments are approved on arrival |
-| `all`   | every comment                                                                                                       |
+| Value   | What is held                                                                                                                  |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `none`  | nothing, every comment is approved on arrival, the default                                                                    |
+| `links` | a comment that contains a link, until its author has a published comment with a link, after which their comments are not held |
+| `first` | every comment of a user until one of their comments is approved, after which their comments are approved on arrival           |
+| `all`   | every comment                                                                                                                 |
 
-Admins and verified users are never held, whatever the value. A comment that is edited is checked again: under `all` a changed text is held again, a change of case included, and under `links` a comment that gains a link or has one changed is held again, while removing links or leaving the text as it was keeps the comment as it is. An edit never releases a held comment, whatever the value: only an admin's approval does.
+Admins and verified users are never held, whatever the value. Under `links`, one published comment with a link on the site is enough for its author to be trusted with links there: one an admin approved, or one posted while it was not held, before premoderation was turned on for example. A comment that is held, rejected or deleted does not count, and only about the author's latest 2,000 comments on the site are checked. Approving a comment does not release the author's other held comments, which wait for their own approval.
+
+A comment that is edited is checked again: under `all` a changed text is held again, a change of case included, and under `links` a comment without links that gains one is held again unless its author is trusted with links. A published comment with a link makes its author trusted by itself, so changing or removing its links keeps it published, as does leaving the text as it was. An edit never releases a held comment, whatever the value: only an admin's approval does.
 
 ## Approving and rejecting
 
@@ -42,7 +44,7 @@ An instance can serve several sites, each with its own list of admins. A user wh
 
 ## Remote stores
 
-With `STORE_TYPE=rpc`, the remote store keeps the hold: it stores `pendingApproval` and `released` with the comment, leaves held comments out of the post counts, and returns them in the site's last comments and a user's comments only to requests marked as admin ones. A remote store built before premoderation drops the hold, so a held comment is shown to everyone at once. Remark42 logs an error when a comment it created held is stored without the hold, and announces it to admin destinations only, but it can't hide the comment again. As `PREMODERATION` defaults to `links`, update the remote store before upgrading Remark42.
+With `STORE_TYPE=rpc`, the remote store keeps the hold: it stores `pendingApproval` and `released` with the comment, leaves held comments out of the post counts, and returns them in the site's last comments and a user's comments only to requests marked as admin ones. A remote store built before premoderation drops the hold, so a held comment is shown to everyone at once. Remark42 logs an error when a comment it created held is stored without the hold, and announces it to admin destinations only, but it can't hide the comment again. Update the remote store before setting `PREMODERATION` to anything but `none`.
 
 ## Notifications
 

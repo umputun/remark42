@@ -8,7 +8,7 @@
   </config>
   <rules>
     <state name="root">
-      <rule pattern="(--.*?)(\n)">
+      <rule pattern="(--.*?)(\n|$)">
         <bygroups>
           <token type="CommentSingle" />
           <token type="TextWhitespace" />
