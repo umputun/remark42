@@ -1070,9 +1070,9 @@ func (b *BoltDB) makeRef(comment store.Comment) []byte {
 // with "!" and an id starting with "!" give the same reference as the url without it and the id with one more.
 func (b *BoltDB) parseRef(val []byte) (url, id string, err error) {
 	ref := string(val)
-	idx := strings.LastIndex(ref, "!!")
-	if idx < 0 {
+	before, after, ok := strings.CutLast(ref, "!!")
+	if !ok {
 		return "", "", fmt.Errorf("invalid reference value %s", ref)
 	}
-	return ref[:idx], ref[idx+len("!!"):], nil
+	return before, after, nil
 }

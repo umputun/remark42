@@ -480,7 +480,7 @@ func (m *countingStore) GetUserTelegram(siteID, userID string) (string, error) {
 func TestService_ReadsEachAuthorOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dest := &MockDest{id: 1}
-		ds := &countingStore{mockStore: mockStore{data: map[string]store.Comment{}, userDetails: map[string]string{}}}
+		ds := &countingStore{data: map[string]store.Comment{}, userDetails: map[string]string{}}
 		ds.data["p1"] = store.Comment{ID: "p1", User: store.User{ID: "u1"}}
 		ds.data["p2"] = store.Comment{ID: "p2", ParentID: "p1", User: store.User{ID: "u2"}}
 		ds.data["p3"] = store.Comment{ID: "p3", ParentID: "p2", User: store.User{ID: "u1"}}
