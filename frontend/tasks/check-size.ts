@@ -8,7 +8,7 @@ export type Result = Budget & { size: number | null; passed: boolean };
 /** The most each file of the production build may weigh gzipped, in bytes. */
 export const BUDGETS: Budget[] = [
   { file: 'embed.mjs', limit: 4_100 },
-  { file: 'remark.mjs', limit: 54_000 },
+  { file: 'remark.mjs', limit: 55_000 },
   { file: 'remark.css', limit: 11_000 },
   { file: 'last-comments.mjs', limit: 2_500 },
   { file: 'last-comments.css', limit: 3_500 },

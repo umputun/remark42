@@ -16,6 +16,7 @@ import { IS_STORAGE_AVAILABLE } from '../../common/constants.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { askReader } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
+import { mountProfileWebsite } from './profile-website.ts';
 import { type CommentProps, mountComment } from '../comment/comment-element.ts';
 import { preloaderElement } from '../preloader-element.ts';
 import { spinnerElement } from '../spinner/spinner-element.ts';
@@ -58,7 +59,9 @@ export function mountProfile(anchor: Node) {
 
   // the author whose name was clicked, or, when readers open their own profile, whoever the widget
   // frame answers is signed in
-  let user: ProfileUser | null = query.id ? { id: query.id, name: query.name, picture: query.picture } : null;
+  let user: ProfileUser | null = query.id
+    ? { id: query.id, name: query.name, picture: query.picture, website: query.website }
+    : null;
   // only the widget frame knows whether the reader is the one shown; the page never says
   let isCurrent = false;
   let isCommentsLoading = false;
@@ -90,7 +93,9 @@ export function mountProfile(anchor: Node) {
   const avatarBox = element('div', { class: 'profile-avatar' });
   const name = element('div', { class: 'profile-title profile-name' });
   const id = element('div', { class: 'profile-id' });
-  const info = element('div', { class: 'profile-info' }, [name, id]);
+  const websiteBox = element('div');
+  const website = mountProfileWebsite(websiteBox, { website: user?.website, isCurrent: false });
+  const info = element('div', { class: 'profile-info' }, [name, id, websiteBox]);
   const signoutButton = element('button', {
     class: 'profile-signout',
     title: intl.formatMessage(authMessages.signout),
@@ -243,6 +248,7 @@ export function mountProfile(anchor: Node) {
     }
     name.textContent = user.name;
     id.textContent = user.id;
+    website.update({ website: user.website, isCurrent });
 
     const headerParts: Node[] = [avatarBox, info];
     if (isCurrent) {
