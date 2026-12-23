@@ -3826,6 +3826,93 @@ func TestService_submitImages(t *testing.T) {
 	})
 }
 
+// the pictures of a comment that can't be read when they are due are committed as the comment had them when it was
+// submitted, except the ones removed from it since; an upload no comment uses is still cleaned up
+func TestService_submitImages_CommentUnreadable(t *testing.T) {
+	const editDuration = 5 * time.Minute
+	const kept, removed, unused = "user1/kept", "user1/removed", "user1/unused"
+	img := func(id string) string { return `<img src="/api/v1/picture/` + id + `">` }
+
+	tests := []struct {
+		name    string
+		change  func(t *testing.T, b *DataStore, locator store.Locator)
+		saved   []string
+		cleaned []string
+	}{
+		{name: "unreadable when due",
+			saved: []string{kept, removed}, cleaned: []string{unused}},
+		{name: "one picture removed by an edit",
+			change: func(t *testing.T, b *DataStore, locator store.Locator) {
+				_, err := b.EditComment(locator, "id-pics", EditRequest{Text: img(kept), Orig: img(kept)})
+				require.NoError(t, err)
+			},
+			saved: []string{kept}, cleaned: []string{removed, unused}},
+		{name: "comment deleted",
+			change: func(t *testing.T, b *DataStore, locator store.Locator) {
+				require.NoError(t, b.Delete(locator, "id-pics", store.SoftDelete))
+			},
+			cleaned: []string{kept, removed, unused}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			eng := prepStoreEngine(t)
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				imgStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
+				imgSvc := image.NewService(imgStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/"})
+				var failing atomic.Bool
+				flaky := &unreadableEngine{Interface: eng, failing: &failing}
+				b := &DataStore{Engine: flaky, EditDuration: editDuration, AdminStore: admin.NewStaticKeyStore("secret 123"),
+					ImageService: imgSvc}
+
+				for _, id := range []string{kept, removed, unused} {
+					require.NoError(t, imgStore.Save(id, []byte("img")))
+					staged := filepath.Join(imgStore.Staging, id)
+					require.NoError(t, os.Chtimes(staged, time.Now(), time.Now())) // the clock of the test, not the real one
+				}
+				locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+				_, err := b.Create(store.Comment{ID: "id-pics", Text: img(kept) + img(removed), Locator: locator,
+					User: store.User{ID: "user1", Name: "user name"}})
+				require.NoError(t, err)
+				if tt.change != nil {
+					tt.change(t, b, locator)
+				}
+
+				failing.Store(true)
+				ctx, cancel := context.WithCancel(t.Context())
+				var wg sync.WaitGroup
+				wg.Go(func() { imgSvc.Cleanup(ctx) })
+				time.Sleep(4 * editDuration) // the commit after one, the cleanups after 1.5 and 3
+				cancel()
+				wg.Wait()
+				imgSvc.Close(context.Background())
+
+				for _, id := range tt.saved {
+					assert.FileExists(t, filepath.Join(imgStore.Location, id), "saved")
+				}
+				for _, id := range tt.cleaned {
+					_, err := imgStore.Load(id)
+					assert.Error(t, err, "%s is removed", id)
+				}
+			})
+		})
+	}
+}
+
+// unreadableEngine is an engine that can't read a comment while failing is set, as a remote one that is down
+type unreadableEngine struct {
+	engine.Interface
+	failing *atomic.Bool
+}
+
+func (e *unreadableEngine) Get(req engine.GetRequest) (store.Comment, error) {
+	if e.failing.Load() {
+		return store.Comment{}, errors.New("store is down")
+	}
+	return e.Interface.Get(req)
+}
+
 // a comment held for approval keeps its staged pictures over a restart, as any other comment does
 func TestService_ResubmitStagingImagesHeldComment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
