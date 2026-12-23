@@ -128,10 +128,10 @@ export function restoreCollapsedThreads(): void {
 const openedForLink = new Set<Comment['id']>();
 
 /**
- * Unfolds the threads a linked comment is inside, for this page view only: the reader's folds stay
- * stored, and the next visit shows them folded again.
+ * Unfolds a linked comment and the threads it is inside, for this page view only: the reader's folds
+ * stay stored, and the next visit shows them folded again.
  *
- * @param ids  the comment's ancestors
+ * @param ids  the comment and its ancestors, or the comment alone when it is on the page already
  */
 export function unfoldForLink(ids: readonly Comment['id'][]): void {
   const folded = ids.filter((id) => {
