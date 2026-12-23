@@ -37,7 +37,7 @@ type wpComment struct {
 	AuthorEmail string `xml:"comment_author_email"`
 	AuthorIP    string `xml:"comment_author_IP"`
 	Date        wpTime `xml:"comment_date_gmt"`
-	LocalDate   wpTime `xml:"comment_date"` // used when the GMT date is missing
+	LocalDate   string `xml:"comment_date"` // used when the GMT date is missing; read only then, so an odd value costs nothing
 	Content     string `xml:"comment_content"`
 	Approved    string `xml:"comment_approved"`
 	PID         string `xml:"comment_parent"`
@@ -205,7 +205,10 @@ func (w *WordPress) read(r io.Reader, siteID string, emit func(c store.Comment, 
 						}
 
 						if comment.Date.time.IsZero() {
-							comment.Date = comment.LocalDate // as good as there is, the site's own time read as GMT
+							// as good as there is, the site's own time read as GMT; one that can't be read is no date
+							if t, err := time.Parse(wpTimeLayout, strings.TrimSpace(comment.LocalDate)); err == nil {
+								comment.Date.time = t
+							}
 						}
 
 						c := store.Comment{
