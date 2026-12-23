@@ -32,6 +32,8 @@
   --white-color: 255, 255, 255;
   --error-color: 185, 28, 28;
   --error-background: 255, 222, 230;
+  --pending-color: 113, 63, 18;
+  --pending-background: 254, 243, 199;
   --line-color: 226, 239, 239;
   --line-brighter-color: 203, 213, 225;
 
@@ -64,6 +66,8 @@
   --secondary-text-color: 209, 213, 219;
   --error-color: 255, 160, 160;
   --error-background: 103, 35, 35;
+  --pending-color: 255, 213, 128;
+  --pending-background: 76, 52, 16;
   --line-brighter-color: 136, 136, 136;
 
   /* code-highlight. Here and not on the highlighted text itself, so a value a site owner sets on

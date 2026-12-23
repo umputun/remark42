@@ -595,6 +595,23 @@ func TestProfile_CommentsOfferNoActionsThatDoNothing(t *testing.T) {
 	assert.Zero(t, n, "a comment in the profile has an actions row with nothing in it that works")
 }
 
+// TestProfile_ShowsAHeldCommentToItsAuthor covers a comment held for approval in its author's profile, which
+// shows the text under the pending label, as the thread does. The stack's links mode holds the comment
+func TestProfile_ShowsAHeldCommentToItsAuthor(t *testing.T) {
+	t.Parallel()
+
+	held := "held in the profile " + runID
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("heldprofile"))
+	postCommentMatching(t, frame, held+" [a link](https://example.com)", held)
+
+	profile := profileFrame(t, page, frame)
+	listed := profile.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: held})
+	waitVisible(t, listed)
+	assertPendingLabel(t, listed, "the author in their profile")
+}
+
 // TestProfile_ListsTheUsersTheReaderHid covers the users a signed-in reader hid, which their own
 // profile lists in place of the widget's settings. The profile is a document of its own, so showing
 // a user there has to reach the widget, which brings their comments back without a reload

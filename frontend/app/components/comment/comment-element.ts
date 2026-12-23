@@ -152,7 +152,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
   const blocked = element('span', { class: 'comment-status' }, [say('blockedUser')]);
   const deleted = element('span', { class: 'comment-status' }, [say('deletedBadge')]);
-  const pending = element('span', { class: 'comment-warning' }, [say('pendingApproval')]);
+  // a line of its own between the header's info and the text, so it stands in one place whatever the name's length
+  const pending = element('span', { class: 'comment-warning', 'data-nosnippet': 'true' }, [say('pendingApproval')]);
 
   const hiddenNote = element('div', { class: 'comment-hidden-note', 'data-nosnippet': 'true' }, [say('hiddenComment')]);
 
@@ -810,20 +811,22 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     if (admin && !props.isUserBanned && o.delete) {
       infoParts.push(deleted);
     }
-    // a comment held before premoderation was turned off stays held, so this does not depend on the config
-    if ((admin || isCurrentUser()) && o.pendingApproval && !o.delete) {
-      infoParts.push(pending);
-    }
     placeVotes();
     if (votes) {
       infoParts.push(votes.root);
     }
     placeChildren(info, infoParts);
+    // a comment held before premoderation was turned off stays held, so this does not depend on the config
+    const held = Boolean(o.pendingApproval) && !o.delete;
+    // the author and the admins read a held comment. A profile does not know its reader, and the server leaves
+    // the held comments out of it for everyone else
+    const readable = admin || isCurrentUser() || props.view === 'user';
+    placeChildren(header, held && readable ? [info, pending] : [info]);
     top.push(header);
 
     const bodyParts: Node[] = [];
     if (!props.collapsed || props.view === 'pinned') {
-      const masked = Boolean(o.pendingApproval) && !o.delete && !admin && !isCurrentUser();
+      const masked = held && !readable;
       const html = o.delete ? say('deletedComment') : masked ? say('pendingApprovalText') : o.text;
       // only when it differs: setting it again would replace the nodes, and reload the images
       if (html !== textHtml) {

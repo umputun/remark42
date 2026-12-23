@@ -116,10 +116,22 @@
   margin-top: 8px;
 }
 
+/* the label of a comment that waits for approval: it starts where the text does */
 .comment-warning {
-  margin-inline-start: 8px;
-  vertical-align: middle;
-  color: rgb(var(--downvote-color));
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  margin-inline-start: 17px;
+  margin-block-end: 8px;
+  padding: 3px 8px;
+  border-inline-start: 3px solid currentColor;
+  border-radius: 2px;
+  background: rgb(var(--pending-background));
+  color: rgb(var(--pending-color));
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .comment-status {
@@ -204,6 +216,11 @@
   color: rgb(var(--secondary-text-color));
 }
 
+/* closer to the label under it. After the collapsed comment's rule, which takes the margin off */
+.comment-info:has(+ .comment-warning) {
+  margin-bottom: 6px;
+}
+
 .comment_editing {
   & .comment-text {
     display: none;
@@ -212,6 +229,10 @@
   @media (pointer: coarse) and (width <= 768px) {
     border: 8px solid;
     padding-bottom: 0;
+
+    & .comment-warning {
+      margin-inline-start: 8px;
+    }
 
     & .comment-body {
       padding: 8px 8px 0;
@@ -236,6 +257,10 @@
 
     & .comment-info {
       padding-inline-start: 8px;
+    }
+
+    & .comment-warning {
+      margin-inline-start: 8px;
     }
 
     & .comment-body {
@@ -287,6 +312,10 @@
 
   & .comment-title {
     margin-bottom: 0.2rem;
+  }
+
+  & .comment-warning {
+    margin-inline-start: 0;
   }
 
   & .comment-body {
