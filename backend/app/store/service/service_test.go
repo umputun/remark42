@@ -3942,6 +3942,57 @@ func TestService_ResubmitStagingImages(t *testing.T) {
 	})
 }
 
+// TestService_ResubmitStagingImages_CommitFails restarts twice while the permanent location can't be written, then
+// once more with it writable, and checks the image of the comment is kept until it is committed
+func TestService_ResubmitStagingImages_CommitFails(t *testing.T) {
+	const used, unused = "user1/used", "user1/unused"
+	dir := t.TempDir()
+	imgStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
+	staged := func(id string) string { return filepath.Join(imgStore.Staging, id) }
+	posted := time.Now().Add(-time.Hour)
+	stage := func(id string) {
+		require.NoError(t, imgStore.Save(id, []byte("img")))
+		require.NoError(t, os.Chtimes(staged(id), posted, posted))
+	}
+	// a file in place of the permanent location fails every commit, for any user the tests run as
+	require.NoError(t, os.WriteFile(imgStore.Location, nil, 0o600))
+
+	eng := prepStoreEngine(t)
+	_, err := eng.Create(store.Comment{
+		ID: "id-0", Text: `<img src="/api/v1/picture/` + used + `">`, Timestamp: posted,
+		Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "user1", Name: "user name"},
+	})
+	require.NoError(t, err)
+
+	const editDuration = 20 * time.Millisecond
+	// restart recovers the staged images and runs the cleanup until check, polled, returns true
+	restart := func(check func() bool, msg string) {
+		imgSvc := image.NewService(imgStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/"})
+		defer imgSvc.Close(context.Background())
+		b := DataStore{Engine: eng, EditDuration: editDuration, ImageService: imgSvc}
+		require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		wg.Go(func() { imgSvc.Cleanup(ctx) })
+		defer wg.Wait()
+		defer cancel()
+		require.Eventually(t, check, 30*time.Second, 5*time.Millisecond, msg)
+	}
+
+	stage(used)
+	for range 2 {
+		stage(unused)
+		restart(func() bool { _, e := os.Stat(staged(unused)); return os.IsNotExist(e) }, "unused image is removed")
+		require.FileExists(t, staged(used), "the cleanup that removed the unused image keeps the comment's one")
+	}
+
+	require.NoError(t, os.Remove(imgStore.Location))
+	restart(func() bool { _, e := os.Stat(filepath.Join(imgStore.Location, used)); return e == nil }, "image is committed")
+	data, err := imgStore.Load(used)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("img"), data)
+}
+
 // TestService_ResubmitStagingImages_StagedAfterComment checks the images of a comment are resubmitted
 // although their staging time is later than the comment's own, as it always is once the comment's
 // submit has reset their cleanup timers

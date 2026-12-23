@@ -2,6 +2,7 @@ package image
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,5 +51,39 @@ func TestStore_SaveCommitLoadDelete(t *testing.T) {
 				assert.Error(t, err, "deleted while staged")
 			})
 		}
+	}
+}
+
+func TestStore_CleanupExcept(t *testing.T) {
+	stores := map[string]func(t *testing.T) Store{
+		"fs": func(t *testing.T) Store { return prepareImageTest(t) },
+		"fs without partitions": func(t *testing.T) Store {
+			st := prepareImageTest(t)
+			st.Partitions = 0
+			return st
+		},
+		"bolt": func(t *testing.T) Store { return prepareBoltImageStorageTest(t) },
+	}
+	for name, newStore := range stores {
+		t.Run(name, func(t *testing.T) {
+			svc := newStore(t)
+			for _, id := range []string{"user1/kept", "noUser", "user1/old"} {
+				require.NoError(t, svc.Save(id, gopherPNGBytes()))
+			}
+			st, ok := svc.(keepingStore)
+			require.True(t, ok)
+			// a negative ttl makes the images just saved old enough
+			require.NoError(t, st.CleanupExcept(t.Context(), -time.Hour, []string{"user1/kept", "noUser", "user1/missing"}))
+			for _, id := range []string{"user1/kept", "noUser"} {
+				_, err := svc.Load(id)
+				require.NoError(t, err, id)
+			}
+			_, err := svc.Load("user1/old")
+			require.Error(t, err)
+
+			require.NoError(t, svc.Cleanup(t.Context(), -time.Hour))
+			_, err = svc.Load("user1/kept")
+			require.Error(t, err, "kept only while asked to")
+		})
 	}
 }

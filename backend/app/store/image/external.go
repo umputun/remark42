@@ -158,7 +158,7 @@ func (s *Service) fetchExternal(ctx context.Context, job externalJob) {
 	// an image stored for another comment, maybe only staged, is not fetched again, but still committed below. A
 	// staged copy can be older than this comment, so its cleanup timer is reset first, as Submit does for the
 	// comment's other images; should cleanup remove it before that, Load misses it and it is fetched again
-	_ = s.store.ResetCleanupTimer(job.ID)
+	_ = s.ResetCleanupTimer(job.ID)
 	if stored, err := s.store.Load(job.ID); err != nil || stored == nil {
 		data, err := s.FetchExternal(ctx, job.URL)
 		if err != nil {
@@ -182,7 +182,7 @@ func (s *Service) fetchExternal(ctx context.Context, job externalJob) {
 	if !slices.Contains(job.idsFn(), job.ID) {
 		return // the comment was edited or deleted meanwhile, cleanup removes the image from staging
 	}
-	if err := s.store.Commit(job.ID); err != nil {
+	if err := s.commitImage(job.ID); err != nil {
 		log.Printf("[WARN] can't commit external image %s, %v", job.URL, err)
 	}
 }

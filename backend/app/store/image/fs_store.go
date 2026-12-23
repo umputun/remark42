@@ -250,12 +250,22 @@ func (f *FileSystem) Delete(id string) error {
 }
 
 // Cleanup runs scan of staging and removes old files based on ttl
-func (f *FileSystem) Cleanup(_ context.Context, ttl time.Duration) error {
+func (f *FileSystem) Cleanup(ctx context.Context, ttl time.Duration) error {
+	return f.CleanupExcept(ctx, ttl, nil)
+}
+
+// CleanupExcept is Cleanup that leaves the images with ids in keep, however old they are
+func (f *FileSystem) CleanupExcept(_ context.Context, ttl time.Duration, keep []string) error {
 	if _, err := os.Stat(f.Staging); os.IsNotExist(err) {
 		return nil
 	}
 	f.moveLock.Lock()
 	defer f.moveLock.Unlock()
+
+	kept := make(map[string]bool, len(keep))
+	for _, id := range keep {
+		kept[filepath.Clean(f.location(f.Staging, id))] = true // as Walk spells it
+	}
 
 	// we can ignore context as on local FS remove is relatively fast operation
 	err := filepath.Walk(f.Staging, func(fpath string, info os.FileInfo, err error) error {
@@ -265,7 +275,7 @@ func (f *FileSystem) Cleanup(_ context.Context, ttl time.Duration) error {
 		if err != nil {
 			return err
 		}
-		if info.IsDir() {
+		if info.IsDir() || kept[filepath.Clean(fpath)] {
 			return nil
 		}
 		age := time.Since(info.ModTime())

@@ -20,9 +20,12 @@ import (
 	_ "image/jpeg" // register jpeg decoder
 	"image/png"
 	"io"
+	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +58,9 @@ type Service struct {
 	extMu      sync.Mutex       // guards extPending and the sends to extJobs
 	extPending map[string]int   // external images waiting to be fetched, per user
 	extJobs    chan externalJob // external images waiting to be fetched
+
+	unsavedMu sync.Mutex          // guards unsaved
+	unsaved   map[string]struct{} // staged images whose commit failed: Cleanup keeps them and commits them again
 }
 
 // ServiceParams contains externally adjustable parameters of Service
@@ -90,6 +96,12 @@ type Store interface {
 	Cleanup(ctx context.Context, ttl time.Duration) error // run removal loop for old images on staging
 }
 
+// keepingStore is a Store whose cleanup can leave out images by id. In any other store, a remote one included,
+// Service keeps an image by resetting its cleanup timer
+type keepingStore interface {
+	CleanupExcept(ctx context.Context, ttl time.Duration, keep []string) error // Cleanup that leaves the images in keep
+}
+
 type submitReq struct {
 	idsFn func() (ids []string)
 	TS    time.Time
@@ -102,16 +114,58 @@ func NewService(s Store, p ServiceParams) *Service {
 	return res
 }
 
-// Commit multiple ids immediately
+// Commit multiple ids immediately. An image that is staged and can't be committed is kept there by Cleanup, which
+// commits it again before each of its runs
 func (s *Service) Commit(idsFn func() []string) error {
 	var errs []error
 	for _, id := range idsFn() {
-		err := s.store.Commit(id)
+		err := s.commitImage(id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to commit image %s: %w", id, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// commitImage commits one image and remembers it as unsaved if that failed with the image still there
+func (s *Service) commitImage(id string) error {
+	err := s.store.Commit(id)
+	unsaved := err != nil && s.EditDuration > 0 && !s.missing(id) // without EditDuration nothing removes staged images
+
+	s.unsavedMu.Lock()
+	defer s.unsavedMu.Unlock()
+	if !unsaved {
+		delete(s.unsaved, id)
+		return err
+	}
+	if s.unsaved == nil {
+		s.unsaved = map[string]struct{}{}
+	}
+	s.unsaved[id] = struct{}{}
+	return err
+}
+
+// missing reports whether the store has no image with this id, as for an external image that is not cached or an
+// address made up by the commenter. Stores have no common error for that, so an image is taken for missing if the store
+// answers and doesn't deny access to it, but fails to load it, also once more after it answered: it may have been down
+// for the first load only
+func (s *Service) missing(id string) bool {
+	_, err := s.store.Load(id)
+	if err == nil || errors.Is(err, fs.ErrPermission) {
+		return false
+	}
+	if _, err = s.store.Info(); err != nil {
+		return false
+	}
+	_, err = s.store.Load(id)
+	return err != nil
+}
+
+// unsavedIDs returns the ids of the staged images whose commit failed
+func (s *Service) unsavedIDs() []string {
+	s.unsavedMu.Lock()
+	defer s.unsavedMu.Unlock()
+	return slices.Sorted(maps.Keys(s.unsaved))
 }
 
 // Submit multiple ids via function for delayed commit
@@ -123,7 +177,7 @@ func (s *Service) Submit(idsFn func() []string) {
 	// reset cleanup timer before submitting the images
 	// to prevent them from being cleaned up while waiting for EditDuration to expire
 	for _, imgID := range idsFn() {
-		_ = s.store.ResetCleanupTimer(imgID)
+		_ = s.ResetCleanupTimer(imgID)
 	}
 
 	s.mu.Lock()
@@ -193,7 +247,8 @@ func (s *Service) ExtractNonProxiedPictures(commentHTML string) (ids []string) {
 	return s.extractImageIDs(commentHTML, false)
 }
 
-// Cleanup runs periodic cleanup with 1.5*ServiceParams.EditDuration. Blocking loop, should be called inside of goroutine by consumer
+// Cleanup runs periodic cleanup with 1.5*ServiceParams.EditDuration. Before each run it commits again the images whose
+// commit failed, and the run leaves the ones that failed once more. Blocking loop, should be called inside of goroutine by consumer
 func (s *Service) Cleanup(ctx context.Context) {
 	if s.EditDuration <= 0 {
 		log.Printf("[INFO] pictures cleanup disabled, edit duration is %v", s.EditDuration)
@@ -210,15 +265,60 @@ func (s *Service) Cleanup(ctx context.Context) {
 			log.Printf("[INFO] cleanup terminated, %v", ctx.Err())
 			return
 		case <-time.After(cleanupTTL):
-			if err := s.store.Cleanup(ctx, cleanupTTL); err != nil {
+			if err := s.cleanup(ctx, cleanupTTL); err != nil {
 				log.Printf("[WARN] failed to cleanup, %v", err)
 			}
 		}
 	}
 }
 
-// ResetCleanupTimer resets cleanup timer for the image
+// cleanup commits the unsaved images again and removes old images from staging, except the ones still unsaved
+func (s *Service) cleanup(ctx context.Context, ttl time.Duration) error {
+	for _, id := range s.unsavedIDs() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := s.commitImage(id); err != nil {
+			log.Printf("[WARN] image %s still can't be committed, %v", id, err)
+			continue
+		}
+		log.Printf("[INFO] image %s committed after an earlier failure", id)
+	}
+
+	keep := s.unsavedIDs()
+	if len(keep) == 0 {
+		return s.store.Cleanup(ctx, ttl)
+	}
+	if st, ok := s.store.(keepingStore); ok {
+		return st.CleanupExcept(ctx, ttl, keep)
+	}
+	for _, id := range keep {
+		err := s.store.ResetCleanupTimer(id)
+		if err == nil {
+			continue
+		}
+		if _, infoErr := s.store.Info(); infoErr != nil {
+			return fmt.Errorf("can't keep image %s, not committed yet: %w", id, err) // the store is down
+		}
+		// the store may have been down for the first reset only
+		if err = s.store.ResetCleanupTimer(id); err != nil {
+			// most likely not in staging: a store may fail the commit of an image it has committed already, and that must
+			// not stop the cleanup. A store that refuses writes answers the same, so the image is still tried again
+			log.Printf("[WARN] can't reset cleanup timer of image %s, not committed yet, %v", id, err)
+		}
+	}
+	return s.store.Cleanup(ctx, ttl)
+}
+
+// ResetCleanupTimer resets cleanup timer for the image. An unsaved image is kept without it, and its staging time
+// has to stay: after a restart it tells how far back to look for the comments with staged images
 func (s *Service) ResetCleanupTimer(id string) error {
+	s.unsavedMu.Lock()
+	_, unsaved := s.unsaved[id]
+	s.unsavedMu.Unlock()
+	if unsaved {
+		return nil
+	}
 	return s.store.ResetCleanupTimer(id)
 }
 
@@ -255,6 +355,9 @@ func (s *Service) Load(id string) ([]byte, error) {
 
 // Delete wraps storage Delete function.
 func (s *Service) Delete(id string) error {
+	s.unsavedMu.Lock()
+	delete(s.unsaved, id)
+	s.unsavedMu.Unlock()
 	return s.store.Delete(id)
 }
 

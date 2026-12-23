@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -13,6 +14,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"io/fs"
 	"math/big"
 	"os"
 	"runtime"
@@ -581,6 +583,229 @@ func TestService_Cleanup(t *testing.T) {
 		svc.Cleanup(ctx)
 		assert.Equal(t, 2, len(store.CleanupCalls()))
 	})
+}
+
+func TestService_CleanupKeepsUnsaved(t *testing.T) {
+	st := prepareImageTest(t)
+	svc := NewService(st, ServiceParams{EditDuration: time.Hour})
+	const used, unused, missing = "user1/used", "user1/unused", "user1/missing"
+	old := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
+	for _, id := range []string{used, unused} {
+		require.NoError(t, st.Save(id, gopherPNGBytes()))
+		require.NoError(t, os.Chtimes(st.location(st.Staging, id), old, old))
+	}
+
+	// a file in place of the permanent location fails every commit, for any user the tests run as
+	require.NoError(t, os.Remove(st.Location))
+	require.NoError(t, os.WriteFile(st.Location, nil, 0o600))
+	require.Error(t, svc.Commit(func() []string { return []string{used, missing} }))
+
+	require.NoError(t, svc.ResetCleanupTimer(used))
+	require.NoError(t, svc.cleanup(t.Context(), time.Hour))
+	assert.NoFileExists(t, st.location(st.Staging, unused), "no comment uses it")
+	info, err := os.Stat(st.location(st.Staging, used))
+	require.NoError(t, err, "the only copy of a comment's image is kept")
+	assert.True(t, info.ModTime().Equal(old), "staging time is what finds the comment after a restart, got %v", info.ModTime())
+	assert.Equal(t, []string{used}, svc.unsavedIDs(), "an image that is nowhere is not tried again")
+
+	require.NoError(t, os.Remove(st.Location))
+	require.NoError(t, svc.cleanup(t.Context(), time.Hour))
+	assert.FileExists(t, st.location(st.Location, used), "committed once the location is writable")
+	assert.NoFileExists(t, st.location(st.Staging, used))
+	assert.Empty(t, svc.unsavedIDs())
+}
+
+func TestService_CleanupKeepsUnsavedAfterSubmit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex // guards the variables below
+		var commitErr, resetErr error
+		var calls []string  // resets and cleanups, in order
+		store := StoreMock{ // like a remote store, it has no CleanupExcept
+			CommitFunc: func(string) error {
+				mu.Lock()
+				defer mu.Unlock()
+				return commitErr
+			},
+			LoadFunc: func(id string) ([]byte, error) {
+				if id == "missing" {
+					return nil, errors.New("not found")
+				}
+				return []byte("img"), nil
+			},
+			InfoFunc: func() (StoreInfo, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return StoreInfo{}, resetErr
+			},
+			ResetCleanupTimerFunc: func(id string) error {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, "reset "+id)
+				return resetErr
+			},
+			CleanupFunc: func(context.Context, time.Duration) error {
+				mu.Lock()
+				defer mu.Unlock()
+				calls = append(calls, "cleanup")
+				return nil
+			},
+		}
+		// callsWith makes commits and resets return the given errors for d and returns the calls made meanwhile
+		callsWith := func(commit, reset error, d time.Duration) []string {
+			mu.Lock()
+			calls, commitErr, resetErr = nil, commit, reset
+			mu.Unlock()
+			time.Sleep(d)
+			mu.Lock()
+			defer mu.Unlock()
+			return calls
+		}
+
+		svc := NewService(&store, ServiceParams{EditDuration: 10 * time.Minute}) // cleanup runs every 15 minutes
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		wg.Go(func() { svc.Cleanup(ctx) })
+		svc.Submit(func() []string { return []string{"id1", "missing"} })
+
+		diskFull := errors.New("disk full")
+		assert.Equal(t, []string{"reset id1", "cleanup"}, callsWith(diskFull, nil, 16*time.Minute))
+		assert.Equal(t, []string{"reset id1"}, callsWith(diskFull, errors.New("store is down"), 15*time.Minute),
+			"no cleanup when the image can't be kept from it")
+		assert.Equal(t, []string{"cleanup"}, callsWith(nil, nil, 15*time.Minute), "committed, nothing to keep")
+
+		cancel()
+		wg.Wait()
+		svc.Close(context.Background())
+	})
+}
+
+// TestService_CleanupAfterCommitOfCommitted covers a store that fails the commit of an image it has committed
+// already, as the memory store of the example does: the image is safe, and the cleanup goes on
+func TestService_CleanupAfterCommitOfCommitted(t *testing.T) {
+	notStaged := errors.New("not found in staging")
+	store := StoreMock{
+		CommitFunc:            func(string) error { return notStaged },
+		LoadFunc:              func(string) ([]byte, error) { return []byte("img"), nil },
+		InfoFunc:              func() (StoreInfo, error) { return StoreInfo{}, nil },
+		ResetCleanupTimerFunc: func(string) error { return notStaged },
+		CleanupFunc:           func(context.Context, time.Duration) error { return nil },
+	}
+	svc := NewService(&store, ServiceParams{EditDuration: time.Hour})
+	require.Error(t, svc.Commit(func() []string { return []string{"id1"} }))
+	require.NoError(t, svc.cleanup(t.Context(), time.Hour))
+	assert.Len(t, store.CleanupCalls(), 1)
+}
+
+// TestService_CleanupKeepsUnsavedInFlakyStore breaks a store without CleanupExcept for some of its calls and checks the
+// only copy of an image outlives that and is committed by the next run
+func TestService_CleanupKeepsUnsavedInFlakyStore(t *testing.T) {
+	writes := map[string]bool{"commit": true, "reset": true, "cleanup": true}
+	tests := []struct {
+		name string
+		down func(n int, call string) bool // whether the n-th call of the first cleanup run fails, from 1
+	}{
+		{name: "writes refused", down: func(_ int, call string) bool { return writes[call] }},
+		{name: "back after 1 call", down: func(n int, _ string) bool { return n <= 1 }},
+		{name: "back after 2 calls", down: func(n int, _ string) bool { return n <= 2 }},
+		{name: "back after 3 calls", down: func(n int, _ string) bool { return n <= 3 }},
+		{name: "down", down: func(int, string) bool { return true }},
+		{name: "first reset fails", down: func(n int, call string) bool { return call == "commit" || (call == "reset" && n == 3) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errDown := errors.New("store is down")
+			staged, committed, fresh := true, false, false // fresh is set by a reset of the cleanup timer
+			n, down := 0, func(int, string) bool { return true }
+			fails := func(call string) error {
+				n++
+				if down(n, call) {
+					return errDown
+				}
+				return nil
+			}
+			store := StoreMock{
+				CommitFunc: func(string) error {
+					if err := fails("commit"); err != nil {
+						return err
+					}
+					if !staged {
+						return errors.New("not found")
+					}
+					staged, committed = false, true
+					return nil
+				},
+				LoadFunc: func(string) ([]byte, error) {
+					if err := fails("load"); err != nil {
+						return nil, err
+					}
+					if !staged && !committed {
+						return nil, errors.New("not found")
+					}
+					return []byte("img"), nil
+				},
+				InfoFunc: func() (StoreInfo, error) { return StoreInfo{}, fails("info") },
+				ResetCleanupTimerFunc: func(string) error {
+					err := fails("reset")
+					fresh = fresh || err == nil
+					return err
+				},
+				CleanupFunc: func(context.Context, time.Duration) error {
+					if err := fails("cleanup"); err != nil {
+						return err
+					}
+					staged = staged && fresh
+					return nil
+				},
+			}
+			svc := NewService(&store, ServiceParams{EditDuration: time.Hour})
+			require.Error(t, svc.Commit(func() []string { return []string{"id1"} }))
+
+			n, down = 0, tt.down
+			_ = svc.cleanup(t.Context(), time.Hour)
+			require.True(t, staged || committed, "the only copy is deleted")
+
+			down = func(int, string) bool { return false }
+			require.NoError(t, svc.cleanup(t.Context(), time.Hour))
+			assert.True(t, committed, "committed once the store works")
+		})
+	}
+}
+
+func TestService_UnsavedImages(t *testing.T) {
+	ok := func() (StoreInfo, error) { return StoreInfo{}, nil }
+	down := func() (StoreInfo, error) { return StoreInfo{}, errors.New("store is down") }
+	tests := []struct {
+		name         string
+		loadErr      error
+		info         func() (StoreInfo, error)
+		editDuration time.Duration
+		unsaved      bool
+	}{
+		{name: "staged", info: ok, editDuration: time.Hour, unsaved: true},
+		{name: "missing", loadErr: errors.New("not found"), info: ok, editDuration: time.Hour},
+		{name: "store down", loadErr: errors.New("no answer"), info: down, editDuration: time.Hour, unsaved: true},
+		{name: "access denied", loadErr: fs.ErrPermission, info: ok, editDuration: time.Hour, unsaved: true},
+		{name: "cleanup disabled", info: ok},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := StoreMock{
+				CommitFunc: func(string) error { return errors.New("disk full") },
+				LoadFunc:   func(string) ([]byte, error) { return nil, tt.loadErr },
+				InfoFunc:   tt.info,
+				DeleteFunc: func(string) error { return nil },
+			}
+			svc := NewService(&store, ServiceParams{EditDuration: tt.editDuration})
+			require.Error(t, svc.Commit(func() []string { return []string{"id1"} }))
+			if !tt.unsaved {
+				assert.Empty(t, svc.unsavedIDs())
+				return
+			}
+			assert.Equal(t, []string{"id1"}, svc.unsavedIDs())
+			require.NoError(t, svc.Delete("id1"))
+			assert.Empty(t, svc.unsavedIDs(), "a deleted image is not kept")
+		})
+	}
 }
 
 func TestService_Submit(t *testing.T) {

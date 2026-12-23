@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
@@ -115,7 +116,12 @@ func (b *Bolt) Delete(id string) error {
 }
 
 // Cleanup runs scan of staging and removes old data based on ttl
-func (b *Bolt) Cleanup(_ context.Context, ttl time.Duration) error {
+func (b *Bolt) Cleanup(ctx context.Context, ttl time.Duration) error {
+	return b.CleanupExcept(ctx, ttl, nil)
+}
+
+// CleanupExcept is Cleanup that leaves the images with ids in keep, however old they are
+func (b *Bolt) CleanupExcept(_ context.Context, ttl time.Duration, keep []string) error {
 	return b.db.Update(func(tx *bolt.Tx) error {
 		c := tx.Bucket([]byte(insertTimeBktName)).Cursor()
 
@@ -129,7 +135,7 @@ func (b *Bolt) Cleanup(_ context.Context, ttl time.Duration) error {
 
 			age := time.Since(ts)
 
-			if age > ttl {
+			if age > ttl && !slices.Contains(keep, string(id)) {
 				log.Printf("[INFO] remove staging image %s, age %v", id, age)
 				idsToRemove = append(idsToRemove, id)
 				err := c.Delete()
