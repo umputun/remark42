@@ -353,17 +353,24 @@ func (s *DataStore) commitImages(comment store.Comment) {
 	}
 }
 
-// imageIDsFn returns a func listing the ids of images uploaded to remark42 in the comment's current text
+// imageIDsFn returns a func listing the ids of images uploaded to remark42 in the comment's current text. If the
+// comment can't be read, it lists the ones in the text passed here: the cleanup would delete them otherwise. An
+// upload removed from the comment since is deleted already, and one added by an edit is committed by the edit
 func (s *DataStore) imageIDsFn(comment store.Comment) func() []string {
 	// idsFn waits in the image submit queue for the edit window, so it keeps only what it needs to read
-	// the comment again, not the comment with its text
+	// the comment again and the ids to fall back to, not the comment with its text
 	locator, commentID := comment.Locator, comment.ID
+	var submittedIDs []string
+	if s.ImageService != nil {
+		submittedIDs = s.ImageService.ExtractPictures(comment.Text)
+	}
 	return func() []string { // get all ids from comment's text
 		// this can be called after last edit, we have to retrieve fresh comment
 		cc, err := s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
 		if err != nil {
-			log.Printf("[WARN] can't get comment's %s text for image extraction, %v", commentID, err)
-			return nil
+			log.Printf("[WARN] can't get comment's %s text for image extraction, using the images it was submitted with, %v",
+				commentID, err)
+			return submittedIDs
 		}
 		imgIDs := s.ImageService.ExtractPictures(cc.Text)
 		if len(imgIDs) > 0 {
