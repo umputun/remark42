@@ -160,23 +160,23 @@ func TestServerApp_ImportersStoreAvatars(t *testing.T) {
 	assert.Same(t, proxy, wordpress.Avatars, "gravatar pictures of wordpress commenters are stored by the avatar proxy")
 }
 
-// premoderation is off unless PREMODERATION turns it on, so a site with no admin keeps publishing comments
-func TestServerApp_PremoderationOffByDefault(t *testing.T) {
-	t.Setenv("PREMODERATION", "links") // restored after the test
+// comments with links are held unless PREMODERATION says otherwise, and none turns premoderation off
+func TestServerApp_PremoderationLinksByDefault(t *testing.T) {
+	t.Setenv("PREMODERATION", "none") // restored after the test
 	require.NoError(t, os.Unsetenv("PREMODERATION"))
 	app := startServerApp(t, nil)
-	assert.Equal(t, "none", app.Premoderation)
-	assert.False(t, app.restSrv.Premoderator.Active(), "premoderation is on without PREMODERATION set")
+	assert.Equal(t, "links", app.Premoderation)
+	assert.True(t, app.restSrv.Premoderator.Active(), "premoderation is off without PREMODERATION set")
 
 	t.Setenv("PREMODERATION", "")
 	app = startServerApp(t, nil)
-	assert.False(t, app.restSrv.Premoderator.Active(), "premoderation is on with PREMODERATION empty")
+	assert.True(t, app.restSrv.Premoderator.Active(), "premoderation is off with PREMODERATION empty")
 
 	app = startServerApp(t, func(o ServerCommand) ServerCommand {
-		o.Premoderation = "links"
+		o.Premoderation = "none"
 		return o
 	})
-	assert.True(t, app.restSrv.Premoderator.Active(), "PREMODERATION=links leaves premoderation off")
+	assert.False(t, app.restSrv.Premoderator.Active(), "PREMODERATION=none leaves premoderation on")
 }
 
 func TestServerApp_AnonMode(t *testing.T) {
