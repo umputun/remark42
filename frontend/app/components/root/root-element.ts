@@ -517,7 +517,10 @@ export function mountRoot(node: HTMLElement) {
     // a newer link wins over the scroll an older one is still waiting for
     window.clearTimeout(pendingScroll);
 
+    const linked = hash.slice(COMMENT_NODE_CLASSNAME_PREFIX.length + 1);
     if (document.getElementById(hash.slice(1))) {
+      // drawn, so nothing around it is folded, but the comment itself can be, with its text hidden
+      unfoldForLink([linked]);
       toMessage(hash);
       return;
     }
@@ -525,7 +528,6 @@ export function mountRoot(node: HTMLElement) {
       void threadSettled().then(() => checkUrlHash(undefined, restTries, true, link));
       return;
     }
-    const linked = hash.slice(COMMENT_NODE_CLASSNAME_PREFIX.length + 1);
     const ancestors = ancestorsOf(linked);
     // the top of the thread the comment is in
     const id = ancestors[ancestors.length - 1] ?? linked;
@@ -545,8 +547,8 @@ export function mountRoot(node: HTMLElement) {
       );
       return;
     }
-    // a thread folded around the comment, by the reader or by its score, is opened for this view
-    unfoldForLink(ancestors);
+    // the comment and the threads around it, folded by the reader or by their score, are opened for this view
+    unfoldForLink([linked, ...ancestors]);
     const indexHash = topComments.findIndex((item) => item === id);
     const multiplierCollapsed = Math.ceil(indexHash / MAX_SHOWN_ROOT_COMMENTS);
     commentsShown += MAX_SHOWN_ROOT_COMMENTS * multiplierCollapsed;

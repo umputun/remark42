@@ -257,6 +257,121 @@ func TestThread_LinkOpensTheFoldedThreadsAroundTheComment(t *testing.T) {
 	folded(frame, "false")
 }
 
+// TestThread_LinkOpensTheLinkedReply covers a link to a reply that is folded itself, by the reader or by
+// its score. The reader lands on it to read it, so its text is shown, in every place it can be linked from:
+// on the open page, on a page opened at the link, and with the thread above it folded as well. The fold
+// is opened for that view only, and a later visit finds it as it was
+func TestThread_LinkOpensTheLinkedReply(t *testing.T) {
+	t.Parallel()
+
+	instance := anonVoteLoopback()
+	thread := threadURLOn(t, instance)
+	top := "top of the linked reply " + runID
+	linked := "folded and linked reply " + runID
+	under := "under the linked reply " + runID
+
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("linkauthor"))
+	postComment(t, authorFrame, top)
+	require.NoError(t, actions(authorFrame, top).Locator(`button:has-text("Reply")`).Click())
+	submitForm(t, replyForm(t, authorFrame), linked)
+	waitVisible(t, comment(authorFrame, linked))
+	require.NoError(t, actions(authorFrame, linked).Locator(`button:has-text("Reply")`).Click())
+	submitForm(t, replyForm(t, authorFrame), under)
+	waitVisible(t, comment(authorFrame, under))
+	// by id from here on: a folded comment shows no text to find it by
+	topID, err := comment(authorFrame, top).GetAttribute("id")
+	require.NoError(t, err)
+	linkedID, err := comment(authorFrame, linked).GetAttribute("id")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(linkedID, "remark42__comment-"), "unexpected comment id %q", linkedID)
+
+	toggle := func(frame playwright.FrameLocator, id string) playwright.Locator {
+		return frame.Locator(fmt.Sprintf(`[role="listitem"]:has(> article#%s) > button[aria-expanded]`, id))
+	}
+	waitFolded := func(t *testing.T, frame playwright.FrameLocator, id string) {
+		t.Helper()
+		eventually(t, waitTimeout, "the comment is not folded", func() bool {
+			v, aerr := pollAttr(toggle(frame, id), "aria-expanded")
+			return aerr == nil && v == "false"
+		})
+	}
+	follow := func(t *testing.T, page playwright.Page) {
+		t.Helper()
+		_, evalErr := page.Evaluate(`id => { window.location.hash = '#' + id; }`, linkedID)
+		require.NoError(t, evalErr)
+	}
+	waitRead := func(t *testing.T, frame playwright.FrameLocator) {
+		t.Helper()
+		eventually(t, waitTimeout, "the linked reply was not highlighted", func() bool {
+			class, cerr := pollAttr(frame.Locator("#"+linkedID), "class")
+			return cerr == nil && strings.Contains(class, "comment_highlighting")
+		})
+		waitText(t, frame.Locator("#"+linkedID).Locator(".raw-content"), linked, "the link ended on a reply with its text hidden")
+		waitVisible(t, comment(frame, under))
+	}
+
+	t.Run("folded by the reader", func(t *testing.T) {
+		page := newPage(t)
+		frame := openURL(t, page, thread)
+		waitVisible(t, frame.Locator("#"+linkedID))
+		require.NoError(t, toggle(frame, linkedID).Click())
+		waitFolded(t, frame, linkedID)
+
+		follow(t, page)
+		waitRead(t, frame)
+		frame = reload(t, page) // the address still holds the link
+		waitRead(t, frame)
+
+		frame = openURL(t, page, thread)
+		waitFolded(t, frame, linkedID)
+		require.NoError(t, toggle(frame, topID).Click())
+		waitHidden(t, frame.Locator("#"+linkedID), "the reply stayed after the thread above it was folded")
+		follow(t, page)
+		waitRead(t, frame)
+
+		frame = openURL(t, page, thread)
+		waitFolded(t, frame, topID)
+		require.NoError(t, toggle(frame, topID).Click())
+		waitFolded(t, frame, linkedID)
+	})
+
+	t.Run("folded by its score", func(t *testing.T) {
+		voter := newPage(t)
+		voterFrame := openURL(t, voter, thread)
+		signInAnon(t, voter, voterFrame, anonName("linkvoter"))
+		require.NoError(t, voterFrame.Locator("#"+linkedID).Locator(`button[title="Vote down"]`).Click())
+		waitText(t, voterFrame.Locator("#"+linkedID).Locator(`[title="Score"]`).First(), "-1", "the downvote did not register")
+
+		page := newPage(t)
+		// no instance has a critical score one vote can reach
+		rewritten := configWith(t, page, instance, instance, map[string]any{"low_score": -5, "critical_score": -1})
+		frame := openURL(t, page, thread)
+		require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+		waitFolded(t, frame, linkedID)
+
+		follow(t, page)
+		waitRead(t, frame)
+		frame = reload(t, page)
+		waitRead(t, frame)
+
+		frame = openURL(t, page, thread)
+		waitFolded(t, frame, linkedID)
+
+		// opened at the link in a window too short to show the reply without a scroll
+		short := newPage(t)
+		require.NoError(t, short.SetViewportSize(800, 300))
+		configWith(t, short, instance, instance, map[string]any{"low_score": -5, "critical_score": -1})
+		frame = openURL(t, short, thread+"#"+linkedID)
+		waitRead(t, frame)
+		eventually(t, waitTimeout, "the page did not scroll to the linked reply", func() bool {
+			box, berr := frame.Locator("#" + linkedID).BoundingBox()
+			return berr == nil && box != nil && box.Y >= 0 && box.Y < 300
+		})
+	})
+}
+
 // TestThread_HideUserLeavesALineAndTheReplies covers hiding an author, which is a reader-side
 // setting and not a moderator action. Each comment of theirs becomes one line saying so, with
 // nothing of the comment in it, and a reply someone else wrote under it stays where it was. That
