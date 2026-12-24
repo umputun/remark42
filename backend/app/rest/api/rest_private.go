@@ -90,27 +90,14 @@ func (s *private) previewCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	comment.User = user
-	comment.Orig = comment.Text
-	if err := s.dataService.ValidateComment(&comment); err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
-		return
-	}
-
-	comment = s.commentFormatter.Format(comment, s.disableFancyTextFormatting)
-	if s.noTextLeft(comment.Text) {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
-			rest.ErrCommentValidation)
+	comment, ok := s.renderComment(w, r, comment)
+	if !ok {
 		return
 	}
 	comment.Sanitize()
 
-	// check if images are valid, omit proxied images as they are lazy-loaded
-	for _, id := range s.imageService.ExtractNonProxiedPictures(comment.Text) {
-		err := s.imageService.ResetCleanupTimer(id)
-		if err != nil {
-			rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, fmt.Errorf("image not found"), "can't load picture from the comment", rest.ErrImgNotFound)
-			return
-		}
+	if !s.picturesFound(w, r, comment.Text, s.imageService.ResetCleanupTimer) {
+		return
 	}
 	// the external images are fetched as for a posted comment, so that posting after the preview finds them
 	// stored and gives them their sizes. A preview commits nothing: the post commits what it shows, and staging
@@ -163,25 +150,13 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	comment.Orig = comment.Text // original comment text, prior to md render
-	if err := s.dataService.ValidateComment(&comment); err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
+	comment, ok := s.renderComment(w, r, comment)
+	if !ok {
 		return
 	}
-	comment = s.commentFormatter.Format(comment, s.disableFancyTextFormatting)
-	if s.noTextLeft(comment.Text) {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
-			rest.ErrCommentValidation)
+	load := func(id string) error { _, err := s.imageService.Load(id); return err }
+	if !s.picturesFound(w, r, comment.Text, load) {
 		return
-	}
-
-	// check if images are valid, omit proxied images as they are lazy-loaded
-	for _, id := range s.imageService.ExtractNonProxiedPictures(comment.Text) {
-		_, err := s.imageService.Load(id)
-		if err != nil {
-			rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, fmt.Errorf("image not found"), "can't load picture from the comment", rest.ErrImgNotFound)
-			return
-		}
 	}
 
 	// check if user blocked
@@ -195,36 +170,11 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// a reply must answer a comment on the same post: the comments tree is built by following parents
-	// from the top-level comments, so a reply to anything else would be stored and counted but never shown.
-	// A deleted parent stays in the store and can still be answered.
-	if comment.ParentID != "" {
-		parent, err := s.dataService.Get(comment.Locator, comment.ParentID, store.User{})
-		if err == nil && !s.premoderator.VisibleTo(parent, user) {
-			// a reply would put a held comment the reader can't see back on the page as its parent
-			err = fmt.Errorf("parent comment %s is held for premoderation", comment.ParentID)
-		}
-		if err != nil {
-			rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, fmt.Errorf("parent comment not found"),
-				"can't find parent comment", rest.ErrCommentNotFound)
-			return
-		}
-		depth, err := s.dataService.ReplyDepth(comment.Locator, parent, maxReplyDepth)
-		if err != nil {
-			rest.SendErrorJSONAs(w, r, http.StatusInternalServerError, err, fmt.Errorf("can't read the thread"),
-				"can't check reply depth", rest.ErrInternal)
-			return
-		}
-		if depth >= maxReplyDepth {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest,
-				fmt.Errorf("a reply can be at most %d replies below a top-level comment", maxReplyDepth),
-				"invalid comment", rest.ErrCommentValidation)
-			return
-		}
+	if comment.ParentID != "" && !s.canReply(w, r, comment) {
+		return
 	}
 
 	comment, err := s.premoderator.premoderateComment(comment, user)
-
 	if err != nil {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "error handling premoderation", rest.ErrPremoderationFailure)
 		return
@@ -254,24 +204,86 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	s.cache.Flush(cache.Flusher(comment.Locator.SiteID).
 		Scopes(comment.Locator.URL, lastCommentsScope, comment.User.ID, comment.Locator.SiteID))
 
-	// a comment deleted before the read above, as when a permanent block of its author lands in between, is not
-	// announced: it has no text left
-	if s.notifyService != nil && !finalComment.Deleted {
-		// a comment held for premoderation is announced to admins only, without its text in Telegram, Slack
-		// and the webhook; the readers learn about it when it is approved
-		// a comment created held stays an admins' notice even when the read-back shows it published: an admin
-		// approval in between announced it to readers already, and a remote store that dropped the hold must not
-		// spread it further, see DataStore.Create
-		note, audience := finalComment, notify.AudienceAll
-		if finalComment.PendingApproval || comment.PendingApproval {
-			note.PendingApproval, audience = true, notify.AudienceAdmins
-		}
-		s.notifyService.Submit(notify.Request{Comment: note, Audience: audience})
-	}
+	s.announceCreated(finalComment, comment.PendingApproval)
 
 	log.Printf("[DEBUG] created comment %+v", finalComment)
 
 	_ = R.EncodeJSON(w, http.StatusCreated, &finalComment)
+}
+
+// renderComment checks the text a user wrote and renders it, for a preview and for a new comment alike, so a preview
+// refuses what posting it would. It answers the request and returns false when it refuses the text
+func (s *private) renderComment(w http.ResponseWriter, r *http.Request, comment store.Comment) (rendered store.Comment, ok bool) {
+	comment.Orig = comment.Text // the text as written, before it is rendered
+	if err := s.dataService.ValidateComment(&comment); err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
+		return store.Comment{}, false
+	}
+	comment = s.commentFormatter.Format(comment, s.disableFancyTextFormatting)
+	if s.noTextLeft(comment.Text) {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
+			rest.ErrCommentValidation)
+		return store.Comment{}, false
+	}
+	return comment, true
+}
+
+// picturesFound calls find with the id of every uploaded picture the comment text shows, and refuses the request when
+// one is not found. Proxied images are left out, as they are loaded when the comment is shown
+func (s *private) picturesFound(w http.ResponseWriter, r *http.Request, text string, find func(id string) error) bool {
+	for _, id := range s.imageService.ExtractNonProxiedPictures(text) {
+		if err := find(id); err != nil {
+			rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, fmt.Errorf("image not found"), "can't load picture from the comment", rest.ErrImgNotFound)
+			return false
+		}
+	}
+	return true
+}
+
+// canReply refuses a reply whose parent is not on the same post, is not visible to the author or is too deep in the
+// thread. The comments tree is built by following parents from the top-level comments, so a reply to anything else
+// would be stored and counted but never shown. A deleted parent stays in the store and can still be answered
+func (s *private) canReply(w http.ResponseWriter, r *http.Request, reply store.Comment) bool {
+	parent, err := s.dataService.Get(reply.Locator, reply.ParentID, store.User{})
+	if err == nil && !s.premoderator.VisibleTo(parent, reply.User) {
+		// a reply would put a held comment the reader can't see back on the page as its parent
+		err = fmt.Errorf("parent comment %s is held for premoderation", reply.ParentID)
+	}
+	if err != nil {
+		rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, fmt.Errorf("parent comment not found"),
+			"can't find parent comment", rest.ErrCommentNotFound)
+		return false
+	}
+	depth, err := s.dataService.ReplyDepth(reply.Locator, parent, maxReplyDepth)
+	if err != nil {
+		rest.SendErrorJSONAs(w, r, http.StatusInternalServerError, err, fmt.Errorf("can't read the thread"),
+			"can't check reply depth", rest.ErrInternal)
+		return false
+	}
+	if depth >= maxReplyDepth {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest,
+			fmt.Errorf("a reply can be at most %d replies below a top-level comment", maxReplyDepth),
+			"invalid comment", rest.ErrCommentValidation)
+		return false
+	}
+	return true
+}
+
+// announceCreated sends the notifications of a new comment, stored as read back after it was created. One held for
+// premoderation is announced to admins only, without its text in Telegram, Slack and the webhook; the readers learn
+// about it when it is approved. createdHeld keeps it an admins' notice when the read-back shows it published: an admin
+// approval in between announced it to readers already, and a remote store that dropped the hold must not spread it
+// further, see DataStore.Create. A comment deleted before the read-back, as when a permanent block of its author lands
+// in between, has no text left and is not announced
+func (s *private) announceCreated(stored store.Comment, createdHeld bool) {
+	if s.notifyService == nil || stored.Deleted {
+		return
+	}
+	audience := notify.AudienceAll
+	if stored.PendingApproval || createdHeld {
+		stored.PendingApproval, audience = true, notify.AudienceAdmins
+	}
+	s.notifyService.Submit(notify.Request{Comment: stored, Audience: audience})
 }
 
 // PUT /comment/{id}?site=siteID&url=post-url - update comment
@@ -306,42 +318,14 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// a token issued before the block is still accepted until it is refreshed, so check the block here,
-	// as creating a comment and voting do. Deleting one's own comment stays allowed.
-	if !edit.Delete && s.dataService.IsBlocked(locator.SiteID, user.ID) {
-		rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("rejected"), "user blocked", rest.ErrUserBlocked)
-		return
-	}
-
-	// a closed post takes no new text, as it takes no new comments. An admin's edit keeps working,
-	// and deleting one's own comment stays allowed.
-	if !edit.Delete && !user.Admin && s.isReadOnly(locator) {
-		rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("rejected"), "old post, read-only", rest.ErrReadOnly)
-		return
-	}
-
 	editReq := service.EditRequest{Orig: edit.Text, Summary: edit.Summary, Delete: edit.Delete, Admin: user.Admin}
 	heldAgain := false // the edit put a published comment on hold, set by NeedApproval
-
-	// the new text is held to the rules of a new comment; a delete carries no text and is not checked
 	if !edit.Delete {
-		// a delete stores no text, so whatever text it carries is not rendered
-		editReq.Text = s.commentFormatter.FormatText(edit.Text, s.disableFancyTextFormatting)
-		if s.noTextLeft(editReq.Text) {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
-				rest.ErrCommentValidation)
+		edited, ok := s.checkEdit(w, r, locator, currComment, edit.Text)
+		if !ok {
 			return
 		}
-
-		edited := currComment
-		edited.Orig = edit.Text
-		edited.Text = editReq.Text
-		edited.User = user // the stored name was sanitized and can be empty where the signed-in one is not
-		if err = s.dataService.ValidateComment(&edited); err != nil {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
-			return
-		}
-
+		editReq.Text = edited.Text
 		// decided from the comment as stored when the edit is made, as an admin may approve or reject it meanwhile.
 		// The call runs under the lock of the post, which also tells whether the edit holds a published comment again
 		editReq.NeedApproval = func(stored store.Comment) (bool, error) {
@@ -387,6 +371,40 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	R.RenderJSON(w, res)
+}
+
+// checkEdit holds the new text of a comment to the rules of a new comment and returns the comment as the edit leaves
+// it, or answers the request and returns false. Deleting one's own comment stays allowed where an edit is not and
+// stores no text, so a delete does not come here
+func (s *private) checkEdit(w http.ResponseWriter, r *http.Request, locator store.Locator, curr store.Comment, text string) (
+	edited store.Comment, ok bool) {
+	user := rest.MustGetUserInfo(r)
+	// a token issued before the block is still accepted until it is refreshed, so check the block here,
+	// as creating a comment and voting do
+	if s.dataService.IsBlocked(locator.SiteID, user.ID) {
+		rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("rejected"), "user blocked", rest.ErrUserBlocked)
+		return store.Comment{}, false
+	}
+	// a closed post takes no new text, as it takes no new comments. An admin's edit keeps working
+	if !user.Admin && s.isReadOnly(locator) {
+		rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("rejected"), "old post, read-only", rest.ErrReadOnly)
+		return store.Comment{}, false
+	}
+
+	edited = curr
+	edited.Orig = text
+	edited.Text = s.commentFormatter.FormatText(text, s.disableFancyTextFormatting)
+	edited.User = user // the stored name was sanitized and can be empty where the signed-in one is not
+	if s.noTextLeft(edited.Text) {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
+			rest.ErrCommentValidation)
+		return store.Comment{}, false
+	}
+	if err := s.dataService.ValidateComment(&edited); err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
+		return store.Comment{}, false
+	}
+	return edited, true
 }
 
 // GET /user?site=siteID - returns user info
