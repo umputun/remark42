@@ -41,7 +41,7 @@ import (
 // does with the browser's session in the meantime. The frame waits on the transaction's status. When
 // the session the frame can already see is that account, as it is on the same site and wherever the
 // browser still sends remark42's own cookies to the frame, it is done. Otherwise it redeems the
-// transaction with its verifier and is given a session of its own, set by handoffs.sessions from
+// transaction with its verifier and is given a session of its own, set by embeddedSession from
 // inside the frame, so the browser keeps it in the frame's partition.
 const (
 	handoffRoutePrefix = "/auth/handoff/"
@@ -534,7 +534,7 @@ func (h *handoffs) redeemCtrl(w http.ResponseWriter, r *http.Request) {
 		if settling {
 			return true
 		}
-		_, ok := h.seesAccount(siteSessions(r), c)
+		_, ok := seesAccount(h.tokens, siteSessions(r), c)
 		return ok
 	}
 	recorded, err := h.store.redeem(req.Txn, req.Verifier, seen)

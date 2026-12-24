@@ -10,7 +10,7 @@ import (
 )
 
 // Cookies of a frame's embedded session, the session of a widget framed by another host that does
-// not see remark42's own, see handoffs.sessions. They carry a session of the kind the auth library
+// not see remark42's own, see embeddedSession. They carry a session of the kind the auth library
 // writes to JWT and XSRF-TOKEN, under names of their own so that a browser sending the frame both
 // keeps them apart. The __Host- prefix makes a browser take them from this host alone, Secure and
 // on the root path, so a page on a sibling subdomain or a forged plain-http response cannot plant
@@ -25,10 +25,27 @@ const (
 	xsrfHeader     = "X-XSRF-TOKEN"
 )
 
+// authCookies wraps the groups where the auth library reads and writes its cookies: sign-in and sign-out under
+// /auth, renewal and reset by the auth middleware under /api/v1, and the handoff's redeem. A request's xsrf
+// tokens are narrowed to one first. Over https a framed widget gets a session of its own too; over http it has
+// none, as a partitioned cookie has to be Secure. That holds with AUTH_SEND_JWT_HEADER on or off: the header only
+// adds a copy of the token for script. The cookie names are the auth library's defaults, which the server does
+// not override
+func authCookies(tokens *token.Service, https bool) func(http.Handler) http.Handler {
+	pickXSRF := pickXSRFToken(tokens)
+	if !https {
+		return pickXSRF
+	}
+	expirePartitioned := partitionedAuthCookies(authJWTCookie, authXSRFCookie)
+	return func(next http.Handler) http.Handler {
+		return pickXSRF(expirePartitioned(embeddedSession(tokens, next)))
+	}
+}
+
 // embeddedKey is the context key of a request's frameState
 type embeddedKey struct{}
 
-// frameState is what handoffs.sessions decided for a request and its response
+// frameState is what embeddedSession decided for a request and its response
 type frameState struct {
 	on       bool     // served from the embedded pair: every auth cookie set goes out under its names
 	issue    bool     // a framed sign-in on the ordinary session: the embedded pair goes out beside it
@@ -96,7 +113,7 @@ func signingOut(r *http.Request) bool {
 	return strings.HasPrefix(r.URL.Path, authRoutePrefix) && strings.HasSuffix(r.URL.Path, "/logout")
 }
 
-// sessions gives a widget framed by another host one set of cookies for its session, whichever
+// embeddedSession gives a widget framed by another host one set of cookies for its session, whichever
 // sign-in made it: the embedded pair, Partitioned, so a browser that blocks third-party cookies
 // keeps it, and under names of its own, so a browser that sends the frame remark42's own session as
 // well keeps the two apart.
@@ -123,16 +140,14 @@ func signingOut(r *http.Request) bool {
 // session. A sign-out, framed or not, expires both pairs; a reset of the frame's session by the
 // auth library expires the embedded pair alone. The redeem handler turns the embedded session on
 // for the response that hands it out, through setEmbedded.
-//
-// Over http it is not mounted at all: a Partitioned cookie has to be Secure.
-func (h *handoffs) sessions(next http.Handler) http.Handler {
+func embeddedSession(tokens *token.Service, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st := &frameState{logout: signingOut(r), ordinary: cookieValues(r, authJWTCookie)}
 		if framed(r) {
 			// remark42's own pages never read the embedded pair, and leave it alone but at sign-out
 			st.held = hasCookie(r, embeddedJWTCookie)
-			held, mine := h.embeddedClaims(r)
-			site, seen := h.seesAccount(st.ordinary, held)
+			held, mine := embeddedClaims(tokens, r)
+			site, seen := seesAccount(tokens, st.ordinary, held)
 			// without its xsrf cookie the widget reads the site's, and the pair is a leftover of a
 			// sign-out that did not reach the server: it is expired, as that sign-out would have
 			st.on = mine && !seen && hasCookie(r, embeddedXSRFCookie)
@@ -153,12 +168,12 @@ func (h *handoffs) sessions(next http.Handler) http.Handler {
 
 // embeddedClaims parses the embedded JWT r came with. mine is false when there is none or it is
 // not a session this server issued
-func (h *handoffs) embeddedClaims(r *http.Request) (claims token.Claims, mine bool) {
+func embeddedClaims(tokens *token.Service, r *http.Request) (claims token.Claims, mine bool) {
 	c, err := r.Cookie(embeddedJWTCookie)
 	if err != nil {
 		return token.Claims{}, false
 	}
-	claims, err = h.tokens.Parse(c.Value)
+	claims, err = tokens.Parse(c.Value)
 	if err != nil || claims.User == nil || claims.Handshake != nil {
 		return token.Claims{}, false
 	}
@@ -167,12 +182,12 @@ func (h *handoffs) embeddedClaims(r *http.Request) (claims token.Claims, mine bo
 
 // seesAccount returns the first of the ordinary JWTs that is a session of the account and site of
 // claims, renewable or not: the frame sees remark42's own session for it
-func (h *handoffs) seesAccount(ordinary []string, claims token.Claims) (token.Claims, bool) {
+func seesAccount(tokens *token.Service, ordinary []string, claims token.Claims) (token.Claims, bool) {
 	if claims.User == nil {
 		return token.Claims{}, false
 	}
 	for _, tkn := range ordinary {
-		got, err := h.tokens.Parse(tkn)
+		got, err := tokens.Parse(tkn)
 		if err == nil && got.Handshake == nil && got.User != nil && got.User.ID == claims.User.ID &&
 			slices.Equal(got.Audience, claims.Audience) {
 			return got, true
@@ -274,7 +289,7 @@ func expiredEmbedded() []string {
 }
 
 // partitionedCookieHeader is what a client sends, with the value "1", to be given the cookies of a
-// framed widget, see handoffs.sessions. The widget sends it when the page framing it is on another host
+// framed widget, see embeddedSession. The widget sends it when the page framing it is on another host
 const partitionedCookieHeader = "X-Remark42-Partitioned-Cookie"
 
 // partitionedAuthCookies repeats every expiry of one of the named cookies in its partitioned form:
