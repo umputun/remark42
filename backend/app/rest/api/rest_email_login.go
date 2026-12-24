@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/rand"
 	"crypto/sha1" //nolint:gosec //not used for security
 	"encoding/json"
 	"errors"
@@ -27,13 +26,7 @@ const emailLoginProvider = "email"
 // one-use record and the checks of the token where they are for a token pasted into the comments.
 // Only the token made for the link is taken here, so the link cannot use up the one to paste.
 func (s *private) emailLoginCtrl(w http.ResponseWriter, r *http.Request) {
-	// as on the subscription page: one button posting back to itself and a script posting it in place,
-	// nothing may frame the page, and the token in its address must not leave in a Referer
-	nonce := rand.Text()
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'self'; "+
-		"script-src 'nonce-"+nonce+"'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none';")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-
+	nonce := allowPageButton(w)
 	tkn := r.URL.Query().Get("tkn")
 	if tkn == "" {
 		rest.SendErrorHTML(w, r, http.StatusBadRequest, fmt.Errorf("missing parameter"), "token parameter is required", rest.ErrInternal)
@@ -60,7 +53,7 @@ func (s *private) emailLoginCtrl(w http.ResponseWriter, r *http.Request) {
 	// a browser this link has signed in already, by a reload or a second press, is told so
 	page.SignedIn = s.hasSession(r, userID, userName, page.Site)
 	if r.Method != http.MethodPost || page.SignedIn {
-		s.renderEmailLoginPage(w, page)
+		sendPage(w, "login", "email_login.html.tmpl", page)
 		return
 	}
 
@@ -81,7 +74,7 @@ func (s *private) emailLoginCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[DEBUG] signed in %s from the email link", userID)
 	page.SignedIn = true
-	s.renderEmailLoginPage(w, page)
+	sendPage(w, "login", "email_login.html.tmpl", page)
 }
 
 // emailLoginPage is what the sign-in link page shows
@@ -90,16 +83,6 @@ type emailLoginPage struct {
 	Site     string
 	Nonce    string
 	SignedIn bool
-}
-
-func (s *private) renderEmailLoginPage(w http.ResponseWriter, page emailLoginPage) {
-	html, err := rest.RenderTemplate("login", "email_login.html.tmpl", page)
-	if err != nil {
-		log.Printf("[WARN] can't make email login page, %v", err)
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
-	rest.HTMLResponse(w, http.StatusOK, html)
 }
 
 // hasSession tells whether the request carries a session cookie of the given user, under the given name, on the

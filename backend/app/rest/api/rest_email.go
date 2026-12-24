@@ -240,14 +240,7 @@ func (s *private) setTokenClaims(w http.ResponseWriter, claims token.Claims) err
 // from that button stores the address.
 // GET/POST /email/subscribe.html?tkn=jwt
 func (s *private) emailSubscribeCtrl(w http.ResponseWriter, r *http.Request) {
-	// the global policy forbids forms and scripts, and this page is one button posting back to itself,
-	// with a script that posts it in place so the tab can close itself afterwards. Nothing may frame
-	// it, and the token in its address must not leave in a Referer
-	nonce := rand.Text()
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'self'; "+
-		"script-src 'nonce-"+nonce+"'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none';")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-
+	nonce := allowPageButton(w)
 	tkn := r.URL.Query().Get("tkn")
 	if tkn == "" {
 		rest.SendErrorHTML(w, r, http.StatusBadRequest, fmt.Errorf("missing parameter"), "token parameter is required", rest.ErrInternal)
@@ -298,17 +291,11 @@ func (s *private) emailSubscribeCtrl(w http.ResponseWriter, r *http.Request) {
 		confirmed = true
 	}
 
-	page, err := rest.RenderTemplate("subscribe", "email_subscribe.html.tmpl", struct {
+	sendPage(w, "subscribe", "email_subscribe.html.tmpl", struct {
 		Site      string
 		Confirmed bool
 		Nonce     string
 	}{Site: siteID, Confirmed: confirmed, Nonce: nonce})
-	if err != nil {
-		log.Printf("[WARN] can't make subscribe page, %v", err)
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
-	rest.HTMLResponse(w, http.StatusOK, page)
 }
 
 // POST/GET /email/unsubscribe.html?site=siteID&tkn=jwt - unsubscribe the user in token from email notifications
@@ -366,9 +353,25 @@ func (s *private) emailUnsubscribeCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	page, err := rest.RenderTemplate("unsubscribe", "email_unsubscribe.html.tmpl", nil)
+	sendPage(w, "unsubscribe", "email_unsubscribe.html.tmpl", nil)
+}
+
+// allowPageButton sets the headers of a page an email links to: one button posting back to the page, and a script
+// that posts it in place so the tab can close itself afterwards, both of which the global policy forbids. Nothing
+// may frame the page, and the token in its address must not leave in a Referer. It returns the script's nonce
+func allowPageButton(w http.ResponseWriter) (nonce string) {
+	nonce = rand.Text()
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'self'; "+
+		"script-src 'nonce-"+nonce+"'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none';")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	return nonce
+}
+
+// sendPage answers with the page the named template makes of data
+func sendPage(w http.ResponseWriter, name, file string, data any) {
+	page, err := rest.RenderTemplate(name, file, data)
 	if err != nil {
-		log.Printf("[WARN] can't make unsubscribe page, %v", err)
+		log.Printf("[WARN] can't make %s page, %v", name, err)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
@@ -401,27 +404,30 @@ var errHandshakeExpired = errors.New("expired")
 // unsubscribe link. A token without a handshake, such as a session token, or made for another use is rejected
 // as invalid.
 func (s *private) parseHandshake(tkn, providerName string) (claims token.Claims, userID, address string, herr *handshakeError) {
+	refuse := func(status int, err error, details string) (token.Claims, string, string, *handshakeError) {
+		return token.Claims{}, "", "", &handshakeError{status: status, err: err, details: details}
+	}
 	claims, err := s.authenticator.TokenService().Parse(tkn)
 	if err != nil {
-		return token.Claims{}, "", "", &handshakeError{status: http.StatusForbidden, err: err, details: "failed to verify confirmation token"}
+		return refuse(http.StatusForbidden, err, "failed to verify confirmation token")
 	}
 	if s.authenticator.TokenService().IsExpired(claims) {
-		return token.Claims{}, "", "", &handshakeError{status: http.StatusForbidden, err: errHandshakeExpired, details: "failed to verify confirmation token"}
+		return refuse(http.StatusForbidden, errHandshakeExpired, "failed to verify confirmation token")
 	}
 	if claims.Handshake == nil {
-		return token.Claims{}, "", "", &handshakeError{status: http.StatusBadRequest, err: fmt.Errorf("no handshake in token"), details: "invalid handshake token"}
+		return refuse(http.StatusBadRequest, errors.New("no handshake in token"), "invalid handshake token")
 	}
 	elems := strings.Split(claims.Handshake.ID, "::")
 	if len(elems) != 2 || elems[0] == "" || elems[1] == "" {
 		// the handshake carries the address, so it is not echoed into the error
-		return token.Claims{}, "", "", &handshakeError{status: http.StatusBadRequest, err: fmt.Errorf("malformed handshake"), details: "invalid handshake token"}
+		return refuse(http.StatusBadRequest, errors.New("malformed handshake"), "invalid handshake token")
 	}
 	tokenProvider := ""
 	if claims.AuthProvider != nil {
 		tokenProvider = claims.AuthProvider.Name
 	}
 	if tokenProvider != providerName {
-		return token.Claims{}, "", "", &handshakeError{status: http.StatusBadRequest, err: fmt.Errorf("token made for another use"), details: "invalid handshake token"}
+		return refuse(http.StatusBadRequest, errors.New("token made for another use"), "invalid handshake token")
 	}
 	return claims, elems[0], elems[1], nil
 }
