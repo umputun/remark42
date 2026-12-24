@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -267,4 +269,138 @@ func customOAuthSignIn(t *testing.T, app *serverApp, code, loginQuery string) (s
 		userID = claims.User.ID
 	}
 	return resp.StatusCode, userID
+}
+
+func TestServerApp_CustomOAuthProvider(t *testing.T) {
+	app := startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Auth.Custom.Name = "oidc"
+		o.Auth.Custom.CID = "cid"
+		o.Auth.Custom.CSEC = "csec"
+		o.Auth.Custom.AuthURL = "https://example.com/oauth2/authorize"
+		o.Auth.Custom.TokenURL = "https://example.com/oauth2/token"
+		o.Auth.Custom.InfoURL = "https://example.com/oauth2/userinfo"
+		return o
+	})
+
+	providers := app.restSrv.Authenticator.Providers()
+	require.Equal(t, 10+1, len(providers), "extra auth provider")
+	assert.Equal(t, "oidc", providers[len(providers)-2].Name(), "custom auth provider")
+}
+
+func TestIsReservedCustomProviderName(t *testing.T) {
+	reserved := []string{
+		"email", "anonymous", "google", "github", "facebook", "yandex", "twitter",
+		"microsoft", "patreon", "discord", "telegram", "dev", "apple",
+	}
+
+	for _, name := range reserved {
+		t.Run(name, func(t *testing.T) {
+			assert.True(t, slices.Contains(reservedCustomProviderNames, name))
+		})
+	}
+
+	assert.False(t, slices.Contains(reservedCustomProviderNames, "oidc"))
+}
+
+func TestIsValidCustomProviderName(t *testing.T) {
+	valid := []string{"oidc", "codeberg", "provider_1", "provider-1", "a1"}
+	for _, name := range valid {
+		t.Run("valid_"+name, func(t *testing.T) {
+			assert.True(t, validCustomProviderName.MatchString(name))
+		})
+	}
+
+	invalid := []string{"", " has-space", "has space", "Uppercase", "provider!", "-provider", "_provider"}
+	for _, name := range invalid {
+		t.Run("invalid_"+strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
+			assert.False(t, validCustomProviderName.MatchString(name))
+		})
+	}
+}
+
+func TestCustomProviderSourceID(t *testing.T) {
+	cfg := CustomAuthGroup{IDField: "sub", EmailField: "email", NameField: "name", PictureField: "picture"}
+
+	assert.Equal(t, "user-1", customProviderSourceID(provider.UserData{"sub": "user-1", "email": "a@example.com"}, nil, cfg))
+	assert.Equal(t, "0", customProviderSourceID(provider.UserData{"sub": float64(0)}, nil, cfg))
+
+	// the email stands in for a missing id, and nothing else does
+	assert.Equal(t, "a@example.com", customProviderSourceID(provider.UserData{"email": "a@example.com", "name": "alice",
+		"picture": "https://example.com/avatar.png", "id": float64(1), "login": "alice"}, nil, cfg))
+	assert.Equal(t, "a@example.com", customProviderSourceID(provider.UserData{"sub": "", "email": "a@example.com"}, nil, cfg))
+	assert.Equal(t, " a@example.com ", customProviderSourceID(provider.UserData{"email": " a@example.com "}, nil, cfg), "as sent")
+	assert.Empty(t, customProviderSourceID(provider.UserData{"name": "alice", "picture": "https://example.com/avatar.png",
+		"id": float64(1), "login": "alice"}, nil, cfg))
+	assert.Empty(t, customProviderSourceID(provider.UserData{"sub": nil, "name": "alice"}, nil, cfg))
+	assert.Empty(t, customProviderSourceID(provider.UserData{"sub": "", "email": "", "name": "alice"}, nil, cfg))
+	for _, notEmail := range []any{nil, " ", false, float64(0), []any{}, map[string]any{}} {
+		assert.Empty(t, customProviderSourceID(provider.UserData{"email": notEmail, "name": "alice"}, nil, cfg), "email %#v", notEmail)
+	}
+	assert.Empty(t, customProviderSourceID(provider.UserData{}, nil, cfg))
+
+	cfg.IDField = "id"
+	assert.Equal(t, "1", customProviderSourceID(provider.UserData{"sub": "user-1", "id": float64(1)}, nil, cfg))
+	assert.Empty(t, customProviderSourceID(provider.UserData{"sub": "user-1", "name": "alice"}, nil, cfg))
+
+	cfg.EmailField = "mail"
+	assert.Equal(t, "a@example.com", customProviderSourceID(provider.UserData{"mail": "a@example.com", "email": "b@example.com"}, nil, cfg))
+	assert.Empty(t, customProviderSourceID(provider.UserData{"email": "b@example.com"}, nil, cfg))
+}
+
+func TestCustomProviderUser_Gravatar(t *testing.T) {
+	cfg := CustomAuthGroup{IDField: "sub", EmailField: "email", NameField: "name", PictureField: "picture"}
+	// md5 of "a@example.com", the hash Gravatar finds the picture by
+	const gravatar = "https://www.gravatar.com/avatar/b418773a2c51fb9777a1648346fa7394?d=404&s=80"
+
+	tbl := []struct {
+		name     string
+		data     provider.UserData
+		disabled bool
+		picture  string
+	}{
+		{name: "picture of the email", data: provider.UserData{"sub": "user-1", "email": "a@example.com"}, picture: gravatar},
+		{name: "email trimmed and lower-cased", data: provider.UserData{"sub": "user-1", "email": " A@Example.COM "}, picture: gravatar},
+		{name: "provider picture wins", data: provider.UserData{"sub": "user-1", "email": "a@example.com",
+			"picture": "https://example.com/avatar.png"}, picture: "https://example.com/avatar.png"},
+		{name: "option off", data: provider.UserData{"sub": "user-1", "email": "a@example.com"}, disabled: true},
+		{name: "no email", data: provider.UserData{"sub": "user-1"}},
+		{name: "not an email", data: provider.UserData{"sub": "user-1", "email": "not-an-email"}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			c := cfg
+			c.Gravatar = !tt.disabled
+			user := customProviderUser("oidc", tt.data, nil, c)
+			assert.Equal(t, tt.picture, user.Picture)
+		})
+	}
+}
+
+func TestServerApp_InvalidCustomOAuthProviderName(t *testing.T) {
+	tmp := t.TempDir()
+	baseArgs := []string{
+		"--store.bolt.path=" + tmp,
+		"--backup=" + tmp,
+		"--image.fs.path=" + tmp,
+		"--avatar.fs.path=" + tmp,
+		"--auth.custom.cid=123",
+		"--auth.custom.csec=456",
+		"--auth.custom.auth-url=https://example.com/oauth2/authorize",
+		"--auth.custom.token-url=https://example.com/oauth2/token",
+		"--auth.custom.info-url=https://example.com/oauth2/userinfo",
+	}
+
+	t.Run("reserved", func(t *testing.T) {
+		opts := ServerCommand{}
+		parseCmd(t, &opts, "https://demo.remark42.com", append(baseArgs, "--auth.custom.name=twitter")...)
+		_, err := opts.newServerApp(context.Background())
+		assert.EqualError(t, err, `failed to make authenticator: custom oauth provider name "twitter" is reserved`)
+	})
+
+	t.Run("not_url_safe", func(t *testing.T) {
+		opts := ServerCommand{}
+		parseCmd(t, &opts, "https://demo.remark42.com", append(baseArgs, "--auth.custom.name=bad name")...)
+		_, err := opts.newServerApp(context.Background())
+		assert.EqualError(t, err, `failed to make authenticator: custom oauth provider name "bad name" is invalid, expected pattern "^[a-z0-9][a-z0-9_-]*$"`)
+	})
 }

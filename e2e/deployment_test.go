@@ -25,9 +25,9 @@ import (
 // signing in with it on that instance produces an admin.
 //
 // Email and not anonymous: remark42 hashes an anonymous id from the name and the client address
-// together (server.go:1220, to tell apart two people picking the same name), so an id written
-// down here would belong to nobody on any machine but the one it was read from. The email id is
-// sha1 of the address alone
+// together (anonymousUserID in server_auth.go, to tell apart two people picking the same name), so
+// an id written down here would belong to nobody on any machine but the one it was read from. The
+// email id is sha1 of the address alone
 const adminEditAddress = "adminedit@example.com"
 
 // TestComment_AdminEditHasNoDeadline covers #1986: the backend honored ADMIN_EDIT while the
