@@ -275,7 +275,8 @@
       "settings-username",
       "settings-user-id",
       "settings-username_invisible",
-      "settings-dimmed"
+      "settings-dimmed",
+      "settings-error"
     ],
     "Profile": [
       "profile",
