@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
+// first, so the modules after it find a browser to read as they load
+import '../../tests/browser-globals.ts';
 import { HANDOFF_MESSAGE, handoffStartURL, handoffTxn, prepareHandoff, takeHandoff } from './auth.handoff.ts';
 
 // what the module reads of the browser, and only when called: the page's address, and WebCrypto,
