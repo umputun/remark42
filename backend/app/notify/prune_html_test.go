@@ -18,6 +18,7 @@ func TestPruneHTML(t *testing.T) {
 		expected  string
 	}{
 		{"within limit", "<p>Hello</p>", 20, 100, "<p>Hello</p>"},
+		{"text without spaces", "<p>\u4f60\u597d\u4e16\u754c</p>", 10, 100, "<p>\u4f60\u597d...</p>"},
 		{"exceeds limit", "<p>Hello world, this is a long text</p>", 15, 100, "<p>Hello world,...</p>"},
 		{"nested tags", "<div><p>Hello world</p><p>More text</p></div>", 20, 100, "<div><p>Hello world</p><p>More...</p></div>"},
 		{"html comment stripped", "<!-- comment --><p>Hello</p>", 20, 100, "<p>Hello</p>"},
@@ -119,6 +120,12 @@ func TestPruneStringToWord(t *testing.T) {
 		{"within limit", "hello world", 15, "hello world"},
 		{"cut at word boundary", "hello world and more", 11, "hello world"},
 		{"zero length", "hello", 0, ""},
+		{"no boundary", "helloworld", 5, ""},
+		{"chinese has no spaces", "\u4f60\u597d\u4e16\u754c", 10, "\u4f60\u597d\u4e16"},
+		{"chinese after a space", "hi \u4f60\u597d\u4e16\u754c", 9, "hi \u4f60\u597d"},
+		{"chinese before a long word", "\u4f60\u597dhelloworld", 9, "\u4f60\u597d"},
+		{"entity after chinese kept whole", "\u4f60\u597d&amp;\u4e16", 9, "\u4f60\u597d"},
+		{"thai mark stays with its letter", "\u0e17\u0e35\u0e48\u0e19\u0e35\u0e48", 14, "\u0e17\u0e35\u0e48"},
 	}
 
 	for _, tt := range tests {

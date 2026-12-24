@@ -3,6 +3,7 @@ package notify
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/html"
 )
@@ -74,6 +75,11 @@ func pruneHTML(htmlText string, maxLength, maxMarkup int) string {
 	}
 }
 
+// unspacedScripts are written without spaces between words, so a text in them can be cut after any letter.
+var unspacedScripts = []*unicode.RangeTable{
+	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar,
+}
+
 // pruneStringToWord prunes string to specified length respecting word boundaries
 func pruneStringToWord(text string, maxLength int) string {
 	if maxLength <= 0 {
@@ -83,10 +89,16 @@ func pruneStringToWord(text string, maxLength int) string {
 		return text
 	}
 
-	// find last space at or before maxLength to cut at word boundary
-	lastSpace := strings.LastIndex(text[:maxLength+1], " ")
-	if lastSpace <= 0 {
-		return ""
+	// find the last word boundary at or before maxLength
+	end, unspaced := 0, false
+	for i, r := range text {
+		if i > maxLength {
+			break
+		}
+		if r == ' ' || (unspaced && !unicode.IsMark(r)) {
+			end = i
+		}
+		unspaced = unicode.In(r, unspacedScripts...)
 	}
-	return text[:lastSpace]
+	return text[:end]
 }
