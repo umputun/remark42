@@ -20,9 +20,11 @@ const maxSizedPictures = 32
 
 // SetSizes gives every image in the comment html that is in the store its width and height as a browser
 // shows it, so the widget can reserve its space before loading it and the text below doesn't move when
-// it loads. The widget scales a sized image down to its own limits when it draws the comment. Uploaded images are in the store from the upload on; a proxied one only once
-// SubmitExternal has fetched it for a posted or previewed comment, which needs CacheExternal. An image with a width or height of its own is
-// left as it is, and so is any picture past the first maxSizedPictures different ones.
+// it loads. The widget scales a sized image down to its own limits when it draws the comment.
+//
+// Uploaded images are in the store from the upload on; a proxied one only once SubmitExternal has fetched it for
+// a posted or previewed comment, which needs CacheExternal. An image with a width or height of its own is left as
+// it is, and so is any picture past the first maxSizedPictures different ones.
 func (s *Service) SetSizes(commentHTML string) string {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(commentHTML))
 	if err != nil {
