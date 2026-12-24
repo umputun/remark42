@@ -8,7 +8,7 @@
 // a reader who closes it, or posts again, and then opens the link is still marked subscribed.
 
 import { telegramCurrentSubscribtion } from '../../common/api.ts';
-import { element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
+import { element, placeChildren, setUnavailable, SVG_NS, svgElement } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { replyChannels } from '../../common/reply-channels.ts';
 import {
@@ -28,6 +28,18 @@ import { preloaderElement } from '../preloader-element.ts';
 import { telegramLink } from '../telegram/telegram-link-element.ts';
 
 type Step = 'offer' | 'telegram' | 'sent' | 'done';
+
+/** what a step draws under the cross */
+interface StepView {
+  title: string;
+  text: string;
+  children: Node[];
+  /**
+   * where the keyboard goes when the step before took away the control it was on: to what the reader does next, or to
+   * the cross where the step only says something
+   */
+  next: HTMLElement;
+}
 
 interface Kept {
   /** the comment the box is under */
@@ -171,7 +183,7 @@ export function mountSubscriptionOffer(
   const startLabel = document.createTextNode(say('startTelegram'));
   startTelegram.append(startLabel);
   startTelegram.addEventListener('click', () => void openTelegram());
-  const telegramRow = element('div', { class: 'subscription-offer-row' });
+  const telegramRow = element('div', { class: 'subscription-offer-row' }, [startTelegram]);
   const telegramBox = element('div', { class: 'subscription-offer-telegram' });
 
   const back = buttonElement({ kind: 'link' });
@@ -219,34 +231,14 @@ export function mountSubscriptionOffer(
     }
     // only the keyboard is handed on: a click leaves the focus where the browser puts it, and no ring shows
     const hadFocus = byKeyboard && root.contains(root.ownerDocument.activeElement);
-    draw();
+    const next = draw();
     if (hadFocus && !root.hidden && !root.contains(root.ownerDocument.activeElement)) {
-      nextControl().focus();
+      next.focus();
     }
   }
 
-  /**
-   * where the keyboard goes when a step took away the control it was on: to what the reader does next in the
-   * step now shown, or to the cross where the step only says something
-   */
-  function nextControl(): HTMLElement {
-    if (box.step === 'offer') {
-      if (!replyChannels().email) {
-        return startTelegram;
-      }
-      return addressField.isConnected ? addressField : notify;
-    }
-    if (box.step === 'telegram') {
-      return telegramBox.querySelector<HTMLElement>('a') ?? back;
-    }
-    if (box.step === 'sent') {
-      return changeAddress;
-    }
-    return close;
-  }
-
-  function draw() {
-    const { email, telegram: byTelegram } = replyChannels();
+  /** @returns the control the keyboard goes to when the one it was on is gone */
+  function draw(): HTMLElement {
     const { user } = props;
     const subscribedBy = (channel: 'email' | 'telegram') =>
       Boolean(channel === 'email' ? user?.email_subscription : user?.telegram_subscription);
@@ -259,98 +251,122 @@ export function mountSubscriptionOffer(
     root.hidden = box.step === 'done' && !subscribedBy(box.channel);
     if (root.hidden) {
       placeChildren(root, []);
-      return;
+      return close;
     }
 
-    const children: Node[] = [close, state];
+    const offer = replyChannels().email ? emailOffer : telegramOffer;
+    const views = { offer, telegram: telegramStep, sent, done: doneView };
+    const view = views[box.step]();
+    setText(title, view.title);
+    setText(text, view.text);
+    placeChildren(root, [close, state, ...view.children]);
+    return view.next;
+  }
 
-    if (box.step === 'offer' && email) {
-      setText(title, say('emailTitle'));
-      setText(text, say('emailText'));
-      const known = signInAddress(user);
-      const rowParts: Node[] = [];
-      if (known && !box.typing) {
-        notifyLabel.data = say('notifyAt', { address: known });
-        notify.disabled = false;
-        rowParts.push(notify, otherAddress);
-      } else {
-        if (addressField.value !== box.address) {
-          addressField.value = box.address;
-        }
-        addressField.readOnly = loading;
-        notifyLabel.data = say('notify');
-        // off for an address that cannot be sent, when nothing is pressed; a request on its way leaves
-        // the button where the keyboard is, only marked
-        notify.disabled = !EMAIL.test(box.address);
-        rowParts.push(addressField, notify);
+  /** the row of links at the foot of a step */
+  function moreRow(...links: Node[]) {
+    placeChildren(more, links);
+    return more;
+  }
+
+  /** the error, on the page while there is one */
+  function errorShown(): Node[] {
+    if (error === null) {
+      return [];
+    }
+    errorBox.textContent = error;
+    return [errorBox];
+  }
+
+  /** the offer where the site has email: an address field, or one button for an address this browser holds */
+  function emailOffer(): StepView {
+    const known = signInAddress(props.user);
+    const typed = !known || box.typing;
+    if (typed) {
+      if (addressField.value !== box.address) {
+        addressField.value = box.address;
       }
-      markBusy(notify, loading);
-      placeChildren(notify, [loading ? preloader : notifyLabel]);
-      placeChildren(form, rowParts);
-      children.push(form);
-      if (error !== null) {
-        errorBox.textContent = error;
-        children.push(errorBox);
-      }
-      markBusy(toTelegram, loading || starting);
-      placeChildren(more, byTelegram ? [orTelegram, ...(starting ? [preloader] : []), decline] : [decline]);
-      children.push(more);
-    } else if (box.step === 'offer') {
-      setText(title, say('telegramTitle'));
-      setText(text, say('telegramText'));
-      // the button stays where the keyboard is until the link arrives, and the step with the link takes it over
-      markBusy(startTelegram, loading || starting);
-      placeChildren(startTelegram, [starting ? preloader : startLabel]);
-      placeChildren(telegramRow, [startTelegram]);
-      children.push(telegramRow);
-      if (error !== null) {
-        errorBox.textContent = error;
-        children.push(errorBox);
-      }
-      placeChildren(more, [decline]);
-      children.push(more);
-    } else if (box.step === 'telegram') {
-      setText(title, say('telegramTitle'));
-      setText(text, say('telegramText'));
-      const parts: Node[] = [];
-      if (telegram) {
-        const linkProps = { bot: telegram.bot, token: telegram.token, errorMessage: error, onSubmit: checkTelegram };
-        if (link) {
-          link.update(linkProps);
-        } else {
-          link = telegramLink(linkProps);
-        }
-        // a Check, or a new link for an expired one, on its way keeps the link and its button, where the keyboard is
-        const nodes = link.nodes();
-        const check = nodes.find((node): node is HTMLButtonElement => node instanceof HTMLButtonElement);
-        if (check) {
-          markBusy(check, loading || starting);
-        }
-        parts.push(...nodes);
-      }
-      if (loading || starting) {
-        parts.push(preloader);
-      }
-      if (!telegram && error !== null) {
-        errorBox.textContent = error;
-        parts.push(errorBox);
-      }
-      placeChildren(telegramBox, parts);
-      children.push(telegramBox);
-      // the way back to the offer, from where a failed or expired link is asked for again
-      markBusy(back, loading || starting);
-      placeChildren(more, [back, decline]);
-      children.push(more);
-    } else if (box.step === 'sent') {
-      setText(title, say('sentTitle'));
-      setText(text, say('sentText', { address: box.address }));
-      placeChildren(more, [changeAddress, decline]);
-      children.push(more);
+      addressField.readOnly = loading;
+      notifyLabel.data = say('notify');
     } else {
-      setText(title, say(box.channel === 'email' ? 'doneEmailTitle' : 'doneTelegramTitle'));
-      setText(text, say(box.channel === 'email' ? 'doneEmailText' : 'doneTelegramText'));
+      notifyLabel.data = say('notifyAt', { address: known });
     }
-    placeChildren(root, children);
+    // off for an address that cannot be sent, when nothing is pressed; a request on its way leaves
+    // the button where the keyboard is, only marked
+    notify.disabled = typed && !EMAIL.test(box.address);
+    setUnavailable(notify, loading);
+    placeChildren(notify, [loading ? preloader : notifyLabel]);
+    placeChildren(form, typed ? [addressField, notify] : [notify, otherAddress]);
+    setUnavailable(toTelegram, loading || starting);
+    const toTelegramShown = replyChannels().telegram ? [orTelegram, ...(starting ? [preloader] : [])] : [];
+    return {
+      title: say('emailTitle'),
+      text: say('emailText'),
+      children: [form, ...errorShown(), moreRow(...toTelegramShown, decline)],
+      next: typed ? addressField : notify,
+    };
+  }
+
+  /** the offer where the site has Telegram only */
+  function telegramOffer(): StepView {
+    // the button stays where the keyboard is until the link arrives, and the step with the link takes it over
+    setUnavailable(startTelegram, loading || starting);
+    placeChildren(startTelegram, [starting ? preloader : startLabel]);
+    return {
+      title: say('telegramTitle'),
+      text: say('telegramText'),
+      children: [telegramRow, ...errorShown(), moreRow(decline)],
+      next: startTelegram,
+    };
+  }
+
+  /** the link to the bot */
+  function telegramStep(): StepView {
+    const busy = loading || starting;
+    const parts: Node[] = [];
+    if (telegram) {
+      const linkProps = { bot: telegram.bot, token: telegram.token, errorMessage: error, onSubmit: checkTelegram };
+      if (link) {
+        link.update(linkProps);
+      } else {
+        link = telegramLink(linkProps);
+      }
+      // a Check, or a new link for an expired one, on its way keeps the link and its button, where the keyboard is
+      const nodes = link.nodes();
+      const check = nodes.find((node): node is HTMLButtonElement => node instanceof HTMLButtonElement);
+      if (check) {
+        setUnavailable(check, busy);
+      }
+      parts.push(...nodes);
+    }
+    placeChildren(telegramBox, [...parts, ...(busy ? [preloader] : []), ...(telegram ? [] : errorShown())]);
+    // the way back to the offer, from where a failed or expired link is asked for again
+    setUnavailable(back, busy);
+    return {
+      title: say('telegramTitle'),
+      text: say('telegramText'),
+      children: [telegramBox, moreRow(back, decline)],
+      next: telegramBox.querySelector<HTMLElement>('a') ?? back,
+    };
+  }
+
+  function sent(): StepView {
+    return {
+      title: say('sentTitle'),
+      text: say('sentText', { address: box.address }),
+      children: [moreRow(changeAddress, decline)],
+      next: changeAddress,
+    };
+  }
+
+  function doneView(): StepView {
+    const byEmail = box.channel === 'email';
+    return {
+      title: say(byEmail ? 'doneEmailTitle' : 'doneTelegramTitle'),
+      text: say(byEmail ? 'doneEmailText' : 'doneTelegramText'),
+      children: [],
+      next: close,
+    };
   }
 
   function done(channel: 'email' | 'telegram') {
@@ -477,15 +493,6 @@ export function mountSubscriptionOffer(
       destroyed = true;
     },
   };
-}
-
-/** a button whose request is on its way: it keeps the keyboard, which a disabled one drops, and says it is unavailable */
-function markBusy(button: HTMLButtonElement, busy: boolean) {
-  if (busy) {
-    button.setAttribute('aria-disabled', 'true');
-  } else {
-    button.removeAttribute('aria-disabled');
-  }
 }
 
 const messages = defineMessages({
