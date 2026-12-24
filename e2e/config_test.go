@@ -396,7 +396,7 @@ func TestConfig_TimesRenderInTheReadersTimezone(t *testing.T) {
 	const zone = "Pacific/Kiritimati"
 
 	page := newPageInContext(t, browser, playwright.BrowserNewContextOptions{
-		TimezoneId: playwright.String(zone),
+		TimezoneId: new(zone),
 	})
 	frame := openThread(t, page)
 	signInAnon(t, page, frame, anonName("timezone"))

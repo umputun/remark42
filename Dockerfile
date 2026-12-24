@@ -1,7 +1,7 @@
 # everything run over the widget's sources ahead of the build: the type check, the linter, the
 # format check, the translation check and the unit tests. All of it is deno, set up as tasks in
 # deno.json; the image holds that one binary, and no packages are installed
-FROM --platform=$BUILDPLATFORM denoland/deno:alpine-2.9.8 AS test-frontend
+FROM --platform=$BUILDPLATFORM denoland/deno:alpine-2.9.9 AS test-frontend
 
 ARG SKIP_FRONTEND_TEST
 ENV DENO_NO_PROMPT=1 NO_COLOR=1

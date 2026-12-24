@@ -379,6 +379,8 @@
     "--white-color",
     "--error-color",
     "--error-background",
+    "--pending-color",
+    "--pending-background",
     "--line-color",
     "--line-brighter-color",
     "--font-family"

@@ -827,6 +827,7 @@ func uniform(img image.Image) bool {
 // the mode from the config alone, so the pages are served a config with premoderation off while the stack's own
 // links mode holds the comment, a link in it. With premoderation off the widget still marks the held comment for
 // the admin and offers Approve on it, and only on it, and a guest sees the widget's sentence in place of its text
+// and no mark. The mark is a label between the comment's header line and its text, for the author as for the admin
 func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 	t.Parallel()
 
@@ -844,8 +845,9 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 	signInDev(t, admin, adminFrame)
 
 	approve := comment(adminFrame, held).Locator(".comment-actions-additional").First().Locator(`button:text-is("Approve")`)
-	waitVisible(t, comment(adminFrame, held).GetByText("Comment pending approval"))
 	waitVisible(t, approve)
+	assertPendingLabel(t, comment(adminFrame, held), "the admin")
+	assertPendingLabel(t, comment(authorFrame, held), "the author")
 
 	// an approved comment offers neither action with premoderation off
 	approved := "approved reply " + runID
@@ -865,6 +867,9 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 	guestFrame := openThread(t, guest)
 	waitVisible(t, comment(guestFrame, approved))
 	waitVisible(t, guestFrame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment is pending approval"}))
+	marks, err := guestFrame.Locator(".comment-warning").Count()
+	require.NoError(t, err)
+	assert.Zero(t, marks, "a guest sees the pending label")
 
 	require.NoError(t, approve.Click())
 	waitHidden(t, approve, "Approve stayed on the comment it approved")
@@ -873,6 +878,22 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 
 	guestFrame = openThread(t, guest)
 	waitVisible(t, comment(guestFrame, held))
+}
+
+// assertPendingLabel checks that the label of a held comment stands on a line of its own, under the author and
+// the time and above the text, starts where the text does, and has a background of its own
+func assertPendingLabel(t *testing.T, held playwright.Locator, viewer string) {
+	t.Helper()
+	label := held.Locator(".comment-warning", playwright.LocatorLocatorOptions{HasText: "Comment pending approval"}).First()
+	waitVisible(t, label)
+	require.NoError(t, label.ScrollIntoViewIfNeeded())
+	info, mark, text := box(t, held.Locator(".comment-info").First()), box(t, label), box(t, held.Locator(".comment-text").First())
+	assert.GreaterOrEqual(t, mark.Y, info.Y+info.Height, "the label shares a line with the author and the time for %s", viewer)
+	assert.LessOrEqual(t, mark.Y+mark.Height, text.Y, "the label is not above the text for %s", viewer)
+	assert.InDelta(t, text.X, mark.X, 1, "the label does not start where the text does for %s", viewer)
+	background, err := label.Evaluate("el => getComputedStyle(el).backgroundColor", nil)
+	require.NoError(t, err)
+	assert.NotEqual(t, "rgba(0, 0, 0, 0)", background, "the label has no background for %s", viewer)
 }
 
 // TestComment_EditCountdownCountsDown covers what the countdown says, which nothing else reads.

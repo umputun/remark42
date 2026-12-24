@@ -50,8 +50,8 @@ services:
     # host it reads out of REMARK_URL, and a loopback bind inside the container cannot be
     # published. the suite maps the name back to 127.0.0.1 in the browser, see e2e/
     environment:
-      # every instance runs with links premoderation, which the moderation cases assert on; the
-      # server default is none
+      # every instance runs with links premoderation, which the moderation cases assert on, set here
+      # so that they do not depend on the server default
       - PREMODERATION=links
       - REMARK_URL=http://remark42:8080
       - SECRET=12345

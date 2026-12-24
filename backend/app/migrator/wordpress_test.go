@@ -137,6 +137,57 @@ func TestWordPress_ReaderCommentTypes(t *testing.T) {
 	}
 }
 
+// a comment WordPress keeps without a GMT date has "0000-00-00 00:00:00" there, or nothing; it must not
+// cost the comments of its post, and gets the time of its local date
+func TestWordPress_ConvertNoGMTDate(t *testing.T) {
+	comment := func(id, gmt, local string) string {
+		return `<wp:comment><wp:comment_id>` + id + `</wp:comment_id><wp:comment_author>A</wp:comment_author>` +
+			`<wp:comment_date>` + local + `</wp:comment_date><wp:comment_date_gmt>` + gmt + `</wp:comment_date_gmt>` +
+			`<wp:comment_content>text ` + id + `</wp:comment_content><wp:comment_approved>1</wp:comment_approved>` +
+			`<wp:comment_type></wp:comment_type><wp:comment_parent>0</wp:comment_parent></wp:comment>`
+	}
+	for _, gmt := range []string{"0000-00-00 00:00:00", ""} {
+		t.Run("gmt "+gmt, func(t *testing.T) {
+			xml := `<rss><channel><wp:wxr_version>1.2</wp:wxr_version><item><title>Post</title><link>https://example.com/p1</link>` +
+				comment("1", "2020-01-01 10:00:00", "2020-01-01 15:30:00") +
+				comment("2", gmt, "2020-02-02 11:22:33") +
+				`</item></channel></rss>`
+			var res []store.Comment
+			err := (&WordPress{}).convert(strings.NewReader(xml), "site", func(c store.Comment) error {
+				res = append(res, c)
+				return nil
+			})
+			require.NoError(t, err)
+			require.Len(t, res, 2, "the comment without a GMT date does not drop its post's comments")
+			assert.Equal(t, time.Date(2020, 1, 1, 10, 0, 0, 0, time.UTC), res[0].Timestamp)
+			assert.Equal(t, time.Date(2020, 2, 2, 11, 22, 33, 0, time.UTC), res[1].Timestamp, "taken from the local date")
+		})
+	}
+}
+
+// the local date is read only when the GMT date is missing, so one it can't parse costs no comments
+func TestWordPress_ConvertUnreadableLocalDate(t *testing.T) {
+	comment := func(id, gmt, local string) string {
+		return `<wp:comment><wp:comment_id>` + id + `</wp:comment_id><wp:comment_author>A</wp:comment_author>` +
+			`<wp:comment_date>` + local + `</wp:comment_date><wp:comment_date_gmt>` + gmt + `</wp:comment_date_gmt>` +
+			`<wp:comment_content>text ` + id + `</wp:comment_content><wp:comment_approved>1</wp:comment_approved>` +
+			`<wp:comment_type></wp:comment_type><wp:comment_parent>0</wp:comment_parent></wp:comment>`
+	}
+	xml := `<rss><channel><wp:wxr_version>1.2</wp:wxr_version><item><title>Post</title><link>https://example.com/p1</link>` +
+		comment("1", "2020-01-01 10:00:00", "2020-01-02T03:04:05+05:30") +
+		comment("2", "2020-01-03 10:00:00", "2020-01-03 15:30:00") +
+		`</item></channel></rss>`
+	var res []store.Comment
+	err := (&WordPress{}).convert(strings.NewReader(xml), "site", func(c store.Comment) error {
+		res = append(res, c)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, res, 2, "an unreadable local date does not drop the comments of its post")
+	assert.Equal(t, time.Date(2020, 1, 1, 10, 0, 0, 0, time.UTC), res[0].Timestamp, "the GMT date is used")
+	assert.Equal(t, time.Date(2020, 1, 3, 10, 0, 0, 0, time.UTC), res[1].Timestamp)
+}
+
 func TestWP_Convert_MD(t *testing.T) {
 	wp := WordPress{}
 	comments := make([]store.Comment, 0, 3)
