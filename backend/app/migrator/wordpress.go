@@ -145,7 +145,7 @@ func (w *WordPress) convert(r io.Reader, siteID string, emit func(store.Comment)
 // read reads WordPress export (xml) from r and passes each approved comment to emit, with the email its
 // author left
 func (w *WordPress) read(r io.Reader, siteID string, emit func(c store.Comment, email string) error) error {
-	decoder := xml.NewDecoder(r)
+	decoder := xml.NewDecoder(&xmlCharReader{r: r})
 
 	stats := struct {
 		inpItems, failedItems       int

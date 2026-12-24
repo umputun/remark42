@@ -2,11 +2,16 @@ package migrator
 
 import (
 	"bytes"
+	"image/color"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
+	"github.com/go-pkgz/auth/v2/avatar"
+	"github.com/go-pkgz/auth/v2/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
@@ -611,4 +616,67 @@ func checkSameSecondComments(t *testing.T, dataStore *service.DataStore, lastIDs
 	count, err := dataStore.UserCount("testWP", alice, store.User{})
 	require.NoError(t, err)
 	assert.Equal(t, aliceCount, count, "alice's count")
+}
+
+// WordPress exports characters XML does not allow as they are, and one of them anywhere in the file must not
+// cost the site its comments
+func TestWordPress_ImportCharactersXMLDoesNotAllow(t *testing.T) {
+	const title, text = "Post 2", "<p>text 2</p>\n"
+	tbl := []struct {
+		name                    string
+		inTitle, inPost, inText string // of the second of three posts
+		wantTitle, wantText     string
+	}{
+		{"form feed in a post", "Post 2", "page one\fpage two", "text 2", title, text},
+		{"form feed in a title", "Post\f2", "", "text 2", title, text},
+		{"control characters in a comment", "Post 2", "", "a\x00b\x08c\vd\x0ee\x1ff\tg\nh", title, "<p>a b c d e f\tg<br/>\nh</p>\n"},
+		{"U+FFFE and U+FFFF in a comment", "Post 2", "", "a\uFFFEb\uFFFFc", title, "<p>a\uFFFDb\uFFFDc</p>\n"},
+		{"control character between the brackets that end CDATA", "Post 2", "", "a]]\f>b", title, "<p>a]] &gt;b</p>\n"},
+		{"next to other multi-byte characters", "Post 2", "", "é日\f\uFFBE\uFFBF\uFFE5\uFFFD\uFFFF😀", title,
+			"<p>é日 \uFFBE\uFFBF\uFFE5\uFFFD\uFFFD😀</p>\n"},
+	}
+	for _, tt := range tbl {
+		item := func(n, title, post, comment string) string {
+			return `<item><title><![CDATA[` + title + `]]></title><link>https://example.com/p` + n + `</link>` +
+				`<content:encoded><![CDATA[` + post + `]]></content:encoded>` +
+				strings.Replace(wpTestComment(n, "User "+n, "user"+n+"@example.com", "1", "comment", "2020-01-01 10:00:0"+n),
+					"text "+n, "<![CDATA["+comment+"]]>", 1) + `</item>`
+		}
+		export := `<rss><channel><wp:wxr_version>1.2</wp:wxr_version>` + item("1", "Post 1", "", "text 1") +
+			item("2", tt.inTitle, tt.inPost, tt.inText) + item("3", "Post 3", "", "text 3") + `</channel></rss>`
+
+		check := func(t *testing.T, wp WordPress, r io.Reader) (last store.Comment) {
+			t.Helper()
+			ds := newAvatarTestStore(t)
+			_, err := ds.Create(store.Comment{ID: "old", Text: "old comment", User: store.User{ID: "old_user", Name: "Old"},
+				Locator: store.Locator{SiteID: "test", URL: "https://example.com/old"}})
+			require.NoError(t, err)
+			wp.DataStore = ds
+			size, err := wp.Import(r, "test")
+			require.NoError(t, err)
+			assert.Equal(t, 3, size)
+			comments, err := ds.Last("test", 10, time.Time{}, adminUser)
+			require.NoError(t, err)
+			require.Len(t, comments, 3, "the comments of every post, in place of the old one")
+			assert.Equal(t, "<p>text 1</p>\n", comments[2].Text)
+			assert.Equal(t, tt.wantText, comments[1].Text)
+			assert.Equal(t, tt.wantTitle, comments[1].PostTitle)
+			assert.Equal(t, "<p>text 3</p>\n", comments[0].Text)
+			return comments[0]
+		}
+		t.Run(tt.name, func(t *testing.T) {
+			check(t, WordPress{}, iotest.OneByteReader(strings.NewReader(export))) // every character split between reads
+		})
+		t.Run(tt.name+", with avatars", func(t *testing.T) {
+			hosts := newPhotoHosts(t)
+			hosts.serve("http://203.0.113.1/avatar/"+gravatarHash("user3@example.com")+"?d=404&s=80", testPNG(t, color.RGBA{R: 255, A: 255}))
+			proxy := &avatar.Proxy{L: logger.NoOp, Store: avatar.NewLocalFS(t.TempDir()), URL: "https://remark42.example.com",
+				RoutePath: "/api/v1/avatar"}
+			gravatars := newGravatarAvatars(proxy)
+			gravatars.baseURL = "http://203.0.113.1/avatar/"
+			gravatars.sleep = func(time.Duration) {}
+			last := check(t, WordPress{Avatars: proxy, gravatars: gravatars}, strings.NewReader(export))
+			assert.NotEmpty(t, last.User.Picture, "the avatars after the character are fetched too")
+		})
+	}
 }
