@@ -19,7 +19,6 @@ import (
 	cache "github.com/go-pkgz/lcw/v2"
 	log "github.com/go-pkgz/lgr"
 	"github.com/golang-jwt/jwt/v5"
-	"golang.org/x/oauth2"
 
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/rest/api"
@@ -64,64 +63,16 @@ func (s *ServerCommand) addAuthProviders(authenticator *auth.Service) (int, erro
 		case "microsoft":
 			authenticator.AddMicrosoftProvider(p.cid, p.csec, s.Auth.Microsoft.Tenant)
 		case "github":
-			// the user ID is made from the numeric account ID and the login goes into an attribute, for
-			// bindGithubAccount; the other parameters are the ones the authenticator gives its own providers
-			authenticator.AddCustomHandler(provider.NewGithub(provider.Params{
-				URL:                  s.authURL(),
-				JwtService:           authenticator.TokenService(),
-				Issuer:               authIssuer,
-				AvatarSaver:          authenticator.AvatarProxy(),
-				Cid:                  p.cid,
-				Csecret:              p.csec,
-				L:                    authLogger(),
-				UserAttributes:       provider.UserAttributes{"login": githubLoginAttr},
-				GithubNumericID:      true,
-				AllowedRedirectHosts: s.allowedRedirectHosts(),
-			}))
+			s.addGithubProvider(authenticator)
 		default:
 			authenticator.AddProvider(p.name, p.cid, p.csec)
 		}
 	}
 
 	if s.Auth.Custom.isConfigured() {
-		missing := s.Auth.Custom.missingRequired()
-		if len(missing) > 0 {
-			return 0, fmt.Errorf("custom oauth provider configuration is incomplete, missing: %s", strings.Join(missing, ", "))
+		if err := s.addCustomProvider(authenticator); err != nil {
+			return 0, err
 		}
-
-		customName := strings.ToLower(strings.TrimSpace(s.Auth.Custom.Name))
-		if !validCustomProviderName.MatchString(customName) {
-			return 0, fmt.Errorf("custom oauth provider name %q is invalid, expected pattern %q", customName, validCustomProviderName.String())
-		}
-		if slices.Contains(reservedCustomProviderNames, customName) {
-			return 0, fmt.Errorf("custom oauth provider name %q is reserved", customName)
-		}
-
-		// registered as a handler of our own making and not with AddCustomProvider, which gives the
-		// provider the avatar proxy as it is: the proxy requests any address the user info names as
-		// the picture. The other parameters are the ones getAuthenticator gives the authenticator,
-		// which hands them to the providers it makes itself
-		params := provider.Params{
-			URL:                  s.authURL(),
-			JwtService:           authenticator.TokenService(),
-			Issuer:               authIssuer,
-			AvatarSaver:          customAvatarSaver{proxy: authenticator.AvatarProxy()},
-			Cid:                  s.Auth.Custom.CID,
-			Csecret:              s.Auth.Custom.CSEC,
-			L:                    authLogger(),
-			AllowedRedirectHosts: s.allowedRedirectHosts(),
-		}
-		authenticator.AddCustomHandler(provider.NewCustom(customName, params, provider.CustomHandlerOpt{
-			Endpoint: oauth2.Endpoint{
-				AuthURL:  s.Auth.Custom.AuthURL,
-				TokenURL: s.Auth.Custom.TokenURL,
-			},
-			InfoURL: s.Auth.Custom.InfoURL,
-			Scopes:  s.Auth.Custom.Scopes,
-			MapUserFn: func(data provider.UserData, raw []byte) token.User {
-				return customProviderUser(customName, data, raw, s.Auth.Custom)
-			},
-		}))
 	}
 
 	if s.Auth.Dev {
@@ -134,28 +85,9 @@ func (s *ServerCommand) addAuthProviders(authenticator *auth.Service) (int, erro
 	}
 
 	if s.Auth.Email.Enable && s.hasAuthEmailSender() { // without a sender every mail fails, checkEmailSenders reports it
-		params := sender.EmailParams{
-			Host:               s.SMTP.Host,
-			Port:               s.SMTP.Port,
-			HELOHost:           s.SMTP.HELOHost,
-			SMTPUserName:       s.SMTP.Username,
-			SMTPPassword:       s.SMTP.Password,
-			TimeOut:            s.SMTP.TimeOut,
-			StartTLS:           s.SMTP.StartTLS,
-			LoginAuth:          s.SMTP.LoginAuth,
-			TLS:                s.SMTP.TLS,
-			InsecureSkipVerify: s.SMTP.InsecureSkipVerify,
-			Charset:            "UTF-8",
-			From:               s.Auth.Email.From,
-			Subject:            s.Auth.Email.Subject,
-			ContentType:        s.Auth.Email.ContentType,
-		}
-		sndr := newEmailSender(params, log.Default())
-		tmpl, err := templates.Read(s.Auth.Email.MsgTemplate)
-		if err != nil {
+		if err := s.addEmailProvider(authenticator); err != nil {
 			return 0, err
 		}
-		authenticator.AddVerifProvider("email", string(tmpl), sndr)
 	}
 
 	if s.Auth.Anonymous {
@@ -169,6 +101,48 @@ func (s *ServerCommand) addAuthProviders(authenticator *auth.Service) (int, erro
 
 // hasAuthEmailSender tells whether email login has the from address it needs to send a mail
 func (s *ServerCommand) hasAuthEmailSender() bool { return strings.TrimSpace(s.Auth.Email.From) != "" }
+
+// addEmailProvider registers sign-in by a link or a token sent to the user's address
+func (s *ServerCommand) addEmailProvider(authenticator *auth.Service) error {
+	params := sender.EmailParams{
+		Host:               s.SMTP.Host,
+		Port:               s.SMTP.Port,
+		HELOHost:           s.SMTP.HELOHost,
+		SMTPUserName:       s.SMTP.Username,
+		SMTPPassword:       s.SMTP.Password,
+		TimeOut:            s.SMTP.TimeOut,
+		StartTLS:           s.SMTP.StartTLS,
+		LoginAuth:          s.SMTP.LoginAuth,
+		TLS:                s.SMTP.TLS,
+		InsecureSkipVerify: s.SMTP.InsecureSkipVerify,
+		Charset:            "UTF-8",
+		From:               s.Auth.Email.From,
+		Subject:            s.Auth.Email.Subject,
+		ContentType:        s.Auth.Email.ContentType,
+	}
+	sndr := newEmailSender(params, log.Default())
+	tmpl, err := templates.Read(s.Auth.Email.MsgTemplate)
+	if err != nil {
+		return err
+	}
+	authenticator.AddVerifProvider("email", string(tmpl), sndr)
+	return nil
+}
+
+// providerParams returns the parameters of a provider registered as a handler of our own making, the ones
+// getAuthenticator gives the authenticator, which hands them to the providers it makes itself
+func (s *ServerCommand) providerParams(authenticator *auth.Service, cid, csec string) provider.Params {
+	return provider.Params{
+		URL:                  s.authURL(),
+		JwtService:           authenticator.TokenService(),
+		Issuer:               authIssuer,
+		AvatarSaver:          authenticator.AvatarProxy(),
+		Cid:                  cid,
+		Csecret:              csec,
+		L:                    authLogger(),
+		AllowedRedirectHosts: s.allowedRedirectHosts(),
+	}
+}
 
 // newEmailSender makes the sender of sign-in emails. Its debug line names the recipient, so the address is masked
 func newEmailSender(params sender.EmailParams, l log.L) *sender.Email {
@@ -267,13 +241,48 @@ func authLogger() rest.MaskedLog {
 	return rest.MaskedLog{L: log.Default()}
 }
 
-// getAuthenticator creates new authenticator service, which doesn't have any auth providers enabled
-// getAuthenticator makes the auth service. confirmations, when not nil, records the redeemed email confirmations,
-// otherwise the service keeps its own record in memory.
+// getAuthenticator makes the auth service without any provider, addAuthProviders adds them. confirmations, when
+// not nil, records the redeemed email confirmations, otherwise the service keeps its own record in memory
 func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Store, admns admin.Store, authRefreshCache *authRefreshCache,
 	confirmations provider.VerifConfirmationStore) *auth.Service {
-	// claimsUpd sets what the store and the options say about a user, on a new token and on a refresh
-	claimsUpd := func(c token.Claims) token.Claims {
+	updateClaims := s.claimsUpdater(ds)
+	return auth.NewService(auth.Opts{
+		URL:            s.authURL(),
+		Issuer:         authIssuer,
+		TokenDuration:  s.Auth.TTL.JWT,
+		CookieDuration: s.Auth.TTL.Cookie,
+		SendJWTHeader:  s.Auth.SendJWTHeader,
+		SameSiteCookie: s.parseSameSite(s.Auth.SameSite),
+		SecureCookies:  strings.HasPrefix(s.RemarkURL, "https://"),
+		// enable the `from` redirect allowlist in go-pkgz/auth v2.1.2+ — limits
+		// post-auth redirects to RemarkURL's own host plus any configured
+		// AllowedHosts. Prevents the OAuth open-redirect / phishing vector.
+		AllowedRedirectHosts: s.allowedRedirectHosts(),
+		SecretReader: token.SecretFunc(func(aud string) (string, error) { // get secret per site
+			return admns.Key(aud)
+		}),
+		AudienceReader:         s.tokenAudiences(),
+		VerifConfirmationStore: confirmations,
+		ClaimsUpd:              updateClaims,
+		AdminPasswd:            s.AdminPasswd,
+		Validator:              s.tokenValidator(updateClaims),
+		JWTQuery:               api.QueryTokenParam, // not the default "token", which carries the delete-me token
+		DisableJWTQuery:        true,                // a token is never taken from a URL, where somebody else can put one
+		AuthRoutePath:          "/auth",             // endpoints answer at one path, sign-out also per provider, see api.Rest.routes
+		AvatarStore:            avas,
+		AvatarResizeLimit:      s.Avatar.RszLmt,
+		AvatarIdenticonSize:    identiconSize,
+		AvatarRoutePath:        api.AvatarRoutePath,
+		Logger:                 authLogger(),
+		RefreshCache:           authRefreshCache,
+		UseGravatar:            true,
+		AudSecrets:             s.Admin.RPC.SecretPerSite,
+	})
+}
+
+// claimsUpdater sets what the store and the options say about a user, on a new token and on a refresh
+func (s *ServerCommand) claimsUpdater(ds *service.DataStore) token.ClaimsUpdFunc {
+	return func(c token.Claims) token.Claims {
 		if c.User == nil {
 			return c
 		}
@@ -295,83 +304,59 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 			log.Printf("[WARN] can't read email for %s, %v", c.User.ID, err)
 		}
 
-		// don't allow anonymous and email with admins names
-		// exclude admin from impersonation detection over email, it prevents a valid admin to login with RestrictedNames
-		if strings.HasPrefix(c.User.ID, "anonymous_") || (strings.HasPrefix(c.User.ID, "email_") && !c.User.IsAdmin()) {
-			for _, a := range s.RestrictedNames {
-				if strings.EqualFold(strings.TrimSpace(c.User.Name), a) {
-					c.User.SetBoolAttr("blocked", true)
-					log.Print(impersonationLogLine(c.User))
-					break
-				}
-			}
+		if s.takesRestrictedName(c.User) {
+			c.User.SetBoolAttr("blocked", true)
+			log.Print(impersonationLogLine(c.User))
 		}
 
 		return c
 	}
+}
 
-	return auth.NewService(auth.Opts{
-		URL:            s.authURL(),
-		Issuer:         authIssuer,
-		TokenDuration:  s.Auth.TTL.JWT,
-		CookieDuration: s.Auth.TTL.Cookie,
-		SendJWTHeader:  s.Auth.SendJWTHeader,
-		SameSiteCookie: s.parseSameSite(s.Auth.SameSite),
-		SecureCookies:  strings.HasPrefix(s.RemarkURL, "https://"),
-		// enable the `from` redirect allowlist in go-pkgz/auth v2.1.2+ — limits
-		// post-auth redirects to RemarkURL's own host plus any configured
-		// AllowedHosts. Prevents the OAuth open-redirect / phishing vector.
-		AllowedRedirectHosts: s.allowedRedirectHosts(),
-		SecretReader: token.SecretFunc(func(aud string) (string, error) { // get secret per site
-			return admns.Key(aud)
-		}),
-		AudienceReader:         s.tokenAudiences(),
-		VerifConfirmationStore: confirmations,
-		ClaimsUpd:              token.ClaimsUpdFunc(claimsUpd),
-		AdminPasswd:            s.AdminPasswd,
-		Validator: token.ValidatorFunc(func(_ string, claims token.Claims) bool { // check on each auth call (in middleware)
-			if claims.User == nil {
-				return false
-			}
-			if claims.User.Audience == "" { // reject empty aud, made with old (pre 0.8.x) version of auth package
-				return false
-			}
-			// a delete-me token names the user and is signed like a session, but it is handed to the
-			// admin, so it must only ever work as the deletion request it is
-			if claims.User.BoolAttr("delete_me") {
-				return false
-			}
-			if !s.servesAudience(claims.Audience) {
-				return false
-			}
-			if claims.User.BoolAttr("blocked") {
-				return false
-			}
-			// the middleware checks the claims it refreshes an expired token to, but a refresh it has
-			// cached carries the block state of the moment it was cached, so an expired token is also
-			// judged here by the claims a refresh gives it now. A cookie refreshed before a block, sent
-			// again and again, would otherwise pass while that refresh stays cached. The user is
-			// copied, the claims in hand stay as they came
-			if tokenExpired(claims) {
-				user := *claims.User
-				user.Attributes = maps.Clone(user.Attributes)
-				claims.User = &user
-				return !claimsUpd(claims).User.BoolAttr("blocked")
-			}
-			return true
-		}),
-		JWTQuery:            api.QueryTokenParam, // not the default "token", which carries the delete-me token
-		DisableJWTQuery:     true,                // a token is never taken from a URL, where somebody else can put one
-		AuthRoutePath:       "/auth",             // endpoints answer at one path, sign-out also per provider, see api.Rest.routes
-		AvatarStore:         avas,
-		AvatarResizeLimit:   s.Avatar.RszLmt,
-		AvatarIdenticonSize: identiconSize,
-		AvatarRoutePath:     api.AvatarRoutePath,
-		Logger:              authLogger(),
-		RefreshCache:        authRefreshCache,
-		UseGravatar:         true,
-		AudSecrets:          s.Admin.RPC.SecretPerSite,
+// takesRestrictedName tells whether an anonymous or email user signed in under a name kept for the admins. An admin
+// signed in with email is not checked, as the name can be their own
+func (s *ServerCommand) takesRestrictedName(u *token.User) bool {
+	if !strings.HasPrefix(u.ID, "anonymous_") && (!strings.HasPrefix(u.ID, "email_") || u.IsAdmin()) {
+		return false
+	}
+	return slices.ContainsFunc(s.RestrictedNames, func(name string) bool {
+		return strings.EqualFold(strings.TrimSpace(u.Name), name)
 	})
+}
+
+// tokenValidator decides on each request whether the auth middleware accepts a token
+func (s *ServerCommand) tokenValidator(updateClaims token.ClaimsUpdFunc) token.ValidatorFunc {
+	return func(_ string, claims token.Claims) bool {
+		if claims.User == nil {
+			return false
+		}
+		if claims.User.Audience == "" { // reject empty aud, made with old (pre 0.8.x) version of auth package
+			return false
+		}
+		// a delete-me token names the user and is signed like a session, but it is handed to the
+		// admin, so it must only ever work as the deletion request it is
+		if claims.User.BoolAttr("delete_me") {
+			return false
+		}
+		if !s.servesAudience(claims.Audience) {
+			return false
+		}
+		if claims.User.BoolAttr("blocked") {
+			return false
+		}
+		// the middleware checks the claims it refreshes an expired token to, but a refresh it has
+		// cached carries the block state of the moment it was cached, so an expired token is also
+		// judged here by the claims a refresh gives it now. A cookie refreshed before a block, sent
+		// again and again, would otherwise pass while that refresh stays cached. The user is
+		// copied, the claims in hand stay as they came
+		if tokenExpired(claims) {
+			user := *claims.User
+			user.Attributes = maps.Clone(user.Attributes)
+			claims.User = &user
+			return !updateClaims(claims).User.BoolAttr("blocked")
+		}
+		return true
+	}
 }
 
 // impersonationLogLine makes the log line for a user blocked for taking a restricted name. It names

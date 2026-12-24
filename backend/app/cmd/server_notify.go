@@ -26,6 +26,11 @@ func (s *ServerCommand) emailNotifications() bool {
 	return contains("email", s.Notify.Users) || contains("email", s.Notify.Admins)
 }
 
+// telegramNotifications tells whether Telegram notifications are configured for users or admins
+func (s *ServerCommand) telegramNotifications() bool {
+	return contains("telegram", s.Notify.Users) || contains("telegram", s.Notify.Admins)
+}
+
 // hasNotifyEmailSender tells whether email notifications have the from address they need to be sent
 func (s *ServerCommand) hasNotifyEmailSender() bool {
 	return strings.TrimSpace(s.Notify.Email.From) != ""
@@ -33,7 +38,7 @@ func (s *ServerCommand) hasNotifyEmailSender() bool {
 
 func (s *ServerCommand) makeNotifyService(dataStore *service.DataStore, destinations []notify.Destination, telegram *notify.Telegram) *notify.Service {
 	// it's possible that telegram notification service was created for auth but should not be used for notifications
-	if telegram != nil && (contains("telegram", s.Notify.Users) || contains("telegram", s.Notify.Admins)) {
+	if telegram != nil && s.telegramNotifications() {
 		destinations = append(destinations, telegram)
 	}
 
@@ -196,7 +201,7 @@ func (s *ServerCommand) makeTelegramNotify() (*notify.Telegram, error) {
 func (s *ServerCommand) startTelegramAuthAndNotify(
 	ctx context.Context, telegramAuth *provider.TelegramHandler,
 ) (tg *notify.Telegram, err error) {
-	notifyWanted := contains("telegram", s.Notify.Users) || contains("telegram", s.Notify.Admins)
+	notifyWanted := s.telegramNotifications()
 	if !notifyWanted && telegramAuth == nil {
 		return nil, nil
 	}

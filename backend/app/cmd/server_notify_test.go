@@ -266,6 +266,27 @@ func TestServerCommand_makeTelegramNotifyNoChannel(t *testing.T) {
 		"the error names a flag that exists")
 }
 
+func TestServerCommand_makeNotifyServiceTelegram(t *testing.T) {
+	tbl := []struct {
+		name          string
+		users, admins []string
+		used          bool
+	}{
+		{name: "sign-in only"},
+		{name: "users", users: []string{"telegram"}, used: true},
+		{name: "admins", admins: []string{"telegram"}, used: true},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			s := ServerCommand{}
+			s.Notify.Users, s.Notify.Admins = tt.users, tt.admins
+			srv := s.makeNotifyService(nil, nil, &notify.Telegram{})
+			t.Cleanup(srv.Close)
+			assert.Equal(t, tt.used, srv != notify.NopService, "notifications go to Telegram")
+		})
+	}
+}
+
 // TestServerApp_UnsubscribeTokenIsNotALogin covers the token in unsubscribe links: it names the user
 // and their email, is signed with the shared secret and is valid for a century, so the email login
 // must not accept it in place of a confirmation token it issued itself.

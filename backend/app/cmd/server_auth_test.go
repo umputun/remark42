@@ -217,7 +217,10 @@ func getAuthFromCookie(t *testing.T, app *serverApp, resp *http.Response) (tkn s
 func TestServerApp_ClaimsUpd(t *testing.T) {
 	// the app owns stores and services that only run closes, so it goes through the usual
 	// lifecycle here rather than being built and abandoned
-	app := startServerApp(t, nil)
+	app := startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Admin.Shared.Admins = append(o.Admin.Shared.Admins, "email_admin")
+		return o
+	})
 
 	upd := app.restSrv.Authenticator.TokenService().ClaimsUpd
 	require.NotNil(t, upd, "claims updater wired into the token service")
@@ -262,6 +265,12 @@ func TestServerApp_ClaimsUpd(t *testing.T) {
 	t.Run("email user impersonating a restricted name is blocked", func(t *testing.T) {
 		res := upd.Update(claimsFor("email_x", "bobuk"))
 		assert.True(t, res.User.BoolAttr("blocked"))
+	})
+
+	t.Run("admin signed in by email keeps a restricted name", func(t *testing.T) {
+		res := upd.Update(claimsFor("email_admin", "umputun"))
+		require.True(t, res.User.IsAdmin())
+		assert.False(t, res.User.BoolAttr("blocked"), "the name is their own")
 	})
 
 	// regression: the block was logged with the whole user, notification email included. The line is

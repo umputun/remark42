@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/go-pkgz/auth/v2"
 	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
 	log "github.com/go-pkgz/lgr"
+	"golang.org/x/oauth2"
 )
 
 var reservedCustomProviderNames = []string{
@@ -130,4 +133,37 @@ func (c CustomAuthGroup) missingRequired() []string {
 		}
 	}
 	return missing
+}
+
+// addCustomProvider registers the OAuth2 provider an operator describes with AUTH_CUSTOM_*
+func (s *ServerCommand) addCustomProvider(authenticator *auth.Service) error {
+	missing := s.Auth.Custom.missingRequired()
+	if len(missing) > 0 {
+		return fmt.Errorf("custom oauth provider configuration is incomplete, missing: %s", strings.Join(missing, ", "))
+	}
+
+	customName := strings.ToLower(strings.TrimSpace(s.Auth.Custom.Name))
+	if !validCustomProviderName.MatchString(customName) {
+		return fmt.Errorf("custom oauth provider name %q is invalid, expected pattern %q", customName, validCustomProviderName.String())
+	}
+	if slices.Contains(reservedCustomProviderNames, customName) {
+		return fmt.Errorf("custom oauth provider name %q is reserved", customName)
+	}
+
+	// registered as a handler of our own making and not with AddCustomProvider, which gives the provider the
+	// avatar proxy as it is: the proxy requests any address the user info names as the picture
+	params := s.providerParams(authenticator, s.Auth.Custom.CID, s.Auth.Custom.CSEC)
+	params.AvatarSaver = customAvatarSaver{proxy: authenticator.AvatarProxy()}
+	authenticator.AddCustomHandler(provider.NewCustom(customName, params, provider.CustomHandlerOpt{
+		Endpoint: oauth2.Endpoint{
+			AuthURL:  s.Auth.Custom.AuthURL,
+			TokenURL: s.Auth.Custom.TokenURL,
+		},
+		InfoURL: s.Auth.Custom.InfoURL,
+		Scopes:  s.Auth.Custom.Scopes,
+		MapUserFn: func(data provider.UserData, raw []byte) token.User {
+			return customProviderUser(customName, data, raw, s.Auth.Custom)
+		},
+	}))
+	return nil
 }

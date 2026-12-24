@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/go-pkgz/auth/v2"
+	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
 	log "github.com/go-pkgz/lgr"
 
@@ -116,4 +118,13 @@ func (s *ServerCommand) checkGithubAccountSupport(remote engine.Interface) error
 		log.Printf("[WARN] can't check the remote store for the %q user detail: %v", engine.UserGithubAccount, err)
 		return nil
 	}
+}
+
+// addGithubProvider registers sign-in with GitHub. The user ID is made from the numeric account ID and the login goes
+// into an attribute, for bindGithubAccount
+func (s *ServerCommand) addGithubProvider(authenticator *auth.Service) {
+	params := s.providerParams(authenticator, s.Auth.Github.CID, s.Auth.Github.CSEC)
+	params.UserAttributes = provider.UserAttributes{"login": githubLoginAttr}
+	params.GithubNumericID = true
+	authenticator.AddCustomHandler(provider.NewGithub(params))
 }
