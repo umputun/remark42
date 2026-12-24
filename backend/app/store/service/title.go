@@ -183,8 +183,7 @@ func (t *TitleExtractor) getTitle(r io.Reader) (string, bool) {
 			continue
 		}
 		title := n.FirstChild.Data
-		title = strings.ReplaceAll(title, "\n", "")
-		title = strings.TrimSpace(title)
+		title = strings.Join(strings.Fields(title), " ") // a line break in the title is a space, as in a browser
 		// cut the title to teMaxTitleLen runes, and copy it so it doesn't keep the whole page text in memory
 		runes := 0
 		for i := range title {

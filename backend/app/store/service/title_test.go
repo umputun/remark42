@@ -26,6 +26,8 @@ func TestTitle_GetTitle(t *testing.T) {
 		{`<html><title>blah 123</title><body> 2222</body></html>`, true, "blah 123"},
 		{`<html><title>blah 123 `, true, "blah 123"},
 		{"<html><title>\n\n  blah 123 \n ", true, "blah 123"},
+		{"<html><title>blah\n123</title><body> 2222</body></html>", true, "blah 123"},
+		{"<html><title>\r\n\tblah 123\r\n\t| site\r\n</title><body> 2222</body></html>", true, "blah 123 | site"},
 		{`<html><body> 2222</body></html>`, false, ""},
 		{`<html><head><title></title></head><body> 2222</body></html>`, false, ""},
 		{`<html><head><title></title><title>second</title></head><body> 2222</body></html>`, true, "second"},
