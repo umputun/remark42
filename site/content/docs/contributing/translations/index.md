@@ -34,9 +34,9 @@ the English string already uses. A tag that is broken, stray, nested or unknown,
 the widget does not supply, makes that whole message fall back to English.
 
 CI checks every value's tags and placeholders against the English string it translates, and
-renders the two messages that carry a link. It cannot tell that an ICU form is unsupported,
-since that is ordinary text to it, so open your translation in the interface before sending
-it.
+renders the two messages that carry a link. A plural or another ICU form in braces fails that
+check, but apostrophe quoting is ordinary text to it, so open your translation in the interface
+before sending it.
 {{< /note >}}
 
 ### Add a new translation
@@ -62,7 +62,7 @@ below to have your translation available to all remark42 users and included in t
    mirrors its layout for that locale automatically; no other change is needed.
    {{< /note >}}
 
-1. Run `make frontend-translations` in the root directory of your fork. It needs Docker and installs nothing: it reads the messages out of the widget's code and writes them into every catalogue, creating the file for the new language. It stops when a message in `en.json` is no longer in the code; if you removed that message on purpose, run `make frontend-translations ARGS=--allow-removal`. With [deno](https://deno.com) installed, `deno task translation:extract` and then `deno task translation:generate` in the `frontend` folder do the same without Docker
+1. Run `make frontend-translations` in the root directory of your fork. It needs Docker and installs nothing: it reads the messages out of the widget's code and writes them into every catalogue, creating the file for the new language. It stops when a message in `en.json` is no longer in the code; if you removed that message on purpose, run `make frontend-translations ARGS=--allow-removal`. With [deno](https://deno.com) installed, `deno task translation:generate` in the `frontend` folder does the same without Docker
 1. Translate all values in the newly created JSON file in
    [backend/app/webassets/assets/](https://github.com/umputun/remark42/tree/master/backend/app/webassets/assets)
 1. Run `make frontend-translations` again (or `deno task translation:generate` in `frontend`). It copies the translated names of the comments and profile frames into `frontend/app/common/frame-names.ts`, which the embed script uses to name the frames for screen readers

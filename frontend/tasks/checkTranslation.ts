@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 
+import { hasBrokenMarkup, hasBrokenPlaceholders } from '../app/common/intl.ts';
 import { droppedKeys, type Extraction, extractMessages, sourcesIn } from './extract-messages.ts';
 import {
   app,
@@ -21,7 +22,7 @@ import {
 export function keyErrors(extraction: Extraction, catalogues: Record<string, Catalogue>): string[] {
   // a definition the extraction cannot read leaves its key out of the messages, and every
   // comparison below would take that key for one removed from the source. The extraction's
-  // errors say what is wrong, so they are reported alone, as translation:extract does
+  // errors say what is wrong, so they are reported alone, as translation:generate does
   if (extraction.errors.length) {
     return [...extraction.errors];
   }
@@ -45,7 +46,7 @@ export function keyErrors(extraction: Extraction, catalogues: Record<string, Cat
     Object.keys(dict).forEach((key) => {
       if (!keys.includes(key) && !dropped.includes(key)) {
         errors.push(
-          `"${key}" key not found in "${locale}" locale dict. Please run "deno task translation:extract" and "deno task translation:generate" in frontend and commit changes.`,
+          `"${key}" key not found in "${locale}" locale dict. Run "make frontend-translations" and commit the catalogues.`,
         );
       }
     });
@@ -59,7 +60,7 @@ export function keyErrors(extraction: Extraction, catalogues: Record<string, Cat
     if (!Object.keys(en).includes(key)) {
       errors.push(
         `"${key}" was extracted from the source but is missing from the "en" locale dict. ` +
-          `If it is a new message, run "deno task translation:extract" and "deno task translation:generate", and commit the catalogues. ` +
+          `If it is a new message, run "make frontend-translations" and commit the catalogues. ` +
           `If it comes from a test or a fixture, add the file to SKIP in tasks/extract-messages.ts.`,
       );
     }
@@ -68,86 +69,49 @@ export function keyErrors(extraction: Extraction, catalogues: Record<string, Cat
   return errors;
 }
 
-// a translation's markup and placeholders have to match the contract of the English string
-// it translates. neither the extractor nor the key comparison above looks at a value, so
-// without this a broken tag or an invented placeholder ships and the widget silently renders
-// that message in English instead of the translation
-const PLACEHOLDER = /\{\s*(\w+)\s*\}/g;
-
-function placeholdersIn(message: string): Set<string> {
-  return new Set(Array.from(message.matchAll(PLACEHOLDER), (match) => match[1]));
+/** The names a pattern captures in a message, each once. */
+function namesIn(message: string, pattern: RegExp): string[] {
+  return [...new Set(Array.from(message.matchAll(pattern), (match) => match[1]))];
 }
-
-function tagsIn(message: string): Set<string> {
-  return new Set(Array.from(message.matchAll(/<(\w+)>/g), (match) => match[1]));
-}
-
-// mirrors app/common/intl.ts: a self-closing tag is text, and only `</` or `<` opening a
-// tag name is markup that has to resolve. testing for any angle bracket instead would
-// reject ordinary text such as "under < 10"
-const SELF_CLOSING = /<[a-zA-Z][\w-]*\s*\/>/g;
-const TAG_START = /<\/|<[a-zA-Z]/;
 
 /**
- * True when anything tag-shaped survives once the pairs the English string uses are taken
- * out. The pair contents are checked too, since stripping a pair removes whatever was
- * nested inside it, and the widget rejects a nested tag.
+ * What is wrong with the translated values: markup and placeholders the English string lacks. The rule
+ * is the widget's own: it shows a message that breaks it in English where values are passed, and with
+ * the broken text as it is where they are not. Neither the extraction nor the comparison of keys looks
+ * at a value.
  */
-function hasBrokenMarkup(message: string, tags: string[]): boolean {
-  const chunks: string[] = [];
-  const withoutPairs = tags.reduce(
-    (text, tag) =>
-      text.replace(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'), (_match, chunk: string) => {
-        chunks.push(chunk);
-
-        return '';
-      }),
-    message,
-  );
-
-  return (
-    TAG_START.test(withoutPairs.replace(SELF_CLOSING, '')) ||
-    chunks.some((chunk) => TAG_START.test(chunk.replace(SELF_CLOSING, '')))
-  );
-}
-
-/** What is wrong with the translated values: markup and placeholders the English string lacks. */
 export function valueErrors(catalogues: Record<string, Catalogue>): string[] {
+  const { en, ...translations } = catalogues;
   const errors: string[] = [];
-  Object.entries(catalogues).forEach(([locale, dict]) => {
-    if (locale === 'en') {
-      return;
-    }
 
-    Object.keys(dict).forEach((key) => {
-      const source = catalogues.en[key];
-      const value = dict[key];
-
+  for (const [locale, dict] of Object.entries(translations)) {
+    for (const [key, value] of Object.entries(dict)) {
+      const source = en[key];
       if (typeof source !== 'string' || typeof value !== 'string') {
-        return;
+        continue;
       }
 
-      const tags = Array.from(tagsIn(source));
-
+      const tags = namesIn(source, /<(\w+)>/g);
       if (hasBrokenMarkup(value, tags)) {
         errors.push(
           `"${key}" in "${locale}" has markup the widget cannot resolve: ${JSON.stringify(value)}. ` +
             `Tags must be well-formed pairs of the same names the English string uses ` +
-            `(${tags.length ? tags.map((tag) => `<${tag}>`).join(', ') : 'none'}), with no attributes. ` +
-            `A translation may leave a tag out entirely. As written, this message renders in English.`,
+            `(${tags.map((tag) => `<${tag}>`).join(', ') || 'none'}), with no attributes. ` +
+            `A translation may leave a tag out entirely.`,
         );
       }
 
-      const unknown = Array.from(placeholdersIn(value)).filter((name) => !placeholdersIn(source).has(name));
-
-      if (unknown.length) {
+      const names = namesIn(source, /\{\s*(\w+)\s*\}/g);
+      // without a prototype, so that a name every object has, such as {constructor}, is not taken for a value
+      const values = Object.assign(Object.create(null), Object.fromEntries(names.map((name) => [name, ''])));
+      if (hasBrokenPlaceholders(value, values)) {
         errors.push(
-          `"${key}" in "${locale}" uses ${unknown.map((name) => `{${name}}`).join(', ')}, which the ` +
-            `English string does not provide. As written, this message renders in English.`,
+          `"${key}" in "${locale}" has braces the widget cannot resolve: ${JSON.stringify(value)}. ` +
+            `The placeholders of the English string are ${names.map((name) => `{${name}}`).join(', ') || 'none'}.`,
         );
       }
-    });
-  });
+    }
+  }
 
   return errors;
 }
@@ -170,7 +134,7 @@ export function frameNameErrors(
   }
   if (written !== frameNamesSource(catalogues)) {
     errors.push(
-      `app/common/frame-names.ts does not match the catalogues. Run "deno task translation:generate" in frontend and commit it.`,
+      `app/common/frame-names.ts does not match the catalogues. Run "make frontend-translations" and commit it.`,
     );
   }
 
@@ -178,7 +142,7 @@ export function frameNameErrors(
 }
 
 function main(): void {
-  // the messages as the source has them now, read the way translation:extract reads them.
+  // the messages as the source has them now, read the way translation:generate reads them.
   // Nothing is written, so the check runs on a checkout it cannot write to
   const extraction = extractMessages(sourcesIn(join(app, 'app')));
   const catalogues = Object.fromEntries(locales.map((locale) => [locale, readCatalogue(locale)]));

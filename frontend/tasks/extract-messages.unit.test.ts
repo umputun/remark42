@@ -157,7 +157,7 @@ describe('droppedKeys', () => {
 });
 
 describe('the widget source', () => {
-  // the whole tree, read the way translation:extract reads it: if a change to the code or to this
+  // the whole tree, read the way translation:generate reads it: if a change to the code or to this
   // reader loses a message, the English catalogue says so
   it('yields exactly the messages of the English catalogue, with no errors', () => {
     const { messages, errors } = extractMessages(sourcesIn(new URL('../app', import.meta.url).pathname));

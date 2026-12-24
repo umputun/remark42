@@ -58,8 +58,25 @@ describe('valueErrors', () => {
     });
 
     assert.equal(errors.length, 2);
-    assert.match(errors[0], /"a\.time" in "ru" uses \{tme\}/);
+    assert.match(errors[0], /"a\.time" in "ru" has braces the widget cannot resolve: .* are \{day\}, \{time\}\./);
     assert.match(errors[1], /"a\.link" in "ru" has markup the widget cannot resolve/);
+  });
+
+  it('reports a placeholder named like a property every object has', () => {
+    const errors = valueErrors({ en: { 'a.time': 'at {time}' }, ru: { 'a.time': 'в {constructor}' } });
+
+    assert.equal(errors.length, 1);
+  });
+
+  it('reports braces that are not a placeholder: one left open, and a plural', () => {
+    const errors = valueErrors({
+      en: { 'a.time': 'at {time}', 'b.count': '{n} comments' },
+      ru: { 'a.time': 'в {time', 'b.count': '{n, plural, one {# комментарий} other {# комментариев}}' },
+    });
+
+    assert.equal(errors.length, 2);
+    assert.match(errors[0], /"a\.time" in "ru" has braces the widget cannot resolve/);
+    assert.match(errors[1], /"b\.count" in "ru" has braces the widget cannot resolve/);
   });
 });
 

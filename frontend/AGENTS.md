@@ -20,7 +20,7 @@ the repository root, which makes `frontend` its one workspace member:
 | `format` | `deno fmt --check` over the whole repository |
 | `fix` | `deno fmt` over the repository and `deno lint --fix` over the widget, writing the files |
 | `test` | `deno test` over the `*.unit.test.ts` files |
-| `translation:extract`, `translation:generate`, `translation:check` | the scripts in `tasks/` |
+| `translation:generate`, `translation:check` | the scripts in `tasks/` |
 | `snippets:check` | `tasks/check-config-snippets.ts`: every `remark_config` object literal in the docs, the demo pages and `e2e/hostsite` against `RemarkConfig` |
 | `size` | `tasks/check-size.ts`, after a build |
 
@@ -28,7 +28,7 @@ Node is not used anywhere in the widget. `make frontend-checks` runs `check`, `t
 `test` and `snippets:check`, which is everything that needs no build, in the image built from
 `frontend/Dockerfile.checks`, which holds the deno binary, with the repository mounted
 read-only; `CHECKS="lint size"` picks tasks, `make frontend-format` runs `fix` and
-`make frontend-translations` runs the two translation tasks that write, both as the user who
+`make frontend-translations` runs `translation:generate`, both as the user who
 runs make, so that no file in the checkout ends up owned by root. CI runs the same
 image, and the production `Dockerfile` runs `check`, `translation:check` and `test` in its
 `test-frontend` stage, which copies the root `deno.json` beside the widget, so its format check
@@ -277,25 +277,22 @@ widget's one formatter: `remark.ts` sets it with `setIntl` before anything is dr
 for the life of the page, and the parts import it. The module imports nothing, and it is where
 every rule below is implemented. A message
 with tags is formatted with a handler per tag, and the handler returns the node the tagged text goes
-into, as the widget's footer does with its link. `translation:extract` is `tasks/extract-messages.ts`, a script with no
-dependencies, run by deno. It reads every `id` written just before its `defaultMessage`, both as plain strings,
+into, as the widget's footer does with its link. `translation:generate` reads the messages with
+`tasks/extract-messages.ts`, which has no dependencies. It reads every `id` written just before its `defaultMessage`, both as plain strings,
 in an object literal, whatever function they are passed to, so
 renaming a helper loses nothing. It has no parser: it tells a key from a ternary, an assignment or a
 destructuring default by the formatter's spacing, which the format check enforces, and it reads comments like
 code, so a commented-out message keeps its key. A text given by a variable is not seen at all.
 
-It fails instead of writing in these cases, because `tasks/generateDictionary.ts` calls
-`removeAbandonedKeys` and `translation:generate` would otherwise delete the lost keys from every
-catalogue in `backend/app/webassets/assets/`:
+`translation:generate` fails instead of writing in these cases, because it would otherwise delete the lost
+keys from every catalogue in `backend/app/webassets/assets/`:
 
 - a `defaultMessage` given as a string that it cannot pair with a plain-string `id` (an `id` after
   its text or held in a variable), or a string that goes on into a concatenation or a call
 - a template literal with an expression
 - one `id` is defined twice with different text
 - a key in `en.json` is no longer in the source. When the message was removed on
-  purpose, `deno task translation:extract --allow-removal` writes the file and `translation:generate`
-  then drops the key from the catalogues; `make frontend-translations ARGS=--allow-removal` runs
-  both in the checks image
+  purpose, `make frontend-translations ARGS=--allow-removal` drops the key from the catalogues
 
 `tasks/extract-messages.unit.test.ts` covers each case, and checks that the whole widget source
 yields exactly the keys and texts of `en.json`.
@@ -310,13 +307,13 @@ where they are not; `''` simply stays as two apostrophes.
 a key of any catalogue that the source no longer has, and on a message of the source that
 `en.json` lacks; a translation that lacks a message is not an error, since the widget shows that
 one in English. It also validates every translated value's markup and placeholders against the
-English string it translates, mirroring the binding's rule, and the catalogue sweep in
+English string it translates, by the binding's own rule, and the catalogue sweep in
 `app/common/intl-catalogues.unit.test.ts` additionally formats the two messages that carry a link in every shipped catalogue.
 `app/common/intl.unit.test.ts` covers the formatter's own edge cases -- broken markup, an
 unclosed tag, a regex metacharacter in a tag name -- which are the ones no shipped catalogue can
-produce and so no sweep can reach. What
-neither catches is unsupported ICU syntax, since a plural form is well-formed text as far as
-both are concerned. A message the binding cannot resolve falls back to the English source
+produce and so no sweep can reach. A plural, a select or a typed argument fails
+`translation:check`, since its braces are not a placeholder; what neither catches is apostrophe
+quoting, which is ordinary text to both. A message the binding cannot resolve falls back to the English source
 rather than reaching the page, so without these checks a broken translation is invisible in
 the interface.
 

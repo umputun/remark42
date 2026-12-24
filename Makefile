@@ -85,7 +85,6 @@ frontend-format:
 # longer in the sources; ARGS=--allow-removal confirms the removal
 frontend-translations:
 	@id=$$(docker build -q -f frontend/Dockerfile.checks frontend) && \
-		$(FRONTEND_WRITE) "$$id" translation:extract $(ARGS) && \
-		$(FRONTEND_WRITE) "$$id" translation:generate
+		$(FRONTEND_WRITE) "$$id" translation:generate $(ARGS)
 
 .PHONY: bin docker release race_test backend rundev e2e e2e-up e2e-down e2e-ui e2e-cover frontend-checks frontend-format frontend-translations

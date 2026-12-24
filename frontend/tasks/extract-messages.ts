@@ -1,5 +1,5 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 
 export type Source = { path: string; text: string };
 export type Extraction = { messages: Record<string, { defaultMessage: string }>; errors: string[] };
@@ -36,7 +36,7 @@ const PAIR = new RegExp(
 // concatenation or a call on that string is counted and not read, so it fails; a union of string types
 // (`key: 'a' | 'b'`) is not a message. Reading, typing or destructuring the property does not match, and
 // a text given by a variable is not seen at all: if an existing message disappears that way, the check
-// against en.json in main stops the run
+// against en.json in generateDictionary.ts stops the run
 const DEFINITION = new RegExp(
   key('defaultMessage', 'def') + string('def') + String.raw`(?!${GAP}(?:\|(?!\|)|&(?!&)))`,
   'g',
@@ -128,42 +128,4 @@ export function sourcesIn(root: string): Source[] {
     .filter((file) => /\.ts$/.test(file) && !SKIP.some((re) => re.test(relative(root, file))))
     .sort()
     .map((file) => ({ path: relative(root, file), text: readFileSync(file, 'utf8') }));
-}
-
-function main(): void {
-  const app = join(import.meta.dirname!, '..');
-  const out = join(app, 'extracted-messages', 'messages.json');
-  const { messages, errors } = extractMessages(sourcesIn(join(app, 'app')));
-
-  if (errors.length) {
-    console.error(errors.join('\n'));
-    process.exit(1);
-  }
-
-  // translation:generate deletes from every catalogue whatever is missing here, so a key that goes missing
-  // is stopped until the removal is confirmed rather than taken as one
-  const english = JSON.parse(
-    readFileSync(join(app, '..', 'backend', 'app', 'webassets', 'assets', 'en.json'), 'utf8'),
-  );
-  const dropped = droppedKeys(messages, english);
-
-  if (dropped.length && !process.argv.includes('--allow-removal')) {
-    console.error(
-      `${dropped.length} of the ${Object.keys(english).length} messages in en.json are no longer in the source: ` +
-        `${
-          dropped.join(', ')
-        }.\nIf they were removed on purpose, run "deno task translation:extract --allow-removal" ` +
-        `and then "deno task translation:generate".`,
-    );
-    process.exit(1);
-  }
-
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify(messages, null, 2)}\n`);
-  console.log(`${Object.keys(messages).length} messages written to ${relative(app, out)}`);
-}
-
-// run as a script, not when a test imports it
-if (import.meta.main) {
-  main();
 }
