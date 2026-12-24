@@ -331,7 +331,7 @@ Sent when a user logs in via email authentication.
 
 #### `email_login.html.tmpl` — sign-in link page
 
-Shown at `/email/login.html` when the sign-in link from the login confirmation email is opened. It signs in the browser that opens it. Without `{{.SignedIn}}` the page must offer a form posting back to itself, `<form method="post">` with no `action`, as opening the link alone does not sign in: mail scanners open links in incoming messages on their own. The rest of what the subscription confirmation page needs applies here too: the token is in the address, and the Content Security Policy is the same.
+Shown at `/email/login.html` when the sign-in link from the login confirmation email is opened. It signs in the browser that opens it. Without `{{.SignedIn}}` the page must offer a form posting back to itself, `<form method="post">` with no `action`, as opening the link alone does not sign in: mail scanners open links in incoming messages on their own. The rest of what the subscription confirmation page needs applies here too: the token is in the address, and the Content Security Policy is the same. Once signed in, the page tells the comments already open in other tabs with `new BroadcastChannel("remark42-reader").postMessage("signin")`; without that line, they can go on showing the previous reader until they are reloaded. Chrome does not deliver the message to comments embedded on a site other than Remark42's own.
 
 <!-- deno-fmt-ignore -->
 | Variable | Type | Description |

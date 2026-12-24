@@ -27,7 +27,12 @@ class FakeChannel {
 }
 
 /** a frame showing `shown`, with the server answering `getUser` with what the test hands it; `null` is no channel */
-function frame(shown: User | null, getUser: () => Promise<User | null>, Channel: unknown = FakeChannel) {
+function frame(
+  shown: User | null,
+  getUser: () => Promise<User | null>,
+  Channel: unknown = FakeChannel,
+  takeSignin: (signin: (user: User) => void) => Promise<boolean> = async () => false,
+) {
   FakeChannel.last = null;
   /** every reader the frame was told to show, in order */
   const readers: Array<User | null> = [];
@@ -37,6 +42,10 @@ function frame(shown: User | null, getUser: () => Promise<User | null>, Channel:
   const sync = createReaderSync({
     channel: () => (Channel === null ? undefined : (Channel as typeof BroadcastChannel)),
     getUser,
+    takeSignin: () =>
+      takeSignin((u) => {
+        user = u;
+      }),
     dropSession: () => {
       dropped++;
     },
@@ -135,6 +144,65 @@ describe('the reader across widget frames', () => {
     await settled();
 
     assert.equal(f.dropped(), 0);
+  });
+
+  // the token step remembers the address and leaves the open form alone, which following does not. Its
+  // reader is shown by then, and a lookup that failed after it would show nobody
+  it('leaves a sign-in the step waiting for it here has taken', async () => {
+    let asked = 0;
+    const f = frame(
+      null,
+      async () => {
+        asked++;
+        return null;
+      },
+      FakeChannel,
+      async (signin) => {
+        signin({ id: '1' } as User);
+        return true;
+      },
+    );
+
+    f.follow();
+    FakeChannel.last!.receive('signin');
+    await settled();
+
+    assert.equal(asked, 0);
+    assert.deepEqual(f.readers, []);
+  });
+
+  it('follows a sign-in once the step waiting here has not taken it', async () => {
+    let give: (taken: boolean) => void = () => undefined;
+    const f = frame(
+      null,
+      async () => ({ id: '1' }) as User,
+      FakeChannel,
+      () => new Promise<boolean>((resolve) => (give = resolve)),
+    );
+
+    f.follow();
+    FakeChannel.last!.receive('signin');
+    await settled();
+    assert.deepEqual(f.readers, []);
+    give(false);
+    await settled();
+
+    assert.deepEqual(f.readers, [{ id: '1' }]);
+  });
+
+  it('asks no waiting step to take a sign-out', async () => {
+    let offered = 0;
+    const f = frame({ id: '1' } as User, async () => null, FakeChannel, async () => {
+      offered++;
+      return false;
+    });
+
+    f.follow();
+    FakeChannel.last!.receive('signout');
+    await settled();
+
+    assert.equal(offered, 0);
+    assert.deepEqual(f.readers, [null]);
   });
 
   it('shows the reader of the latest notice when an earlier answer comes back last', async () => {

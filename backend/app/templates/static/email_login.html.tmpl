@@ -24,12 +24,22 @@
 	// again only a post that got no answer, or a sign-in whose answer was cut off: the server has spent
 	// the link on any other
 	(function () {
-		function closeSoon() {
+		// the comments open in other tabs look up who is signed in on this notice, the one they send each
+		// other: the name and the message are those of frontend/app/state/reader-sync.ts. It may reach none of
+		// them, as a browser can have no channel, refuse it or keep it from comments embedded on another site,
+		// and the sign-in stands all the same
+		function tellOpenTabs() {
+			try {
+				new BroadcastChannel('remark42-reader').postMessage('signin');
+			} catch (e) {}
+		}
+		function signedIn() {
+			tellOpenTabs();
 			setTimeout(function () { window.close(); }, 500);
 		}
 		var form = document.getElementById('confirm');
 		if (!form) {
-			closeSoon();
+			signedIn();
 			return;
 		}
 		form.addEventListener('submit', function (e) {
@@ -47,7 +57,7 @@
 					return r.text().then(function (html) {
 						document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
 						if (r.ok) {
-							closeSoon();
+							signedIn();
 						}
 					}, function () {
 						// the answer was cut off. A signed-in browser is shown so by the plain form; a refusal
