@@ -25,7 +25,6 @@ import {
   anonymousSignin,
   emailSignin,
   getTelegramSigninParams,
-  oauthSignin,
   verifyEmailSignin,
   verifyTelegramSignin,
 } from './auth.api.ts';
@@ -39,6 +38,7 @@ import {
   persistEmail,
   tokenStaysSignedIn,
 } from './auth.utils.ts';
+import { oauthSignin } from './oauth-signin.ts';
 import { sha1Hex } from '../../common/sha1.ts';
 import type { User } from '../../common/types.ts';
 

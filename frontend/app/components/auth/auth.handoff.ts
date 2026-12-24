@@ -5,14 +5,19 @@
  * the id of a sign-in bound to a verifier only this frame holds. Once the provider has brought the
  * reader back, the frame either sees the new account already, or redeems the sign-in for a session
  * of its own. See backend/app/rest/api/handoff.go.
+ *
+ * What is here is the exchange with the backend and the start page. The window itself, and the wait
+ * for the reader to come back to it, are in oauth-signin.ts.
  */
+
+import { BASE_URL } from '../../common/constants.config.ts';
+import { forgetToken, framedHeaders, probeSignedInUser } from '../../common/fetcher.ts';
+import type { User } from '../../common/types.ts';
+import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
 
 /** What the start page posts to the frame, and what the frame answers it with */
 export const HANDOFF_MESSAGE = 'remark42-handoff';
 export const HANDOFF_ACK = 'remark42-handoff-ack';
-
-/** The code of the error a blocked sign-in window rejects with */
-export const POPUP_BLOCKED = 'popup-blocked';
 
 export type HandoffPair = { verifier: string; challenge: string };
 
@@ -93,4 +98,207 @@ export function handoffTxn(data: unknown): string | null {
   return type === HANDOFF_MESSAGE && typeof txn === 'string' && txn.length > 0 && txn.length <= HANDOFF_TXN_MAX
     ? txn
     : null;
+}
+
+/** How long a request of the handoff that did not get through waits before it is sent again */
+export const HANDOFF_RETRY_DELAY_MS = 2000;
+/** How many times it is sent again */
+export const HANDOFF_RETRIES = 4;
+
+/**
+ * The shortest time between two status requests. The backend holds a pending one for a while, so
+ * this only matters for an answer that comes back at once, as one through a proxy that does not
+ * wait might, which would otherwise be asked again as fast as it answers
+ */
+export const HANDOFF_POLL_MIN_MS = 1000;
+
+/**
+ * How long the frame looks for the session again after the backend refused it a session of its own
+ * because it shares the site's cookies, and how often. The refusal also comes while the popup's
+ * callback response, which sets that session, is still on its way to the browser
+ */
+export const HANDOFF_SETTLE_MS = 5000;
+export const HANDOFF_SETTLE_POLL_MS = 250;
+
+/** The start page gave the sign-in up before this frame answered, and went to the ordinary login */
+export class HandoffCanceled extends Error {}
+
+/** A sign-in the start page handed over: its transaction, and the verifier this frame holds for it */
+export type Handoff = { txn: string; verifier: string };
+
+type HandoffStatus = { status: 'pending' | 'done' | 'canceled'; user?: string };
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What a sign-in fails with when nothing more is known: the reader sees the general message */
+export function generalError(status?: number): RequestError {
+  return new RequestError(errorMessages[0].defaultMessage as string, 0, status);
+}
+
+/** What a newer click makes of the attempt before it; nobody is shown this */
+const left = () => new Error('Sign-in left');
+
+/**
+ * A call to the handoff routes. They answer the frame on its own origin and need nothing the fetcher
+ * adds but the header saying the frame is framed, and their status code is the answer, which the
+ * fetcher folds away for most codes.
+ * A status that is not 2xx rejects with a RequestError carrying it
+ */
+async function call<T>(name: 'status' | 'redeem' | 'cancel', handoff: Handoff): Promise<T> {
+  const res = await fetch(`${BASE_URL}/auth/handoff/${name}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { ...framedHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(handoff),
+  });
+  if (!res.ok) {
+    throw generalError(res.status);
+  }
+  return (res.status === 204 ? null : await res.json()) as T;
+}
+
+/** Tells the backend this frame will not redeem the sign-in. It forgets the sign-in by itself in time */
+export function cancelHandoff(handoff: Handoff): void {
+  call('cancel', handoff).catch(() => undefined);
+}
+
+/** Whether the backend answered a call with this status */
+const isStatus = (e: unknown, status: number) => e instanceof RequestError && e.status === status;
+
+/**
+ * Whether the request did not get through, and can be sent again: a network failure, which fetch
+ * throws as a TypeError, the rate limit, or a server or gateway error
+ */
+function isTransient(e: unknown): boolean {
+  if (e instanceof TypeError) {
+    return true;
+  }
+  return e instanceof RequestError && e.status !== undefined && (e.status === 429 || e.status >= 500);
+}
+
+/** Sends a request again while `passes` says its failure will pass and nothing replaced the attempt */
+async function retried<T>(send: () => Promise<T>, passes: (e: unknown) => boolean, live: () => boolean): Promise<T> {
+  for (let retries = 0;; retries++) {
+    try {
+      return await send();
+    } catch (e) {
+      if (!passes(e) || retries >= HANDOFF_RETRIES || !live()) {
+        throw e;
+      }
+    }
+    await pause(HANDOFF_RETRY_DELAY_MS);
+    if (!live()) {
+      throw left();
+    }
+  }
+}
+
+/** Waits for the provider to bring the reader back, and gives the id of the account they signed in as */
+async function signedInAs(handoff: Handoff, live: () => boolean): Promise<string | undefined> {
+  while (live()) {
+    const asked = Date.now();
+    let answer: HandoffStatus;
+    try {
+      answer = await call<HandoffStatus>('status', handoff);
+    } catch (e) {
+      if (!isTransient(e)) {
+        throw e;
+      }
+      await pause(HANDOFF_RETRY_DELAY_MS);
+      continue;
+    }
+    if (answer.status === 'pending') {
+      await pause(Math.max(0, asked + HANDOFF_POLL_MIN_MS - Date.now()));
+      continue;
+    }
+    if (!live()) {
+      break;
+    }
+    if (answer.status === 'canceled') {
+      throw new HandoffCanceled();
+    }
+    return answer.user;
+  }
+  throw left();
+}
+
+/**
+ * The reader this frame's cookies are signed in as, null for none. Only a refusal says there is no
+ * session for this site: 401 for none, 403 for one of another site served from this host. A request
+ * that did not get through says nothing, and redeeming on it would move a frame that shares the
+ * site's session onto one of its own
+ */
+function seenUser(live: () => boolean): Promise<User | null> {
+  return retried(
+    async () => {
+      const { status, user } = await probeSignedInUser<User>();
+      if (user) {
+        return user;
+      }
+      if (status === 401 || status === 403) {
+        return null;
+      }
+      throw generalError(status);
+    },
+    isTransient,
+    live,
+  );
+}
+
+/**
+ * Signs this frame in as the account a handed over sign-in ends with. The session the frame sees
+ * already is used when it is that account: on the same site, and wherever the browser sends
+ * remark42's own cookies to the frame. Otherwise the sign-in is redeemed for a session of the
+ * frame's own. An earlier session, of whoever, never counts
+ *
+ * @param live  whether this is still the reader's latest attempt
+ */
+export async function completeHandoff(handoff: Handoff, live: () => boolean): Promise<User> {
+  const account = await signedInAs(handoff, live);
+  const isAccount = (user: User | null): user is User => user !== null && user.id === account;
+
+  const seen = await seenUser(live);
+  if (isAccount(seen)) {
+    // the frame goes on with the session its cookies carry; a token in memory is read ahead of
+    // them and may be a session of another site
+    forgetToken();
+    cancelHandoff(handoff);
+    return seen;
+  }
+  // a second click while the account was being looked up makes a new attempt, which this one
+  // leaves to it instead of putting its own session in place
+  if (!live()) {
+    throw left();
+  }
+
+  try {
+    // the rate limit answers ahead of the handler, so the transaction is still there to redeem
+    await retried(() => call('redeem', handoff), (e) => isStatus(e, 429), live);
+  } catch (e) {
+    // the backend saw this frame send remark42's own session for the account, and gives no session
+    // of the frame's own where that one is seen: the frame takes it
+    if (!isStatus(e, 409)) {
+      throw e;
+    }
+    forgetToken();
+    const deadline = Date.now() + HANDOFF_SETTLE_MS;
+    for (;;) {
+      const user = await seenUser(live);
+      if (isAccount(user)) {
+        cancelHandoff(handoff);
+        return user;
+      }
+      if (Date.now() >= deadline || !live()) {
+        throw e;
+      }
+      await pause(HANDOFF_SETTLE_POLL_MS);
+    }
+  }
+  // the token in memory, if any, is the other session's
+  forgetToken();
+  const user = await seenUser(live);
+  if (!isAccount(user)) {
+    throw generalError();
+  }
+  return user;
 }

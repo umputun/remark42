@@ -352,5 +352,6 @@ A module that reads the browser only as it loads, such as `common/settings.ts` r
 address or `common/constants.ts` reading localStorage, can be loaded as it is: a test imports
 `app/tests/browser-globals.ts` before it, and ES modules are evaluated in the order they are
 imported. That is how `app/common/fetcher.unit.test.ts`, `loading.unit.test.ts` and
-`components/auth/auth.api.unit.test.ts` load their subjects, with `fetch`, `document.cookie` and,
-for the OAuth sign-in, the window it opens and listens on stood in for by the test itself.
+`components/auth/auth.api.unit.test.ts` load their subjects, with `fetch` and `document.cookie`
+stood in for by the test itself. `components/auth/oauth-signin.unit.test.ts` stands in for the
+window the sign-in opens and listens on as well.
