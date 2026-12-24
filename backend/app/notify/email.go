@@ -237,20 +237,14 @@ func (e *Email) buildAndSendMessage(ctx context.Context, req Request, email stri
 		return err
 	}
 
-	return repeater.NewFixed(5, time.Millisecond*250).Do(
-		ctx,
-		func() error {
-			return e.Email.Send(
-				ctx,
-				fmt.Sprintf("mailto:%s?from=%s&unsubscribeLink=%s&subject=%s",
-					recipient,
-					url.QueryEscape(e.From),
-					url.QueryEscape(msg.unsubscribeLink),
-					url.QueryEscape(msg.subject),
-				),
-				msg.body,
-			)
-		})
+	return e.send(ctx, recipient, msg)
+}
+
+// send mails msg, in up to five tries. The recipient goes into the mailto destination as it is, see mailtoRecipient
+func (e *Email) send(ctx context.Context, recipient string, msg emailMessage) error {
+	destination := fmt.Sprintf("mailto:%s?from=%s&unsubscribeLink=%s&subject=%s", recipient, url.QueryEscape(e.From),
+		url.QueryEscape(msg.unsubscribeLink), url.QueryEscape(msg.subject))
+	return repeater.NewFixed(5, time.Millisecond*250).Do(ctx, func() error { return e.Email.Send(ctx, destination, msg.body) })
 }
 
 // SendVerification email verification VerificationRequest.Email if it's set.
@@ -272,24 +266,11 @@ func (e *Email) SendVerification(ctx context.Context, req VerificationRequest) e
 	}
 
 	log.Printf("[DEBUG] send verification via %s, user %s", e, req.User)
-	msg, err := e.buildVerificationMessage(req.User, req.Email, req.Token, req.SiteID)
+	body, err := e.buildVerificationMessage(req.User, req.Email, req.Token, req.SiteID)
 	if err != nil {
 		return err
 	}
-
-	return repeater.NewFixed(5, time.Millisecond*250).Do(
-		ctx,
-		func() error {
-			return e.Email.Send(
-				ctx,
-				fmt.Sprintf("mailto:%s?from=%s&subject=%s",
-					recipient,
-					url.QueryEscape(e.From),
-					url.QueryEscape(e.VerificationSubject),
-				),
-				msg,
-			)
-		})
+	return e.send(ctx, recipient, emailMessage{subject: e.VerificationSubject, body: body})
 }
 
 // mailtoEscaper escapes the characters of an address the mailto destination would not carry as written
@@ -340,7 +321,7 @@ func (e *Email) buildVerificationMessage(user, email, token, site string) (strin
 	return msg.String(), nil
 }
 
-type commentMessage struct {
+type emailMessage struct {
 	subject         string
 	body            string
 	unsubscribeLink string
@@ -396,37 +377,14 @@ func adminPageLink(pageURL string) (link, host string) {
 }
 
 // buildMessageFromRequest generates email message based on Request using e.MsgTemplate
-func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool) (commentMessage, error) {
-	subject := "New reply to your comment"
-	if forAdmin {
-		subject = "New comment to your site"
-		if req.isEdit() {
-			subject = "Edited comment on your site"
-		}
-		if req.Comment.PendingApproval {
-			subject = fmt.Sprintf("%s is pending approval", subject)
-		}
-	}
-
-	if req.Comment.PostTitle != "" {
-		subject += fmt.Sprintf(" for %q", req.Comment.PostTitle)
-	}
-
-	// a reply notifies the authors of every comment above it, so the link names the user the address
-	// belongs to; the unsubscribe handler accepts a link only with the address stored for the user in it.
-	// A request not made by Service.Submit has no such users and names the author of the parent comment
-	// Admin mail has no unsubscribe link, so it signs no token, and a failure to sign one can't stop it
+func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool) (emailMessage, error) {
+	// admin mail has no unsubscribe link, so it signs no token, and a failure to sign one can't stop it
 	unsubscribeLink := ""
 	if !forAdmin {
-		userID := req.parent.User.ID
-		if id, ok := req.emailUsers[email]; ok {
-			userID = id
+		var err error
+		if unsubscribeLink, err = e.unsubscribeLink(req, email); err != nil {
+			return emailMessage{}, err
 		}
-		token, err := e.TokenGenFn(userID, email, req.Comment.Locator.SiteID)
-		if err != nil {
-			return commentMessage{}, fmt.Errorf("error creating token for unsubscribe link: %w", err)
-		}
-		unsubscribeLink = e.UnsubscribeURL + "?site=" + req.Comment.Locator.SiteID + "&tkn=" + token
 	}
 
 	// a user is notified only about a page that user commented on, so the address is linked as it is;
@@ -471,13 +429,47 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 		tmplData.ParentCommentDate = req.parent.Timestamp
 	}
 	if err := e.msgTmpl.Execute(&msg, tmplData); err != nil {
-		return commentMessage{}, fmt.Errorf("error executing template to build comment reply message: %w", err)
+		return emailMessage{}, fmt.Errorf("error executing template to build comment reply message: %w", err)
 	}
-	return commentMessage{
-		subject:         subject,
+	return emailMessage{
+		subject:         commentSubject(req, forAdmin),
 		body:            msg.String(),
 		unsubscribeLink: unsubscribeLink,
 	}, nil
+}
+
+// commentSubject is the subject of a message about the comment of req
+func commentSubject(req Request, forAdmin bool) string {
+	subject := "New reply to your comment"
+	if forAdmin {
+		subject = "New comment to your site"
+		if req.isEdit() {
+			subject = "Edited comment on your site"
+		}
+		if req.Comment.PendingApproval {
+			subject += " is pending approval"
+		}
+	}
+	if req.Comment.PostTitle != "" {
+		subject += fmt.Sprintf(" for %q", req.Comment.PostTitle)
+	}
+	return subject
+}
+
+// unsubscribeLink is the address that ends the replies mailed to email. A reply notifies the authors of every
+// comment above it, so the link names the user the address belongs to; the unsubscribe handler accepts a link
+// only with the address stored for the user in it. A request not made by Service.Submit has no such users and
+// names the author of the parent comment
+func (e *Email) unsubscribeLink(req Request, email string) (string, error) {
+	userID := req.parent.User.ID
+	if id, ok := req.emailUsers[email]; ok {
+		userID = id
+	}
+	token, err := e.TokenGenFn(userID, email, req.Comment.Locator.SiteID)
+	if err != nil {
+		return "", fmt.Errorf("error creating token for unsubscribe link: %w", err)
+	}
+	return e.UnsubscribeURL + "?site=" + req.Comment.Locator.SiteID + "&tkn=" + token, nil
 }
 
 // storedAvatar returns the user picture when it is an avatar stored by this instance, and an empty string

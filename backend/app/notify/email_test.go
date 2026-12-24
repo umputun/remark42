@@ -1,11 +1,14 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"html/template"
+	"net"
 	"net/mail"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"testing"
@@ -624,6 +627,107 @@ Sent to test@example.org
 
 `)
 	})
+}
+
+// TestEmail_SentMailHeaders reads the mail as it leaves for the server, as the subject and the unsubscribe link
+// travel in the address handed to the mail library, where a lost or badly escaped one fails nothing
+func TestEmail_SentMailHeaders(t *testing.T) {
+	port, received := receiveMail(t)
+	email, err := NewEmail(EmailParams{
+		From:                     "from@example.org",
+		VerificationSubject:      "Confirm & check: is it #1?",
+		VerificationTemplatePath: "testdata/verification.html.tmpl",
+		MsgTemplatePath:          "testdata/msg.html.tmpl",
+		UnsubscribeURL:           "https://remark42.com/api/v1/email/unsubscribe",
+		AdminEmails:              []string{"admin@example.org"},
+	}, ntf.SMTPParams{Host: "127.0.0.1", Port: port, TimeOut: 30 * time.Second})
+	require.NoError(t, err)
+	email.TokenGenFn = TokenGenFn
+
+	require.NoError(t, email.SendVerification(context.Background(),
+		VerificationRequest{SiteID: "remark", User: "reader", Token: "secret_", Email: "reader@example.org"}))
+	require.Len(t, received, 1)
+	header := (<-received).Header
+	assert.Equal(t, "reader@example.org", header.Get("To"))
+	assert.Equal(t, "from@example.org", header.Get("From"))
+	assert.Equal(t, "Confirm & check: is it #1?", header.Get("Subject"))
+	assert.Empty(t, header.Get("List-Unsubscribe"), "nothing to unsubscribe from yet")
+
+	reply := Request{
+		Comment: store.Comment{ID: "2", User: store.User{ID: "2", Name: "writer"}, PostTitle: "Q&A",
+			Locator: store.Locator{SiteID: "remark", URL: "https://example.org/post"}},
+		parent: store.Comment{ID: "1", User: store.User{ID: "1", Name: "reader"}},
+		Emails: []string{"reader@example.org"},
+	}
+	require.NoError(t, email.Send(context.Background(), reply))
+	require.Len(t, received, 2, "one mail to the reader and one to the admin")
+	header = (<-received).Header
+	assert.Equal(t, "reader@example.org", header.Get("To"))
+	assert.Equal(t, `New reply to your comment for "Q&A"`, header.Get("Subject"))
+	assert.Equal(t, "<https://remark42.com/api/v1/email/unsubscribe?site=remark&tkn=token>", header.Get("List-Unsubscribe"))
+	header = (<-received).Header
+	assert.Equal(t, "admin@example.org", header.Get("To"))
+	assert.Equal(t, `New comment to your site for "Q&A"`, header.Get("Subject"))
+	assert.Empty(t, header.Get("List-Unsubscribe"), "admin mail has no unsubscribe link")
+}
+
+// receiveMail starts a mail server on a loopback port, which stops with the test, and returns the mails it accepts
+func receiveMail(t *testing.T) (port int, received <-chan *mail.Message) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	mails := make(chan *mail.Message, 10)
+	serve := func(conn net.Conn) error {
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+		tp := textproto.NewConn(conn)
+		reply := "220 localhost ESMTP"
+		for {
+			if err := tp.PrintfLine("%s", reply); err != nil {
+				return err
+			}
+			line, err := tp.ReadLine()
+			if err != nil {
+				return err
+			}
+			reply = "250 ok"
+			switch line {
+			case "QUIT":
+				return tp.PrintfLine("221 bye")
+			case "DATA":
+				if err := tp.PrintfLine("354 go ahead"); err != nil {
+					return err
+				}
+				data, err := tp.ReadDotBytes()
+				if err != nil {
+					return err
+				}
+				msg, err := mail.ReadMessage(bytes.NewReader(data))
+				if err != nil {
+					return err
+				}
+				mails <- msg
+			}
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return // the listener is closed
+			}
+			if err := serve(conn); err != nil {
+				t.Logf("mail server: %v", err)
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+	return ln.Addr().(*net.TCPAddr).Port, mails
 }
 
 // the default template carries the confirmation link, with the token box kept below it as the fallback
