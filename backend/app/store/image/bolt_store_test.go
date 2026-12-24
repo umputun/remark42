@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -76,6 +77,28 @@ func TestBoltStore_CommitCommitted(t *testing.T) {
 		assertBoltImgNotNil(t, svc.db, imagesBktName, id)
 		assert.Error(t, svc.Commit("user1/missing_img"), "image in neither bucket")
 	})
+}
+
+// a reset that waits for another write records the time it was asked for
+func TestBoltStore_ResetCleanupTimerDuringWrite(t *testing.T) {
+	svc := prepareBoltImageStorageTest(t)
+	const id = "user1/pic1"
+	require.NoError(t, svc.Save(id, gopherPNGBytes()))
+	tx, err := svc.db.Begin(true)
+	require.NoError(t, err)
+	reset := make(chan error, 1)
+	go func() { reset <- svc.ResetCleanupTimer(id) }()
+	stacks := make([]byte, 1<<20)
+	require.Eventually(t, func() bool {
+		return bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("(*DB).beginRWTx"))
+	}, 30*time.Second, time.Millisecond, "the reset waits for the write")
+	waiting := time.Now()
+	require.NoError(t, tx.Commit())
+	require.NoError(t, <-reset)
+
+	info, err := svc.Info()
+	require.NoError(t, err)
+	assert.False(t, info.FirstStagingImageTS.After(waiting), "got %v, waiting since before %v", info.FirstStagingImageTS, waiting)
 }
 
 func TestBoltStore_Cleanup(t *testing.T) {

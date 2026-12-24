@@ -178,7 +178,7 @@ func (f *FileSystem) ResetCleanupTimer(id string) error {
 	if err := f.checkID(id); err != nil {
 		return err
 	}
-	file := f.location(f.Staging, id)
+	file, now := f.location(f.Staging, id), time.Now() // before the calls to the disk, which may stall
 	_, err := os.Stat(file)
 	if err != nil {
 		if _, permErr := os.Stat(f.location(f.Location, id)); errors.Is(err, fs.ErrNotExist) && permErr == nil {
@@ -189,10 +189,19 @@ func (f *FileSystem) ResetCleanupTimer(id string) error {
 	// we don't need to update access time (second arg),
 	// but reading it is platform-dependent and looks different on darwin and linux,
 	// so it's easier to update it as well
-	if err = os.Chtimes(file, time.Now(), time.Now()); err != nil {
+	if err = os.Chtimes(file, now, now); err != nil {
 		return fmt.Errorf("problem updating %s modification time: %w", file, err)
 	}
 	return nil
+}
+
+// Staged reports whether the image is in staging, also when its file can't be read
+func (f *FileSystem) Staged(id string) bool {
+	if f.checkID(id) != nil {
+		return false
+	}
+	_, err := os.Stat(f.location(f.Staging, id))
+	return err == nil
 }
 
 // Load image from FS. Uses id to get partition subdirectory.
@@ -250,12 +259,22 @@ func (f *FileSystem) Delete(id string) error {
 }
 
 // Cleanup runs scan of staging and removes old files based on ttl
-func (f *FileSystem) Cleanup(_ context.Context, ttl time.Duration) error {
+func (f *FileSystem) Cleanup(ctx context.Context, ttl time.Duration) error {
+	return f.CleanupExcept(ctx, time.Now().Add(-ttl), func() []string { return nil })
+}
+
+// CleanupExcept removes the images staged before the given time, except the ones with the ids keep returns
+func (f *FileSystem) CleanupExcept(_ context.Context, before time.Time, keep func() []string) error {
 	if _, err := os.Stat(f.Staging); os.IsNotExist(err) {
 		return nil
 	}
 	f.moveLock.Lock()
 	defer f.moveLock.Unlock()
+
+	kept := map[string]bool{}
+	for _, id := range keep() {
+		kept[filepath.Clean(f.location(f.Staging, id))] = true // as Walk spells it
+	}
 
 	// we can ignore context as on local FS remove is relatively fast operation
 	err := filepath.Walk(f.Staging, func(fpath string, info os.FileInfo, err error) error {
@@ -265,12 +284,11 @@ func (f *FileSystem) Cleanup(_ context.Context, ttl time.Duration) error {
 		if err != nil {
 			return err
 		}
-		if info.IsDir() {
+		if info.IsDir() || kept[filepath.Clean(fpath)] {
 			return nil
 		}
-		age := time.Since(info.ModTime())
-		if age > (ttl + 100*time.Millisecond) { // delay cleanup triggering to allow commit
-			log.Printf("[INFO] remove staging image %s, age %v", fpath, age)
+		if info.ModTime().Before(before.Add(-100 * time.Millisecond)) { // delay cleanup triggering to allow commit
+			log.Printf("[INFO] remove staging image %s, age %v", fpath, time.Since(info.ModTime()))
 			rmErr := os.Remove(fpath)      //nolint:gosec // staging dir is server-only, no untrusted symlinks land here
 			_ = os.Remove(path.Dir(fpath)) //nolint:gosec // same staging dir
 			return rmErr

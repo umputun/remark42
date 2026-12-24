@@ -307,3 +307,24 @@ func TestService_SubmitExternal(t *testing.T) {
 		})
 	})
 }
+
+// the cleanup keeps an external image while its own commit is in progress
+func TestService_SubmitExternalPendingDuringCommit(t *testing.T) {
+	img := external(t, "https://example.com/cat.png")
+	var svc *Service
+	keep := make(chan []string, 1)
+	store := StoreMock{
+		ResetCleanupTimerFunc: func(string) error { return nil },
+		LoadFunc:              func(string) ([]byte, error) { return gopherPNGBytes(), nil },
+		CommitFunc: func(string) error {
+			keep <- svc.keepIDs()
+			return nil
+		},
+	}
+	fetcher := &fakeFetcher{}
+	svc = NewService(&store, ServiceParams{EditDuration: time.Hour, ProxyAPI: proxyAPI, FetchExternal: fetcher.fetch})
+	svc.SubmitExternal("user1", time.Time{}, []External{img}, func() []string { return []string{img.ID} })
+	assert.Equal(t, []string{img.ID}, <-keep)
+	svc.Close(t.Context())
+	assert.Empty(t, svc.keepIDs(), "committed, nothing to keep")
+}

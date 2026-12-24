@@ -3946,8 +3946,10 @@ func TestService_ResubmitStagingImagesHeldComment(t *testing.T) {
 		for _, c := range mockStore.CommitCalls() {
 			committed = append(committed, c.ID)
 		}
-		assert.ElementsMatch(t, []string{"dev_user/bqf122eq9r8ad657n3ng", "dev_user/bqf321eq9r8ad657n3ng"}, committed,
-			"the pictures of the held comment are committed")
+		assert.Equal(t, []string{
+			"dev_user/bqf122eq9r8ad657n3ng", "dev_user/bqf321eq9r8ad657n3ng", // right away
+			"dev_user/bqf122eq9r8ad657n3ng", "dev_user/bqf321eq9r8ad657n3ng", // at the end of the edit window
+		}, committed, "the pictures of the held comment are committed")
 	})
 }
 
@@ -3990,12 +3992,13 @@ func TestService_ResubmitStagingImages(t *testing.T) {
 		// resubmit single comment with three images, of which two are in staging storage
 		err = resubmitStagingImages(&b, []string{"radio-t"})
 		assert.NoError(t, err)
+		assert.Equal(t, 3, len(mockStore.CommitCalls()), "committed right away")
 
 		// wait for Submit goroutine to commit image
 		time.Sleep(b.EditDuration + time.Millisecond*100)
 
 		assert.Equal(t, 1, len(mockStore.InfoCalls()))
-		assert.Equal(t, 3, len(mockStore.CommitCalls()))
+		assert.Equal(t, 6, len(mockStore.CommitCalls()), "committed again at the end of the edit window")
 
 		// empty answer
 		mockStoreEmpty := image.StoreMock{InfoFunc: func() (image.StoreInfo, error) {
@@ -4048,6 +4051,57 @@ func TestService_ResubmitStagingImages(t *testing.T) {
 	})
 }
 
+// TestService_ResubmitStagingImages_CommitFails restarts twice while the permanent location can't be written, then
+// once more with it writable, and checks the image of the comment is kept until it is committed
+func TestService_ResubmitStagingImages_CommitFails(t *testing.T) {
+	const used, unused = "user1/used", "user1/unused"
+	dir := t.TempDir()
+	imgStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
+	staged := func(id string) string { return filepath.Join(imgStore.Staging, id) }
+	posted := time.Now().Add(-time.Hour)
+	stage := func(id string) {
+		require.NoError(t, imgStore.Save(id, []byte("img")))
+		require.NoError(t, os.Chtimes(staged(id), posted, posted))
+	}
+	// a file in place of the permanent location fails every commit, for any user the tests run as
+	require.NoError(t, os.WriteFile(imgStore.Location, nil, 0o600))
+
+	eng := prepStoreEngine(t)
+	_, err := eng.Create(store.Comment{
+		ID: "id-0", Text: `<img src="/api/v1/picture/` + used + `">`, Timestamp: posted,
+		Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "user1", Name: "user name"},
+	})
+	require.NoError(t, err)
+
+	const editDuration = 20 * time.Millisecond
+	// restart recovers the staged images and runs the cleanup until check, polled, returns true
+	restart := func(check func() bool, msg string) {
+		imgSvc := image.NewService(imgStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/"})
+		defer imgSvc.Close(context.Background())
+		b := DataStore{Engine: eng, EditDuration: editDuration, ImageService: imgSvc}
+		require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		wg.Go(func() { imgSvc.Cleanup(ctx) })
+		defer wg.Wait()
+		defer cancel()
+		require.Eventually(t, check, 30*time.Second, 5*time.Millisecond, msg)
+	}
+
+	stage(used)
+	for range 2 {
+		stage(unused)
+		restart(func() bool { _, e := os.Stat(staged(unused)); return os.IsNotExist(e) }, "unused image is removed")
+		require.FileExists(t, staged(used), "the cleanup that removed the unused image keeps the comment's one")
+	}
+
+	require.NoError(t, os.Remove(imgStore.Location))
+	restart(func() bool { _, e := os.Stat(filepath.Join(imgStore.Location, used)); return e == nil }, "image is committed")
+	data, err := imgStore.Load(used)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("img"), data)
+}
+
 // TestService_ResubmitStagingImages_StagedAfterComment checks the images of a comment are resubmitted
 // although their staging time is later than the comment's own, as it always is once the comment's
 // submit has reset their cleanup timers
@@ -4057,12 +4111,12 @@ func TestService_ResubmitStagingImages_StagedAfterComment(t *testing.T) {
 
 	// prep returns a data store with a comment posted age ago, holding one staged picture whose staging
 	// time is stagedAfter after the comment's, and a check whether that picture is committed
-	prep := func(t *testing.T, age, stagedAfter time.Duration) (b *DataStore, imgSvc *image.Service, committed func() bool) {
+	prep := func(t *testing.T, age, stagedAfter time.Duration) (b *DataStore, committed func() bool) {
 		t.Helper()
 		eng := prepStoreEngine(t)
 		dir := t.TempDir()
 		fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
-		imgSvc = image.NewService(fsStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: imageAPI})
+		imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: imageAPI})
 		t.Cleanup(func() { imgSvc.Close(context.Background()) })
 
 		const picID = "dev_user/pic1"
@@ -4084,28 +4138,202 @@ func TestService_ResubmitStagingImages_StagedAfterComment(t *testing.T) {
 			_, err := os.Stat(filepath.Join(fsStore.Location, picID))
 			return err == nil
 		}
-		return b, imgSvc, committed
+		return b, committed
 	}
 
 	t.Run("comment in its edit window", func(t *testing.T) {
-		b, imgSvc, committed := prep(t, time.Minute, time.Second)
+		b, committed := prep(t, time.Minute, time.Second)
 		require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
-		assert.False(t, committed(), "waits for the edit window to end")
-		imgSvc.Close(context.Background()) // commits submitted images without waiting
-		assert.True(t, committed(), "picture committed")
+		assert.True(t, committed(), "picture committed right away")
 	})
 
 	t.Run("comment past its edit window", func(t *testing.T) {
-		b, _, committed := prep(t, 2*editDuration, time.Second)
+		b, committed := prep(t, 2*editDuration, time.Second)
 		require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
 		assert.True(t, committed(), "picture committed right away")
 	})
 
 	t.Run("picture staged just after its comment's edit window", func(t *testing.T) {
 		// a submit after a restart can reset the staging time just as the comment's window ends
-		b, _, committed := prep(t, 3*editDuration, editDuration+time.Second)
+		b, committed := prep(t, 3*editDuration, editDuration+time.Second)
 		require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
 		assert.True(t, committed(), "picture committed right away")
+	})
+}
+
+// stalledImageStore is a file system store whose commits hang until release is closed and fail then
+type stalledImageStore struct {
+	*image.FileSystem
+	stalled chan string // gets the id of each commit that hangs
+	release chan struct{}
+}
+
+func (s *stalledImageStore) Commit(id string) error {
+	s.stalled <- id
+	<-s.release
+	return errors.New("stalled")
+}
+
+// TestService_ResubmitStagingImages_ShownWhileStalled shows a picture once more long after its comment was posted, while
+// its commit is stalled, and checks the comment is still found after a restart
+func TestService_ResubmitStagingImages_ShownWhileStalled(t *testing.T) {
+	const picID, editDuration = "dev_user/pic1", 5 * time.Minute
+	ids := func() []string { return []string{picID} }
+	tests := []struct {
+		name string
+		show func(svc *image.Service)
+	}{
+		{"in a preview", func(svc *image.Service) { assert.NoError(t, svc.ResetCleanupTimer(picID)) }},
+		{"in a comment deleted since", func(svc *image.Service) { svc.Submit(ids) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
+			posted := time.Now().Add(-2*editDuration - time.Minute)
+			eng := prepStoreEngine(t)
+			_, err := eng.Create(store.Comment{
+				ID: "id-pic", Text: `<img src="/api/v1/picture/` + picID + `">`, Timestamp: posted,
+				Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "dev_user", Name: "dev user"},
+			})
+			require.NoError(t, err)
+			require.NoError(t, fsStore.Save(picID, []byte("picture")))
+
+			stalledStore := &stalledImageStore{FileSystem: fsStore, stalled: make(chan string, 2), release: make(chan struct{})}
+			stalledSvc := image.NewService(stalledStore, image.ServiceParams{EditDuration: time.Millisecond})
+			defer stalledSvc.Close(context.Background())
+			defer close(stalledStore.release)
+			stalledSvc.Submit(ids)
+			require.Equal(t, picID, <-stalledStore.stalled)
+			require.NoError(t, os.Chtimes(filepath.Join(fsStore.Staging, picID), posted, posted))
+			tt.show(stalledSvc)
+
+			imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/"})
+			defer imgSvc.Close(context.Background())
+			b := DataStore{Engine: eng, EditDuration: editDuration, ImageService: imgSvc}
+			require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+			assert.FileExists(t, filepath.Join(fsStore.Location, picID), "the recovery finds the comment and commits its picture")
+		})
+	}
+}
+
+// TestService_ResubmitStagingImages_SharedWithNewerComment restarts while the permanent location can't be written and a
+// newer comment, read first, shows the picture of an older one. The newer comment is deleted before the next restart,
+// which has to find the older one, also if that one couldn't be read on the first restart
+func TestService_ResubmitStagingImages_SharedWithNewerComment(t *testing.T) {
+	const picID, editDuration = "dev_user/pic1", 5 * time.Minute
+	newer := store.Locator{SiteID: "radio-t", URL: "https://radio-t.com/b"}
+	sameSite := store.Locator{SiteID: "radio-t", URL: "https://radio-t.com/a"} // the store lists it after /b
+	otherSite := store.Locator{SiteID: "other", URL: "https://other.com/a"}
+	tests := []struct {
+		name   string
+		older  store.Locator
+		unread store.Locator // the request for it fails on the first restart
+	}{
+		{name: "on the same site", older: sameSite},
+		{name: "on another site", older: otherSite},
+		{name: "in a post not read", older: sameSite, unread: sameSite},
+		{name: "on a site not read", older: otherSite, unread: store.Locator{SiteID: "other"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
+			// a file in place of the permanent location fails every commit, for any user the tests run as
+			require.NoError(t, os.WriteFile(fsStore.Location, nil, 0o600))
+			eng, err := engine.NewBoltDB(bolt.Options{NoSync: true},
+				engine.BoltSite{FileName: filepath.Join(dir, "radio-t.db"), SiteID: "radio-t"},
+				engine.BoltSite{FileName: filepath.Join(dir, "other.db"), SiteID: "other"})
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, eng.Close()) })
+
+			now := time.Now()
+			posted := now.Add(-2*editDuration - 2*time.Minute)
+			for locator, ts := range map[store.Locator]time.Time{tt.older: posted, newer: now.Add(-time.Minute)} {
+				_, err = eng.Create(store.Comment{ID: "id-pic", Text: `<img src="/api/v1/picture/` + picID + `">`, Timestamp: ts,
+					Locator: locator, User: store.User{ID: "dev_user", Name: "dev user"}})
+				require.NoError(t, err)
+			}
+			require.NoError(t, fsStore.Save(picID, []byte("picture")))
+			require.NoError(t, os.Chtimes(filepath.Join(fsStore.Staging, picID), posted, posted))
+
+			unread := tt.unread
+			failing := &engine.InterfaceMock{
+				InfoFunc: func(req engine.InfoRequest) ([]store.PostInfo, error) {
+					if req.Locator == unread {
+						return nil, errors.New("not read")
+					}
+					return eng.Info(req)
+				},
+				FindFunc: func(req engine.FindRequest) ([]store.Comment, error) {
+					if req.Locator == unread {
+						return nil, errors.New("not read")
+					}
+					return eng.Find(req)
+				},
+				GetFunc: eng.Get,
+			}
+			restart := func() error {
+				imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/",
+					ProxyAPI: "/api/v1/img"})
+				// a stop commits what is submitted, so it waits for the end of the test
+				t.Cleanup(func() { imgSvc.Close(context.Background()) })
+				b := DataStore{Engine: failing, EditDuration: editDuration, ImageService: imgSvc}
+				return resubmitStagingImages(&b, []string{"radio-t", "other"})
+			}
+
+			err = restart()
+			if tt.unread == (store.Locator{}) {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "not read")
+			}
+
+			unread = store.Locator{}
+			require.NoError(t, eng.Delete(engine.DeleteRequest{Locator: newer, CommentID: "id-pic", DeleteMode: store.HardDelete}))
+			require.NoError(t, os.Remove(fsStore.Location))
+			require.NoError(t, restart())
+			assert.FileExists(t, filepath.Join(fsStore.Location, picID), "the recovery finds the older comment and commits its picture")
+		})
+	}
+}
+
+// TestService_ResubmitStagingImages_WindowEndsMeanwhile checks the external image of a comment is fetched although its edit
+// window ends during the commit of the comment before it
+func TestService_ResubmitStagingImages_WindowEndsMeanwhile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const editDuration, externalURL = 5 * time.Minute, "https://example.com/cat.png"
+		mockStore := &image.StoreMock{
+			CommitFunc: func(id string) error {
+				if id == "dev_user/slow" {
+					time.Sleep(editDuration - time.Second)
+				}
+				return nil
+			},
+			ResetCleanupTimerFunc: func(string) error { return nil },
+			LoadFunc:              func(string) ([]byte, error) { return nil, errors.New("not stored") },
+		}
+		var fetched []string
+		imgSvc := image.NewService(mockStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/",
+			ProxyAPI: "/api/v1/img", FetchExternal: func(_ context.Context, imgURL string) ([]byte, error) {
+				fetched = append(fetched, imgURL)
+				return nil, errors.New("not found")
+			}})
+		defer imgSvc.Close(context.Background())
+		eng := prepStoreEngine(t)
+		for postURL, img := range map[string]string{ // the store lists /b first
+			"https://radio-t.com/b": "/api/v1/picture/dev_user/slow",
+			"https://radio-t.com/a": "/api/v1/img?src=" + base64.URLEncoding.EncodeToString([]byte(externalURL)),
+		} {
+			_, err := eng.Create(store.Comment{ID: "id-pic", Text: `<img src="` + img + `">`, Timestamp: time.Now().Add(-time.Minute),
+				Locator: store.Locator{SiteID: "radio-t", URL: postURL}, User: store.User{ID: "dev_user", Name: "dev user"}})
+			require.NoError(t, err)
+		}
+
+		b := DataStore{Engine: eng, EditDuration: editDuration, ImageService: imgSvc}
+		require.NoError(t, b.ResubmitStagingImagesSince([]string{"radio-t"}, time.Time{}))
+		synctest.Wait()
+		assert.Equal(t, []string{externalURL}, fetched)
 	})
 }
 
@@ -5181,26 +5409,28 @@ func TestService_ResubmitStagingImagesLateEdit(t *testing.T) {
 	assert.NoError(t, err, "the picture of the comment edited before the stop is committed")
 }
 
-// the uploads of an edit get a full cleanup period before the edit is stored and they are committed
+// the uploads of an edit get a full cleanup period before the edit is stored, and they are committed
+// before the pictures the edit removes are deleted: a delete that hangs must not leave them to the cleanup
 func TestService_EditCommentResetsCleanupTimerOfUploads(t *testing.T) {
 	var events []string
 	mockStore := &image.StoreMock{
 		ResetCleanupTimerFunc: func(id string) error { events = append(events, "reset "+id); return nil },
 		CommitFunc:            func(id string) error { events = append(events, "commit "+id); return nil },
+		DeleteFunc:            func(id string) error { events = append(events, "delete "+id); return nil },
 	}
 	imgSvc := image.NewService(mockStore, image.ServiceParams{EditDuration: 5 * time.Minute, ImageAPI: "/images/"})
 	defer imgSvc.Close(context.Background())
 	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 5 * time.Minute, AdminEdits: true, ImageService: imgSvc,
 		AdminStore: admin.NewStaticKeyStore("secret 123")}
-	_, err := eng.Create(store.Comment{ID: "old", Text: "old text", Timestamp: time.Now().Add(-time.Hour),
+	_, err := eng.Create(store.Comment{ID: "old", Text: `old text <img src="/images/dev_user/pic3"/>`, Timestamp: time.Now().Add(-time.Hour),
 		Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "dev_user"}})
 	require.NoError(t, err)
 
 	_, err = b.EditComment(store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, "old",
 		EditRequest{Text: `old text <img src="/images/dev_user/pic4"/>`, Admin: true})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"reset dev_user/pic4", "commit dev_user/pic4"}, events)
+	assert.Equal(t, []string{"reset dev_user/pic4", "commit dev_user/pic4", "delete dev_user/pic3"}, events)
 }
 
 // resubmitStagingImages runs the recovery of staged images as the server does after a restart

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	log "github.com/go-pkgz/lgr"
@@ -77,7 +78,8 @@ func (b *Bolt) Commit(id string) error {
 
 // ResetCleanupTimer resets cleanup timer for the image
 func (b *Bolt) ResetCleanupTimer(id string) error {
-	return b.db.Update(func(tx *bolt.Tx) error { return putTS(tx, id, time.Now()) })
+	now := time.Now() // the update waits for the other writes, a stalled one included
+	return b.db.Update(func(tx *bolt.Tx) error { return putTS(tx, id, now) })
 }
 
 // Load image from DB
@@ -115,8 +117,14 @@ func (b *Bolt) Delete(id string) error {
 }
 
 // Cleanup runs scan of staging and removes old data based on ttl
-func (b *Bolt) Cleanup(_ context.Context, ttl time.Duration) error {
+func (b *Bolt) Cleanup(ctx context.Context, ttl time.Duration) error {
+	return b.CleanupExcept(ctx, time.Now().Add(-ttl), func() []string { return nil })
+}
+
+// CleanupExcept removes the images staged before the given time, except the ones with the ids keep returns
+func (b *Bolt) CleanupExcept(_ context.Context, before time.Time, keep func() []string) error {
 	return b.db.Update(func(tx *bolt.Tx) error {
+		kept := keep()
 		c := tx.Bucket([]byte(insertTimeBktName)).Cursor()
 
 		var idsToRemove [][]byte
@@ -127,10 +135,8 @@ func (b *Bolt) Cleanup(_ context.Context, ttl time.Duration) error {
 				return err
 			}
 
-			age := time.Since(ts)
-
-			if age > ttl {
-				log.Printf("[INFO] remove staging image %s, age %v", id, age)
+			if ts.Before(before) && !slices.Contains(kept, string(id)) {
+				log.Printf("[INFO] remove staging image %s, age %v", id, time.Since(ts))
 				idsToRemove = append(idsToRemove, id)
 				err := c.Delete()
 				if err != nil {
