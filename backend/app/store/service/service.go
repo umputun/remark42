@@ -297,14 +297,18 @@ func (s *DataStore) StagingImagesSince() (time.Time, error) {
 	return since, nil
 }
 
-// ResubmitStagingImagesSince commits the images of comments posted or edited since since, before a restart. Images of
-// a comment whose edit window is over are committed right away: a submit would move their staging time to now, and
-// should the server stop before the commit, they would be out of the range on the next start; the others are
-// submitted for the commit at the end of the window. It reads the comments post by post, held ones included, as their pictures have to be kept as well: the site's last comments
-// are capped, and a held comment doesn't move the time of its post's last comment, so neither can tell which posts
-// to skip. A comment edited after since counts too, as an administrator can edit a comment long after it was posted.
-// Each post's comments are handled before the next post is read, so the whole site is never held at once
+// ResubmitStagingImagesSince commits the images of comments posted or edited since since, before a restart. The ones of
+// a comment in its edit window at the start are submitted as well, to fetch its external images and to commit at the end
+// of the window what an edit adds until then. The commit comes first: a submit moves the staging time of an image to now
+// unless its commit has failed, and another comment showing the same image, on a post read later or not read at all, could
+// be out of the range on the next start. An upload committed that early is not left behind, as an edit or a delete
+// removes it from the permanent location too. It reads the comments post by post, held ones included, as their pictures
+// have to be kept as well: the site's last comments are capped, and a held comment doesn't move the time of its post's
+// last comment, so neither can tell which posts to skip. A comment edited after since counts too, as an administrator
+// can edit a comment long after it was posted. Each post's comments are handled before the next post is read, so the
+// whole site is never held at once
 func (s *DataStore) ResubmitStagingImagesSince(sites []string, since time.Time) error {
+	windowStart := time.Now().Add(-s.EditDuration) // taken once, as the commits before a comment can outlast its edit window
 	var errs []error
 	for _, site := range sites {
 		posts, err := s.Engine.Info(engine.InfoRequest{Locator: store.Locator{SiteID: site}})
@@ -323,11 +327,10 @@ func (s *DataStore) ResubmitStagingImagesSince(sites []string, since time.Time) 
 				if !c.Timestamp.After(since) && (c.Edit == nil || !c.Edit.Timestamp.After(since)) {
 					continue
 				}
-				if time.Since(c.Timestamp) >= s.EditDuration {
-					s.commitImages(c)
-					continue
+				s.commitImages(c)
+				if c.Timestamp.After(windowStart) {
+					s.submitImages(c)
 				}
-				s.submitImages(c)
 			}
 		}
 	}
