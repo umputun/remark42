@@ -8,7 +8,7 @@ aliases:
 
 - **`host`** `: string` – URL of the Remark42 server including the scheme, same as `REMARK_URL` in backend config, e.g. "https://demo.remark42.com". The [initialization script](#basic-configuration) needs it to build the script addresses. A page that loads the widget with its own `<script type="module" src="https://remark42.example.com/web/embed.mjs"></script>` can leave it out: the widget then uses the server's `REMARK_URL`
 - **`site_id`** `: string` (required) – the `SITE` that you passed to Remark42 instance on start of backend.
-- **`url`** `: string` (optional, `window.location.origin + window.location.pathname` by default) – url to the page with comments, it is used as unique identifier for comments thread
+- **`url`** `: string` (optional, `window.location.origin + window.location.pathname` by default) – full address of the page with comments, including the scheme and host. It identifies the comment thread and is used to build links to comments in the widget, notifications and RSS feeds. A relative address such as `/blog/my-first-blog-post/` breaks those links. If your site already uses relative addresses, [move the threads](/docs/backup/url-migration/) when you switch to full addresses. Otherwise, existing comments stay under the old addresses
   Note that if you use query parameters as significant part of URL (the one that actually changes content on page) you will have to configure URL manually to keep query params, as `window.location.origin + window.location.pathname` doesn't contain query params and hash. For example, default URL for `https://example.com/example-post?id=1#hash` would be `https://example.com/example-post`. Everything from `#` on is dropped, also from a `url` you set, so pages that differ only after `#` share one thread
 - **`components`** `: ['embed' | 'last-comments' | 'counter']` (optional, `['embed']` by default) – an array of widgets that should be rendered on a page. You may use more than one widget on a page.
   Available components are:
@@ -39,7 +39,7 @@ Configuration example:
 <script>
 var remark_config = {
   host: "https://remark42.example.com",
-  url: "/blog/my-first-blog-post/",
+  url: "https://example.com/blog/my-first-blog-post/",
   site_id: "my_site",
   components: ["embed", "last-comments"],
   max_shown_comments: 100,
