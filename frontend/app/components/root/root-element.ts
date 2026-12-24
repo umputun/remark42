@@ -17,12 +17,11 @@ import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
 import { maxShownComments, noFooter, siteId, url } from '../../common/settings.ts';
-import { getComment } from '../../common/api.ts';
 import { setRedraw, state } from '../../state/state.ts';
 import { fetchBlockedUsers, fetchUser, signout } from '../../state/user.ts';
 import { showNewSince, startVisit } from '../../state/visits.ts';
-import { addComment, fetchComments, loadMoreComments, threadSettled } from '../../state/comments.ts';
-import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from '../../utils/post-message.ts';
+import { addComment, fetchComments, loadMoreComments } from '../../state/comments.ts';
+import { isFromParent, parseMessage, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
 import { announce, setAnnouncer } from '../../utils/announce.ts';
 import { focusProfileOpener } from '../../utils/profile-opener.ts';
@@ -36,7 +35,7 @@ import { preloaderElement } from '../preloader-element.ts';
 import { mountSettings } from '../settings/user-lists.ts';
 import { mountSortPicker } from '../sort-picker-element.ts';
 import { mountThread } from '../thread/thread-element.ts';
-import { unfoldForLink } from '../../state/thread.ts';
+import { commentLinks } from './comment-link.ts';
 
 const messages = defineMessages({
   pinnedComments: {
@@ -62,19 +61,6 @@ const messages = defineMessages({
   // the profile's, for the same failure: a list that did not load and a way to ask again
   retry: { id: 'retry', defaultMessage: 'Retry' },
 });
-
-/** The comments a comment is a reply to, from its parent up to the top of its thread. */
-function ancestorsOf(id: string): string[] {
-  const parents: Record<string, string> = {};
-  for (const [key, children] of Object.entries(state.comments.childComments)) {
-    children.forEach((child) => (parents[child] = key));
-  }
-  const ancestors: string[] = [];
-  for (let parent = parents[id]; parent && !ancestors.includes(parent); parent = parents[parent]) {
-    ancestors.push(parent);
-  }
-  return ancestors;
-}
 
 /**
  * The ids of the threads, each once. A thread the state holds twice, as an answer racing a reload
@@ -219,7 +205,7 @@ export function mountRoot(node: HTMLElement) {
         }
       }
       if (loaded) {
-        window.setTimeout(() => checkUrlHash());
+        window.setTimeout(() => links.follow(window.location.hash));
       }
     });
   });
@@ -459,90 +445,13 @@ export function mountRoot(node: HTMLElement) {
       });
   }
 
-  /** the scroll to a linked comment that waits for the comment to be drawn */
-  let pendingScroll = 0;
-  /** how many links the widget has started to follow, the last one's number */
-  let linksFollowed = 0;
-
-  function toMessage(hash: string) {
-    // the hash comes from the embedding page and the answer goes back to it, so it is looked up
-    // as the comment id it stands for and never as a selector, which could match anything in here
-    const comment = document.getElementById(hash.slice(1));
-    if (!comment) {
-      return;
-    }
-    // the height goes out before the position, both measured now: the frame reports a change of
-    // its height when the browser next lays it out, and a page still sized for less would stop
-    // short of the comment
-    updateIframeHeight();
-    postMessageToParent({ scrollTo: comment.getBoundingClientRect().top });
-    comment.classList.add('comment_highlighting');
-    window.setTimeout(() => comment.classList.remove('comment_highlighting'), 5e3);
-  }
-
-  /**
-   * `restTries` counts the loads of the rest of the thread made for this link, up to two. A load of
-   * the thread from its start, made by a change of sort or a reload, drops or replaces the threads
-   * loaded meanwhile, so a link whose comment is not drawn is followed once no such load is on its
-   * way, which `settled` says. `link` numbers the link followed: a call that goes on with an older
-   * one than the last stops, so a link followed meanwhile is not followed again
-   */
-  function checkUrlHash(
-    e?: (Event & { newURL: string }) | undefined,
-    restTries: number = 0,
-    settled: boolean = false,
-    link: number = ++linksFollowed,
-  ) {
-    if (link !== linksFollowed) {
-      return;
-    }
-    const hash = e ? `#${e.newURL.split('#')[1]}` : window.location.hash;
-
-    if (hash.indexOf(`#${COMMENT_NODE_CLASSNAME_PREFIX}`) !== 0) {
-      return;
-    }
-    if (e) e.preventDefault();
-    // a newer link wins over the scroll an older one is still waiting for
-    window.clearTimeout(pendingScroll);
-
-    const linked = hash.slice(COMMENT_NODE_CLASSNAME_PREFIX.length + 1);
-    if (document.getElementById(hash.slice(1))) {
-      // drawn, so nothing around it is folded, but the comment itself can be, with its text hidden
-      unfoldForLink([linked]);
-      toMessage(hash);
-      return;
-    }
-    if (!settled) {
-      void threadSettled().then(() => checkUrlHash(undefined, restTries, true, link));
-      return;
-    }
-    const ancestors = ancestorsOf(linked);
-    // the top of the thread the comment is in
-    const id = ancestors[ancestors.length - 1] ?? linked;
-    const topComments = threadIds();
-    if (restTries < 2 && topComments.indexOf(id) === -1 && state.comments.page.countLeft > 0) {
-      // the comment is on a page not loaded yet: the rest of the thread comes first, and then the
-      // link is followed again from the location, which holds the same hash. Only for a comment of
-      // this thread: with several widgets on the page the link reaches all of them, and the others
-      // would load their whole threads for a comment none of them holds
-      getComment(linked).then(
-        () =>
-          loadMoreComments({ rest: true }).then(
-            () => checkUrlHash(undefined, restTries + 1, false, link),
-            (err) => console.error('Remark42: failed to load the linked comment', err),
-          ),
-        () => undefined,
-      );
-      return;
-    }
-    // the comment and the threads around it, folded by the reader or by their score, are opened for this view
-    unfoldForLink([linked, ...ancestors]);
-    const indexHash = topComments.findIndex((item) => item === id);
-    const multiplierCollapsed = Math.ceil(indexHash / MAX_SHOWN_ROOT_COMMENTS);
-    commentsShown += MAX_SHOWN_ROOT_COMMENTS * multiplierCollapsed;
-    render();
-    pendingScroll = window.setTimeout(() => toMessage(hash), 500);
-  }
+  const links = commentLinks({
+    ids: threadIds,
+    showUpTo(index) {
+      commentsShown += MAX_SHOWN_ROOT_COMMENTS * Math.ceil(index / MAX_SHOWN_ROOT_COMMENTS);
+      render();
+    },
+  });
 
   function onMessage(event: MessageEvent) {
     if (!isFromParent(event)) {
@@ -580,8 +489,8 @@ export function mountRoot(node: HTMLElement) {
     startHeightReporting();
   });
   Promise.all([userLoading, loadComments()]).finally(() => {
-    window.setTimeout(() => checkUrlHash());
-    window.addEventListener('hashchange', (e) => checkUrlHash(e as Event & { newURL: string }));
+    window.setTimeout(() => links.follow(window.location.hash));
+    window.addEventListener('hashchange', (e) => links.follow(new URL(e.newURL).hash));
   });
 
   window.addEventListener('message', onMessage);
