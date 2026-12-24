@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
-import { getUser, getUserComments } from './api.ts';
+import { getUser, getUserComments, removeUserWebsite } from './api.ts';
 
 let cookieWrites: string[] = [];
 Object.assign(globalThis, {
@@ -92,5 +92,16 @@ describe('getUserComments', () => {
     assert.equal(url.method, 'GET');
     assert.equal(url.searchParams.get('skip'), '10');
     assert.equal(url.searchParams.get('limit'), '20');
+  });
+});
+
+describe('removeUserWebsite', () => {
+  it('names a user whose id has characters of an address in it', async () => {
+    serve({});
+
+    await removeUserWebsite('custom_team/member?1');
+    assert.deepEqual(requests.map((u) => [u.method, u.pathname]), [
+      ['DELETE', '/api/v1/admin/website/custom_team%2Fmember%3F1'],
+    ]);
   });
 });

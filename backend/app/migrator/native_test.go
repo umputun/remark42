@@ -103,6 +103,35 @@ func TestNative_Import(t *testing.T) {
 
 	assert.Equal(t, true, b.IsBlocked("radio-t", "user2"))
 	assert.Equal(t, false, b.IsVerified("radio-t", "user2"))
+
+	website, err := b.GetUserWebsite("radio-t", "user1") // backup made before websites existed
+	require.NoError(t, err)
+	assert.Empty(t, website)
+}
+
+func TestNative_ExportImportWebsites(t *testing.T) {
+	src := prep(t) // user1 and user2 have comments
+	_, err := src.SetUserWebsite("radio-t", "user1", "https://example.org/me")
+	require.NoError(t, err)
+	_, err = src.SetUserWebsite("radio-t", "user3", "example.com") // no comments
+	require.NoError(t, err)
+
+	buf := &bytes.Buffer{}
+	_, err = (&Native{DataStore: src}).Export(buf, "radio-t")
+	require.NoError(t, err)
+
+	dst := prep(t)
+	require.NoError(t, dst.DeleteAll("radio-t"))
+	size, err := (&Native{DataStore: dst}).Import(buf, "radio-t")
+	require.NoError(t, err)
+	assert.Equal(t, 2, size)
+
+	website, err := dst.GetUserWebsite("radio-t", "user1")
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.org/me", website)
+	website, err = dst.GetUserWebsite("radio-t", "user3")
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com", website)
 }
 
 func TestNative_ImportSkipsCommentsOfAnotherSite(t *testing.T) {

@@ -49,6 +49,9 @@ type RemarkConfig = {
   show_subscription_offer?: boolean;
   // Optional, 'true' by default. Enables RSS subscription feature in interface.
   show_rss_subscription?: boolean;
+  // Optional, 'false' by default. Shows the website of a user in their profile, and lets signed-in readers
+  // set their own there, anonymous ones excepted.
+  show_user_website?: boolean;
   // Optional, 'false' by default. Simplifies the comment form, hiding the formatting toolbar and the
   // preview button; 'false' does not disable SIMPLE_VIEW enabled on the backend.
   simple_view?: boolean;

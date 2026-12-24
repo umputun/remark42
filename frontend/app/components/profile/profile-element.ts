@@ -13,9 +13,12 @@ import { setStyles } from '../../utils/set-dom-props.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { getHiddenUsers } from '../../utils/hidden-users.ts';
 import { IS_STORAGE_AVAILABLE } from '../../common/constants.ts';
+import { isUserWebsite } from '../../common/settings.ts';
+import { openReaderChannel } from '../../state/reader-sync.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { askReader } from '../../utils/reader.ts';
 import { avatarElement } from '../avatar/avatar-element.ts';
+import { mountProfileWebsite } from './profile-website.ts';
 import { type CommentProps, mountComment } from '../comment/comment-element.ts';
 import { preloaderElement } from '../preloader-element.ts';
 import { spinnerElement } from '../spinner/spinner-element.ts';
@@ -61,6 +64,7 @@ export function mountProfile(anchor: Node) {
   let user: ProfileUser | null = query.id ? { id: query.id, name: query.name, picture: query.picture } : null;
   // only the widget frame knows whether the reader is the one shown; the page never says
   let isCurrent = false;
+  let isAdmin = false;
   let isCommentsLoading = false;
   let error = false;
   let comments: CommentData[] | null = null;
@@ -90,6 +94,8 @@ export function mountProfile(anchor: Node) {
   const avatarBox = element('div', { class: 'profile-avatar' });
   const name = element('div', { class: 'profile-title profile-name' });
   const id = element('div', { class: 'profile-id' });
+  // asked for once there is somebody to show; an anonymous user has none
+  let website: ReturnType<typeof mountProfileWebsite> | undefined;
   const info = element('div', { class: 'profile-info' }, [name, id]);
   const signoutButton = element('button', {
     class: 'profile-signout',
@@ -206,6 +212,7 @@ export function mountProfile(anchor: Node) {
       render();
       return;
     }
+    isSigningOut = true;
     signout();
   }
 
@@ -243,6 +250,16 @@ export function mountProfile(anchor: Node) {
     }
     name.textContent = user.name;
     id.textContent = user.id;
+    if (isUserWebsite && !isUserAnonymous(user as unknown as User)) {
+      const props = { userId: user.id, isCurrent, isAdmin };
+      if (website) {
+        website.update(props);
+      } else {
+        const box = element('div');
+        info.append(box);
+        website = mountProfileWebsite(box, props);
+      }
+    }
 
     const headerParts: Node[] = [avatarBox, info];
     if (isCurrent) {
@@ -367,8 +384,20 @@ export function mountProfile(anchor: Node) {
   appear();
   fetchComments();
 
+  // what the profile sends goes out as whoever the browser is signed in as. After a sign-in or a sign-out in
+  // another tab that is not the reader it was opened for, whose name it still shows
+  const readerChannel = openReaderChannel(globalThis.BroadcastChannel);
+  if (readerChannel) {
+    readerChannel.onmessage = () => {
+      if ((isCurrent || isAdmin) && !isSigningOut) {
+        postMessageToParent({ profile: null });
+      }
+    };
+  }
+
   if (query.token) {
     askReader(query.token).then((reader) => {
+      isAdmin = Boolean(reader?.admin);
       if (!query.id) {
         if (reader) {
           user = reader;

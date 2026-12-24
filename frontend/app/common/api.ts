@@ -161,6 +161,19 @@ export const getEmailSubscription = (): Promise<{ user: User; address: string }>
  */
 export const unsubscribeFromEmailUpdates = () => apiFetcher.delete('/email');
 
+/**
+ * The website of a user, empty when they have none or are blocked
+ */
+export const getUserWebsite = (userId: User['id']): Promise<{ website: string }> =>
+  apiFetcher.get('/website', { user: userId });
+
+/**
+ * Sets the current user's website; an empty string removes it.
+ * The server accepts only http(s) URLs of a public host and returns the normalized value.
+ */
+export const setMyWebsite = (website: string): Promise<{ website: string }> =>
+  apiFetcher.put('/website', {}, { website });
+
 /* GDPR Methods */
 
 export const deleteMe = (): Promise<{ user_id: string; link: string }> => apiFetcher.post('/deleteme');
@@ -177,6 +190,9 @@ export const setVerifiedStatus = (id: User['id']): Promise<void> => adminFetcher
 
 export const removeVerifiedStatus = (id: User['id']): Promise<void> =>
   adminFetcher.put(`/verify/${id}`, { verified: 0 });
+
+export const removeUserWebsite = (id: User['id']): Promise<void> =>
+  adminFetcher.delete(`/website/${encodeURIComponent(id)}`);
 
 export const removeComment = (id: Comment['id']): Promise<void> => adminFetcher.delete(`/comment/${id}`, { url });
 

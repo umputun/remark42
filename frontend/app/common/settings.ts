@@ -28,5 +28,7 @@ export const url = rawParams.url;
 export const token = rawParams.token;
 /** the standard tag of the locale the host page set, with the earlier `ua` and `bp` resolved */
 export const locale = resolveLocale(rawParams.locale);
+/** whether profiles show the user's website, and let readers set their own */
+export const isUserWebsite = rawParams.show_user_website === 'true';
 export const noFooter = rawParams.no_footer === 'true';
 export const inlineConfirm = rawParams.inline_confirm === 'true';

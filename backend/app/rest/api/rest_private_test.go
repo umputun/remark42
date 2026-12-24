@@ -2852,14 +2852,15 @@ func TestRest_UserAllDataDetails(t *testing.T) {
 	type details struct {
 		Email    string `json:"email"`
 		Telegram string `json:"telegram"`
+		Website  string `json:"website"`
 	}
 
 	tbl := []struct {
-		name            string
-		email, telegram string
-		comments        int
-		body            string // exact export, checked for the exports without comments
-		details         *details
+		name                     string
+		email, telegram, website string
+		comments                 int
+		body                     string // exact export, checked for the exports without comments
+		details                  *details
 	}{
 		{name: "email", email: "good@example.com", details: &details{Email: "good@example.com"},
 			body: info + `, "details": {"email":"good@example.com"}, "comments":[]}`},
@@ -2868,6 +2869,8 @@ func TestRest_UserAllDataDetails(t *testing.T) {
 		{name: "email and telegram", email: "good@example.com", telegram: "good_telegram",
 			details: &details{Email: "good@example.com", Telegram: "good_telegram"},
 			body:    info + `, "details": {"email":"good@example.com","telegram":"good_telegram"}, "comments":[]}`},
+		{name: "website", website: "https://dev.example.com", details: &details{Website: "https://dev.example.com"},
+			body: info + `, "details": {"website":"https://dev.example.com"}, "comments":[]}`},
 		{name: "email with comments", email: "good@example.com", comments: 2, details: &details{Email: "good@example.com"}},
 		{name: "nothing stored", body: info + `, "comments":[]}`},
 		{name: "nothing stored with comments", comments: 2},
@@ -2883,6 +2886,10 @@ func TestRest_UserAllDataDetails(t *testing.T) {
 			}
 			if tt.telegram != "" {
 				_, err := srv.DataService.SetUserTelegram("remark42", "provider1_dev", tt.telegram)
+				require.NoError(t, err)
+			}
+			if tt.website != "" {
+				_, err := srv.DataService.SetUserWebsite("remark42", "provider1_dev", tt.website)
 				require.NoError(t, err)
 			}
 			// details of another user never get into the export
@@ -2910,7 +2917,7 @@ func TestRest_UserAllDataDetails(t *testing.T) {
 			}{}
 			require.NoError(t, json.Unmarshal(body, &parsed), "export is valid JSON")
 			assert.Equal(t, "provider1_dev", parsed.Info.ID)
-			assert.Equal(t, tt.details, parsed.Details, "stored notification details are exported, the key is absent without them")
+			assert.Equal(t, tt.details, parsed.Details, "stored details are exported, the key is absent without them")
 			assert.Len(t, parsed.Comments, tt.comments)
 		})
 	}

@@ -489,6 +489,7 @@ func (s *Rest) routes() http.Handler {
 		ropen.HandleFunc("POST /counts", s.pubRest.countMultiCtrl)
 		ropen.HandleFunc("GET /list", s.pubRest.listCtrl)
 		ropen.HandleFunc("GET /info", s.pubRest.infoCtrl)
+		ropen.HandleFunc("GET /website", s.pubRest.getWebsiteCtrl)
 
 		ropen.Mount("/rss").Route(func(rrss *routegroup.Bundle) {
 			rrss.HandleFunc("GET /post", s.rssRest.postCommentsCtrl)
@@ -552,6 +553,7 @@ func (s *Rest) routes() http.Handler {
 			r.HandleFunc("GET /blocked", s.adminRest.blockedUsersCtrl)
 			r.HandleFunc("PUT /readonly", s.adminRest.setReadOnlyCtrl)
 			r.HandleFunc("PUT /title/{id}", s.adminRest.setTitleCtrl)
+			r.HandleFunc("DELETE /website/{userid}", s.adminRest.deleteWebsiteCtrl)
 		})
 
 		// migrator routes deliberately run without R.Timeout: GET /export streams a full-site
@@ -587,6 +589,7 @@ func (s *Rest) routes() http.Handler {
 		rauth.With(rejectAnonUser).HandleFunc("DELETE /email", s.privRest.deleteEmailCtrl)
 		rauth.With(rejectAnonUser, rejectHead("GET")).HandleFunc("GET /telegram/subscribe", s.privRest.telegramSubscribeCtrl)
 		rauth.With(rejectAnonUser).HandleFunc("DELETE /telegram", s.privRest.deleteTelegramCtrl)
+		rauth.With(rejectAnonUser).HandleFunc("PUT /website", s.privRest.setWebsiteCtrl)
 	})
 
 	// protected routes, anonymous rejected

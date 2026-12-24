@@ -69,6 +69,8 @@ type privStore interface {
 	SetUserEmail(siteID, userID, value string) (string, error)
 	GetUserTelegram(siteID, userID string) (string, error)
 	SetUserTelegram(siteID, userID, value string) (string, error)
+	GetUserWebsite(siteID, userID string) (string, error)
+	SetUserWebsite(siteID, userID, value string) (string, error)
 	DeleteUserDetail(siteID, userID string, detail engine.UserDetail) error
 	ValidateComment(c *store.Comment) error
 	IsVerified(siteID, userID string) bool
@@ -1171,7 +1173,7 @@ const (
 )
 
 // GET /userdata?site=siteID - exports all data about the user as a json with user info, the stored
-// notification details (email and telegram, if any) and list of all comments
+// details (notification email and telegram, and website, if any) and list of all comments
 func (s *private) userAllDataCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
 	user := rest.MustGetUserInfo(r)
@@ -1258,6 +1260,7 @@ func (s *private) userDetailsJSON(siteID, userID string) ([]byte, error) {
 	var details struct {
 		Email    string `json:"email,omitempty"`
 		Telegram string `json:"telegram,omitempty"`
+		Website  string `json:"website,omitempty"`
 	}
 	var err error
 	if details.Email, err = s.dataService.GetUserEmail(siteID, userID); err != nil {
@@ -1266,7 +1269,10 @@ func (s *private) userDetailsJSON(siteID, userID string) ([]byte, error) {
 	if details.Telegram, err = s.dataService.GetUserTelegram(siteID, userID); err != nil {
 		return nil, fmt.Errorf("can't read telegram: %w", err)
 	}
-	if details.Email == "" && details.Telegram == "" {
+	if details.Website, err = s.dataService.GetUserWebsite(siteID, userID); err != nil {
+		return nil, fmt.Errorf("can't read website: %w", err)
+	}
+	if details.Email == "" && details.Telegram == "" && details.Website == "" {
 		return nil, nil
 	}
 	return json.Marshal(details)
@@ -1399,4 +1405,38 @@ func withoutPath(err, replacement error) error {
 		return replacement
 	}
 	return err
+}
+
+// PUT /website?site=site-id with {"website": "https://example.com"} - sets the current user's website.
+// Only absolute http(s) URLs of a public host are accepted; an empty value removes the website.
+func (s *private) setWebsiteCtrl(w http.ResponseWriter, r *http.Request) {
+	user := rest.MustGetUserInfo(r)
+	siteID := r.URL.Query().Get("site")
+	req := struct {
+		Website string `json:"website"`
+	}{}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, hardBodyLimit)).Decode(&req); err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't parse website request", rest.ErrDecode)
+		return
+	}
+
+	if strings.TrimSpace(req.Website) == "" {
+		if err := s.dataService.DeleteUserDetail(siteID, user.ID, engine.UserWebsite); err != nil {
+			rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't delete website", rest.ErrInternal)
+			return
+		}
+		R.RenderJSON(w, R.JSON{"website": ""})
+		return
+	}
+
+	website, err := s.dataService.SetUserWebsite(siteID, user.ID, req.Website)
+	if errors.Is(err, service.ErrInvalidWebsite) {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid website", rest.ErrActionRejected)
+		return
+	}
+	if err != nil {
+		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't set website", rest.ErrInternal)
+		return
+	}
+	R.RenderJSON(w, R.JSON{"website": website})
 }

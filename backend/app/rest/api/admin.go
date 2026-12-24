@@ -386,3 +386,14 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 
 	R.RenderJSON(w, R.JSON{"id": id, "locator": locator, "approved": !comment.PendingApproval})
 }
+
+// DELETE /website/{userid}?site=site-id - removes the user's website
+func (a *admin) deleteWebsiteCtrl(w http.ResponseWriter, r *http.Request) {
+	userID := r.PathValue("userid")
+	siteID := r.URL.Query().Get("site")
+	if err := a.dataService.DeleteUserDetail(siteID, userID, engine.UserWebsite); err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't delete website", rest.ErrInternal)
+		return
+	}
+	R.RenderJSON(w, R.JSON{"user_id": userID, "site_id": siteID, "deleted": true})
+}

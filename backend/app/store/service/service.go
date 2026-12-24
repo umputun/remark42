@@ -268,6 +268,26 @@ func (s *DataStore) userDetail(siteID, userID string, detail engine.UserDetail, 
 	return res[0], nil
 }
 
+// GetUserWebsite gets user website. A remote store that does not know this detail can hold none, so there
+// it is empty, and what else is read with it, such as the export of the user's data, does not fail
+func (s *DataStore) GetUserWebsite(siteID, userID string) (string, error) {
+	entry, err := s.userDetail(siteID, userID, engine.UserWebsite, "")
+	if err != nil && strings.Contains(err.Error(), "unsupported detail") { // both the go and other remote stores word it so
+		return "", nil
+	}
+	return entry.Website, err
+}
+
+// SetUserWebsite validates and sets user website, returning the normalized value
+func (s *DataStore) SetUserWebsite(siteID, userID, value string) (string, error) {
+	website, err := NormalizeWebsite(value)
+	if err != nil {
+		return "", err
+	}
+	entry, err := s.userDetail(siteID, userID, engine.UserWebsite, website)
+	return entry.Website, err
+}
+
 // DeleteUserDetail deletes user detail
 func (s *DataStore) DeleteUserDetail(siteID, userID string, detail engine.UserDetail) error {
 	return s.Engine.Delete(engine.DeleteRequest{
@@ -1490,6 +1510,11 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 				Update: um.Details.GithubAccount}
 			_, err := s.Engine.UserDetail(req)
 			errs = append(errs, err)
+		}
+		if um.Details.Website != "" {
+			if _, err := s.SetUserWebsite(siteID, um.ID, um.Details.Website); err != nil {
+				errs = append(errs, fmt.Errorf("can't restore website of %s: %w", um.ID, err))
+			}
 		}
 	}
 
