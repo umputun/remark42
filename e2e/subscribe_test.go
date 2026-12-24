@@ -200,6 +200,45 @@ func TestSubscribe_ConfirmByPastingTheToken(t *testing.T) {
 	waitVisible(t, frame.Locator(`text=You have subscribed to email updates`))
 }
 
+// TestSubscribe_AlreadySubscribedSaysSo covers a reader whose subscription was made elsewhere since the page loaded.
+// The panel learns of it in two ways, by asking as it opens and by the server refusing the address the reader sends,
+// and both times it says the reader is subscribed, where it once said they had just subscribed.
+// It runs serially with the other email cases, which subscribe the same dev user
+func TestSubscribe_AlreadySubscribedSaysSo(t *testing.T) {
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	address := fmt.Sprintf("already-%s-%d@example.com", runID, os.Getpid())
+
+	// both pages load before the subscription, one with the panel open on the address and one with it closed
+	frame, email := openEmailStep(t, page)
+	second := newPageInContextOf(t, page)
+	secondFrame := openThread(t, second)
+	subscribe := secondFrame.Locator(`[title="Subscribe by email"]`)
+	waitVisible(t, subscribe)
+
+	status, body := pageFetch(t, page, http.MethodPost, baseURL+"/api/v1/email/subscribe?site=remark",
+		map[string]any{"address": address})
+	require.Equal(t, http.StatusOK, status, body)
+	token := verificationToken(t, mailpitMessage(t, address))
+	status, body = pageFetch(t, page, http.MethodPost, baseURL+"/api/v1/email/confirm?site=remark&tkn="+token, nil)
+	require.Equal(t, http.StatusOK, status, "the server refused the token it had just sent: %s", body)
+
+	require.NoError(t, subscribe.Click())
+	waitVisible(t, secondFrame.Locator(`text=You are subscribed to email updates`))
+
+	require.NoError(t, email.Fill(address))
+	resp, err := page.ExpectResponse("**/api/v1/email/subscribe**", func() error {
+		return frame.Locator(`button:text-is("Submit")`).Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "the panel asked the server for nothing")
+	require.Equal(t, http.StatusConflict, resp.Status(), "the server did not refuse the address it has already")
+	waitVisible(t, frame.Locator(`text=You are subscribed to email updates`))
+
+	status, body = pageFetch(t, page, http.MethodDelete, baseURL+"/api/v1/email?site=remark", nil)
+	assert.Equal(t, http.StatusOK, status, "could not clear the subscription: %s", body)
+}
+
 // TestSubscribe_ConfirmByLink confirms the subscription from the link in the message, opened in a
 // browser context with no session, the way a reader opening the mail on another device would. The
 // page must ask before it subscribes, since mail scanners fetch links on their own.

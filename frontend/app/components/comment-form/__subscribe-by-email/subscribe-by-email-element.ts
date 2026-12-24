@@ -196,6 +196,18 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     }
   }
 
+  /**
+   * shows the subscription. The step goes first: the change of the reader draws the form through update(), which
+   * takes a subscription that comes while the form still asks for one to be new
+   *
+   * @param isNew  the reader has just made it, and did not have it before
+   */
+  function showSubscription(isNew: boolean) {
+    justSubscribed = isNew;
+    step = 'subscribed';
+    setUserSubscribed('email', true);
+  }
+
   // asks the server whether the link in the email has confirmed the subscription: once on the
   // address step, and while the form waits for the token or has just unsubscribed, on each return
   // to the page and every few seconds until the token in the email expires
@@ -210,9 +222,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
       if (destroyed) {
         return;
       }
-      justSubscribed = watching !== 'email';
-      setUserSubscribed('email', true);
-      step = 'subscribed';
+      showSubscription(watching !== 'email');
       render();
     };
 
@@ -253,19 +263,19 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     try {
       if (sending === 'email') {
         let verification;
+        let isNew = true;
         try {
           verification = await emailVerificationForSubscribe(address);
-          justSubscribed = true;
         } catch (err) {
           // the status says the address is subscribed already; the code only picks the message
           if ((err as { status?: number }).status !== 409) {
             throw err;
           }
           verification = { address, updated: true };
+          isNew = false;
         }
         if (verification.updated) {
-          setUserSubscribed('email', true);
-          step = 'subscribed';
+          showSubscription(isNew);
         } else {
           token = '';
           step = 'token';
@@ -275,9 +285,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
         }
       } else if (sending === 'token') {
         await emailConfirmationForSubscribe(currentToken);
-        setUserSubscribed('email', true);
-        justSubscribed = true;
-        step = 'subscribed';
+        showSubscription(true);
       }
     } catch (err) {
       error = extractErrorMessageFromResponse(err, intl);
