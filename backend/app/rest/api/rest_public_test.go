@@ -906,8 +906,6 @@ func TestPublic_FindCommentsCtrl_ConsistentCount(t *testing.T) {
 			assert.Equal(t, expectedStatus, code)
 			assert.Contains(t, body, tc.expectedBody)
 			t.Log(body)
-			// prevent hit limiter from engaging
-			time.Sleep(80 * time.Millisecond)
 		})
 	}
 }
