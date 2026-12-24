@@ -35,7 +35,9 @@ type TitleExtractor struct {
 	allowedDomains []string
 }
 
-// NewTitleExtractor makes extractor with cache. If memory cache failed, switching to no-cache
+// NewTitleExtractor makes extractor with cache. If memory cache failed, switching to no-cache.
+// Titles are fetched from allowedDomains and their subdomains, and for one written as `*.example.com` from the
+// subdomains only
 func NewTitleExtractor(client http.Client, allowedDomains []string) *TitleExtractor {
 	log.Printf("[DEBUG] creating extractor, allowed domains %+v", allowedDomains)
 	res := TitleExtractor{
@@ -115,7 +117,8 @@ func (t *TitleExtractor) Get(pageURL string) (string, error) {
 	return b, nil
 }
 
-// isAllowed checks if the host of the url is one of the allowed domains or a subdomain of one of them.
+// isAllowed checks if the host of the url is one of the allowed domains or a subdomain of one of them; a domain
+// written as `*.example.com` allows its subdomains and not example.com itself.
 // An IP address has no subdomains and is allowed only by exact match; this also covers an IPv6 address
 // with a zone, as the zone is free text and could end with an allowed domain. Names are compared
 // without regard to the case of ASCII letters, as DNS compares them; any other letter is compared as it is,
@@ -127,10 +130,9 @@ func (t *TitleExtractor) isAllowed(u *url.URL) bool {
 	}
 	host = lowerASCII(host)
 	for _, domain := range t.allowedDomains {
-		domain = lowerASCII(domain)
-		if host == domain ||
-			(strings.HasSuffix(host, domain) && // suffix match, e.g. "example.com" matches "www.example.com"
-				host[len(host)-len(domain)-1] == '.') { // but we should not match "notexample.com"
+		name, subdomainsOnly := strings.CutPrefix(lowerASCII(domain), "*.")
+		// "example.com" matches "www.example.com" and not "notexample.com"
+		if strings.HasSuffix(host, "."+name) || (host == name && !subdomainsOnly) {
 			return true
 		}
 	}

@@ -311,6 +311,10 @@ func TestTitle_GetAllowedDomains(t *testing.T) {
 		{"http://[2001:db8::1]:8080/post", true},
 		{"http://notexample.com/post", false},
 		{"http://example.com.evil.org/post", false},
+		{"http://blog.wild.net/post", true}, // *.wild.net covers the subdomains only
+		{"http://a.b.WILD.net/post", true},
+		{"http://wild.net/post", false},
+		{"http://notwild.net/post", false},
 		{"http://10.0.0.1/post", false},
 		{"http://[2001:db8::2]/post", false},
 		// the zone of an IPv6 address is free text and is not a subdomain of an allowed domain
@@ -328,7 +332,7 @@ func TestTitle_GetAllowedDomains(t *testing.T) {
 		_, _ = rec.WriteString("<html><title>blah 123</title></html>")
 		return rec.Result(), nil
 	})}
-	ex := NewTitleExtractor(client, []string{"example.com", "radio-t.com", "radio-t.kom", "127.0.0.1", "2001:db8::1"})
+	ex := NewTitleExtractor(client, []string{"example.com", "radio-t.com", "radio-t.kom", "127.0.0.1", "2001:db8::1", "*.Wild.net"})
 	defer ex.Close()
 
 	for _, tt := range tbl {

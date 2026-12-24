@@ -54,6 +54,7 @@ import (
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
+	"github.com/umputun/remark42/backend/app/store/service"
 )
 
 const (
@@ -1905,10 +1906,60 @@ func Test_getAllowedDomains(t *testing.T) {
 		{ServerCommand{AllowedHosts: []string{}, RemarkURL: "not_a_hostname"}, []string{}},
 		// test removal of 'self', multiple AllowedHosts. No deduplication is expected
 		{ServerCommand{AllowedHosts: []string{"'self'", "example.org", "test.example.org", "remark42.com"}, RemarkURL: "https://example.org"}, []string{"example.org", "test.example.org", "remark42.com", "example.org"}},
+		// a list with spaces after the commas, a CSP wildcard and a port; single-label names stay out
+		{ServerCommand{AllowedHosts: []string{"'self'", " example.org", "*.example.net", "example.com:*", "intranet"}, RemarkURL: "http://10.0.0.1:8080"}, []string{"example.org", "*.example.net", "example.com", "10.0.0.1"}},
+		{ServerCommand{AllowedHosts: []string{"*", "*.", "*.com", "", " "}, RemarkURL: "https://remark42.example.org"}, []string{"example.org"}},
 	}
 	for i, tt := range tbl {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			assert.Equal(t, tt.allowedDomains, tt.s.getAllowedDomains())
+		})
+	}
+}
+
+// TestServerCommand_TitlesFromAllowedHosts fetches titles for a remark42 on another domain than the sites it serves,
+// where ALLOWED_HOSTS alone says which pages it may ask for a title
+func TestServerCommand_TitlesFromAllowedHosts(t *testing.T) {
+	tbl := []struct {
+		env     string
+		allowed []string
+		refused []string
+	}{
+		{env: "'self',example.com", allowed: []string{"example.com", "blog.example.com"}, refused: []string{"example.net", "notexample.com"}},
+		{env: "'self', example.com", allowed: []string{"example.com", "blog.example.com"}, refused: []string{"example.net", "notexample.com"}},
+		{env: "'self', *.example.com", allowed: []string{"blog.example.com", "a.blog.example.com"}, refused: []string{"example.com", "notexample.com"}},
+		{env: "https://*.example.com:*", allowed: []string{"blog.example.com"}, refused: []string{"example.com"}},
+		{env: "*.example.com, example.com", allowed: []string{"example.com", "blog.example.com"}, refused: []string{"example.net"}},
+		{env: "*", refused: []string{"example.com"}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.env, func(t *testing.T) {
+			t.Setenv("ALLOWED_HOSTS", tt.env)
+			s := ServerCommand{RemarkURL: "https://comments.example.org"}
+			_, err := flags.NewParser(&s, flags.Default).ParseArgs([]string{"--auth.anon"})
+			require.NoError(t, err)
+
+			var asked []string
+			pages := http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				asked = append(asked, r.URL.Host)
+				rec := httptest.NewRecorder()
+				_, e := rec.WriteString("<title>post on " + r.URL.Host + "</title>")
+				return rec.Result(), e
+			})}
+			extractor := service.NewTitleExtractor(pages, s.getAllowedDomains())
+			defer extractor.Close()
+
+			for _, host := range append(tt.allowed, "example.org", "www.example.org") {
+				title, err := extractor.Get("https://" + host + "/post")
+				require.NoError(t, err, host)
+				assert.Equal(t, "post on "+host, title)
+			}
+			asked = nil
+			for _, host := range tt.refused {
+				_, err := extractor.Get("https://" + host + "/post")
+				require.ErrorContains(t, err, "is not allowed", host)
+			}
+			assert.Empty(t, asked, "a page on another domain is not requested")
 		})
 	}
 }
@@ -1929,6 +1980,7 @@ func Test_getAllowedRedirectHosts(t *testing.T) {
 		{name: "scheme without port stays bare host", hosts: []string{"https://example.com"}, want: []string{"example.com"}},
 		{name: "self sentinel filtered", hosts: []string{"'self'", "self", `"self"`, "example.com"}, want: []string{"example.com"}},
 		{name: "wildcards filtered", hosts: []string{"*", "*.example.com", "https://*.example.com", "example.com"}, want: []string{"example.com"}},
+		{name: "any port and any path filtered", hosts: []string{"example.com:*", "https://example.com/*", "[2001:db8::1]:8080"}, want: []string{"[2001:db8::1]:8080"}},
 		{name: "empty entries filtered", hosts: []string{"", "  ", "example.com"}, want: []string{"example.com"}},
 		{name: "mixed real-world", hosts: []string{"'self'", "https://blog.example.com", "admin.example.com:8443", "*.cdn.example.com"},
 			want: []string{"blog.example.com", "admin.example.com:8443"}},
