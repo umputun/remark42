@@ -1,10 +1,13 @@
 package migrator
 
 import (
+	"image/color"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -191,6 +194,62 @@ func TestDisqus_ConvertThreadWithUnreadFields(t *testing.T) {
 			require.Len(t, res, 1, "the comment of the thread is imported")
 			assert.Equal(t, store.Locator{SiteID: "test", URL: "https://example.com/1"}, res[0].Locator)
 			assert.Equal(t, "post 1", res[0].PostTitle)
+		})
+	}
+}
+
+// a character XML does not allow costs neither its comment nor the ones after it, and is replaced in the text
+func TestDisqus_ImportCharactersXMLDoesNotAllow(t *testing.T) {
+	const title, name, text = "Post", "User 2", "<p>text 2</p>"
+	tbl := []struct {
+		name                         string
+		inTitle, inName, inText      string // of the thread and of the second of its three comments
+		wantTitle, wantName, wantTxt string
+	}{
+		{"form feed in a thread title", "Po\fst", name, text, "Po st", name, text},
+		{"form feed in an author name", title, "User\f2", text, title, name, text},
+		{"control characters in a comment", title, name, "<p>a\x00b\x08c\vd\x0ee\x1ff</p>", title, name, "<p>a b c d e f</p>"},
+		{"U+FFFE and U+FFFF in a comment", title, name, "<p>a\uFFFEb\uFFFFc</p>", title, name, "<p>a\uFFFDb\uFFFDc</p>"},
+	}
+	for _, tt := range tbl {
+		post := func(n, name, text string) string {
+			return `<post dsq:id="` + n + `"><message><![CDATA[` + text + `]]></message><createdAt>2020-01-01T10:00:0` + n + `Z</createdAt>` +
+				`<isDeleted>false</isDeleted><isSpam>false</isSpam><author><name>` + name + `</name><username>user` + n +
+				`</username></author><thread dsq:id="t1"/></post>`
+		}
+		export := `<disqus xmlns="http://disqus.com" xmlns:dsq="http://disqus.com/disqus-internals">` +
+			`<thread dsq:id="t1"><link>https://example.com/p1</link><title>` + tt.inTitle + `</title></thread>` +
+			post("1", "User 1", "<p>text 1</p>") + post("2", tt.inName, tt.inText) + post("3", "User 3", "<p>text 3</p>") + `</disqus>`
+
+		check := func(t *testing.T, d Disqus, r io.Reader) (last store.Comment) {
+			t.Helper()
+			ds := newAvatarTestStore(t)
+			_, err := ds.Create(store.Comment{ID: "old", Text: "old comment", User: store.User{ID: "old_user", Name: "Old"},
+				Locator: store.Locator{SiteID: "test", URL: "https://example.com/old"}})
+			require.NoError(t, err)
+			d.DataStore = ds
+			size, err := d.Import(r, "test")
+			require.NoError(t, err)
+			assert.Equal(t, 3, size)
+			comments, err := ds.Last("test", 10, time.Time{}, adminUser)
+			require.NoError(t, err)
+			require.Len(t, comments, 3, "every comment of the export, in place of the old one")
+			assert.Equal(t, "<p>text 1</p>", comments[2].Text)
+			assert.Equal(t, tt.wantTxt, comments[1].Text)
+			assert.Equal(t, tt.wantName, comments[1].User.Name)
+			assert.Equal(t, tt.wantTitle, comments[1].PostTitle)
+			assert.Equal(t, "<p>text 3</p>", comments[0].Text)
+			return comments[0]
+		}
+		t.Run(tt.name, func(t *testing.T) {
+			check(t, Disqus{}, iotest.OneByteReader(strings.NewReader(export))) // every character split between reads
+		})
+		t.Run(tt.name+", with avatars", func(t *testing.T) {
+			f := newFakeDisqus(t)
+			f.images["user3"] = testPNG(t, color.RGBA{R: 255, A: 255})
+			avatars, _, _ := testAvatars(t, f)
+			last := check(t, Disqus{avatars: avatars}, strings.NewReader(export))
+			assert.NotEmpty(t, last.User.Picture, "the avatars after the character are fetched too")
 		})
 	}
 }

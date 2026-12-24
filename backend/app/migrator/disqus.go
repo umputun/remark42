@@ -157,7 +157,7 @@ type disqusStats struct {
 // posts of deleted threads and of threads the export does not have, and counts what it reads in stats.
 func readDisqus(r io.Reader, stats *disqusStats, post func(disqusComment, disqusThread) error) error {
 	threads := map[string]disqusThread{} // threads that are not deleted, by id
-	decoder := xml.NewDecoder(r)
+	decoder := xml.NewDecoder(&xmlCharReader{r: r})
 	rootSeen := false
 	for {
 		t, err := decoder.Token()

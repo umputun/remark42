@@ -245,28 +245,3 @@ func wpReaderComment(commentType string) bool {
 	}
 	return false
 }
-
-// xmlCharReader replaces the characters XML 1.0 does not allow in what it reads from r. WordPress exports them
-// as they are in the text of posts and comments, and the xml decoder stops for good at the first one.
-//
-// Control characters become spaces, U+FFFE and U+FFFF become U+FFFD. Each replacement is as long as what it
-// replaces, and nothing is removed: without the control character "]]\f>" would close the CDATA section it is in.
-type xmlCharReader struct {
-	r    io.Reader
-	prev [2]byte // the last two bytes read, as a character may be split between two reads
-}
-
-// Read implements io.Reader
-func (x *xmlCharReader) Read(p []byte) (n int, err error) {
-	n, err = x.r.Read(p)
-	for i, b := range p[:n] {
-		switch {
-		case b < 0x20 && b != '\t' && b != '\n' && b != '\r':
-			p[i] = ' '
-		case (b == 0xBE || b == 0xBF) && x.prev == [2]byte{0xEF, 0xBF}: // the last byte of U+FFFE and U+FFFF
-			p[i] = 0xBD
-		}
-		x.prev = [2]byte{x.prev[1], b}
-	}
-	return n, err
-}
