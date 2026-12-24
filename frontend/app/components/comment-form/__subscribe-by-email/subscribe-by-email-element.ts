@@ -8,13 +8,13 @@
 
 import {
   emailConfirmationForSubscribe,
-  emailVerificationForSubscribe,
   getEmailSubscription,
   unsubscribeFromEmailUpdates,
 } from '../../../common/api.ts';
 import { element, FOCUSABLE, focusLost, placeChildren, setUnavailable } from '../../../common/dom.ts';
 import { isJwtExpired } from '../../../common/fetcher-core.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
+import { requestEmailSubscription } from '../../../common/subscription-requests.ts';
 import { awaitConfirmation } from '../../../state/email-confirmation.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
@@ -262,20 +262,9 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     render();
     try {
       if (sending === 'email') {
-        let verification;
-        let isNew = true;
-        try {
-          verification = await emailVerificationForSubscribe(address);
-        } catch (err) {
-          // the status says the address is subscribed already; the code only picks the message
-          if ((err as { status?: number }).status !== 409) {
-            throw err;
-          }
-          verification = { address, updated: true };
-          isNew = false;
-        }
-        if (verification.updated) {
-          showSubscription(isNew);
+        const answer = await requestEmailSubscription(address);
+        if (answer !== 'unconfirmed') {
+          showSubscription(answer === 'subscribed');
         } else {
           token = '';
           step = 'token';

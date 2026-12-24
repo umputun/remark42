@@ -7,10 +7,15 @@
 // here by the comment's id and survive that. The watch for the link in the email outlives the box:
 // a reader who closes it, or posts again, and then opens the link is still marked subscribed.
 
-import { emailVerificationForSubscribe, telegramCurrentSubscribtion, telegramSubscribe } from '../../common/api.ts';
+import { telegramCurrentSubscribtion } from '../../common/api.ts';
 import { element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { replyChannels } from '../../common/reply-channels.ts';
+import {
+  requestEmailSubscription,
+  requestTelegramLink,
+  type TelegramLink,
+} from '../../common/subscription-requests.ts';
 import type { User } from '../../common/types.ts';
 import { awaitConfirmation } from '../../state/email-confirmation.ts';
 import { setUserSubscribed } from '../../state/user.ts';
@@ -36,9 +41,6 @@ interface Kept {
 }
 
 let kept: Kept | null = null;
-
-/** how long the server keeps a Telegram subscription link, see telegramSubscribeCtrl in the backend */
-const TELEGRAM_LINK_LIFETIME = 10 * 60 * 1000;
 
 export interface SubscriptionOfferProps {
   /** the comment the box is under */
@@ -74,7 +76,7 @@ export function mountSubscriptionOffer(
   let starting = false;
   let error: string | null = null;
   let destroyed = false;
-  let telegram: { token: string; bot: string; expires: number } | null = null;
+  let telegram: TelegramLink | null = null;
   let link: ReturnType<typeof telegramLink> | null = null;
 
   const say = (name: keyof typeof messages, values?: Record<string, string>) =>
@@ -373,17 +375,8 @@ export function mountSubscriptionOffer(
     error = null;
     render();
     try {
-      let updated: boolean;
-      try {
-        ({ updated } = await emailVerificationForSubscribe(address));
-      } catch (err) {
-        // the address is subscribed already; the status says so, whatever the code
-        if ((err as { status?: number }).status !== 409) {
-          throw err;
-        }
-        updated = true;
-      }
-      if (updated) {
+      const subscribed = await requestEmailSubscription(address) !== 'unconfirmed';
+      if (subscribed) {
         // the reader is subscribed whether or not the box is still there to say so
         setUserSubscribed('email', true);
       } else {
@@ -396,7 +389,7 @@ export function mountSubscriptionOffer(
         return;
       }
       loading = false;
-      if (updated) {
+      if (subscribed) {
         done('email');
       } else {
         render();
@@ -419,34 +412,25 @@ export function mountSubscriptionOffer(
     // the reader can leave the step meanwhile, by Back from an expired link, and a late answer then changes nothing
     const from = box.step;
     try {
-      // counted from before the request, so the link is never used past the server's own deadline
-      const expires = Date.now() + TELEGRAM_LINK_LIFETIME;
-      const { token, bot } = await telegramSubscribe();
-      if (destroyed) {
-        return;
-      }
-      if (box.step !== from) {
-        starting = false;
-        render();
-        return;
-      }
-      telegram = { token, bot, expires };
-      box.step = 'telegram';
-    } catch (err) {
-      // a 409 means the reader is subscribed already, whatever code picks its message
-      const refusal = err as { error?: string; status?: number };
-      const subscribed = refusal.error === 'already subscribed' || refusal.status === 409;
-      if (subscribed) {
+      const answer = await requestTelegramLink();
+      if (!answer) {
+        // the reader is subscribed whether or not the box is still there to say so
         setUserSubscribed('telegram', true);
       }
+      // a box drawn after this one shares its step, so a late answer leaves that alone
       if (destroyed) {
         return;
       }
-      if (subscribed) {
+      if (!answer) {
         starting = false;
         done('telegram');
         return;
       }
+      if (box.step === from) {
+        telegram = answer;
+        box.step = 'telegram';
+      }
+    } catch (err) {
       if (box.step === from) {
         error = extractErrorMessageFromResponse(err, intl);
       }
