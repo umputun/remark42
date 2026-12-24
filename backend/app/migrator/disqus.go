@@ -99,7 +99,7 @@ func (d *Disqus) convert(r io.Reader, siteID string, pictures map[string]string,
 				Name: comment.AuthorName,
 				IP:   comment.IP,
 			},
-			Text:      d.cleanText(comment.Message),
+			Text:      strings.TrimSpace(comment.Message),
 			Timestamp: comment.CreatedAt,
 			ParentID:  comment.Pid.Val,
 			Imported:  true,
@@ -206,11 +206,4 @@ func readDisqus(r io.Reader, stats *disqusStats, post func(disqusComment, disqus
 		return fmt.Errorf("not a disqus export, no <disqus> element found")
 	}
 	return nil
-}
-
-func (*Disqus) cleanText(text string) string {
-	text = strings.TrimSpace(text)
-	text = strings.ReplaceAll(text, "\n", "")
-	text = strings.ReplaceAll(text, "\t", "")
-	return text
 }

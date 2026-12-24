@@ -158,6 +158,31 @@ func TestDisqus_Convert(t *testing.T) {
 	assert.Equal(t, exp0, res[0])
 }
 
+func TestDisqus_ConvertKeepsLineBreaks(t *testing.T) {
+	export := `<disqus xmlns="http://disqus.com" xmlns:dsq="http://disqus.com/disqus-internals">
+    <thread dsq:id="1"><link>https://example.com/p1</link><title>title</title></thread>
+    <post dsq:id="1">
+        <message>
+            <![CDATA[<p>first` + "\n" + `second</p><pre><code>if x:` + "\n\t" + `y()</code></pre>]]>
+        </message>
+        <createdAt>2011-08-31T15:16:29Z</createdAt>
+        <author><name>user</name><username>user</username></author>
+        <thread dsq:id="1"/>
+        <isDeleted>false</isDeleted>
+        <isSpam>false</isSpam>
+    </post>
+</disqus>`
+
+	var res []store.Comment
+	err := (&Disqus{}).convert(strings.NewReader(export), "test", nil, func(c store.Comment) error {
+		res = append(res, c)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, "<p>first\nsecond</p><pre><code>if x:\n\ty()</code></pre>", res[0].Text)
+}
+
 // a thread is read for its id, link, title and deleted mark, so a value that does not parse in one of its
 // other fields keeps neither the thread nor its comments out of the import
 func TestDisqus_ConvertThreadWithUnreadFields(t *testing.T) {
