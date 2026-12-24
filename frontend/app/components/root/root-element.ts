@@ -30,6 +30,7 @@ import { buttonElement } from '../auth/components/button-element.ts';
 import { mountAuthPanel } from '../auth-panel/panel.ts';
 import { mountCommentForm } from '../comment-form/comment-form-element.ts';
 import { mountConnectedComment, type OwnProps } from '../comment/connect.ts';
+import { pageComments, SCHEMA_WEB_PAGE } from '../comment/schema-item.ts';
 import { preloaderElement } from '../preloader-element.ts';
 import { mountSettings } from '../settings/user-lists.ts';
 import { mountSortPicker } from '../sort-picker-element.ts';
@@ -208,6 +209,12 @@ export function mountRoot(node: HTMLElement) {
     (item, id) => mountThread(item, { id, level: 0 }),
     (part) => part.update(),
   );
+  // the page the comments are on, for a program reading the markup: without it a search engine takes
+  // the comments for the posts of a forum. It stands beside the list and names the comments by id,
+  // since around the list it would count the replies in it as the page's own comments too
+  const pageItem = element('div', { itemscope: true, itemtype: SCHEMA_WEB_PAGE }, [
+    element('link', { itemprop: 'url', href: url }),
+  ]);
   const commentsPreloader = preloaderElement('root-preloader');
   const showMoreButton = buttonElement({ className: 'root-more-comments' });
   showMoreButton.append(element('span', { 'data-nosnippet': 'true' }, [intl.formatMessage(messages.showMore)]));
@@ -298,6 +305,11 @@ export function mountRoot(node: HTMLElement) {
       // the button keeps the focus while the next page loads
       setUnavailable(showMoreButton, isLoadingMore);
       children.push(showMoreButton);
+    }
+    const named = pageComments(state, renderComments);
+    if (named.length > 0) {
+      pageItem.setAttribute('itemref', named.map((id) => `${COMMENT_NODE_CLASSNAME_PREFIX}${id}`).join(' '));
+      children.push(pageItem);
     }
     placeChildren(threadsBox, children);
 

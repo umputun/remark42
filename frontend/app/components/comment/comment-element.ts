@@ -72,8 +72,6 @@ export interface CommentProps {
   mix?: string;
   /** the ids of the direct replies drawn on the page, separated by spaces, which its schema.org item lists as its comments */
   replyIds?: string;
-  /** the comment it replies to is a schema.org item, which lists this one among its comments */
-  parentItem?: boolean;
 }
 
 /** sets an attribute, or removes it for null, touching the node only when it changes */
@@ -882,8 +880,9 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
   /**
    * Describes the comment with schema.org microdata, or takes the description off: a Comment with
-   * its author, the time it was written, its address and its text. A reply stands beside the
-   * comment it answers, not inside it, so the comment answered names its replies by id
+   * its author, the time it was written, its address and its text. It is a comment of the item that
+   * names it by id: a reply stands beside the comment it answers, not inside it, so the comment
+   * answered names its replies, and the page's item names the rest, as pageComments tells
    *
    * @param withText  the text is on the page; a folded comment's is not
    */
@@ -893,7 +892,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       : [];
     setAttr(root, 'itemscope', item ? '' : null);
     setAttr(root, 'itemtype', item ? SCHEMA_COMMENT : null);
-    setAttr(root, 'itemprop', item && props.parentItem ? 'comment' : null);
+    setAttr(root, 'itemprop', item ? 'comment' : null);
     setAttr(root, 'itemref', replies.length > 0 ? replies.join(' ') : null);
     setAttr(user, 'itemprop', item ? 'author' : null);
     setAttr(user, 'itemscope', item ? '' : null);
