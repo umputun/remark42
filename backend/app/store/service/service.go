@@ -1428,7 +1428,13 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 	}
 
 	// set users meta, key is userID
-	m := map[string]UserMetaData{}
+	users := map[string]*UserMetaData{}
+	user := func(id string) *UserMetaData {
+		if users[id] == nil {
+			users[id] = &UserMetaData{ID: id}
+		}
+		return users[id]
+	}
 
 	// process blocked users
 	blocked, err := s.BlockedUsers(siteID)
@@ -1436,13 +1442,8 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 		return nil, nil, fmt.Errorf("can't get list of blocked users for %s: %w", siteID, err)
 	}
 	for _, b := range blocked {
-		val, ok := m[b.ID]
-		if !ok {
-			val = UserMetaData{ID: b.ID}
-		}
-		val.Blocked.Status = true
-		val.Blocked.Until = b.Until
-		m[b.ID] = val
+		u := user(b.ID)
+		u.Blocked.Status, u.Blocked.Until = true, b.Until
 	}
 
 	// process verified users
@@ -1455,12 +1456,7 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 		if !isID {
 			return nil, nil, fmt.Errorf("can't get list of verified users for %s: unexpected entry %T", siteID, vi)
 		}
-		val, ok := m[v]
-		if !ok {
-			val = UserMetaData{ID: v}
-		}
-		val.Verified = true
-		m[v] = val
+		user(v).Verified = true
 	}
 
 	// process users details
@@ -1469,16 +1465,11 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 		return nil, nil, fmt.Errorf("can't get user details for %s: %w", siteID, err)
 	}
 	for _, entry := range usersDetails {
-		val, ok := m[entry.UserID]
-		if !ok {
-			val = UserMetaData{ID: entry.UserID}
-		}
-		val.Details = entry
-		m[entry.UserID] = val
+		user(entry.UserID).Details = entry
 	}
 
-	for _, u := range m {
-		umetas = append(umetas, u)
+	for _, u := range users {
+		umetas = append(umetas, *u)
 	}
 	sort.Slice(umetas, func(i, j int) bool { return umetas[i].ID < umetas[j].ID })
 
