@@ -28,6 +28,14 @@ import { oauthSignin } from './oauth-signin.ts';
 const USERNAME_PATTERN = String.raw`\s*[\p{L}\d_.\-][\p{L}\d _.\-]{1,62}[\p{L}\d_.\-]\s*`;
 const EMAIL_USERNAME_PATTERN = String.raw`\s*[\p{L}\d_\-][\p{L}\d _\-]{1,62}[\p{L}\d_\-]\s*`;
 
+/** What the dropdown's form holds. The token and Telegram steps are made each time they are entered. */
+interface Step {
+  /** the form's children as things are now; the footer is the error, if any, and the submit button */
+  nodes: (message: string | null, footer: HTMLElement[]) => Node[];
+  /** called once the nodes are on the page for the first time */
+  entered?: () => void;
+}
+
 /** @param root  an empty element; its class and children are this component's */
 export function mountSignIn(root: HTMLElement) {
   const [oauthProviders, formProviders] = getProviders();
@@ -83,24 +91,39 @@ export function mountSignIn(root: HTMLElement) {
     return reason === null ? null : signInErrorText(reason, intl);
   }
 
-  /** The dropdown with the parts that stay while it is open; the steps come and go inside it. */
-  function openDropdown(cause?: Event) {
-    const box = element('div', { class: 'auth-dropdown' });
-    const noProviders = element('div', { class: 'auth-error' }, [intl.formatMessage(messages.noProviders)]);
-    const form = element('form', { class: 'auth-form' });
-    form.addEventListener('submit', handleSubmit);
-
+  /** The OAuth buttons and the forms, which stay while the dropdown is open: the first step. */
+  function providersStep(): Step {
     const oauthTitle = element('h5', { class: 'auth-form-title' }, [intl.formatMessage(messages.oauthSource)]);
     const oauth = oauthList(oauthProviders, handleOauthClick);
     if (oauthProviders.length > 0) {
       // ready before the click, which has to open the sign-in window at once
       prepareHandoff();
     }
-    const divider = element('div', {
-      class: 'auth-divider',
-      title: intl.formatMessage(messages.or),
-    });
-    const formTitle = element('h5', { class: 'auth-form-title' }, [formProviders[0] ?? '']);
+    const divider = element('div', { class: 'auth-divider', title: intl.formatMessage(messages.or) });
+    const form = formFields();
+
+    return {
+      nodes(message, footer) {
+        const nodes: Node[] = [];
+        if (oauthProviders.length > 0) {
+          oauth.update();
+          nodes.push(oauthTitle, oauth.root);
+        }
+        if (formProviders.length === 0) {
+          // with a form, its footer shows the error
+          return message && nodes.length > 0 ? [...nodes, footer[0]] : nodes;
+        }
+        if (nodes.length > 0) {
+          nodes.push(divider);
+        }
+        return [...nodes, ...form.nodes(), ...footer];
+      },
+    };
+  }
+
+  /** The anonymous and email forms: one set of fields under the tabs, with the address on the email tab. */
+  function formFields() {
+    const title = element('h5', { class: 'auth-form-title' }, [formProviders[0] ?? '']);
     const tabs = element('div', { class: 'auth-tabs' });
     const radios = formProviders.map((provider) => {
       const radio = element('input', {
@@ -155,11 +178,107 @@ export function mountSignIn(root: HTMLElement) {
     });
     const stayRow = element('label', { class: 'auth-stay' }, [stayBox, intl.formatMessage(messages.staySignedIn)]);
 
+    return {
+      nodes(): Node[] {
+        const withEmail = view === 'email';
+        for (const { provider, radio } of radios) {
+          radio.checked = provider === view;
+        }
+        nameField.pattern = withEmail ? EMAIL_USERNAME_PATTERN : USERNAME_PATTERN;
+        nameField.title = intl.formatMessage(
+          withEmail ? messages.emailUsernameRestriction : messages.usernameRestriction,
+        );
+        nameField.disabled = loading;
+        if (nameField.value !== username) {
+          nameField.value = username;
+        }
+        emailField.disabled = loading;
+        if (emailField.value !== email) {
+          emailField.value = email;
+        }
+        stayBox.checked = stay;
+        stayBox.disabled = loading;
+        return [radios.length === 1 ? title : tabs, nameRow, ...(withEmail ? [emailRow] : []), stayRow];
+      },
+    };
+  }
+
+  /** The step after the email is sent: the field for its token. */
+  function tokenStep(): Step {
+    const field = textareaElement(
+      {
+        name: 'token',
+        class: 'auth-token-textarea input',
+        placeholder: intl.formatMessage(messages.token),
+        disabled: false,
+      },
+      { onInput: handleTokenInput },
+    );
+    const back = backRow(() => {
+      // the email step, whichever tab the reader came from
+      formView = 'email';
+      resetView();
+      render();
+    }, leave);
+    const row = element('div', { class: 'auth-row' }, [field.textarea]);
+
+    return {
+      nodes(_message, footer) {
+        field.textarea.readOnly = loading;
+        return [back, row, ...footer];
+      },
+      // its input listener measures it after that, and a redraw for anything else leaves the height
+      // the reader dragged it to
+      entered: () => field.resize(),
+    };
+  }
+
+  /** The step that sends the reader to the Telegram bot, with an error and a button of its own. */
+  function telegramStep(): Step {
+    const back = backRow(() => {
+      resetView();
+      render();
+    }, leave);
+    const props = (message: string | null) => ({
+      ...telegramParams,
+      errorMessage: message,
+      onSubmit: handleTelegramSubmit,
+    });
+    const telegram = telegramLink(props(errorText()));
+
+    return {
+      nodes(message) {
+        telegram.update(props(message));
+        return [back, ...telegram.nodes()];
+      },
+    };
+  }
+
+  /** closes the dropdown from the cross, to open on the form again */
+  function leave() {
+    resetView();
+    setShown(false);
+  }
+
+  /** The dropdown with the parts that stay while it is open; the steps come and go inside it. */
+  function openDropdown(cause?: Event) {
+    const box = element('div', { class: 'auth-dropdown' });
+    if (oauthProviders.length === 0 && formProviders.length === 0) {
+      box.append(element('div', { class: 'auth-error' }, [intl.formatMessage(messages.noProviders)]));
+    }
+    const form = element('form', { class: 'auth-form' });
+    form.addEventListener('submit', handleSubmit);
+    box.append(form);
+
     const error = element('div', { class: 'auth-error' });
     const submit = buttonElement({ className: 'auth-submit' });
     submit.type = 'submit';
     const submitLabel = document.createTextNode(intl.formatMessage(messages.submit));
     const spinner = spinnerElement();
+
+    const providers = providersStep();
+    let step = providers;
+    let drawnView: string | undefined;
 
     // only the embedding page may close the dropdown, and only by reporting a click outside the
     // widget. The parent also posts hash, title and theme messages, and extensions post their
@@ -191,170 +310,24 @@ export function mountSignIn(root: HTMLElement) {
     document.addEventListener('click', onClickOutside);
     window.addEventListener('message', onMessage);
     const observer = new ResizeObserver(() => updateIframeHeight(box));
-
-    let token: { row: HTMLElement; field: ReturnType<typeof textareaElement>; measured: boolean } | null = null;
-    let telegram: ReturnType<typeof telegramLink> | null = null;
     let measured = false;
 
-    function makeBackRow() {
-      const back = buttonElement({ className: 'auth-back-button', size: 'xs', kind: 'transparent' });
-      back.append(
-        svgElement(
-          'svg',
-          {
-            class: 'auth-back-arrow',
-            width: '14',
-            height: '14',
-            viewBox: '0 0 14 14',
-            fill: 'none',
-            xmlns: SVG_NS,
-          },
-          [
-            svgElement('path', {
-              d: 'M8.75 3L5 7.25L9 11',
-              stroke: 'currentColor',
-              'stroke-width': '2',
-              'stroke-linecap': 'round',
-              'stroke-linejoin': 'round',
-            }),
-          ],
-        ),
-        intl.formatMessage(messages.back),
-      );
-      back.addEventListener('click', (evt) => {
-        evt.preventDefault();
-        if (view === 'token') {
-          // the email step, whichever tab the reader came from
-          formView = 'email';
-          view = 'email';
-          reason = null;
-        } else {
-          resetView();
-        }
-        render();
-      });
-      const close = element('button', { class: 'auth-close-button', title: intl.formatMessage(messages.close) }, [
-        crossIcon(),
-      ]);
-      close.addEventListener('click', (evt) => {
-        evt.preventDefault();
-        resetView();
-        setShown(false);
-      });
-      const row = element('div', { class: 'auth-row' }, [element('div', { class: 'auth-back' }, [back]), close]);
-      return { row };
-    }
-
-    /** the back and close row of the token or Telegram step */
-    let backParts: ReturnType<typeof makeBackRow> | null = null;
-
     function draw() {
+      const entered = view !== drawnView;
+      if (entered) {
+        drawnView = view;
+        step = view === 'token' ? tokenStep() : view === 'telegram' ? telegramStep() : providers;
+      }
+
       const message = errorText();
-      const hasOAuth = oauthProviders.length > 0;
-      const hasForm = formProviders.length > 0;
-
-      placeChildren(box, !hasOAuth && !hasForm ? [noProviders, form] : [form]);
-
-      const stepWithBack = view === 'telegram' || view === 'token';
-      if (stepWithBack && !backParts) {
-        backParts = makeBackRow();
-      } else if (!stepWithBack) {
-        backParts = null;
-      }
-
-      if (view === 'token' && !token) {
-        const field = textareaElement(
-          {
-            name: 'token',
-            class: 'auth-token-textarea input',
-            placeholder: intl.formatMessage(messages.token),
-            disabled: false,
-          },
-          { onInput: handleTokenInput },
-        );
-        token = {
-          row: element('div', { class: 'auth-row' }, [field.textarea]),
-          field,
-          measured: false,
-        };
-      } else if (view !== 'token') {
-        token = null;
-      }
-
-      if (view === 'telegram') {
-        const props = { ...telegramParams, errorMessage: message, onSubmit: handleTelegramSubmit };
-        if (telegram) {
-          telegram.update(props);
-        } else {
-          telegram = telegramLink(props);
-        }
-      } else {
-        telegram = null;
-      }
-
       error.textContent = message ?? '';
       // the button keeps the focus while the form is sent, and handleSubmit ignores a second press
       setUnavailable(submit, loading);
       placeChildren(submit, [loading ? spinner : submitLabel]);
-      const footer = message ? [error, submit] : [submit];
+      placeChildren(form, step.nodes(message, message ? [error, submit] : [submit]));
 
-      let children: Node[];
-      if (telegram && backParts) {
-        children = [backParts.row, ...telegram.nodes()];
-      } else if (token && backParts) {
-        token.field.textarea.readOnly = loading;
-        children = [backParts.row, token.row, ...footer];
-      } else {
-        children = [];
-        if (hasOAuth) {
-          oauth.update();
-          children.push(oauthTitle, oauth.root);
-          // with a form below, its footer shows the error
-          if (message && !hasForm) {
-            children.push(error);
-          }
-        }
-        if (hasOAuth && hasForm) {
-          children.push(divider);
-        }
-        if (hasForm) {
-          if (formProviders.length === 1) {
-            children.push(formTitle);
-          } else {
-            for (const { provider, radio } of radios) {
-              radio.checked = provider === view;
-            }
-            children.push(tabs);
-          }
-          const emailStep = view === 'email';
-          nameField.pattern = emailStep ? EMAIL_USERNAME_PATTERN : USERNAME_PATTERN;
-          nameField.title = intl.formatMessage(
-            emailStep ? messages.emailUsernameRestriction : messages.usernameRestriction,
-          );
-          nameField.disabled = loading;
-          if (nameField.value !== username) {
-            nameField.value = username;
-          }
-          children.push(nameRow);
-          if (emailStep) {
-            emailField.disabled = loading;
-            if (emailField.value !== email) {
-              emailField.value = email;
-            }
-            children.push(emailRow);
-          }
-          stayBox.checked = stay;
-          stayBox.disabled = loading;
-          children.push(stayRow, ...footer);
-        }
-      }
-      placeChildren(form, children);
-
-      // once, when the field is new: its input listener measures it after that, and a redraw for
-      // anything else leaves the height the reader dragged it to
-      if (token && !token.measured) {
-        token.measured = true;
-        token.field.resize();
+      if (entered) {
+        step.entered?.();
       }
       if (!measured) {
         measured = true;
@@ -566,4 +539,37 @@ export function mountSignIn(root: HTMLElement) {
       destroyed = true;
     },
   };
+}
+
+/** The row above the token and Telegram steps: back to the form, and the cross that closes the dropdown. */
+function backRow(onBack: () => void, onClose: () => void): HTMLElement {
+  const back = buttonElement({ className: 'auth-back-button', size: 'xs', kind: 'transparent' });
+  back.append(
+    svgElement(
+      'svg',
+      { class: 'auth-back-arrow', width: '14', height: '14', viewBox: '0 0 14 14', fill: 'none', xmlns: SVG_NS },
+      [
+        svgElement('path', {
+          d: 'M8.75 3L5 7.25L9 11',
+          stroke: 'currentColor',
+          'stroke-width': '2',
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        }),
+      ],
+    ),
+    intl.formatMessage(messages.back),
+  );
+  back.addEventListener('click', (evt) => {
+    evt.preventDefault();
+    onBack();
+  });
+  const close = element('button', { class: 'auth-close-button', title: intl.formatMessage(messages.close) }, [
+    crossIcon(),
+  ]);
+  close.addEventListener('click', (evt) => {
+    evt.preventDefault();
+    onClose();
+  });
+  return element('div', { class: 'auth-row' }, [element('div', { class: 'auth-back' }, [back]), close]);
 }
