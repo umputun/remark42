@@ -1507,21 +1507,11 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 			errs = append(errs, s.SetVerified(siteID, um.ID, true))
 		}
 		// this code doesn't delete user details in case they are not set in import but present in DB already
-		if um.Details.Email != "" {
-			req := engine.UserDetailRequest{Locator: store.Locator{SiteID: siteID}, UserID: um.ID, Detail: engine.UserEmail, Update: um.Details.Email}
-			_, err := s.Engine.UserDetail(req)
-			errs = append(errs, err)
-		}
-		if um.Details.Telegram != "" {
-			req := engine.UserDetailRequest{Locator: store.Locator{SiteID: siteID}, UserID: um.ID, Detail: engine.UserTelegram, Update: um.Details.Telegram}
-			_, err := s.Engine.UserDetail(req)
-			errs = append(errs, err)
-		}
-		if um.Details.GithubAccount != "" {
-			req := engine.UserDetailRequest{Locator: store.Locator{SiteID: siteID}, UserID: um.ID, Detail: engine.UserGithubAccount,
-				Update: um.Details.GithubAccount}
-			_, err := s.Engine.UserDetail(req)
-			errs = append(errs, err)
+		for _, detail := range []engine.UserDetail{engine.UserEmail, engine.UserTelegram, engine.UserGithubAccount} {
+			if value := *um.Details.Field(detail); value != "" {
+				_, err := s.userDetail(siteID, um.ID, detail, value)
+				errs = append(errs, err)
+			}
 		}
 		if um.Details.Website != "" {
 			if _, err := s.SetUserWebsite(siteID, um.ID, um.Details.Website); err != nil {

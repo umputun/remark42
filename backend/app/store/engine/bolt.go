@@ -202,8 +202,8 @@ func (b *BoltDB) Flag(req FlagRequest) (val bool, err error) {
 // UserDetail returns list even for single entry request is a compromise in order to have both single detail getting and setting
 // and all site's details listing under the same function (and not to extend interface by two separate functions).
 func (b *BoltDB) UserDetail(req UserDetailRequest) ([]UserDetailEntry, error) {
-	switch req.Detail {
-	case UserEmail, UserTelegram, UserGithubAccount, UserWebsite:
+	switch {
+	case new(UserDetailEntry).Field(req.Detail) != nil:
 		if req.UserID == "" {
 			return nil, fmt.Errorf("userid cannot be empty in request for single detail")
 		}
@@ -213,7 +213,7 @@ func (b *BoltDB) UserDetail(req UserDetailRequest) ([]UserDetailEntry, error) {
 		}
 
 		return b.setUserDetail(req)
-	case AllUserDetails:
+	case req.Detail == AllUserDetails:
 		// list of all details returned in case request is a read request
 		// (Update is not set) and does not have UserID
 		if req.Update == "" && req.UserID == "" { // read list of all details
@@ -690,16 +690,9 @@ func (b *BoltDB) getUserDetail(req UserDetailRequest) (result []UserDetailEntry,
 		if e != nil || !found {
 			return e
 		}
-		switch req.Detail {
-		case UserEmail:
-			result = []UserDetailEntry{{UserID: req.UserID, Email: entry.Email}}
-		case UserTelegram:
-			result = []UserDetailEntry{{UserID: req.UserID, Telegram: entry.Telegram}}
-		case UserGithubAccount:
-			result = []UserDetailEntry{{UserID: req.UserID, GithubAccount: entry.GithubAccount}}
-		case UserWebsite:
-			result = []UserDetailEntry{{UserID: req.UserID, Website: entry.Website}}
-		}
+		single := UserDetailEntry{UserID: req.UserID}
+		*single.Field(req.Detail) = *entry.Field(req.Detail)
+		result = []UserDetailEntry{single}
 		return nil
 	})
 	return result, err
@@ -716,16 +709,7 @@ func (b *BoltDB) setUserDetail(req UserDetailRequest) ([]UserDetailEntry, error)
 		if entry.UserID == "" { // new entry
 			entry.UserID = req.UserID
 		}
-		switch req.Detail {
-		case UserEmail:
-			entry.Email = req.Update
-		case UserTelegram:
-			entry.Telegram = req.Update
-		case UserGithubAccount:
-			entry.GithubAccount = req.Update
-		case UserWebsite:
-			entry.Website = req.Update
-		}
+		*entry.Field(req.Detail) = req.Update
 		if err = b.save(tx.Bucket([]byte(userDetailsBucketName)), req.UserID, entry); err != nil {
 			return fmt.Errorf("failed to update detail %s for %s in %s: %w", req.Detail, req.UserID, req.Locator.SiteID, err)
 		}
@@ -760,19 +744,12 @@ func (b *BoltDB) deleteUserDetail(bdb *bolt.DB, userID string, userDetail UserDe
 			return err
 		}
 
-		switch userDetail {
-		case UserEmail:
-			entry.Email = ""
-		case UserTelegram:
-			entry.Telegram = ""
-		case UserGithubAccount:
-			entry.GithubAccount = ""
-		case UserWebsite:
-			entry.Website = ""
-		case AllUserDetails:
+		if userDetail == AllUserDetails {
 			// the github account stays: it keeps the next holder of a login from the user's block and admin
 			// right, which outlive the deletion of the user's data
 			entry = UserDetailEntry{UserID: userID, GithubAccount: entry.GithubAccount}
+		} else if value := entry.Field(userDetail); value != nil {
+			*value = ""
 		}
 
 		bucket := tx.Bucket([]byte(userDetailsBucketName))
