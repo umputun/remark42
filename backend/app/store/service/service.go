@@ -276,26 +276,7 @@ func (s *DataStore) EditComment(locator store.Locator, commentID string, req Edi
 	}
 
 	if !req.Delete {
-		// the pictures uploaded for the edit are committed now: the comment's delayed commit, submitted when it
-		// was posted, has run already for an administrator's edit after the edit window, an imported comment has
-		// none, and a commit at the end of the window races an edit made just before it
-		if s.ImageService != nil {
-			// the uploads of the text just stored, leaving out the external images the image proxy stores,
-			// which are committed once they are fetched
-			uploads := s.ImageService.ExtractNonProxiedPictures(comment.Text)
-			if err := s.ImageService.Commit(func() []string { return uploads }); err != nil {
-				log.Printf("[WARN] failed to commit pictures of edited comment %s, %v", commentID, err)
-			}
-		}
-		// the comment's delayed commit reads the edited text; the external images the edit added have to be
-		// fetched before it. An imported comment was committed at once and has no delayed commit, so its images
-		// are committed as soon as they are fetched
-		posted := comment.Timestamp
-		if comment.Imported {
-			posted = time.Time{}
-		}
-		s.ImageService.SubmitExternal(comment.User.ID, posted, s.ImageService.ExternalPictures(comment.Text),
-			s.imageIDsFn(comment))
+		s.commitEditedImages(comment)
 	}
 
 	// the pictures go with the post unlocked as well, finding them reads every comment of the author on the site. They
