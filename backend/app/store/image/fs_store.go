@@ -195,6 +195,15 @@ func (f *FileSystem) ResetCleanupTimer(id string) error {
 	return nil
 }
 
+// Staged reports whether the image is in staging, also when its file can't be read
+func (f *FileSystem) Staged(id string) bool {
+	if f.checkID(id) != nil {
+		return false
+	}
+	_, err := os.Stat(f.location(f.Staging, id))
+	return err == nil
+}
+
 // Load image from FS. Uses id to get partition subdirectory.
 func (f *FileSystem) Load(id string) ([]byte, error) {
 	if err := f.checkID(id); err != nil {

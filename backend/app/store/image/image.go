@@ -102,6 +102,12 @@ type keepingStore interface {
 	CleanupExcept(ctx context.Context, ttl time.Duration, keep []string) error // Cleanup that leaves the images in keep
 }
 
+// stagedStore is a Store that can tell if an image is staged without reading it. In any other store, a remote one
+// included, Service tells by loading the image
+type stagedStore interface {
+	Staged(id string) bool // whether the image is in staging, readable or not
+}
+
 type submitReq struct {
 	idsFn func() (ids []string)
 	TS    time.Time
@@ -150,6 +156,9 @@ func (s *Service) commitImage(id string) error {
 // answers and doesn't deny access to it, but fails to load it, also once more after it answered: it may have been down
 // for the first load only
 func (s *Service) missing(id string) bool {
+	if st, ok := s.store.(stagedStore); ok && st.Staged(id) {
+		return false // there, even if a disk error or a lock keeps it from being read now
+	}
 	_, err := s.store.Load(id)
 	if err == nil || errors.Is(err, fs.ErrPermission) {
 		return false

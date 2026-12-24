@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -677,6 +678,42 @@ func TestService_CleanupKeepsUnsavedAfterSubmit(t *testing.T) {
 		wg.Wait()
 		svc.Close(context.Background())
 	})
+}
+
+// unreadableStore is a file system store that fails to read any image while failing is set, as with a disk error
+type unreadableStore struct {
+	*FileSystem
+	failing bool
+}
+
+func (s *unreadableStore) Load(id string) ([]byte, error) {
+	if s.failing {
+		return nil, syscall.EIO
+	}
+	return s.FileSystem.Load(id)
+}
+
+// a staged image that can be neither committed nor read is there all the same, so the cleanup keeps it, while an id
+// with no image is not tried again, one too long for a file name included
+func TestService_CleanupKeepsUnreadable(t *testing.T) {
+	st := &unreadableStore{FileSystem: prepareImageTest(t), failing: true}
+	st.rename = func(string, string) error { return syscall.EIO }
+	svc := NewService(st, ServiceParams{EditDuration: time.Hour})
+	used, missing, tooLong := "user1/used", "user1/missing", "user1/"+strings.Repeat("x", 300)
+	staged := st.location(st.Staging, used)
+	old := time.Now().Add(-24 * time.Hour)
+	require.NoError(t, st.Save(used, gopherPNGBytes()))
+	require.NoError(t, os.Chtimes(staged, old, old))
+
+	require.Error(t, svc.Commit(func() []string { return []string{used, missing, tooLong} }))
+	assert.Equal(t, []string{used}, svc.unsavedIDs())
+	require.NoError(t, svc.cleanup(t.Context(), time.Hour))
+	require.FileExists(t, staged, "the only copy of a comment's image is kept")
+
+	st.failing, st.rename = false, nil
+	require.NoError(t, svc.cleanup(t.Context(), time.Hour))
+	assert.FileExists(t, st.location(st.Location, used), "committed once the disk works")
+	assert.Empty(t, svc.unsavedIDs())
 }
 
 // TestService_CleanupAfterCommitOfCommitted covers a store that fails the commit of an image it has committed
