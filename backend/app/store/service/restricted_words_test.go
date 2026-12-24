@@ -178,3 +178,27 @@ func TestMatcher_MatchPercentEncodedAddress(t *testing.T) {
 
 	assert.Equal(t, "50%zz and \xd1 alone, d\u0443ck", percentDecoded("50%zz and %D1 alone, d%D1%83ck"))
 }
+
+func TestMatcher_MatchWordsWithMarks(t *testing.T) {
+	const (
+		hindi   = "\u0928\u092e\u0938\u094d\u0924\u0947"             // vowel sign and virama
+		thai    = "\u0e17\u0e35\u0e48"                               // vowel and tone mark
+		persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645" // zero-width non-joiner
+	)
+	matcher := NewRestrictedWordsMatcher(StaticRestrictedWordsLister{[]string{hindi, thai, persian, "duck"}})
+
+	tbl := []struct {
+		text  string
+		match bool
+	}{
+		{"<p>a " + hindi + ", b</p>\n", true},
+		{"<p>a <b>" + thai + "</b></p>\n", true},
+		{"<p>" + persian + "</p>\n", true},
+		{"<p>" + hindi + "\u0928</p>\n", false},
+		{"<p>\u0928\u092e\u0938</p>\n", false},
+		{"<p>duck\u0301</p>\n", true}, // a mark does not hide the word before it
+	}
+	for _, tt := range tbl {
+		assert.Equal(t, tt.match, matcher.Match("fakeID", tt.text), "unexpected result for text %q", tt.text)
+	}
+}
