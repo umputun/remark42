@@ -26,9 +26,10 @@ aliases:
 - **`show_telegram_subscription`** `: boolean` (optional, `true` by default) – shows Telegram subscription controls when Telegram user notifications are enabled on the backend
 - **`show_subscription_offer`** `: boolean` (optional, `true` by default) – offers a registered reader with no email or Telegram subscription to subscribe to replies, in a box under the comment they have just posted, see [Notifications](/docs/configuration/notifications/); `false` turns the box off and leaves the subscription line under the comment form as it is
 - **`show_rss_subscription`** `: boolean` (optional, `true` by default) – enables RSS subscription feature in interface
+- **`show_user_website`** `: boolean` (optional, `false` by default) – shows a user's website in their profile and lets signed-in readers add their own, see [User website](#user-website)
 - **`simple_view`** `: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
 - **`no_footer`** `: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
-- **`inline_confirm`** `: boolean` (optional, `false` by default) – asks for confirmation of comment actions (delete, pin, verify, block, hide) inline in the comment instead of `window.confirm()`, which iOS Safari blocks inside iframes
+- **`inline_confirm`** `: boolean` (optional, `false` by default) – asks for confirmation of comment actions (delete, pin, verify, block, hide) and of removing a user's website inline instead of with `window.confirm()`, which iOS Safari blocks inside iframes
 - **`custom_properties`** `: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font) and [Changing the widget's colors](#changing-the-widgets-colors)
 - **`custom_properties_dark`** `: object` (optional) – CSS custom properties for the dark theme only, see [Changing the widget's colors](#changing-the-widgets-colors)
 
@@ -193,6 +194,18 @@ The numbered variables, `--color0` to `--color48`, were replaced by named ones a
 Right now Remark42 is translated to English (en), Russian (ru), German (de), Finnish (fi), Spanish (es), Chinese (zh), Turkish (tr), Bulgarian (bg), Ukrainian (uk), Polish (pl), Vietnamese (vi), Belarusian (be), French (fr), Japanese (ja), Korean (ko), Brazilian Portuguese (pt-BR), Italian (it), Arabic (ar), Traditional Chinese (zh-tw), Thai (th), Czech (cs), Persian (fa), Macedonian (mk), Romanian (ro), Swedish (sv), Hebrew (he), Dutch (nl), Icelandic (is) and Hungarian (hu). You can pick one with `locale` in the [configuration object](#configuration). The codes `ua` and `bp`, which earlier versions used for Ukrainian and Brazilian Portuguese, still work. The code is matched without regard to case, so `pt-br` or `ZH-TW` work as well.
 
 Do you want to translate Remark42 to other locales? Please see [this documentation](https://remark42.com/docs/contributing/translations/) for details.
+
+### User website
+
+With `show_user_website: true` a signed-in reader can add a website to their profile: click your name above the comment form, then **Add your website**. Anyone who opens the profile by clicking the user's name sees the website under the user's ID. Anonymous users cannot add one. An administrator can remove a user's website from the profile.
+
+- An address has to be `http` or `https` with a domain name, without credentials. `localhost` and IP addresses are refused, including the forms browsers read as IPv4, such as `127.1` or `0x7f.0.0.1`. `example.com` is saved as `https://example.com`. Only the address itself is checked: the domain is not looked up.
+- The link has `rel="nofollow ugc noopener noreferrer"`, so it gives spammers no search ranking.
+- The website of a blocked user is not shown.
+- The website is kept apart from the comments, as the subscription email is. It is part of the native backup, and it is removed with the user's other data.
+- With `STORE_TYPE=rpc` the remote store has to support the `website` user detail. With one that does not, a website cannot be saved.
+
+The option only controls what the page shows. Without it the widget neither shows websites nor asks the server for them, and the ones already added are kept.
 
 ### What the widget keeps in the reader's browser
 

@@ -162,9 +162,10 @@ export const getEmailSubscription = (): Promise<{ user: User; address: string }>
 export const unsubscribeFromEmailUpdates = () => apiFetcher.delete('/email');
 
 /**
- * Current user's website. Rejected with 403 when the server doesn't enable USER_WEBSITE.
+ * The website of a user, empty when they have none or are blocked
  */
-export const getMyWebsite = (): Promise<{ website: string }> => apiFetcher.get('/website');
+export const getUserWebsite = (userId: User['id']): Promise<{ website: string }> =>
+  apiFetcher.get('/website', { user: userId });
 
 /**
  * Sets the current user's website; an empty string removes it.
@@ -189,6 +190,9 @@ export const setVerifiedStatus = (id: User['id']): Promise<void> => adminFetcher
 
 export const removeVerifiedStatus = (id: User['id']): Promise<void> =>
   adminFetcher.put(`/verify/${id}`, { verified: 0 });
+
+export const removeUserWebsite = (id: User['id']): Promise<void> =>
+  adminFetcher.delete(`/website/${encodeURIComponent(id)}`);
 
 export const removeComment = (id: Comment['id']): Promise<void> => adminFetcher.delete(`/comment/${id}`, { url });
 

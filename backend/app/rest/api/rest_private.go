@@ -49,7 +49,6 @@ type private struct {
 	disableFancyTextFormatting bool // disables SmartyPants in the comment text rendering of the posted comments
 	disableImages              bool // refuses image uploads, the comment formatter strips images from the comment text
 	premoderator               Premoderator
-	userWebsite                bool // users may set a website shown in their profile
 }
 
 // telegramService is a subset of Telegram service used for setting up user telegram notifications
@@ -1174,7 +1173,7 @@ const (
 )
 
 // GET /userdata?site=siteID - exports all data about the user as a json with user info, the stored
-// notification details (email and telegram, if any) and list of all comments
+// details (notification email and telegram, and website, if any) and list of all comments
 func (s *private) userAllDataCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
 	user := rest.MustGetUserInfo(r)
@@ -1261,6 +1260,7 @@ func (s *private) userDetailsJSON(siteID, userID string) ([]byte, error) {
 	var details struct {
 		Email    string `json:"email,omitempty"`
 		Telegram string `json:"telegram,omitempty"`
+		Website  string `json:"website,omitempty"`
 	}
 	var err error
 	if details.Email, err = s.dataService.GetUserEmail(siteID, userID); err != nil {
@@ -1269,7 +1269,10 @@ func (s *private) userDetailsJSON(siteID, userID string) ([]byte, error) {
 	if details.Telegram, err = s.dataService.GetUserTelegram(siteID, userID); err != nil {
 		return nil, fmt.Errorf("can't read telegram: %w", err)
 	}
-	if details.Email == "" && details.Telegram == "" {
+	if details.Website, err = s.dataService.GetUserWebsite(siteID, userID); err != nil {
+		return nil, fmt.Errorf("can't read website: %w", err)
+	}
+	if details.Email == "" && details.Telegram == "" && details.Website == "" {
 		return nil, nil
 	}
 	return json.Marshal(details)
@@ -1404,28 +1407,9 @@ func withoutPath(err, replacement error) error {
 	return err
 }
 
-// GET /website?site=site-id - returns the current user's website
-func (s *private) getWebsiteCtrl(w http.ResponseWriter, r *http.Request) {
-	if !s.userWebsite {
-		rest.SendErrorJSON(w, r, http.StatusForbidden, errors.New("user website is disabled"), "user website is disabled", rest.ErrActionRejected)
-		return
-	}
-	user := rest.MustGetUserInfo(r)
-	siteID := r.URL.Query().Get("site")
-	website, err := s.dataService.GetUserWebsite(siteID, user.ID)
-	if err != nil {
-		log.Printf("[WARN] can't read website for %s, %v", user.ID, err)
-	}
-	R.RenderJSON(w, R.JSON{"website": website})
-}
-
 // PUT /website?site=site-id with {"website": "https://example.com"} - sets the current user's website.
 // Only absolute http(s) URLs of a public host are accepted; an empty value removes the website.
 func (s *private) setWebsiteCtrl(w http.ResponseWriter, r *http.Request) {
-	if !s.userWebsite {
-		rest.SendErrorJSON(w, r, http.StatusForbidden, errors.New("user website is disabled"), "user website is disabled", rest.ErrActionRejected)
-		return
-	}
 	user := rest.MustGetUserInfo(r)
 	siteID := r.URL.Query().Get("site")
 	req := struct {
@@ -1438,20 +1422,21 @@ func (s *private) setWebsiteCtrl(w http.ResponseWriter, r *http.Request) {
 
 	if strings.TrimSpace(req.Website) == "" {
 		if err := s.dataService.DeleteUserDetail(siteID, user.ID, engine.UserWebsite); err != nil {
-			rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't delete website", rest.ErrInternal)
+			rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't delete website", rest.ErrInternal)
 			return
 		}
-		s.cache.Flush(cache.Flusher(siteID))
 		R.RenderJSON(w, R.JSON{"website": ""})
 		return
 	}
 
 	website, err := s.dataService.SetUserWebsite(siteID, user.ID, req.Website)
-	if err != nil {
+	if errors.Is(err, service.ErrInvalidWebsite) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid website", rest.ErrActionRejected)
 		return
 	}
-	// the website is shown on every comment of the user, on any post of the site
-	s.cache.Flush(cache.Flusher(siteID))
+	if err != nil {
+		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't set website", rest.ErrInternal)
+		return
+	}
 	R.RenderJSON(w, R.JSON{"website": website})
 }

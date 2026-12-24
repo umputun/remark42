@@ -250,6 +250,19 @@ func TestRPC_userDetailHndl(t *testing.T) {
 	assert.ElementsMatch(t, []engine.UserDetailEntry{{UserID: "u3", GithubAccount: "github_account"}}, result)
 	require.NoError(t, re.Delete(engine.DeleteRequest{Locator: store.Locator{SiteID: "test-site"}, UserID: "u3", UserDetail: engine.UserGithubAccount}))
 
+	// so does the website, until it is deleted
+	result, err = re.UserDetail(engine.UserDetailRequest{Locator: store.Locator{SiteID: "test-site"}, UserID: "u3",
+		Detail: engine.UserWebsite, Update: "https://u3.example.com"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []engine.UserDetailEntry{{UserID: "u3", Website: "https://u3.example.com"}}, result)
+	result, err = re.UserDetail(engine.UserDetailRequest{Locator: store.Locator{SiteID: "test-site"}, UserID: "u3", Detail: engine.UserWebsite})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []engine.UserDetailEntry{{UserID: "u3", Website: "https://u3.example.com"}}, result)
+	require.NoError(t, re.Delete(engine.DeleteRequest{Locator: store.Locator{SiteID: "test-site"}, UserID: "u3", UserDetail: engine.UserWebsite}))
+	result, err = re.UserDetail(engine.UserDetailRequest{Locator: store.Locator{SiteID: "test-site"}, UserID: "u3", Detail: engine.UserWebsite})
+	require.NoError(t, err)
+	assert.Empty(t, result)
+
 	// stateless tests without changing the state we set up before
 	var testData = []struct {
 		req      engine.UserDetailRequest

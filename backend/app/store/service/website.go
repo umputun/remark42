@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/idna"
@@ -42,6 +43,9 @@ func NormalizeWebsite(raw string) (string, error) {
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
 	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil { // browsers open no address with a larger one
+			return "", ErrInvalidWebsite
+		}
 		host = net.JoinHostPort(host, port)
 	}
 	u.Host = host

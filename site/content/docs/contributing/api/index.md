@@ -12,9 +12,9 @@ A request is authenticated in one of three ways:
 
 Calls marked _auth required_ and all admin calls need `site` in the query, and it has to be the site the user signed in to; otherwise the answer is 403. Basic-auth requests are exempt from this check. Under `/api/v1`, a Basic-auth request that the browser marks as cross-site, or that carries an `Origin` other than the `REMARK_URL` origin, is rejected with 403.
 
-Anonymous users get 403 from the email and Telegram subscription calls, `POST /api/v1/deleteme` and `POST /api/v1/picture`, and from `PUT /api/v1/vote/{id}` unless both `ANON_VOTE` and `VOTES_IP` are set.
+Anonymous users get 403 from the email and Telegram subscription calls, `PUT /api/v1/website`, `POST /api/v1/deleteme` and `POST /api/v1/picture`, and from `PUT /api/v1/vote/{id}` unless both `ANON_VOTE` and `VOTES_IP` are set.
 
-With `SUBSCRIBERS_ONLY` set, creating, editing and previewing comments, voting, uploading a picture, `POST /api/v1/deleteme` and the email and Telegram subscription calls get 403 for anyone who is not a paid Patreon subscriber, the Basic-auth admin included. The paid status counts for two weeks from the sign-in with Patreon.
+With `SUBSCRIBERS_ONLY` set, creating, editing and previewing comments, voting, uploading a picture, `PUT /api/v1/website`, `POST /api/v1/deleteme` and the email and Telegram subscription calls get 403 for anyone who is not a paid Patreon subscriber, the Basic-auth admin included. The paid status counts for two weeks from the sign-in with Patreon.
 
 ## Errors and limits
 
@@ -24,7 +24,7 @@ Requests are rate-limited per client address and URL path, so that, for example,
 - 10 on the open `/api/v1` calls, except 20 on `GET /api/v1/config` and `GET /api/v1/find`;
 - 20 on `GET /api/v1/user`, and 10 on `GET /api/v1/userdata` and `GET /api/v1/email`;
 - 10 on `/api/v1/img`, `/api/v1/picture/{user}/{id}` and `/api/v1/qr/telegram`, and on the admin calls;
-- `UPDATE_LIMIT` (0.5 by default, 10 when it is 0) on the other calls that need auth: comment changes, preview, votes, picture upload, email and Telegram subscription, and `POST /api/v1/deleteme`;
+- `UPDATE_LIMIT` (0.5 by default, 10 when it is 0) on the other calls that need auth: comment changes, preview, votes, picture upload, email and Telegram subscription, `PUT /api/v1/website`, and `POST /api/v1/deleteme`;
 - 100 on avatars, 50 on `/robots.txt`, `/email/unsubscribe.html`, `/email/subscribe.html` and `/email/login.html`, and 20 on `/web/`.
 
 A request over the limit gets 429 with a plain-text body.
@@ -200,7 +200,7 @@ type User struct {
 ```
 
 - `PUT /api/v1/vote/{id}?site=site-id&url=post-url&vote=1` - vote for comment, _auth required_. `vote=1` increases the score, and any other value, a missing one included, decreases it. A vote opposite to the user's earlier one cancels it, and a second one casts the opposite vote. Returns `{"id": "comment-id", "score": N}`. A vote for one's own comment, a repeated vote in the same direction, and a vote refused by `MAX_VOTES`, `POSITIVE_SCORE` or `VOTES_IP` get 400; a blocked user or a read-only post gets 403
-- `GET /api/v1/userdata?site=site-id` - export user data to gz stream, _auth required_. The document is `{"info": {...}, "details": {...}, "comments": [...]}`: user info, notification email and Telegram (`details` is left out when neither is stored), and up to 10,000 of the user's comments, newest first, the ones held for premoderation included. Deleted comments are left out
+- `GET /api/v1/userdata?site=site-id` - export user data to gz stream, _auth required_. The document is `{"info": {...}, "details": {...}, "comments": [...]}`: user info, notification email, Telegram and website (`details` is left out when none is stored), and up to 10,000 of the user's comments, newest first, the ones held for premoderation included. Deleted comments are left out
 - `POST /api/v1/deleteme?site=site-id` - request deletion of user data, _auth required_. The call deletes nothing itself. It returns `{"site": "site-id", "user_id": "user-id", "token": "token", "link": "url"}`, and the data is deleted when an admin opens `link` within three months
 - `GET /api/v1/config?site=site-id` - returns configuration (parameters) for given site. `edit_duration` is in seconds, `premoderation` reports whether comments can be held for approval, and `image_disabled` whether `IMAGE_DISABLE` refuses images
 
@@ -312,14 +312,12 @@ _returned ID should be appended to load image URL on the caller side_
 
 ## User Website
 
-Available when the server runs with `USER_WEBSITE=true`; otherwise these return `403`. `/api/v1/config` reports the setting as `user_website`.
+The widget shows and edits the website in the profile panel on a page that sets [`show_user_website`](/docs/configuration/frontend/#user-website). The comments do not carry it.
 
-- `GET /api/v1/website?site=site-id` - get the current user's website, _auth required_
+- `GET /api/v1/website?site=site-id&user=user-id` - get a user's website. Returns `{"website": "https://example.com"}`. The value is empty for a user without a website, for a blocked user and for an unknown ID alike
 - `PUT /api/v1/website?site=site-id` - set the current user's website, _auth required_
 
   Body `{"website": "https://example.com"}`. Only `http`/`https` URLs with a domain name are accepted, not IP addresses or `localhost` (`400` otherwise), and the normalized value is returned. An empty value removes the website.
-
-  The website is added as `user.website` to the comments of that user in every response, and shown in the user's profile panel.
 
 ## Admin
 
@@ -352,7 +350,6 @@ http://oldsite.com/from-old-page/1 https://newsite.com/to-new-page/1
 - `DELETE /api/v1/admin/user/{userid}?site=site-id` - delete the user's comments and stored details; succeeds even if the user has no comments or is already absent. The comments stay as deleted placeholders without the text and the user's name. The pictures the user uploaded that the user's comments show are removed too, except those that another user's comment on the same posts shows. The avatar is kept, since every site of the instance shares it
 - `PUT /api/v1/admin/readonly?site=site-id&url=post-url&ro=1` - set (`ro=1`) or clear (any other value) read-only status. A post that is read-only by `READONLY_AGE` cannot be cleared and gets 403
 - `PUT /api/v1/admin/verify/{userid}?site=site-id&verified=1` - set (`verified=1`) or clear (any other value) verified status
-- `PUT /api/v1/admin/website/{userid}?site=site-id` - set a user's website, body `{"website": "https://example.com"}`; an empty value removes it
 - `DELETE /api/v1/admin/website/{userid}?site=site-id` - remove a user's website
 - `PUT /api/v1/admin/title/{id}?site=site-id&url=post-url` - set the comment's `title` to the title of the post page
 - `GET /api/v1/admin/deleteme?site=site-id&token=token` - process a user's deleteme request; a token older than three months gets 403, and already-deleted or dataless users return success (idempotent). Removes the comments, stored details and pictures as `DELETE /api/v1/admin/user/{userid}` does, and the avatar named in the token

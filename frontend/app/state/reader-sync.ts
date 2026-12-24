@@ -20,6 +20,19 @@ export interface ReaderSyncDeps {
   show: (user: User | null, changed: boolean) => void;
 }
 
+/** Opens the channel the frames tell each other about the reader on, or gives null where there is none */
+export function openReaderChannel(Channel: typeof BroadcastChannel | undefined): BroadcastChannel | null {
+  if (typeof Channel !== 'function') {
+    return null;
+  }
+  try {
+    return new Channel('remark42-reader');
+  } catch {
+    // Firefox refuses it to a frame it denies storage, and the widget works on without it
+    return null;
+  }
+}
+
 /** following the reader across frames, and telling the other frames about this one */
 export function createReaderSync({ channel, getUser, dropSession, shown, show }: ReaderSyncDeps) {
   let readerChannel: BroadcastChannel | null = null;
@@ -28,14 +41,8 @@ export function createReaderSync({ channel, getUser, dropSession, shown, show }:
 
   /** Makes this frame show the reader that signed in or out in another one, and tell the others */
   const follow = (): void => {
-    const Channel = channel();
-    if (typeof Channel !== 'function') {
-      return;
-    }
-    try {
-      readerChannel = new Channel('remark42-reader');
-    } catch {
-      // Firefox refuses it to a frame it denies storage, and the widget works on without it
+    readerChannel = openReaderChannel(channel());
+    if (!readerChannel) {
       return;
     }
     readerChannel.onmessage = (event: MessageEvent) => {

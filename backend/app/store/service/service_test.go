@@ -2335,7 +2335,6 @@ func TestService_SetMetas(t *testing.T) {
 	pmetas = []PostMetaData{{URL: "https://radio-t.com", ReadOnly: true}}
 	err = b.SetMetas("radio-t", []UserMetaData{um1, um2, um3}, pmetas)
 	assert.NoError(t, err)
-	assert.False(t, b.UserWebsite, "website is restored with the option off")
 	website, err := b.GetUserWebsite("radio-t", "user1")
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.org/me", website)

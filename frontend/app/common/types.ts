@@ -11,12 +11,10 @@ export type User = {
   /** replies to the reader come by Telegram; set by GET /user with a site */
   telegram_subscription?: boolean;
   paid_sub?: boolean;
-  /** user's own website, present only when the server enables USER_WEBSITE and the user set one */
-  website?: string;
 };
 
 /** data which is used on user-info page */
-export type Profile = Pick<User, 'id' | 'name' | 'picture' | 'website'>;
+export type Profile = Pick<User, 'id' | 'name' | 'picture'>;
 
 /**
  * What the widget posts to the page to open a profile. The page reads it, so it says nothing of the
@@ -147,7 +145,6 @@ export interface Config {
   email_notifications: boolean;
   telegram_notifications: boolean;
   emoji_enabled: boolean;
-  user_website?: boolean;
 }
 
 export type { Sorting } from './sorting.ts';

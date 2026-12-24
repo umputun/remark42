@@ -126,19 +126,12 @@ func TestNative_ExportImportWebsites(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, size)
 
-	// restored with USER_WEBSITE off
 	website, err := dst.GetUserWebsite("radio-t", "user1")
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.org/me", website)
 	website, err = dst.GetUserWebsite("radio-t", "user3")
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com", website)
-
-	dst.UserWebsite = true
-	comments, err := dst.User("radio-t", "user1", 10, 0, store.User{})
-	require.NoError(t, err)
-	require.Equal(t, 1, len(comments))
-	assert.Equal(t, "https://example.org/me", comments[0].User.Website)
 }
 
 func TestNative_ImportSkipsCommentsOfAnotherSite(t *testing.T) {

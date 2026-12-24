@@ -44,6 +44,8 @@ type pubStore interface {
 	Info(locator store.Locator, readonlyAge int) (store.PostInfo, error)
 	IsReadOnly(locator store.Locator) bool
 	Counts(siteID string, postIDs []string) ([]store.PostInfo, error)
+	IsBlocked(siteID, userID string) bool
+	GetUserWebsite(siteID, userID string) (string, error)
 }
 
 // GET /find?site=siteID&url=post-url&format=[tree|plain]&sort=[+/-time|+/-score|+/-controversy]&view=[user|all]&since=unix_ts_msec&limit=100&offset_id={id}
@@ -265,6 +267,21 @@ func (s *public) findUserCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		return userComments{Comments: comments, Count: count}, nil
 
 	}, http.StatusBadRequest, "can't get comment by user id", rest.ErrCommentNotFound)
+}
+
+// GET /website?site=siteID&user=userID - returns the website shown in the user's profile. The answer is the same
+// empty website for a user without one, for a blocked user and for an id nobody has
+func (s *public) getWebsiteCtrl(w http.ResponseWriter, r *http.Request) {
+	siteID, userID := r.URL.Query().Get("site"), r.URL.Query().Get("user")
+	website, err := s.dataService.GetUserWebsite(siteID, userID)
+	if err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't get website", rest.ErrInternal)
+		return
+	}
+	if website != "" && s.dataService.IsBlocked(siteID, userID) {
+		website = ""
+	}
+	R.RenderJSON(w, R.JSON{"website": website})
 }
 
 // GET /count?site=siteID&url=post-url - get number of comments for given post

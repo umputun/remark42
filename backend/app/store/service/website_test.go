@@ -1,13 +1,13 @@
 package service
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/admin"
 	"github.com/umputun/remark42/backend/app/store/engine"
 )
@@ -22,6 +22,8 @@ func TestNormalizeWebsite(t *testing.T) {
 		{in: "example.com", out: "https://example.com", ok: true},
 		{in: "https://sub.example.co.uk/a?b=1#top", out: "https://sub.example.co.uk/a?b=1", ok: true},
 		{in: "https://example.com:8443/path", out: "https://example.com:8443/path", ok: true},
+		{in: "https://example.com:65535", out: "https://example.com:65535", ok: true},
+		{in: "https://example.com:65536", ok: false},
 		{in: "", ok: false},
 		{in: "javascript:alert(1)", ok: false},
 		{in: "data:text/html,hi", ok: false},
@@ -98,36 +100,21 @@ func TestService_UserWebsite(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestService_UserWebsiteOnComments(t *testing.T) {
-	eng := prepStoreEngine(t)
-	b := DataStore{Engine: eng, EditDuration: 100 * time.Millisecond, AdminStore: admin.NewStaticKeyStore("secret 123")}
+// a remote store made before the website detail refuses it with this text, as the memory store example does
+func TestService_UserWebsiteStoreErrors(t *testing.T) {
+	var storeErr error
+	b := DataStore{Engine: &engine.InterfaceMock{
+		UserDetailFunc: func(engine.UserDetailRequest) ([]engine.UserDetailEntry, error) { return nil, storeErr },
+	}}
 
-	_, err := b.SetUserWebsite("radio-t", "user1", "https://user1.example.com")
+	storeErr = errors.New(`unsupported detail "website"`)
+	res, err := b.GetUserWebsite("radio-t", "u1")
 	require.NoError(t, err)
-	loc := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+	assert.Empty(t, res)
+	_, err = b.SetUserWebsite("radio-t", "u1", "https://example.com")
+	require.Error(t, err, "a website that was not saved is not reported as saved")
 
-	// stored comment carries a website in its user: it must never be shown as is
-	c := store.Comment{Text: "hi", Locator: loc, User: store.User{ID: "user2", Name: "u2", Website: "https://spam.example.com"}}
-	_, err = b.Create(c)
-	require.NoError(t, err)
-
-	websites := func() map[string]string {
-		comments, err := b.Find(loc, "time", store.User{})
-		require.NoError(t, err)
-		res := map[string]string{}
-		for _, c := range comments {
-			res[c.User.ID] = c.User.Website
-		}
-		return res
-	}
-
-	// disabled: no website at all
-	assert.Equal(t, map[string]string{"user1": "", "user2": ""}, websites())
-
-	b.UserWebsite = true
-	assert.Equal(t, map[string]string{"user1": "https://user1.example.com", "user2": ""}, websites())
-
-	// blocked user loses the link
-	require.NoError(t, b.SetBlock("radio-t", "user1", true, time.Hour))
-	assert.Equal(t, map[string]string{"user1": "", "user2": ""}, websites())
+	storeErr = errors.New("connection refused")
+	_, err = b.GetUserWebsite("radio-t", "u1")
+	require.Error(t, err)
 }

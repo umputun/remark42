@@ -1,5 +1,8 @@
 import type { Profile, User } from '../common/types.ts';
 
+/** what the profile frame needs of the reader: who they are, and whether they moderate the site */
+export type Reader = Profile & Pick<User, 'admin'>;
+
 // The profile frame learns from the widget frame who the reader is. Both are frames of this origin
 // on the page embedding them, and a message one posts to the other addressed to this origin is
 // delivered to no other origin, so the page never sees the answer. It also works where the
@@ -12,7 +15,7 @@ export const READER_TIMEOUT = 3000;
 type ReaderMessage = {
   readerAsk?: string;
   readerAnswer?: string;
-  reader?: Profile | null;
+  reader?: Reader | null;
 };
 
 // tokens of the profiles this widget frame opened. The profile frame quotes its token when it
@@ -45,7 +48,9 @@ export function answerReaderAsks(getUser: () => User | null): void {
     }
 
     const user = getUser();
-    const reader: Profile | null = user ? { id: user.id, name: user.name, picture: user.picture } : null;
+    const reader: Reader | null = user
+      ? { id: user.id, name: user.name, picture: user.picture, admin: user.admin }
+      : null;
     const answer: ReaderMessage = { readerAnswer: readerAsk, reader };
 
     (evt.source as Window).postMessage(answer, window.location.origin);
@@ -58,9 +63,9 @@ export function answerReaderAsks(getUser: () => User | null): void {
  * Asks the widget frame that issued the token who the reader is. Resolves with null when nobody is
  * signed in there or no answer comes within READER_TIMEOUT.
  */
-export function askReader(token: string): Promise<Profile | null> {
+export function askReader(token: string): Promise<Reader | null> {
   return new Promise((resolve) => {
-    function finish(reader: Profile | null) {
+    function finish(reader: Reader | null) {
       window.clearTimeout(timer);
       window.removeEventListener('message', handleMessage);
       resolve(reader);

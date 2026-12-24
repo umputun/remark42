@@ -152,11 +152,13 @@
   margin-inline-end: 8px;
 }
 
+/* min-width lets the name and id inside cut themselves short; clipping here would cut the focus ring of the
+   website form as well */
 .profile-info {
-  max-width: 100%;
+  flex: 1;
+  min-width: 0;
   margin: 0;
   padding-inline-end: 8px;
-  overflow: hidden;
   line-height: 1;
 }
 
