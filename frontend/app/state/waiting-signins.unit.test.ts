@@ -4,7 +4,7 @@ import { beforeEach, describe, it } from 'node:test';
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
 import { getSignedInUser } from '../common/api.ts';
-import { forgetToken } from '../common/fetcher.ts';
+import { forgetToken } from '../common/session.ts';
 import { takeSignin, takeSigninFirst } from './waiting-signins.ts';
 
 const page = { cookie: '' };

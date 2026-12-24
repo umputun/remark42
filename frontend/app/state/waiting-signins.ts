@@ -1,7 +1,7 @@
 // The sign-in steps of this frame that wait for the browser to be signed in on another page, and how
 // the frame takes such a sign-in when it is told of one
 
-import { forgetToken, readXsrfToken, XSRF_COOKIE } from '../common/fetcher.ts';
+import { forgetToken, readXsrfToken, XSRF_COOKIE } from '../common/session.ts';
 
 const waitingSignins = new Set<() => Promise<boolean>>();
 

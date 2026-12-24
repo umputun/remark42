@@ -11,7 +11,8 @@ import type {
   Tree,
   User,
 } from './types.ts';
-import { adminFetcher, apiFetcher, authFetcher, clearSessionCookies, currentSession } from './fetcher.ts';
+import { adminFetcher, apiFetcher, authFetcher } from './fetcher.ts';
+import { clearSessionCookies, currentSession } from './session.ts';
 
 /* API methods */
 

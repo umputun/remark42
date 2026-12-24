@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // first, so the modules after it find a browser to read as they load
 import '../../tests/browser-globals.ts';
 import { anonymousSignin, emailSignin, logout, verifyEmailSignin } from './auth.api.ts';
-import { EMBEDDED_XSRF_COOKIE, XSRF_COOKIE } from '../../common/fetcher.ts';
+import { EMBEDDED_XSRF_COOKIE, XSRF_COOKIE } from '../../common/session.ts';
 
 const user = { id: 'email_1', name: 'John', picture: 'some_picture', admin: false, block: false, verified: false };
 

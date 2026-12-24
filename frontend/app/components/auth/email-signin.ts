@@ -3,7 +3,7 @@
 // on a page of its own.
 
 import { getSignedInUser, getUser } from '../../common/api.ts';
-import { readXsrfToken, XSRF_COOKIE } from '../../common/fetcher.ts';
+import { readXsrfToken, XSRF_COOKIE } from '../../common/session.ts';
 import { sha1Hex } from '../../common/sha1.ts';
 import type { User } from '../../common/types.ts';
 import { takeSigninFirst } from '../../state/waiting-signins.ts';

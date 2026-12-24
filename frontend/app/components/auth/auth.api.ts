@@ -1,6 +1,7 @@
 import type { User } from '../../common/types.ts';
 
-import { authFetcher, currentSession, dropSession } from '../../common/fetcher.ts';
+import { authFetcher } from '../../common/fetcher.ts';
+import { currentSession, dropSession } from '../../common/session.ts';
 import { siteId } from '../../common/settings.ts';
 import { getSignedInUser } from '../../common/api.ts';
 import { RequestError } from '../../utils/errorUtils.ts';

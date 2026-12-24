@@ -3,16 +3,9 @@ import assert from 'node:assert/strict';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
-import {
-  apiFetcher,
-  dropSession,
-  EMBEDDED_XSRF_COOKIE,
-  JWT_HEADER,
-  JWT_HEADER_MARGIN_MS,
-  XSRF_COOKIE,
-  XSRF_HEADER,
-} from './fetcher.ts';
-import { PARTITIONED_COOKIE_HEADER } from './fetcher-core.ts';
+import { apiFetcher, probeSignedInUser } from './fetcher.ts';
+import { JWT_HEADER, PARTITIONED_COOKIE_HEADER, XSRF_HEADER } from './fetcher-core.ts';
+import { dropSession, EMBEDDED_XSRF_COOKIE, JWT_HEADER_MARGIN_MS, XSRF_COOKIE } from './session.ts';
 
 /** a token whose payload holds the claims given, which is all the fetcher reads of it */
 function token(name: string, claims: Record<string, unknown>) {
@@ -26,12 +19,16 @@ function token(name: string, claims: Record<string, unknown>) {
  */
 let jar: Record<string, string> = {};
 let cookieWrites: string[] = [];
+/** runs after each read of the cookies, for a case in which another tab changes them in between */
+let afterRead = () => {};
 Object.assign(globalThis, {
   document: {
     get cookie() {
-      return Object.entries(jar)
+      const cookies = Object.entries(jar)
         .map(([name, value]) => `${name}=${value}`)
         .join('; ');
+      afterRead();
+      return cookies;
     },
     set cookie(value: string) {
       cookieWrites.push(value);
@@ -166,6 +163,24 @@ describe('the token the fetcher holds', () => {
     assert.equal(lastHeaders()[JWT_HEADER], undefined);
   });
 
+  it('is left out of the question who the cookies are signed in as, and kept whatever the answer', async () => {
+    answer(200, { [JWT_HEADER]: token('kept', { jti: 'test-jti-id' }) });
+    await apiFetcher.get('/anything');
+
+    globalThis.fetch = (async (_url: unknown, init: { headers: Record<string, string> }) => {
+      sent.push(init.headers);
+      return new Response('', { status: 401 });
+    }) as unknown as typeof fetch;
+    assert.deepEqual(await probeSignedInUser(), { status: 401 });
+    assert.equal(lastHeaders()[JWT_HEADER], undefined);
+    assert.equal(lastHeaders()[XSRF_HEADER], 'test-jti-id');
+    assert.deepEqual(cookieWrites, []);
+
+    answer();
+    await apiFetcher.get('/anything');
+    assert.match(lastHeaders()[JWT_HEADER] ?? '', /^kept\./);
+  });
+
   it('keeps the session on a 403', async () => {
     answer(200, { [JWT_HEADER]: token('kept', { jti: 'test-jti-id' }) });
     await apiFetcher.get('/anything');
@@ -239,6 +254,17 @@ describe('the embedded session of a framed widget', () => {
       // host's its xsrf cookie is in reach
       assert.deepEqual(cleared(), expected);
     });
+  });
+
+  it('sends and clears one session when another tab ends the embedded one meanwhile', async () => {
+    jar = { [EMBEDDED_XSRF_COOKIE]: 'embedded-id', [XSRF_COOKIE]: 'site-id' };
+    afterRead = () => delete jar[EMBEDDED_XSRF_COOKIE];
+
+    answer(401);
+    await assert.rejects(apiFetcher.get('/anything'), { code: 401 });
+    afterRead = () => {};
+    assert.equal(XSRF_HEADER in lastHeaders(), false);
+    assert.deepEqual(cleared(), [EMBEDDED_XSRF_COOKIE]);
   });
 
   (
