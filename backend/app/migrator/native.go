@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -403,47 +402,4 @@ func (n *Native) restore(dec *json.Decoder, head nativeHead, siteID string) (siz
 	}
 	errs = append(errs, n.DataStore.SetMetas(siteID, head.meta.Users, head.meta.Posts))
 	return int(comments), errors.Join(errs...)
-}
-
-// rereadableReader is a reader that can go back to where it started
-type rereadableReader struct {
-	io.ReadSeeker
-	start int64
-}
-
-// rewind goes back to the position the reader was at when it was made
-func (r rereadableReader) rewind() error {
-	if _, err := r.Seek(r.start, io.SeekStart); err != nil {
-		return fmt.Errorf("can't read the backup again: %w", err)
-	}
-	return nil
-}
-
-// rereadable returns reader itself when it can seek, and otherwise a temporary file with everything read from it,
-// with the function that removes that file
-func rereadable(reader io.Reader) (rereadableReader, func(), error) {
-	if rs, ok := reader.(io.ReadSeeker); ok {
-		if start, err := rs.Seek(0, io.SeekCurrent); err == nil { // a pipe is an *os.File that can't seek
-			return rereadableReader{ReadSeeker: rs, start: start}, func() {}, nil
-		}
-	}
-	fh, err := os.CreateTemp("", "remark42_restore")
-	if err != nil {
-		return rereadableReader{}, nil, fmt.Errorf("can't make temp file for the backup: %w", err)
-	}
-	cleanup := func() {
-		_ = fh.Close()
-		if e := os.Remove(fh.Name()); e != nil {
-			log.Printf("[WARN] failed to remove temp file %s, %v", fh.Name(), e)
-		}
-	}
-	if _, err = io.Copy(fh, reader); err != nil {
-		cleanup()
-		return rereadableReader{}, nil, fmt.Errorf("can't read the backup: %w", err)
-	}
-	if _, err = fh.Seek(0, io.SeekStart); err != nil {
-		cleanup()
-		return rereadableReader{}, nil, fmt.Errorf("can't read the backup again: %w", err)
-	}
-	return rereadableReader{ReadSeeker: fh}, cleanup, nil
 }

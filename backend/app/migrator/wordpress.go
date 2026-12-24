@@ -78,16 +78,16 @@ func (w *WordPress) Import(r io.Reader, siteID string) (size int, err error) {
 	pictures := map[string]string{}
 	if w.Avatars != nil {
 		// the export is read twice, avatars first, so the site keeps its comments while they are fetched
-		rs, start, cleanup, e := seekable(r)
+		export, cleanup, e := rereadable(r)
 		if e != nil {
 			return 0, e
 		}
 		defer cleanup()
-		pictures = w.fetchAvatars(rs, siteID)
-		if _, e = rs.Seek(start, io.SeekStart); e != nil {
-			return 0, fmt.Errorf("can't rewind wordpress export: %w", e)
+		pictures = w.fetchAvatars(export, siteID)
+		if e := export.rewind(); e != nil {
+			return 0, e
 		}
-		r = rs
+		r = export
 	}
 	return importComments(w.DataStore, r, siteID, func(r io.Reader, siteID string, emit func(store.Comment) error) error {
 		return w.read(r, siteID, func(c store.Comment, _ string) error {

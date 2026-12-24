@@ -181,31 +181,47 @@ func importComments(ds Store, r io.Reader, siteID string, convert converter) (pa
 	return passed, err
 }
 
-// seekable returns r as an io.ReadSeeker together with the offset to rewind it to. A reader that can't seek,
-// including a pipe opened as *os.File, is copied to a temporary file first; the returned cleanup removes that file.
-func seekable(r io.Reader) (rs io.ReadSeeker, start int64, cleanup func(), err error) {
-	if in, ok := r.(io.ReadSeeker); ok {
-		if pos, e := in.Seek(0, io.SeekCurrent); e == nil {
-			return in, pos, func() {}, nil
+// rereadableReader is a reader that can go back to where it started
+type rereadableReader struct {
+	io.ReadSeeker
+	start int64
+}
+
+// rewind goes back to the position the reader was at when it was made
+func (r rereadableReader) rewind() error {
+	if _, err := r.Seek(r.start, io.SeekStart); err != nil {
+		return fmt.Errorf("can't read the import again: %w", err)
+	}
+	return nil
+}
+
+// rereadable returns reader itself when it can seek, and otherwise a temporary file with everything read from it,
+// with the function that removes that file
+func rereadable(reader io.Reader) (rereadableReader, func(), error) {
+	if rs, ok := reader.(io.ReadSeeker); ok {
+		if start, err := rs.Seek(0, io.SeekCurrent); err == nil { // a pipe is an *os.File that can't seek
+			return rereadableReader{ReadSeeker: rs, start: start}, func() {}, nil
 		}
 	}
 	fh, err := os.CreateTemp("", "remark42-import-*")
 	if err != nil {
-		return nil, 0, nil, fmt.Errorf("can't make temp file for import: %w", err)
+		return rereadableReader{}, nil, fmt.Errorf("can't make temp file for the import: %w", err)
 	}
-	cleanup = func() {
+	cleanup := func() {
 		_ = fh.Close()
-		_ = os.Remove(fh.Name()) //nolint:gosec // the name comes from os.CreateTemp
+		if e := os.Remove(fh.Name()); e != nil {
+			log.Printf("[WARN] failed to remove temp file %s, %v", fh.Name(), e)
+		}
 	}
-	if _, err = io.Copy(fh, r); err != nil {
+	if _, err = io.Copy(fh, reader); err != nil {
 		cleanup()
-		return nil, 0, nil, fmt.Errorf("can't copy import to temp file: %w", err)
+		return rereadableReader{}, nil, fmt.Errorf("can't read the import: %w", err)
 	}
 	if _, err = fh.Seek(0, io.SeekStart); err != nil {
 		cleanup()
-		return nil, 0, nil, fmt.Errorf("can't rewind temp file: %w", err)
+		return rereadableReader{}, nil, fmt.Errorf("can't read the import again: %w", err)
 	}
-	return fh, 0, cleanup, nil
+	return rereadableReader{ReadSeeker: fh}, cleanup, nil
 }
 
 // xmlCharReader replaces the characters XML 1.0 does not allow in what it reads from r. WordPress exports them
