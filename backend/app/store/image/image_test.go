@@ -28,6 +28,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	bolt "go.etcd.io/bbolt"
 )
 
 func TestService_SaveAndLoad(t *testing.T) {
@@ -831,6 +832,193 @@ func TestService_CleanupWaitsForCommit(t *testing.T) {
 	require.NoError(t, <-committed)
 	require.NoError(t, svc.cleanup(t.Context(), time.Hour))
 	assert.Len(t, store.CleanupCalls(), 1)
+}
+
+// TestService_ResetCleanupTimerOfPending shows images whose commits are not over yet in a preview and in one more comment.
+// The staging time stays only for an image with an overdue commit in a store with CleanupExcept, which keeps it anyway: it
+// tells the recovery after a restart how far back to look for its comment
+func TestService_ResetCleanupTimerOfPending(t *testing.T) {
+	const overdue, unsaved, waiting, missing = "user1/overdue", "user1/unsaved", "user1/waiting", "user1/missing"
+	old, due := time.Now().Add(-24*time.Hour).Truncate(time.Second), time.Now().Add(-time.Minute)
+	submit := func(svc *Service, ids ...string) { svc.Submit(func() []string { return ids }) }
+
+	// check shows the images in a preview and in one more comment, with their staging times set back before each
+	check := func(t *testing.T, svc *Service, setBack func(id string), stagedAt func(id string) time.Time) {
+		t.Helper()
+		submit(svc, waiting)
+		svc.addPending([]string{overdue}, due)
+		show := map[string]func(){
+			"preview": func() {
+				for _, id := range []string{overdue, unsaved, waiting} {
+					require.NoError(t, svc.ResetCleanupTimer(id))
+				}
+			},
+			"one more comment": func() { submit(svc, overdue, unsaved, waiting) },
+		}
+		for name, fn := range show {
+			for _, id := range []string{overdue, unsaved, waiting} {
+				setBack(id)
+			}
+			fn()
+			assert.True(t, stagedAt(overdue).Equal(old), "%s, overdue, got %v", name, stagedAt(overdue))
+			assert.True(t, stagedAt(unsaved).Equal(old), "%s, unsaved, got %v", name, stagedAt(unsaved))
+			assert.True(t, stagedAt(waiting).After(old), "%s, another server goes by this time alone", name)
+		}
+
+		svc.removePending([]string{overdue}, due)
+		require.NoError(t, svc.ResetCleanupTimer(overdue))
+		assert.True(t, stagedAt(overdue).After(old), "only the commit that is not due yet is left")
+	}
+
+	t.Run("file system", func(t *testing.T) {
+		st := prepareImageTest(t)
+		svc := NewService(st, ServiceParams{EditDuration: time.Hour})
+		defer svc.Close(context.Background())
+		for _, id := range []string{overdue, unsaved, waiting} {
+			require.NoError(t, st.Save(id, gopherPNGBytes()))
+		}
+		st.rename = func(string, string) error { return syscall.EIO }
+		require.Error(t, svc.Commit(func() []string { return []string{unsaved} }))
+		st.rename = nil
+		check(t, svc,
+			func(id string) { require.NoError(t, os.Chtimes(st.location(st.Staging, id), old, old)) },
+			func(id string) time.Time {
+				info, err := os.Stat(st.location(st.Staging, id))
+				require.NoError(t, err)
+				return info.ModTime()
+			})
+
+		svc.addPending([]string{overdue, missing}, due)
+		require.Error(t, svc.ResetCleanupTimer(missing), "a preview rejects an image that is nowhere")
+		require.NoError(t, st.Commit(overdue))
+		assert.NoError(t, svc.ResetCleanupTimer(overdue), "a preview accepts an image committed already")
+	})
+
+	t.Run("bolt", func(t *testing.T) {
+		st := prepareBoltImageStorageTest(t)
+		svc := NewService(st, ServiceParams{EditDuration: time.Hour})
+		defer svc.Close(context.Background())
+		for _, id := range []string{overdue, unsaved, waiting} {
+			require.NoError(t, st.Save(id, gopherPNGBytes()))
+		}
+		svc.unsaved = map[string]struct{}{unsaved: {}}
+		check(t, svc,
+			func(id string) {
+				require.NoError(t, st.db.Update(func(tx *bolt.Tx) error { return putTS(tx, id, old) }))
+			},
+			func(id string) (ts time.Time) {
+				require.NoError(t, st.db.View(func(tx *bolt.Tx) (err error) {
+					ts, err = readTS([]byte(id), tx.Bucket([]byte(insertTimeBktName)).Get([]byte(id)))
+					return err
+				}))
+				return ts
+			})
+	})
+
+	t.Run("store without CleanupExcept", func(t *testing.T) {
+		st := &StoreMock{ResetCleanupTimerFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil }}
+		svc := NewService(st, ServiceParams{EditDuration: time.Hour})
+		defer svc.Close(context.Background())
+		svc.addPending([]string{overdue}, due)
+		require.NoError(t, svc.ResetCleanupTimer(overdue))
+		submit(svc, overdue)
+		assert.Len(t, st.ResetCleanupTimerCalls(), 2, "only the timer keeps an image there")
+	})
+}
+
+// TestService_ResetCleanupTimerOfStalled follows the images of two submits and of a direct commit while the commits
+// hang: a preview moves the staging time of a submitted image up to the end of EditDuration only
+func TestService_ResetCleanupTimerOfStalled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const first, queued, direct = "user1/first", "user1/queued", "user1/direct"
+		st := &stalledCommitStore{FileSystem: prepareImageTest(t), stalled: make(chan string, 3), release: make(chan struct{})}
+		svc := NewService(st, ServiceParams{EditDuration: 5 * time.Minute})
+		posted := time.Now()
+		// moved reports whether a preview moves the staging time of the image
+		moved := func(id string) bool {
+			require.NoError(t, os.Chtimes(st.location(st.Staging, id), posted, posted))
+			require.NoError(t, svc.ResetCleanupTimer(id))
+			info, err := os.Stat(st.location(st.Staging, id))
+			require.NoError(t, err)
+			return !info.ModTime().Equal(posted)
+		}
+		for _, id := range []string{first, queued, direct} {
+			require.NoError(t, st.Save(id, gopherPNGBytes()))
+		}
+		for _, id := range []string{first, queued} {
+			svc.Submit(func() []string { return []string{id} })
+		}
+
+		time.Sleep(4 * time.Minute) // the fake clock of the bubble
+		assert.True(t, moved(first), "its commit is not due yet")
+		assert.True(t, moved(queued), "its commit is not due yet")
+
+		time.Sleep(2 * time.Minute)
+		var wg sync.WaitGroup
+		wg.Go(func() { assert.Error(t, svc.Commit(func() []string { return []string{direct} })) })
+		synctest.Wait()
+		require.Len(t, st.stalled, 2, "the first submit and the direct commit hang")
+		assert.False(t, moved(first))
+		assert.False(t, moved(queued))
+		assert.False(t, moved(direct))
+
+		close(st.release)
+		wg.Wait()
+		svc.Close(t.Context())
+	})
+}
+
+// slowResetStore is a file system store that takes a while to answer after it reset the timer of an image
+type slowResetStore struct {
+	*FileSystem
+	delay time.Duration
+}
+
+func (s *slowResetStore) ResetCleanupTimer(id string) error {
+	defer time.Sleep(s.delay)
+	return s.FileSystem.ResetCleanupTimer(id)
+}
+
+// TestService_SubmitSlowReset submits two images to a store that hangs on the reset of the first one until the commit is
+// overdue, and checks the staging time of the second one stays
+func TestService_SubmitSlowReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := &slowResetStore{FileSystem: prepareImageTest(t), delay: time.Hour}
+		st.rename = func(string, string) error { return syscall.EIO } // the images stay in staging
+		svc := NewService(st, ServiceParams{EditDuration: 5 * time.Minute})
+		ids, posted := []string{"user1/pic1", "user1/pic2"}, time.Now()
+		for _, id := range ids {
+			require.NoError(t, st.Save(id, gopherPNGBytes()))
+			require.NoError(t, os.Chtimes(st.location(st.Staging, id), posted, posted))
+		}
+		svc.Submit(func() []string { return ids })
+		svc.Close(t.Context())
+		for _, id := range ids {
+			info, err := os.Stat(st.location(st.Staging, id))
+			require.NoError(t, err)
+			assert.True(t, info.ModTime().Equal(posted), "%s got %v, posted %v", id, info.ModTime(), posted)
+		}
+	})
+}
+
+// TestService_SubmitDueFromStart checks the time idsFn takes to read the comment doesn't put off the commit
+func TestService_SubmitDueFromStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started, committed := time.Now(), make(chan time.Duration, 1)
+		store := StoreMock{
+			ResetCleanupTimerFunc: func(string) error { return nil },
+			CommitFunc:            func(string) error { committed <- time.Since(started); return nil },
+		}
+		svc := NewService(&store, ServiceParams{EditDuration: 5 * time.Minute})
+		reading := time.Minute
+		svc.Submit(func() []string {
+			time.Sleep(reading)
+			reading = 0
+			return []string{"id1"}
+		})
+		assert.Equal(t, 5*time.Minute, <-committed)
+		svc.Close(t.Context())
+	})
 }
 
 // TestService_CleanupAfterCommitOfCommitted covers a store that fails the commit of an image it has committed

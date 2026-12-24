@@ -59,10 +59,10 @@ type Service struct {
 	extPending map[string]int   // external images waiting to be fetched, per user
 	extJobs    chan externalJob // external images waiting to be fetched
 
-	unsavedMu  sync.Mutex          // guards unsaved, pending and committing
-	unsaved    map[string]struct{} // staged images whose commit failed: Cleanup keeps them and commits them again
-	pending    map[string]int      // images submitted or being committed, by the number of such requests: Cleanup keeps them
-	committing int                 // Commit calls in progress
+	unsavedMu  sync.Mutex             // guards unsaved, pending and committing
+	unsaved    map[string]struct{}    // staged images whose commit failed: Cleanup keeps them and commits them again
+	pending    map[string][]time.Time // images submitted or being committed, with the time each such commit is due: Cleanup keeps them
+	committing int                    // Commit calls in progress
 }
 
 // ServiceParams contains externally adjustable parameters of Service
@@ -114,8 +114,8 @@ type stagedStore interface {
 
 type submitReq struct {
 	idsFn func() (ids []string)
-	ids   []string // what idsFn returned on Submit, pending until the commit is over
-	TS    time.Time
+	ids   []string  // what idsFn returned on Submit, pending until the commit is over
+	due   time.Time // when EditDuration is over
 }
 
 // NewService returns new Service instance
@@ -133,9 +133,9 @@ func (s *Service) Commit(idsFn func() []string) error {
 	}
 	s.addCommitting(1)
 	defer s.addCommitting(-1)
-	ids := idsFn()
-	s.addPending(ids)
-	defer s.removePending(ids) // after a failure is recorded in unsaved, so Cleanup sees the image in one or the other
+	ids, now := idsFn(), time.Now()
+	s.addPending(ids, now)
+	defer s.removePending(ids, now) // after a failure is recorded in unsaved, so Cleanup sees the image in one or the other
 
 	var errs []error
 	for _, id := range ids {
@@ -191,28 +191,38 @@ func (s *Service) addCommitting(n int) {
 	s.committing += n
 }
 
-// addPending makes Cleanup keep the images until removePending is called with the same ids
-func (s *Service) addPending(ids []string) {
+// addPending makes Cleanup keep the images, whose commit is due at the given time, until removePending is called with the
+// same arguments
+func (s *Service) addPending(ids []string, due time.Time) {
 	s.unsavedMu.Lock()
 	defer s.unsavedMu.Unlock()
 	if s.pending == nil {
-		s.pending = map[string]int{}
+		s.pending = map[string][]time.Time{}
 	}
 	for _, id := range ids {
-		s.pending[id]++
+		s.pending[id] = append(s.pending[id], due)
 	}
 }
 
 // removePending undoes one addPending
-func (s *Service) removePending(ids []string) {
+func (s *Service) removePending(ids []string, due time.Time) {
 	s.unsavedMu.Lock()
 	defer s.unsavedMu.Unlock()
 	for _, id := range ids {
-		s.pending[id]--
-		if s.pending[id] <= 0 {
+		if i := slices.IndexFunc(s.pending[id], due.Equal); i >= 0 {
+			s.pending[id] = slices.Delete(s.pending[id], i, i+1)
+		}
+		if len(s.pending[id]) == 0 {
 			delete(s.pending, id)
 		}
 	}
+}
+
+// overdue reports whether a commit of the image is past its time and not over, so it is stalled or waits for a stalled
+// one. The caller holds unsavedMu
+func (s *Service) overdue(id string) bool {
+	now := time.Now()
+	return slices.ContainsFunc(s.pending[id], func(due time.Time) bool { return !due.After(now) })
 }
 
 // keepIDs returns the ids of the images the cleanup must not remove: the unsaved and the pending ones
@@ -235,10 +245,11 @@ func (s *Service) Submit(idsFn func() []string) {
 		return
 	}
 
+	due := time.Now().Add(s.EditDuration) // before idsFn, which may take a while to read the comment
 	// reset cleanup timer before submitting the images
 	// to prevent them from being cleaned up while waiting for EditDuration to expire
 	ids := idsFn()
-	s.addPending(ids) // a commit that stalls can hold up this one for longer than the timer lasts
+	s.addPending(ids, due) // a commit that stalls can hold up this one for longer than the timer lasts
 	for _, imgID := range ids {
 		_ = s.ResetCleanupTimer(imgID)
 	}
@@ -250,7 +261,7 @@ func (s *Service) Submit(idsFn func() []string) {
 		if err := s.Commit(idsFn); err != nil {
 			log.Printf("[WARN] image commit error %v", err)
 		}
-		s.removePending(ids)
+		s.removePending(ids, due)
 		return
 	default:
 	}
@@ -265,18 +276,18 @@ func (s *Service) Submit(idsFn func() []string) {
 				}
 				// wait for EditDuration expiration, Close cuts the wait short
 				select {
-				case <-time.After(time.Until(req.TS.Add(s.EditDuration))):
+				case <-time.After(time.Until(req.due)):
 				case <-s.done:
 				}
 				if err := s.Commit(req.idsFn); err != nil {
 					log.Printf("[WARN] image commit error %v", err)
 				}
-				s.removePending(req.ids)
+				s.removePending(req.ids, req.due)
 			}
 			log.Printf("[INFO] image submitter terminated")
 		})
 	})
-	s.queue = append(s.queue, submitReq{idsFn: idsFn, ids: ids, TS: time.Now()})
+	s.queue = append(s.queue, submitReq{idsFn: idsFn, ids: ids, due: due})
 	s.mu.Unlock()
 	s.queued.Signal()
 }
@@ -384,16 +395,31 @@ func (s *Service) cleanup(ctx context.Context, ttl time.Duration) error {
 	return s.store.Cleanup(ctx, ttl+time.Since(started))
 }
 
-// ResetCleanupTimer resets cleanup timer for the image. An unsaved image is kept without it, and its staging time
-// has to stay: after a restart it tells how far back to look for the comments with staged images
+// ResetCleanupTimer resets cleanup timer for the image. An unsaved image is kept without it, and so is one with an
+// overdue commit in a store with CleanupExcept. The staging time of such an image has to stay: after a restart it tells
+// how far back to look for the comments with staged images. Until the commit is due, a reset leaves the comment within
+// that range, and it is needed: another server with the same staging area goes by the staging time alone, and the comment
+// the image is pending for may drop it while another one still shows it
 func (s *Service) ResetCleanupTimer(id string) error {
 	s.unsavedMu.Lock()
 	_, unsaved := s.unsaved[id]
+	overdue := s.overdue(id)
 	s.unsavedMu.Unlock()
-	if unsaved {
+	if unsaved || overdue && s.keepsStaged(id) {
 		return nil
 	}
 	return s.store.ResetCleanupTimer(id)
+}
+
+// keepsStaged reports whether the store has CleanupExcept and the image is staged there, as far as the store can tell
+// that without reading it. An image that is not staged may be committed already or missing, and the store's reset tells
+// one from the other
+func (s *Service) keepsStaged(id string) bool {
+	if _, ok := s.store.(keepingStore); !ok {
+		return false
+	}
+	st, ok := s.store.(stagedStore)
+	return !ok || st.Staged(id)
 }
 
 // Info returns meta information about storage

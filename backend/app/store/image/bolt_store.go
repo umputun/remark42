@@ -78,7 +78,8 @@ func (b *Bolt) Commit(id string) error {
 
 // ResetCleanupTimer resets cleanup timer for the image
 func (b *Bolt) ResetCleanupTimer(id string) error {
-	return b.db.Update(func(tx *bolt.Tx) error { return putTS(tx, id, time.Now()) })
+	now := time.Now() // the update waits for the other writes, a stalled one included
+	return b.db.Update(func(tx *bolt.Tx) error { return putTS(tx, id, now) })
 }
 
 // Load image from DB

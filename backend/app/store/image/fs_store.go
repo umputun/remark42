@@ -178,7 +178,7 @@ func (f *FileSystem) ResetCleanupTimer(id string) error {
 	if err := f.checkID(id); err != nil {
 		return err
 	}
-	file := f.location(f.Staging, id)
+	file, now := f.location(f.Staging, id), time.Now() // before the calls to the disk, which may stall
 	_, err := os.Stat(file)
 	if err != nil {
 		if _, permErr := os.Stat(f.location(f.Location, id)); errors.Is(err, fs.ErrNotExist) && permErr == nil {
@@ -189,7 +189,7 @@ func (f *FileSystem) ResetCleanupTimer(id string) error {
 	// we don't need to update access time (second arg),
 	// but reading it is platform-dependent and looks different on darwin and linux,
 	// so it's easier to update it as well
-	if err = os.Chtimes(file, time.Now(), time.Now()); err != nil {
+	if err = os.Chtimes(file, now, now); err != nil {
 		return fmt.Errorf("problem updating %s modification time: %w", file, err)
 	}
 	return nil

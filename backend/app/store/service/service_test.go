@@ -4054,6 +4054,62 @@ func TestService_ResubmitStagingImages_StagedAfterComment(t *testing.T) {
 	})
 }
 
+// stalledImageStore is a file system store whose commits hang until release is closed and fail then
+type stalledImageStore struct {
+	*image.FileSystem
+	stalled chan string // gets the id of each commit that hangs
+	release chan struct{}
+}
+
+func (s *stalledImageStore) Commit(id string) error {
+	s.stalled <- id
+	<-s.release
+	return errors.New("stalled")
+}
+
+// TestService_ResubmitStagingImages_ShownWhileStalled shows a picture once more long after its comment was posted, while
+// its commit is stalled, and checks the comment is still found after a restart
+func TestService_ResubmitStagingImages_ShownWhileStalled(t *testing.T) {
+	const picID, editDuration = "dev_user/pic1", 5 * time.Minute
+	ids := func() []string { return []string{picID} }
+	tests := []struct {
+		name string
+		show func(svc *image.Service)
+	}{
+		{"in a preview", func(svc *image.Service) { assert.NoError(t, svc.ResetCleanupTimer(picID)) }},
+		{"in a comment deleted since", func(svc *image.Service) { svc.Submit(ids) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
+			posted := time.Now().Add(-2*editDuration - time.Minute)
+			eng := prepStoreEngine(t)
+			_, err := eng.Create(store.Comment{
+				ID: "id-pic", Text: `<img src="/api/v1/picture/` + picID + `">`, Timestamp: posted,
+				Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "dev_user", Name: "dev user"},
+			})
+			require.NoError(t, err)
+			require.NoError(t, fsStore.Save(picID, []byte("picture")))
+
+			stalledStore := &stalledImageStore{FileSystem: fsStore, stalled: make(chan string, 2), release: make(chan struct{})}
+			stalledSvc := image.NewService(stalledStore, image.ServiceParams{EditDuration: time.Millisecond})
+			defer stalledSvc.Close(context.Background())
+			defer close(stalledStore.release)
+			stalledSvc.Submit(ids)
+			require.Equal(t, picID, <-stalledStore.stalled)
+			require.NoError(t, os.Chtimes(filepath.Join(fsStore.Staging, picID), posted, posted))
+			tt.show(stalledSvc)
+
+			imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/"})
+			defer imgSvc.Close(context.Background())
+			b := DataStore{Engine: eng, EditDuration: editDuration, ImageService: imgSvc}
+			require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+			assert.FileExists(t, filepath.Join(fsStore.Location, picID), "the recovery finds the comment and commits its picture")
+		})
+	}
+}
+
 // TestService_ResubmitStagingImages_EditAfterRestart checks a picture added by editing a comment after a
 // restart is committed, although nothing was staged when the server started, as after a graceful stop
 func TestService_ResubmitStagingImages_EditAfterRestart(t *testing.T) {
