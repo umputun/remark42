@@ -5,6 +5,7 @@
 
 import { classes, element, placeChildren, SVG_NS, svgElement } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
+import { optionalPart } from '../../common/optional-part.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { webAssetUrl } from '../../common/web-asset.ts';
 import { StaticStore } from '../../common/static-store.ts';
@@ -169,23 +170,38 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const text = element('div', { class: 'comment-text raw-content', dir: 'auto' });
   let textHtml: string | undefined;
 
-  let votes: { root: HTMLDivElement; votes: ReturnType<typeof mountVotes> } | undefined;
-  let actions: { root: HTMLDivElement; actions: ReturnType<typeof mountActions> } | undefined;
+  const votes = optionalPart(
+    (node) => mountVotes(node, votesProps()),
+    (part) => part.update(votesProps()),
+  );
+  const actions = optionalPart(
+    (node) => mountActions(node, actionsProps()),
+    (part) => part.update(actionsProps()),
+  );
   /** the question asked inline, with the action it guards and the control the reader asked it from */
   let confirmation: { message: string; action: () => unknown; opener: HTMLElement | null } | undefined;
-  let dialog: { root: HTMLDivElement; dialog: ReturnType<typeof mountConfirmDialog> } | undefined;
-  let offer: { root: HTMLDivElement; offer: ReturnType<typeof mountSubscriptionOffer> } | undefined;
-  let form:
+  const dialog = optionalPart(
+    (node) => mountConfirmDialog(node, dialogProps()),
+    (part) => part.update(dialogProps()),
+  );
+  const offer = optionalPart(
+    (node) => mountSubscriptionOffer(node, offerProps(), { onClose: closeOffer, onDecline: declineOffer }),
+    (part) => part.update(offerProps()),
+  );
+  /** the form that is open under the comment, and how the reader opened it */
+  let opened:
     | {
       mode: CommentMode;
-      root: HTMLDivElement;
-      form?: ReturnType<typeof mountCommentForm>;
       /** the control the form was opened with */
       opener: HTMLElement | null;
       /** whether the form takes the focus as it mounts: opened by the reader, not drawn again with the comment */
       focusField: boolean;
     }
     | undefined;
+  const form = optionalPart(
+    (node) => mountCommentForm(node, formProps(), formHandlers()),
+    (part) => part.update(formProps()),
+  );
   /**
    * whether the reader opened the form with Reply or Edit on this comment, so its field takes the focus. A comment
    * drawn again with its form open, after a change of sort or a fold above it, leaves the focus where it is
@@ -272,13 +288,13 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     }
     // Safari does not focus a button on a click, so a control outside this comment is no opener
     const active = root.ownerDocument.activeElement;
-    const opener = active instanceof HTMLElement && root.contains(active) && !dialog?.root.contains(active)
+    const opener = active instanceof HTMLElement && root.contains(active) && !dialog.root()?.contains(active)
       ? active
       : confirmation?.opener ?? null;
     confirmation = { message, action, opener };
     render();
     // a question that replaces a pending one takes the keyboard again
-    dialog?.dialog.focus();
+    dialog.part()?.focus();
   }
 
   function answerConfirmation(agreed: boolean) {
@@ -320,7 +336,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
    * on the page. Comments hidden around it have no controls, so either side can be far away
    */
   function nearbyControl(): HTMLElement | null {
-    const inActions = actions?.root.querySelector<HTMLElement>(FOCUSABLE);
+    const inActions = actions.root()?.querySelector<HTMLElement>(FOCUSABLE);
     if (inActions) {
       return inActions;
     }
@@ -454,15 +470,15 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     );
   }
 
-  function formProps(mode: CommentMode) {
+  function formProps(): CommentFormProps {
     const o = props.data;
-    const p: CommentFormProps = mode === CommentMode.Reply
+    return opened?.mode === CommentMode.Reply
       ? {
         id: o.id,
         user: props.user,
         mode: 'reply',
         mix: 'comment-input',
-        autofocus: Boolean(form?.focusField),
+        autofocus: Boolean(opened?.focusField),
       }
       : {
         id: o.id,
@@ -472,14 +488,13 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         isReply: Boolean(o.pid),
         mix: 'comment-input',
         errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
-        autofocus: Boolean(form?.focusField),
+        autofocus: Boolean(opened?.focusField),
       };
-    return p;
   }
 
   /** What the form does with its text: a reply is added under the comment, an edit replaces its text. */
-  function formHandlers(mode: CommentMode) {
-    return mode === CommentMode.Reply
+  function formHandlers() {
+    return opened?.mode === CommentMode.Reply
       ? {
         onSubmit: async (value: string, pageTitle: string) => {
           const added = await comments.addComment(value, pageTitle, props.data.id);
@@ -498,109 +513,57 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       };
   }
 
-  /** the form under the comment, or none, as the mode and view ask */
-  function placeForm() {
-    const mode = props.editMode ?? CommentMode.None;
-    const wanted = props.view === 'main' && mode !== CommentMode.None ? mode : CommentMode.None;
-    if (form && form.mode !== wanted) {
+  /** the element of the form under the comment, or null, as the mode and view ask */
+  function formElement() {
+    const mode = props.view === 'main' ? props.editMode ?? CommentMode.None : CommentMode.None;
+    const active = root.ownerDocument.activeElement;
+    if (opened && opened.mode !== mode) {
       // a form that goes while it holds the focus, sent, cancelled or closed with Escape, gives it back
       // to the control it was opened with once it is off the page
-      if (form.root.contains(root.ownerDocument.activeElement)) {
-        formClosedFrom = form.opener;
+      if (form.root()?.contains(active)) {
+        formClosedFrom = opened.opener;
       }
-      form.form?.destroy();
-      form = undefined;
+      form.destroy();
+      opened = undefined;
     }
-    if (wanted === CommentMode.None) {
-      return;
+    if (mode !== CommentMode.None && !opened) {
+      // Reply or Edit has the focus as the form opens, save in Safari, which focuses no button on a click
+      const opener = active instanceof HTMLElement && actions.root()?.contains(active) ? active : null;
+      opened = { mode, opener, focusField: formRequested };
+      formRequested = false;
     }
-    if (form) {
-      form.form?.update(formProps(wanted));
-      return;
-    }
-    // mounted by mountPlacedForm once its element is on the page: the form sizes its field to the
-    // text when it mounts, and a detached field has no height to measure. Reply or Edit has the
-    // focus as the form opens, save in Safari, which focuses no button on a click
-    const active = root.ownerDocument.activeElement;
-    const opener = active instanceof HTMLElement && actions?.root.contains(active) ? active : null;
-    form = { mode: wanted, root: element('div'), opener, focusField: formRequested };
-    formRequested = false;
+    return form.element(opened !== undefined);
   }
 
-  /** mounts a form placeForm made, now that its element is on the page */
-  function mountPlacedForm() {
-    if (!form || form.form) {
-      return;
+  const offerProps = () => ({ id: props.data.id, user: props.user });
+
+  // the box leaves with the control the keyboard was on, which then goes to the comment's actions
+  function closeOffer(keyboard: boolean) {
+    closeSubscriptionOffer();
+    if (keyboard) {
+      restoreFocus(null);
     }
-    form.form = mountCommentForm(form.root, formProps(form.mode), formHandlers(form.mode));
   }
 
-  /** the offer of a subscription under the comment the reader has just posted, in the thread only */
-  function placeOffer() {
-    if (!(props.subscriptionOffer && props.view === 'main' && !props.collapsed && !props.data.delete)) {
-      offer?.offer.destroy();
-      offer = undefined;
-      return;
+  function declineOffer(keyboard: boolean) {
+    declineSubscriptionOffer();
+    if (keyboard) {
+      restoreFocus(null);
     }
-    const offerProps = { id: props.data.id, user: props.user };
-    if (offer) {
-      offer.offer.update(offerProps);
-      return;
-    }
-    const offerRoot = element('div');
-    offer = {
-      root: offerRoot,
-      // the box leaves with the control the keyboard was on, which then goes to the comment's actions
-      offer: mountSubscriptionOffer(offerRoot, offerProps, {
-        onClose: (keyboard) => {
-          closeSubscriptionOffer();
-          if (keyboard) {
-            restoreFocus(null);
-          }
-        },
-        onDecline: (keyboard) => {
-          declineSubscriptionOffer();
-          if (keyboard) {
-            restoreFocus(null);
-          }
-        },
-      }),
-    };
   }
 
-  function placeVotes() {
-    if (props.view === 'pinned') {
-      votes?.votes.destroy();
-      votes = undefined;
-      return;
-    }
-    const votesProps = {
-      id: props.data.id,
-      vote: props.data.vote,
-      votes: props.data.score,
-      controversy: props.data.controversy,
-      disabled: isVotesDisabled(),
-    };
-    if (votes) {
-      votes.votes.update(votesProps);
-      return;
-    }
-    // the buttons and the score are blocks, which a span may not hold
-    const votesRoot = element('div');
-    votes = { root: votesRoot, votes: mountVotes(votesRoot, votesProps) };
-  }
+  const votesProps = () => ({
+    id: props.data.id,
+    vote: props.data.vote,
+    votes: props.data.score,
+    controversy: props.data.controversy,
+    disabled: isVotesDisabled(),
+  });
 
-  function placeActions() {
-    // only a comment in the thread can be replied to, edited or moderated: a pinned copy and a
-    // comment in a reader's profile draw no actions row
-    if (!((!props.collapsed || !props.data.delete) && props.view === 'main')) {
-      actions?.actions.destroy();
-      actions = undefined;
-      return;
-    }
+  function actionsProps(): ActionsProps {
     const admin = isAdmin();
     const editing = props.editMode === CommentMode.Edit;
-    const actionsProps: ActionsProps = {
+    return {
       admin,
       pinned: props.data.pin,
       copied: isCopied,
@@ -632,35 +595,13 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       onUnblockUser: unblockUser,
       onToggleApprove: toggleApprove,
     };
-    if (actions) {
-      actions.actions.update(actionsProps);
-      return;
-    }
-    const actionsRoot = element('div');
-    actions = { root: actionsRoot, actions: mountActions(actionsRoot, actionsProps) };
   }
 
-  function placeDialog() {
-    // a question is asked under the actions, or in place of them where the comment shows none, as a pinned copy
-    // does, whose verification badge still asks
-    if (!confirmation) {
-      confirmation = undefined;
-      dialog?.dialog.destroy();
-      dialog = undefined;
-      return;
-    }
-    const dialogProps = {
-      message: confirmation.message,
-      onConfirm: () => answerConfirmation(true),
-      onCancel: () => answerConfirmation(false),
-    };
-    if (dialog) {
-      dialog.dialog.update(dialogProps);
-      return;
-    }
-    const dialogRoot = element('div');
-    dialog = { root: dialogRoot, dialog: mountConfirmDialog(dialogRoot, dialogProps) };
-  }
+  const dialogProps = () => ({
+    message: confirmation?.message ?? '',
+    onConfirm: () => answerConfirmation(true),
+    onCancel: () => answerConfirmation(false),
+  });
 
   function render() {
     if (destroyed) {
@@ -809,9 +750,10 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     if (admin && !props.isUserBanned && o.delete) {
       infoParts.push(deleted);
     }
-    placeVotes();
-    if (votes) {
-      infoParts.push(votes.root);
+    // the buttons and the score are blocks, which a span may not hold
+    const votesRoot = votes.place(props.view !== 'pinned');
+    if (votesRoot) {
+      infoParts.push(votesRoot);
     }
     placeChildren(info, infoParts);
     // a comment held before premoderation was turned off stays held, so this does not depend on the config
@@ -846,28 +788,30 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         : say('collapsedComment');
       bodyParts.push(collapsedNote);
     }
-    placeActions();
-    if (actions) {
-      bodyParts.push(actions.root);
-    }
-    placeDialog();
-    if (dialog) {
-      bodyParts.push(dialog.root);
-    }
-    placeOffer();
-    if (offer) {
-      bodyParts.push(offer.root);
-    }
+    const inThread = props.view === 'main';
+    const under = [
+      // only a comment in the thread can be replied to, edited or moderated: a pinned copy and a
+      // comment in a reader's profile draw no actions row
+      actions.place(inThread && !(props.collapsed && o.delete)),
+      // a question is asked under the actions, or in place of them where the comment shows none, as a pinned copy
+      // does, whose verification badge still asks
+      dialog.place(confirmation !== undefined),
+      // the offer of a subscription stands under the comment the reader has just posted
+      offer.place(inThread && Boolean(props.subscriptionOffer) && !props.collapsed && !o.delete),
+    ];
+    bodyParts.push(...under.filter((node) => node !== null));
     placeChildren(body, bodyParts);
     top.push(body);
 
-    placeForm();
-    if (form) {
-      top.push(form.root);
+    const formRoot = formElement();
+    if (formRoot) {
+      top.push(formRoot);
     }
 
     placeChildren(root, top);
-    mountPlacedForm();
+    // drawn once its element is on the page: the form sizes its field to the text when it mounts, and a detached
+    // field has no height to measure
+    form.draw();
     // the copies in the pinned block and in a profile are not described: the thread holds the
     // comment itself
     describe(props.view === 'main' && !props.disabled && isSchemaItem(o), bodyParts.includes(text));
@@ -912,18 +856,14 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   }
 
   function destroyParts() {
-    votes?.votes.destroy();
-    votes = undefined;
-    actions?.actions.destroy();
-    actions = undefined;
+    votes.destroy();
+    actions.destroy();
     // a question pending on a comment that goes away, as one of a hidden author does, is dropped with it
     confirmation = undefined;
-    dialog?.dialog.destroy();
-    dialog = undefined;
-    form?.form?.destroy();
-    form = undefined;
-    offer?.offer.destroy();
-    offer = undefined;
+    dialog.destroy();
+    form.destroy();
+    opened = undefined;
+    offer.destroy();
   }
 
   render();

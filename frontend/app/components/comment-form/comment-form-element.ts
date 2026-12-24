@@ -15,6 +15,7 @@ import {
   svgElement,
 } from '../../common/dom.ts';
 import { intl } from '../../common/intl.ts';
+import { optionalPart } from '../../common/optional-part.ts';
 import { sizeImages } from '../../common/sized-images.ts';
 import { replyChannels } from '../../common/reply-channels.ts';
 import { isRssSubscription, pageTitle } from '../../common/settings.ts';
@@ -70,36 +71,6 @@ interface FormState {
   text: string;
   /** in place of the submit button's label */
   buttonText: string | null;
-}
-
-/** A part mounted while it is shown and destroyed once it is not. */
-function mounted<T extends { update: (...args: never[]) => void; destroy: () => void }>(
-  mount: (root: HTMLDivElement) => T,
-) {
-  let current: { root: HTMLDivElement; part: T } | null = null;
-  return {
-    /** The part's root when it is shown, after it is mounted or brought up to date. */
-    place(shown: boolean, update: (part: T) => void) {
-      if (!shown) {
-        current?.part.destroy();
-        current = null;
-        return null;
-      }
-      if (current) {
-        update(current.part);
-      } else {
-        const root = element('div');
-        current = { root, part: mount(root) };
-      }
-      return current.root;
-    },
-    /** the part while it is shown */
-    part: () => current?.part ?? null,
-    destroy() {
-      current?.part.destroy();
-      current = null;
-    },
-  };
 }
 
 /**
@@ -247,20 +218,22 @@ export function mountCommentForm(
   let drawnReplies: unknown[] = [];
   let drawnFeed: unknown[] = [];
 
-  const signIn = mounted((node) => mountSignIn(node));
-  /** the sign-in form as the last render placed it */
-  let signInShown: HTMLDivElement | null = null;
+  const signIn = optionalPart(mountSignIn, (part) => part.update());
   // the focus entering a form's sign-in counts as a press: a token pasted from the keyboard makes no click
   for (const type of ['click', 'submit', 'focusin']) {
     form.addEventListener(type, (evt) => {
-      if (signInShown?.contains(evt.target as Node)) {
+      if (signIn.root()?.contains(evt.target as Node)) {
         signInStart = { form, signIns: signInsCompletedHere() };
       }
     });
   }
-  const rssSubscription = mounted((node) => mountSubscribeByRss(node, props.user));
-  const emailSubscription = mounted((node) => mountSubscribeByEmail(node, props.user));
-  const telegramSubscription = mounted((node) => mountSubscribeByTelegram(node, props.user));
+  const rssSubscription = optionalPart(
+    (node) => mountSubscribeByRss(node, props.user),
+    (part) => part.update(props.user),
+  );
+  // these two are brought up to date by the sentence they stand in, which also gives them their titles
+  const emailSubscription = optionalPart((node) => mountSubscribeByEmail(node, props.user));
+  const telegramSubscription = optionalPart((node) => mountSubscribeByTelegram(node, props.user));
 
   const previewNode = element('div', { class: 'comment-form-preview raw-content', dir: 'auto' });
   const previewWrapper = element('div', { class: 'comment-form-preview-wrapper' }, [previewNode]);
@@ -531,7 +504,7 @@ export function mountCommentForm(
     node: HTMLDivElement,
     drawn: unknown[],
     key: keyof typeof lineMessages,
-    controls: Record<string, { root: HTMLDivElement | null; retitle: (title: string) => void }>,
+    controls: Record<string, { root: HTMLElement | null; retitle: (title: string) => void }>,
     lead: Node[] = [],
   ): unknown[] {
     const from = [key, props.user, ...Object.values(controls).map((control) => control.root)];
@@ -542,7 +515,7 @@ export function mountCommentForm(
     for (const [tag, control] of Object.entries(controls)) {
       handlers[tag] = (chunk) => {
         control.retitle(chunk);
-        return control.root as HTMLDivElement;
+        return control.root as HTMLElement;
       };
     }
     const text = intl.formatMessage(lineMessages[key], handlers);
@@ -566,9 +539,9 @@ export function mountCommentForm(
     const { email: byEmail, telegram: byTelegram } = replyChannels();
     const byRss = main && isRssSubscription;
 
-    const rssRoot = rssSubscription.place(wanted && byRss, (part) => part.update(user));
-    const emailRoot = emailSubscription.place(wanted && byEmail, () => undefined);
-    const telegramRoot = telegramSubscription.place(wanted && byTelegram, () => undefined);
+    const rssRoot = rssSubscription.place(wanted && byRss);
+    const emailRoot = emailSubscription.place(wanted && byEmail);
+    const telegramRoot = telegramSubscription.place(wanted && byTelegram);
     if (!wanted) {
       drawnReplies = [];
       drawnFeed = [];
@@ -685,13 +658,12 @@ export function mountCommentForm(
     // the field, as the sign-in form they were in goes
     const doc = form.ownerDocument;
     const signedInHere = Boolean(user && signInStart?.form === form && signInsCompletedHere() > signInStart.signIns);
-    const signInHadFocus = signedInHere && Boolean(signInShown?.contains(doc.activeElement) || focusLost(doc));
+    const signInHadFocus = signedInHere && Boolean(signIn.root()?.contains(doc.activeElement) || focusLost(doc));
     // the reader this form shows has signed in: the press is spent, whether or not the focus moved
     if (user && signInStart?.form === form) {
       signInStart = null;
     }
-    const signInRoot = signIn.place(!user, (part) => part.update());
-    signInShown = signInRoot;
+    const signInRoot = signIn.place(!user);
     if (user) {
       setUnavailable(previewButton, state.isDisabled);
       const labels = { main: messages.send, edit: messages.save, reply: messages.reply };
@@ -707,7 +679,7 @@ export function mountCommentForm(
       placeChildren(actions, footer && footer.length > 0 ? [buttons, rss] : [buttons]);
     } else {
       renderSubscriptions('none');
-      placeChildren(actions, [signInRoot as HTMLDivElement, markdownTip]);
+      placeChildren(actions, [signInRoot as HTMLElement, markdownTip]);
     }
 
     // the preview

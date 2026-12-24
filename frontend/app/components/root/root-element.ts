@@ -12,6 +12,7 @@ import {
   setUnavailable,
 } from '../../common/dom.ts';
 import { keyedParts } from '../../common/list.ts';
+import { optionalPart } from '../../common/optional-part.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
@@ -84,41 +85,6 @@ function threadIds(): string[] {
 }
 
 /**
- * A part drawn into an element of its own, made when it is first wanted and destroyed when it is
- * not wanted any more. `element` gives the element to put on the page, and `settle` draws the part
- * into it once it is there: a part measures what it draws, and nothing measures off the page.
- */
-function slot<P extends { destroy(): void }>(make: () => HTMLElement, mount: (root: HTMLElement) => P) {
-  let current: { root: HTMLElement; part: P | null } | null = null;
-
-  return {
-    /** @returns the element to place, or null when the part is not wanted */
-    element(wanted: boolean): HTMLElement | null {
-      if (!wanted) {
-        current?.part?.destroy();
-        current = null;
-        return null;
-      }
-      current ??= { root: make(), part: null };
-      return current.root;
-    },
-    /** @param refresh  brings a part already drawn up to date */
-    settle(refresh?: (part: P) => void) {
-      if (!current) {
-        return;
-      }
-      if (current.part) {
-        refresh?.(current.part);
-      } else {
-        current.part = mount(current.root);
-      }
-    },
-  };
-}
-
-const blank = (tag: keyof HTMLElementTagNameMap) => () => element(tag);
-
-/**
  * Draws the widget into an empty element, and again whenever the state changes.
  *
  * @param node  the element the widget is drawn in; it holds the widget alone
@@ -154,7 +120,10 @@ export function mountRoot(node: HTMLElement) {
     onBlockedUsersShow,
     onBlockedUsersHide,
   });
-  const authPanel = slot(blank('div'), (root) => mountAuthPanel(root, authPanelProps()));
+  const authPanel = optionalPart(
+    (root) => mountAuthPanel(root, authPanelProps()),
+    (panel) => panel.update(authPanelProps()),
+  );
 
   const main = element('div');
 
@@ -166,7 +135,10 @@ export function mountRoot(node: HTMLElement) {
       wasSomeoneUnblocked = true;
     },
   });
-  const settings = slot(blank('div'), (root) => mountSettings(root, settingsProps()));
+  const settings = optionalPart(
+    (root) => mountSettings(root, settingsProps()),
+    (part) => part.update(settingsProps()),
+  );
 
   const formProps = (): Parameters<typeof mountCommentForm>[1] => ({
     // the drafts of every widget on this origin share one record, and two sites can show the same
@@ -176,9 +148,9 @@ export function mountRoot(node: HTMLElement) {
     mix: 'root-input',
     mode: 'main',
   });
-  const form = slot(
-    blank('div'),
+  const form = optionalPart(
     (root) => mountCommentForm(root, formProps(), { onSubmit: (text, title) => addComment(text, title) }),
+    (part) => part.update(formProps()),
   );
 
   const pinnedRegion = element('div', {
@@ -194,11 +166,15 @@ export function mountRoot(node: HTMLElement) {
   );
 
   const sortPickerBox = element('div', { class: 'root-sort-picker', 'data-nosnippet': 'true' });
-  const sortPicker = slot(blank('span'), (root) => {
-    const picker = mountSortPicker(root, state.comments.sort);
-    // the picker holds nothing to let go of
-    return { update: picker.update, destroy() {} };
-  });
+  const sortPicker = optionalPart(
+    (root) => {
+      const picker = mountSortPicker(root, state.comments.sort);
+      // the picker holds nothing to let go of
+      return { update: picker.update, destroy() {} };
+    },
+    (part) => part.update(state.comments.sort),
+    'span',
+  );
 
   const threadsBox = element('div', { class: 'root-threads' });
   // the list holds the threads only: the preloader and the button below are not its items
@@ -363,10 +339,10 @@ export function mountRoot(node: HTMLElement) {
     children.push(announcements);
     placeChildren(widget, children);
 
-    authPanel.settle((panel) => panel.update(authPanelProps()));
-    settings.settle((part) => part.update(settingsProps()));
-    form.settle((part) => part.update(formProps()));
-    sortPicker.settle((part) => part.update(state.comments.sort));
+    authPanel.draw();
+    settings.draw();
+    form.draw();
+    sortPicker.draw();
     if (mainShown) {
       // a comment the state lists twice is drawn once
       pinned.update(Array.from(new Set(pinnedComments.map((comment) => comment.id))));
