@@ -37,6 +37,7 @@ type wpComment struct {
 	AuthorEmail string `xml:"comment_author_email"`
 	AuthorIP    string `xml:"comment_author_IP"`
 	Date        wpTime `xml:"comment_date_gmt"`
+	LocalDate   string `xml:"comment_date"` // used when the GMT date is missing; read only then, so an odd value costs nothing
 	Content     string `xml:"comment_content"`
 	Approved    string `xml:"comment_approved"`
 	PID         string `xml:"comment_parent"`
@@ -47,11 +48,15 @@ type wpTime struct {
 	time time.Time
 }
 
-// UnmarshalXML decoding xml with time in WP format
+// UnmarshalXML decoding xml with time in WP format. A date WordPress keeps as zeros or empty is no time, the
+// zero one, so a comment without it doesn't fail the decoding of its whole post
 func (w *wpTime) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	var v string
 	if err := d.DecodeElement(&v, &start); err != nil {
 		return err
+	}
+	if v = strings.TrimSpace(v); v == "" || v == "0000-00-00 00:00:00" {
+		return nil
 	}
 	t, err := time.Parse(wpTimeLayout, v)
 	if err != nil {
@@ -197,6 +202,13 @@ func (w *WordPress) read(r io.Reader, siteID string, emit func(c store.Comment, 
 
 						if comment.PID == "0" {
 							comment.PID = ""
+						}
+
+						if comment.Date.time.IsZero() {
+							// as good as there is, the site's own time read as GMT; one that can't be read is no date
+							if t, err := time.Parse(wpTimeLayout, strings.TrimSpace(comment.LocalDate)); err == nil {
+								comment.Date.time = t
+							}
 						}
 
 						c := store.Comment{
