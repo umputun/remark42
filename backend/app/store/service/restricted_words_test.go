@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -192,6 +193,8 @@ func TestMatcher_MatchWordsWithMarks(t *testing.T) {
 		match bool
 	}{
 		{"<p>a " + hindi + ", b</p>\n", true},
+		{`<p><a href="https://example.com/` + url.PathEscape(hindi) + `" rel="nofollow">link</a></p>`, true},
+		{`<p><img src="https://example.com/a.png" alt="a ` + hindi + ` b"/></p>`, true},
 		{"<p>a <b>" + thai + "</b></p>\n", true},
 		{"<p>" + persian + "</p>\n", true},
 		{"<p>" + hindi + "\u0928</p>\n", false},

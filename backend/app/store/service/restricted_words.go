@@ -104,11 +104,11 @@ func (m *RestrictedWordsMatcher) Match(siteID, text string) bool {
 		return false
 	}
 
-	tokens := m.tokenize(text)
-	visible := visibleText(text)
-	tokens = append(tokens, m.tokenize(visible)...)
-	tokens = append(tokens, m.tokenizeWithMarks(visible)...)
-	tokens = append(tokens, m.tokenize(percentDecoded(text))...)
+	var tokens []string
+	for _, s := range []string{text, visibleText(text), percentDecoded(text)} {
+		tokens = append(tokens, m.tokenize(s)...)
+		tokens = append(tokens, m.tokenizeWithMarks(s)...)
+	}
 	trie := newWildcardTrie(restrictedWords...)
 
 	return slices.ContainsFunc(tokens, trie.check)
