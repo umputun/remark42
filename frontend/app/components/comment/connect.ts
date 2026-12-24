@@ -12,7 +12,7 @@ type CommentProps = Parameters<typeof mountComment>[1];
 /** what the thread, the pinned block and a profile say about a comment */
 export type OwnProps = Pick<
   CommentProps,
-  'data' | 'repliesCount' | 'view' | 'disabled' | 'level' | 'mix' | 'replyIds' | 'parentItem'
+  'data' | 'repliesCount' | 'view' | 'disabled' | 'level' | 'mix' | 'replyIds'
 >;
 
 /** what a comment takes from the state */

@@ -7,7 +7,6 @@ import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
 import { mountConnectedComment, type OwnProps } from '../comment/connect.ts';
-import { isSchemaItem } from '../comment/schema-item.ts';
 
 /** the deepest indent. Replies to a comment at this level are drawn at this level too */
 export const MAX_LEVEL = 6;
@@ -92,7 +91,6 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
 
   const own = (): OwnProps => {
     const data = state.comments.allComments[id];
-    const parent = data.pid ? state.comments.allComments[data.pid] : undefined;
     return {
       view: 'main' as const,
       data,
@@ -104,7 +102,6 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
       replyIds: isThreadCollapsed(state, data)
         ? ''
         : Array.from(new Set(state.comments.childComments[id] ?? noReplies)).join(' '),
-      parentItem: level > 0 && parent !== undefined && isSchemaItem(parent),
     };
   };
 
