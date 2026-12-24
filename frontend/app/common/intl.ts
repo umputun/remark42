@@ -85,7 +85,7 @@ const TAG_START = /<\/|<[a-zA-Z]/;
  * True when a brace is not part of a well-formed placeholder, or a well-formed one names
  * a value the caller did not supply. Both are errors, and the message falls back.
  */
-function hasBrokenPlaceholders(message: string, values: MessageValues): boolean {
+export function hasBrokenPlaceholders(message: string, values: MessageValues): boolean {
   if (/[{}]/.test(message.replace(PLACEHOLDER, ''))) {
     return true;
   }
@@ -107,7 +107,7 @@ function hasBrokenPlaceholders(message: string, values: MessageValues): boolean 
  * chunks are checked as well as the text around them, because stripping a pair
  * removes whatever was nested inside it.
  */
-function hasBrokenMarkup(message: string, tags: string[]): boolean {
+export function hasBrokenMarkup(message: string, tags: string[]): boolean {
   const chunks: string[] = [];
   // an empty tag list would build an empty alternation, which matches `<></>`
   const withoutPairs = tags.length === 0

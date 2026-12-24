@@ -1,5 +1,4 @@
 node_modules
-extracted-messages
 *.log
 .env
 tsconfig.tsbuildinfo
