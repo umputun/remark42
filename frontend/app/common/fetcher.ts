@@ -1,7 +1,7 @@
 import { asApiError, backendErrorCode, errorMessages, RequestError } from '../utils/errorUtils.ts';
 
 import { siteId } from './settings.ts';
-import { clearAuthCookie, getCookie, getCookies } from './cookies.ts';
+import { clearAuthCookie, readCookies } from './cookies.ts';
 import { StaticStore } from './static-store.ts';
 import { API_BASE, BASE_URL, IS_THIRD_PARTY, MAX_CLOCK_SKEW_MS } from './constants.ts';
 import {
@@ -38,7 +38,7 @@ export const EMBEDDED_XSRF_COOKIE = '__Host-XSRF-TOKEN-EMBEDDED';
 
 /** The xsrf token of the named cookie a request carries, see xsrfToken */
 export function readXsrfToken(name: string): string | undefined {
-  return xsrfToken(getCookies(name));
+  return xsrfToken(readCookies(name));
 }
 
 /**
@@ -57,7 +57,7 @@ function isFramed(): boolean {
  * is not framed is never served from it, though a browser may send it that cookie as well
  */
 export function isEmbeddedSession(): boolean {
-  return isFramed() && Boolean(getCookie(EMBEDDED_XSRF_COOKIE));
+  return isFramed() && Boolean(readCookies(EMBEDDED_XSRF_COOKIE)[0]);
 }
 
 /** Which session a request goes out on, or both of them for a sign-out */
