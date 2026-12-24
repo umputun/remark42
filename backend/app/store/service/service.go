@@ -446,7 +446,7 @@ func (s *DataStore) SetPin(locator store.Locator, commentID string, status bool)
 	return s.Engine.Update(comment)
 }
 
-// VoteReq is the request ot make a vote
+// VoteReq is the request to make a vote
 type VoteReq struct {
 	Locator   store.Locator
 	CommentID string
@@ -1139,7 +1139,7 @@ func (s *DataStore) AdminForSite(siteID string, user store.User) bool {
 
 }
 
-// SetBlock set/reset verified status for user
+// SetBlock set/reset blocked status for user, for ttl or for good when it is zero
 func (s *DataStore) SetBlock(siteID, userID string, status bool, ttl time.Duration) error {
 	roStatus := engine.FlagFalse
 	if status {
@@ -1685,8 +1685,7 @@ func (f *userFlagCache) flag(flag engine.Flag, siteID, userID string) bool {
 	}
 	v, err := f.s.Engine.Flag(req)
 	if err != nil {
-		// don't cache on error so a repeated user is retried, matching the
-		// pre-refactor per-comment behavior; treat this comment as not flagged
+		// don't cache on error so a repeated user is retried; treat this comment as not flagged
 		return false
 	}
 	f.flags[req] = v

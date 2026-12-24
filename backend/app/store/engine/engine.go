@@ -1,7 +1,6 @@
-package engine
-
 // Package engine defines interfaces each supported storage should implement.
 // Includes default implementation with boltdb
+package engine
 
 import (
 	"errors"

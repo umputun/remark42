@@ -16,7 +16,7 @@ import (
 )
 
 // BoltDB implements store.Interface, represents multiple sites with multiplexing to different bolt dbs. Thread safe.
-// there are 6 types of top-level buckets:
+// there are 8 types of top-level buckets:
 //   - comments for post in "posts" top-level bucket. Each url (post) makes its own bucket and each k:v pair is commentID:comment
 //   - history of all comments. They all in a single "last" bucket (per site) and key is defined by ref struct as ts+commentID
 //     value is not full comment but a reference combined from post-url+commentID
@@ -24,7 +24,9 @@ import (
 //     is a nested bucket named userID with kv as ts:reference
 //   - users details in "user_details" bucket. Key is userID, value - UserDetailEntry
 //   - blocking info sits in "block" bucket. Key is userID, value - ts
-//   - counts per post to keep number of comments. Key is post url, value - count
+//   - verified users in "verified" bucket. Key is userID, value - ts
+//   - info per post in "info" bucket, with the number of comments and the times of the first and the last one. Key is
+//     post url, value - store.PostInfo
 //   - readonly per post to keep status of manually set RO posts. Key is post url, value - ts
 type BoltDB struct {
 	dbs map[string]*bolt.DB
@@ -73,7 +75,7 @@ func NewBoltDB(options bolt.Options, sites ...BoltSite) (*BoltDB, error) {
 		})
 
 		if err != nil {
-			return nil, fmt.Errorf("failed to create top level bucket): %w", err)
+			return nil, fmt.Errorf("failed to create top level bucket: %w", err)
 		}
 
 		result.dbs[site.SiteID] = db
@@ -832,7 +834,7 @@ func (b *BoltDB) deleteAll(bdb *bolt.DB, siteID string) error {
 	return nil
 }
 
-// deleteUser removes all comments and details for given user. Everything will be market as deleted
+// deleteUser removes all comments and details for given user. Everything will be marked as deleted
 // and user name and userID will be changed to "deleted". Also removes from last and from user buckets.
 func (b *BoltDB) deleteUser(bdb *bolt.DB, userID string, mode store.DeleteMode) error {
 	type commentInfo struct {
