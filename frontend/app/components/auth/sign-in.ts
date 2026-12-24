@@ -11,6 +11,7 @@ import { element, placeChildren, setUnavailable, SVG_NS, svgElement } from '../.
 import { readXsrfToken, XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';
 import { signin } from '../../state/user.ts';
+import { takeSigninFirst } from '../../state/waiting-signins.ts';
 import { RequestError } from '../../utils/errorUtils.ts';
 import { parseMessage, updateIframeHeight } from '../../utils/post-message.ts';
 import { arrowIcon, crossIcon } from '../icons.ts';
@@ -427,7 +428,9 @@ export function mountSignIn(root: HTMLElement) {
    * The link in the email signs the browser in on a page of its own, and this frame shares that
    * page's cookies wherever the browser lets it. A new XSRF cookie is the sign it happened:
    * reading the cookie costs no request, so the user is loaded only once it has changed. A browser
-   * keeps a hidden tab's timers slow, so the check also runs when the reader comes back to it.
+   * keeps a hidden tab's timers slow, so the check also runs when the reader comes back to it. That
+   * page also tells the open tabs, and then the user is loaded whatever the cookie reads: a browser
+   * may show it to this frame a little later.
    */
   function watchToken(on: boolean) {
     if (!on) {
@@ -441,11 +444,12 @@ export function mountSignIn(root: HTMLElement) {
 
     let seen = readXsrfToken(XSRF_COOKIE);
 
-    async function check() {
+    /** says whether it signed the reader in, which a check that finds that done already did not */
+    async function check(told: boolean): Promise<boolean> {
       const current = readXsrfToken(XSRF_COOKIE);
 
-      if (!current || current === seen || verifying || signedIn) {
-        return;
+      if (verifying || signedIn || (!told && (!current || current === seen))) {
+        return false;
       }
 
       const previous = seen;
@@ -462,6 +466,7 @@ export function mountSignIn(root: HTMLElement) {
           persistEmail(sentTo);
         }
         signin(user);
+        return true;
       } catch (e) {
         // a refusal is the answer for this cookie, and the token from the email still works. A
         // request that did not get through, on the network or at the rate limit, is made again on
@@ -469,18 +474,33 @@ export function mountSignIn(root: HTMLElement) {
         if (!(e instanceof RequestError && (e.code === 401 || e.code === 403))) {
           seen = previous;
         }
+        return false;
       } finally {
         verifying = false;
       }
     }
 
-    const timer = setInterval(check, 1000);
-    document.addEventListener('visibilitychange', check);
-    window.addEventListener('focus', check);
+    /** the check under way, which a notice waits for instead of making a second one beside it */
+    let checking: Promise<boolean> | null = null;
+    const run = (told: boolean) => {
+      checking ??= check(told).finally(() => {
+        checking = null;
+      });
+      return checking;
+    };
+    const look = () => {
+      run(false);
+    };
+
+    const timer = setInterval(look, 1000);
+    document.addEventListener('visibilitychange', look);
+    window.addEventListener('focus', look);
+    const stopTaking = takeSigninFirst(() => run(true));
     stopWatching = () => {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', check);
-      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', look);
+      window.removeEventListener('focus', look);
+      stopTaking();
     };
   }
 

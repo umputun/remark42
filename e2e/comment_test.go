@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -645,6 +647,84 @@ func TestComment_BlockAfterUnblockReachesTheSameUser(t *testing.T) {
 	require.Len(t, blockedUsers, 3, "expected a block, an unblock and a block, got requests for %v", blockedUsers)
 	assert.Equal(t, blockedUsers[0], blockedUsers[1], "the unblock went to another user than the block")
 	assert.Equal(t, blockedUsers[0], blockedUsers[2], "the block after an unblock went to another user")
+}
+
+// sessionFor gives the page's browser a session of a user the server did not sign in itself, as a site
+// that shares SECRET with remark42 and signs its own readers in does. The id is that site's own, but for
+// its start: the server takes a session only of a user whose id starts with the name of a sign-in it has
+func sessionFor(t *testing.T, page playwright.Page, id, name string) {
+	t.Helper()
+
+	xsrf := "e2e-" + runID
+	claims, err := json.Marshal(map[string]any{
+		"user": map[string]string{"id": id, "name": name},
+		"aud":  "remark", "iss": "remark42", "jti": xsrf,
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	require.NoError(t, err)
+	unsigned := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString(claims)
+	mac := hmac.New(sha256.New, []byte("12345")) // SECRET in compose-e2e-test.yml
+	mac.Write([]byte(unsigned))
+	jwt := unsigned + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	require.NoError(t, page.Context().AddCookies([]playwright.OptionalCookie{
+		{Name: "JWT", Value: jwt, URL: new(baseURL)},
+		{Name: "XSRF-TOKEN", Value: xsrf, URL: new(baseURL)},
+	}))
+}
+
+// TestComment_ModeratesAnAuthorWithASlashInTheID covers a user id from outside the built-in sign-ins,
+// which hash theirs: one with characters that mean something in an address has to reach the server as
+// that user, or verifying and blocking them fails
+func TestComment_ModeratesAnAuthorWithASlashInTheID(t *testing.T) {
+	t.Parallel()
+
+	id := "dev_team/member?" + runID
+	text := "from an author with a slash " + runID
+	author := newPage(t)
+	sessionFor(t, author, id, "slashmember")
+	authorFrame := openThread(t, author)
+	postComment(t, authorFrame, text)
+
+	admin := newPage(t)
+	adminFrame := openURL(t, admin, threadURL(t))
+	signInDev(t, admin, adminFrame)
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+
+	// the user as the server has them, whatever the moderator's page shows
+	type flags struct {
+		ID       string `json:"id"`
+		Block    bool   `json:"block"`
+		Verified bool   `json:"verified"`
+	}
+	stored := func() (user flags) {
+		t.Helper()
+		status, body := pageFetch(t, admin, http.MethodGet,
+			baseURL+"/api/v1/admin/user/"+neturl.PathEscape(id)+"?site=remark", nil)
+		require.Equal(t, http.StatusOK, status, body)
+		require.NoError(t, json.Unmarshal([]byte(body), &user))
+		return user
+	}
+
+	toggle := comment(adminFrame, text).Locator(`[title="Toggle verification"]`).First()
+	badge := comment(adminFrame, text).Locator(`[title="Verified user"]`).First()
+	require.NoError(t, toggle.Click())
+	waitVisible(t, badge)
+	assert.Equal(t, flags{ID: id, Verified: true}, stored())
+	require.NoError(t, badge.Click())
+	waitHidden(t, badge, "the verification was not taken back")
+	assert.Equal(t, flags{ID: id}, stored())
+
+	moderation := actions(adminFrame, text)
+	_, err := moderation.Locator("select").SelectOption(playwright.SelectOptionValues{Values: &[]string{"1440m"}})
+	require.NoError(t, err)
+	unblock := moderation.Locator(`button:has-text("Unblock")`)
+	waitVisible(t, unblock)
+	assert.Equal(t, flags{ID: id, Block: true}, stored())
+	require.NoError(t, unblock.Click())
+	waitVisible(t, moderation.Locator("select"))
+	assert.Equal(t, flags{ID: id}, stored())
 }
 
 // TestComment_ReadOnlyThreadTakesTheFormAway covers the admin switch that closes a thread. A

@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,6 +144,8 @@ func TestEmailLink_SignsInTheWaitingWidget(t *testing.T) {
 			again, err := page.Context().NewPage()
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = again.Close() })
+			// the page closes itself half a second after it loads, sooner than a slow machine reads it
+			require.NoError(t, again.AddInitScript(playwright.Script{Content: new(`window.close = () => {}`)}))
 			_, err = again.Goto(link)
 			require.NoError(t, err)
 			waitVisible(t, again.Locator(`text=Signed in as`))
@@ -151,6 +154,134 @@ func TestEmailLink_SignsInTheWaitingWidget(t *testing.T) {
 			assert.Zero(t, n, "the signed-in page offers to sign in again")
 		})
 	}
+}
+
+// TestEmailLink_SignsInTheOtherOpenTabs covers a tab with the comments that was open before the link was
+// pressed and is not the one that asked for the email. That one is gone here, so nothing is left to
+// notice the sign-in and pass it on, and the page of the link has to tell the open tab itself. Run in
+// every engine, as it rests on a top-level page reaching a frame of another tab
+func TestEmailLink_SignsInTheOtherOpenTabs(t *testing.T) {
+	t.Parallel()
+
+	for _, engine := range engines() {
+		t.Run(engine, func(t *testing.T) {
+			asking := newPageOn(t, sameSiteBrowser(t, engine))
+			name := "tabs" + strings.ReplaceAll(engine, "-", "")
+			address := fmt.Sprintf("link-tabs-%s-%s-%d@example.com", engine, runID, os.Getpid())
+			link := signInLink(t, requestSignInEmail(t, openThread(t, asking), name, address), baseURL)
+
+			open := newPageInContextOf(t, asking)
+			frame := openThread(t, open)
+			require.NoError(t, asking.Close())
+			// somebody else reads there by then, so the tab has a reader to replace and not only nobody
+			signInAnon(t, open, frame, anonName("before"))
+
+			pressSignIn(t, openAsMailClient(t, open.Context(), link))
+
+			waitText(t, frame.Locator(`[title="Open your profile"]`), name, "the open tab still shows the reader before")
+		})
+	}
+}
+
+// TestEmailLink_SignsInWithoutTheUsualWays covers the page of the link where a part of it is missing:
+// the sign-in has to go through all the same
+func TestEmailLink_SignsInWithoutTheUsualWays(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a browser with no channel between tabs", func(t *testing.T) {
+		page := newPage(t)
+		require.NoError(t, page.Context().AddInitScript(playwright.Script{Content: new(`delete window.BroadcastChannel`)}))
+		frame := openThread(t, page)
+		address := fmt.Sprintf("link-nochannel-%s-%d@example.com", runID, os.Getpid())
+		link := signInLink(t, requestSignInEmail(t, frame, "linknochannel", address), baseURL)
+
+		reader := openAsMailClient(t, page.Context(), link)
+		kind, err := reader.Evaluate(`() => typeof BroadcastChannel`)
+		require.NoError(t, err)
+		require.Equal(t, "undefined", kind, "the browser still has the channel, so this case tests nothing")
+
+		pressSignIn(t, reader)
+		// the tab that asked for the email looks for the sign-in itself
+		waitVisible(t, frame.Locator(`[title="Sign out"]`))
+	})
+
+	t.Run("a post that got no answer", func(t *testing.T) {
+		asking := newPage(t)
+		address := fmt.Sprintf("link-noanswer-%s-%d@example.com", runID, os.Getpid())
+		link := signInLink(t, requestSignInEmail(t, openThread(t, asking), "linknoanswer", address), baseURL)
+		open := newPageInContextOf(t, asking)
+		frame := openThread(t, open)
+		waitVisible(t, frame.Locator(".auth-button"))
+		require.NoError(t, asking.Close())
+
+		// the post the script makes is lost on the way, and the plain form it falls back to is not
+		var lost atomic.Int32
+		require.NoError(t, open.Context().Route("**/email/login.html**", func(route playwright.Route) {
+			if r := route.Request(); r.Method() == http.MethodPost && r.ResourceType() == "fetch" {
+				lost.Add(1)
+				_ = route.Abort()
+				return
+			}
+			_ = route.Fallback()
+		}))
+		reader := openAsMailClient(t, open.Context(), link)
+		button := reader.Locator(`button:text-is("Sign in")`)
+		waitVisible(t, button)
+		pauseForAuthLimit()
+		require.NoError(t, button.Click())
+
+		waitText(t, frame.Locator(`[title="Open your profile"]`), "linknoanswer", "the open tab was not told of the sign-in")
+		assert.EqualValues(t, 1, lost.Load(), "the script's own post was not the one lost")
+	})
+}
+
+// TestEmailLink_WaitingFormStaysOpen covers a reader who signs in from the reply they are writing. The
+// tab is told of the sign-in by the page of the link, and it has to take it as its own: a sign-in from
+// elsewhere is another reader's, closes the reply and leaves the address out of the browser
+func TestEmailLink_WaitingFormStaysOpen(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("linkauthor"))
+	text := "answer me by email " + runID
+	postComment(t, authorFrame, text)
+
+	page := newPage(t)
+	// the token step looks for the sign-in every second. A browser slows the timers of a tab in the
+	// background, and here they stand still, so the notice is all that tells it
+	require.NoError(t, page.Context().AddInitScript(playwright.Script{Content: new(`{
+		const every = window.setInterval;
+		window.setInterval = (fn, ms, ...args) => (ms === 1000 ? 0 : every(fn, ms, ...args));
+	}`)}))
+	frame := openURL(t, page, thread)
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Reply")`).Click())
+	reply := comment(frame, text).Locator(commentFormSel)
+	draft := "half of a reply " + runID
+	require.NoError(t, reply.Locator("textarea").First().Fill(draft))
+
+	address := fmt.Sprintf("link-reply-%s-%d@example.com", runID, os.Getpid())
+	pauseForAuthLimit()
+	require.NoError(t, reply.Locator(".auth-button").Click())
+	require.NoError(t, reply.Locator(`label[for="form-provider-email"]`).Click())
+	require.NoError(t, reply.Locator(".auth-input-username").Fill("linkreply"))
+	require.NoError(t, reply.Locator(".auth-input-email").Fill(address))
+	require.NoError(t, reply.Locator(".auth-submit").Click())
+	waitVisible(t, reply.Locator(".auth-token-textarea"))
+	link := signInLink(t, mailpitMessage(t, address), baseURL)
+
+	pressSignIn(t, openAsMailClient(t, page.Context(), link))
+
+	waitText(t, frame.Locator(`[title="Open your profile"]`), "linkreply", "the waiting tab was not signed in")
+	written, err := reply.Locator("textarea").First().InputValue(playwright.LocatorInputValueOptions{
+		Timeout: new(float64(waitTimeout.Milliseconds())),
+	})
+	require.NoError(t, err, "the reply being written was closed by the reader's own sign-in")
+	assert.Equal(t, draft, written)
+	kept, err := frame.Locator("body").Evaluate(`() => localStorage.getItem('__remarkEmail')`, nil)
+	require.NoError(t, err)
+	assert.Contains(t, kept, address, "the address the reader signed in with was not remembered")
 }
 
 // TestEmailLink_InAnotherBrowser opens the link in a browser other than the one with the comments,

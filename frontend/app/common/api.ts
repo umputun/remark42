@@ -45,7 +45,7 @@ export const putCommentVote = ({
 }: {
   id: Comment['id'];
   vote: number;
-}): Promise<Pick<Comment, 'id' | 'score'>> => apiFetcher.put(`/vote/${id}`, { url, vote });
+}): Promise<Pick<Comment, 'id' | 'score'>> => apiFetcher.put(`/vote/${encodeURIComponent(id)}`, { url, vote });
 
 export const addComment = ({
   title,
@@ -68,10 +68,10 @@ export const addComment = ({
   );
 
 export const updateComment = ({ text, id }: { text: string; id: Comment['id'] }): Promise<Comment> =>
-  apiFetcher.put(`/comment/${id}`, { url }, { text });
+  apiFetcher.put(`/comment/${encodeURIComponent(id)}`, { url }, { text });
 
 export const removeMyComment = (id: Comment['id']): Promise<void> =>
-  apiFetcher.put(`/comment/${id}`, { url }, { delete: true });
+  apiFetcher.put(`/comment/${encodeURIComponent(id)}`, { url }, { delete: true });
 
 export const getPreview = (text: string): Promise<string> => apiFetcher.post('/preview', {}, { text });
 
@@ -182,19 +182,23 @@ export const deleteMe = (): Promise<{ user_id: string; link: string }> => apiFet
 // TODO: move these methods to separate chunk as well as all admin interface features
 export const approveDeleteMe = (token: string): Promise<void> => adminFetcher.get('/deleteme', { token });
 
-export const pinComment = (id: Comment['id']): Promise<void> => adminFetcher.put(`/pin/${id}`, { url, pin: 1 });
+export const pinComment = (id: Comment['id']): Promise<void> =>
+  adminFetcher.put(`/pin/${encodeURIComponent(id)}`, { url, pin: 1 });
 
-export const unpinComment = (id: Comment['id']): Promise<void> => adminFetcher.put(`/pin/${id}`, { url, pin: 0 });
+export const unpinComment = (id: Comment['id']): Promise<void> =>
+  adminFetcher.put(`/pin/${encodeURIComponent(id)}`, { url, pin: 0 });
 
-export const setVerifiedStatus = (id: User['id']): Promise<void> => adminFetcher.put(`/verify/${id}`, { verified: 1 });
+export const setVerifiedStatus = (id: User['id']): Promise<void> =>
+  adminFetcher.put(`/verify/${encodeURIComponent(id)}`, { verified: 1 });
 
 export const removeVerifiedStatus = (id: User['id']): Promise<void> =>
-  adminFetcher.put(`/verify/${id}`, { verified: 0 });
+  adminFetcher.put(`/verify/${encodeURIComponent(id)}`, { verified: 0 });
 
 export const removeUserWebsite = (id: User['id']): Promise<void> =>
   adminFetcher.delete(`/website/${encodeURIComponent(id)}`);
 
-export const removeComment = (id: Comment['id']): Promise<void> => adminFetcher.delete(`/comment/${id}`, { url });
+export const removeComment = (id: Comment['id']): Promise<void> =>
+  adminFetcher.delete(`/comment/${encodeURIComponent(id)}`, { url });
 
 export const blockUser = (
   id: User['id'],
@@ -203,7 +207,7 @@ export const blockUser = (
   block: boolean;
   site_id: string;
   user_id: string;
-}> => adminFetcher.put(`/user/${id}`, { block: 1, ttl: ttl === 'permanently' ? undefined : ttl });
+}> => adminFetcher.put(`/user/${encodeURIComponent(id)}`, { block: 1, ttl: ttl === 'permanently' ? undefined : ttl });
 
 export const unblockUser = (
   id: User['id'],
@@ -211,7 +215,7 @@ export const unblockUser = (
   block: boolean;
   site_id: string;
   user_id: string;
-}> => adminFetcher.put(`/user/${id}`, { block: 0 });
+}> => adminFetcher.put(`/user/${encodeURIComponent(id)}`, { block: 0 });
 
 export const getBlocked = (): Promise<BlockedUser[] | null> => adminFetcher.get('/blocked');
 
@@ -228,4 +232,4 @@ export const approveComment = ({
   id: Comment['id'];
   text: string;
 }): Promise<{ id: string; approved: boolean }> =>
-  adminFetcher.put(`/comment/${id}/approve`, { url, approved }, { text });
+  adminFetcher.put(`/comment/${encodeURIComponent(id)}/approve`, { url, approved }, { text });

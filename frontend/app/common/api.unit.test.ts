@@ -3,7 +3,23 @@ import assert from 'node:assert/strict';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
-import { getUser, getUserComments, removeUserWebsite } from './api.ts';
+import {
+  approveComment,
+  blockUser,
+  getComment,
+  getUser,
+  getUserComments,
+  pinComment,
+  putCommentVote,
+  removeComment,
+  removeMyComment,
+  removeUserWebsite,
+  removeVerifiedStatus,
+  setVerifiedStatus,
+  unblockUser,
+  unpinComment,
+  updateComment,
+} from './api.ts';
 
 let cookieWrites: string[] = [];
 Object.assign(globalThis, {
@@ -95,13 +111,36 @@ describe('getUserComments', () => {
   });
 });
 
-describe('removeUserWebsite', () => {
-  it('names a user whose id has characters of an address in it', async () => {
-    serve({});
+describe('an id in the path of a request', () => {
+  const id = 'custom_team/member?1';
+  const inPath = 'custom_team%2Fmember%3F1';
+  const calls: Array<[name: string, call: () => Promise<unknown>, method: string, path: string]> = [
+    ['blockUser', () => blockUser(id, 'permanently'), 'PUT', `/admin/user/${inPath}`],
+    ['unblockUser', () => unblockUser(id), 'PUT', `/admin/user/${inPath}`],
+    ['setVerifiedStatus', () => setVerifiedStatus(id), 'PUT', `/admin/verify/${inPath}`],
+    ['removeVerifiedStatus', () => removeVerifiedStatus(id), 'PUT', `/admin/verify/${inPath}`],
+    ['removeUserWebsite', () => removeUserWebsite(id), 'DELETE', `/admin/website/${inPath}`],
+    ['getComment', () => getComment(id), 'GET', `/id/${inPath}`],
+    ['putCommentVote', () => putCommentVote({ id, vote: 1 }), 'PUT', `/vote/${inPath}`],
+    ['updateComment', () => updateComment({ id, text: 'text' }), 'PUT', `/comment/${inPath}`],
+    ['removeMyComment', () => removeMyComment(id), 'PUT', `/comment/${inPath}`],
+    ['pinComment', () => pinComment(id), 'PUT', `/admin/pin/${inPath}`],
+    ['unpinComment', () => unpinComment(id), 'PUT', `/admin/pin/${inPath}`],
+    ['removeComment', () => removeComment(id), 'DELETE', `/admin/comment/${inPath}`],
+    [
+      'approveComment',
+      () => approveComment({ id, approved: 1, text: 'text' }),
+      'PUT',
+      `/admin/comment/${inPath}/approve`,
+    ],
+  ];
 
-    await removeUserWebsite('custom_team/member?1');
-    assert.deepEqual(requests.map((u) => [u.method, u.pathname]), [
-      ['DELETE', '/api/v1/admin/website/custom_team%2Fmember%3F1'],
-    ]);
-  });
+  for (const [name, call, method, path] of calls) {
+    it(`is one segment of the address in ${name}, whatever characters it has`, async () => {
+      serve({});
+
+      await call();
+      assert.deepEqual(requests.map((u) => [u.method, u.pathname]), [[method, `/api/v1${path}`]]);
+    });
+  }
 });

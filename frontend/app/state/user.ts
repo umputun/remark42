@@ -17,6 +17,7 @@ import { createReaderSync } from './reader-sync.ts';
 import { change, state } from './state.ts';
 import type { State } from './state.ts';
 import { addBlocked, addHidden, removeBlocked, removeHidden, setSubscribed } from './user-data.ts';
+import { takeSignin } from './waiting-signins.ts';
 
 /**
  * Shows another reader. The comments are loaded again, since votes and the actions offered on a
@@ -39,6 +40,7 @@ function showReader(user: User | null, closeForm: boolean) {
 const readerSync = createReaderSync({
   channel: () => (typeof BroadcastChannel === 'function' ? BroadcastChannel : undefined),
   getUser: () => api.getUser(),
+  takeSignin,
   dropSession: () => dropSession(),
   shown: () => state.user,
   show(user, changed) {
