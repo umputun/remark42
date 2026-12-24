@@ -476,21 +476,47 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 
 	form := frame.Locator(commentFormSel).First()
 	textarea := form.Locator("textarea")
+	// the draft the widget keeps for a reader who comes back, which is what a reload puts into the field
+	draft := func(t *testing.T) string {
+		t.Helper()
+		saved, derr := textarea.Evaluate(`() => {
+			const drafts = Object.values(JSON.parse(localStorage.getItem('__remark_comment_value')) ?? {});
+			return drafts.length === 1 ? drafts[0] : JSON.stringify(drafts);
+		}`, nil, playwright.LocatorEvaluateOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+		require.NoError(t, derr)
+		return fmt.Sprint(saved)
+	}
+	// refuseUploads answers each upload after the first `accepted` with an error, once it is let go
+	refuseUploads := func(t *testing.T, accepted int32) (unblock func()) {
+		t.Helper()
+		release := make(chan struct{})
+		var once sync.Once
+		unblock = func() { once.Do(func() { close(release) }) }
+		var uploads atomic.Int32
+		handler := func(route playwright.Route) {
+			if uploads.Add(1) <= accepted {
+				_ = route.Continue()
+				return
+			}
+			go func() {
+				<-release
+				fulfillJSON(t, route, http.StatusInternalServerError, `{"code":0,"details":"upload failed","error":"nope"}`)
+			}()
+		}
+		require.NoError(t, page.Route("**/api/v1/picture**", handler))
+		t.Cleanup(func() {
+			// a request still held would otherwise be held for good
+			unblock()
+			_ = page.Unroute("**/api/v1/picture**", handler)
+		})
+		return unblock
+	}
 
 	t.Run("a failed upload leaves the text as it was", func(t *testing.T) {
 		// held until the in-flight state has been seen: without it the placeholder comes and
 		// goes inside one frame, and "the text is unchanged" would hold just as well for an
 		// upload that never started
-		release := make(chan struct{})
-		var releaseOnce sync.Once
-		unblock := func() { releaseOnce.Do(func() { close(release) }) }
-		require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {
-			<-release
-			fulfillJSON(t, route, http.StatusInternalServerError, `{"code":0,"details":"upload failed","error":"nope"}`)
-		}))
-		defer func() { require.NoError(t, page.Unroute("**/api/v1/picture**")) }()
-		// on a failure below the handler would otherwise hold the intercepted request forever
-		defer unblock()
+		unblock := refuseUploads(t, 0)
 
 		written := "before the upload " + runID
 		require.NoError(t, textarea.Fill(written))
@@ -500,6 +526,7 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 			v, verr := textarea.InputValue()
 			return verr == nil && v != written
 		})
+		assert.Equal(t, written, draft(t), "the draft saved during an upload holds its placeholder")
 		unblock()
 
 		waitVisible(t, form.Locator(`p[role="alert"]`))
@@ -507,6 +534,45 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 			v, verr := textarea.InputValue()
 			return verr == nil && v == written
 		})
+		assert.Equal(t, written, draft(t), "the draft saved after a failed upload holds its placeholder")
+	})
+
+	t.Run("a failed upload after one that worked leaves that one in the draft", func(t *testing.T) {
+		unblock := refuseUploads(t, 1)
+		written := "two uploads " + runID
+		require.NoError(t, textarea.Fill(written))
+		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles([]string{path, path}))
+
+		eventually(t, waitTimeout, "the second upload never started", func() bool {
+			v, verr := textarea.InputValue()
+			return verr == nil && strings.Contains(v, "/api/v1/picture/") && strings.Contains(v, "]()")
+		})
+		during := draft(t)
+		assert.Contains(t, during, written)
+		assert.Contains(t, during, "/api/v1/picture/", "the draft lost the picture uploaded first")
+		assert.NotContains(t, during, "]()", "the draft saved during an upload holds its placeholder")
+		unblock()
+
+		waitVisible(t, form.Locator(`p[role="alert"]`))
+		eventually(t, waitTimeout, "the text does not hold the first picture alone", func() bool {
+			v, verr := textarea.InputValue()
+			return verr == nil && v == during
+		})
+		assert.Equal(t, during, draft(t), "the draft and the text differ after the second upload failed")
+	})
+
+	t.Run("a reload during an upload brings back what was written", func(t *testing.T) {
+		holdRequests(t, page, "**/api/v1/picture**")
+		written := "left during the upload " + runID
+		require.NoError(t, textarea.Fill(written))
+		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles(path))
+		eventually(t, waitTimeout, "the form never showed the upload in progress", func() bool {
+			v, verr := textarea.InputValue()
+			return verr == nil && v != written
+		})
+
+		reload(t, page)
+		waitValue(t, textarea, written, "the text after a reload during an upload")
 	})
 
 	t.Run("an uploaded image is posted and renders", func(t *testing.T) {
