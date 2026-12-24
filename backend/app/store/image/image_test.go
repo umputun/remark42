@@ -716,6 +716,123 @@ func TestService_CleanupKeepsUnreadable(t *testing.T) {
 	assert.Empty(t, svc.unsavedIDs())
 }
 
+// cleanupHookStore is a store with CleanupExcept that calls onCleanup with the time it is given
+type cleanupHookStore struct {
+	keepingStore
+	Store
+	onCleanup func(before time.Time)
+}
+
+func (s *cleanupHookStore) CleanupExcept(ctx context.Context, before time.Time, keep func() []string) error {
+	s.onCleanup(before)
+	return s.keepingStore.CleanupExcept(ctx, before, keep)
+}
+
+// stalledCommitStore is a file system store whose commits hang until release is closed and fail then
+type stalledCommitStore struct {
+	*FileSystem
+	stalled chan string // gets the id of each commit that hangs
+	release chan struct{}
+}
+
+func (s *stalledCommitStore) Commit(id string) error {
+	s.stalled <- id
+	<-s.release
+	return syscall.EIO
+}
+
+// TestService_CleanupDuringStalledCommit runs a cleanup while a commit hangs, with its image and the one submitted
+// after it past the ttl, and checks both images are kept, also after the commits fail
+func TestService_CleanupDuringStalledCommit(t *testing.T) {
+	ids := []string{"user1/stalled", "user1/queued"}
+	st := &stalledCommitStore{FileSystem: prepareImageTest(t), stalled: make(chan string, len(ids)), release: make(chan struct{})}
+	svc := NewService(st, ServiceParams{EditDuration: 10 * time.Millisecond})
+	for _, id := range ids {
+		require.NoError(t, st.Save(id, gopherPNGBytes()))
+		svc.Submit(func() []string { return []string{id} })
+	}
+	require.Equal(t, ids[0], <-st.stalled)
+	old := time.Now().Add(-24 * time.Hour)
+	for _, id := range ids {
+		require.NoError(t, os.Chtimes(st.location(st.Staging, id), old, old))
+	}
+
+	err := svc.cleanup(t.Context(), time.Hour)
+	close(st.release)
+	require.NoError(t, err)
+	svc.Close(t.Context())
+	for _, id := range ids {
+		assert.FileExists(t, st.location(st.Staging, id), "the only copy of a comment's image is kept")
+	}
+	assert.ElementsMatch(t, ids, svc.unsavedIDs())
+	assert.Empty(t, svc.pending, "nothing is pending after the commits")
+}
+
+// TestService_CleanupAgeFromStart makes the retry of an unsaved image hang and checks that the age of the other images
+// still counts at the start of the cleanup, so the ones staged during the retry are not taken for old
+func TestService_CleanupAgeFromStart(t *testing.T) {
+	const ttl, stall = 15 * time.Minute, time.Hour
+	prepare := func() *StoreMock {
+		return &StoreMock{
+			CommitFunc: func(string) error {
+				time.Sleep(stall)
+				return errors.New("disk full")
+			},
+			LoadFunc:              func(string) ([]byte, error) { return []byte("img"), nil },
+			ResetCleanupTimerFunc: func(string) error { return nil },
+			CleanupFunc:           func(context.Context, time.Duration) error { return nil },
+		}
+	}
+
+	t.Run("store with CleanupExcept", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var before time.Time
+			st := &cleanupHookStore{keepingStore: prepareImageTest(t), Store: prepare(),
+				onCleanup: func(tm time.Time) { before = tm }}
+			svc := NewService(st, ServiceParams{EditDuration: 10 * time.Minute})
+			require.Error(t, svc.Commit(func() []string { return []string{"id1"} }))
+			started := time.Now()
+			require.NoError(t, svc.cleanup(t.Context(), ttl))
+			assert.Equal(t, started.Add(-ttl), before)
+		})
+	})
+
+	t.Run("other store", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			st := prepare()
+			svc := NewService(st, ServiceParams{EditDuration: 10 * time.Minute})
+			require.Error(t, svc.Commit(func() []string { return []string{"id1"} }))
+			require.NoError(t, svc.cleanup(t.Context(), ttl))
+			require.Len(t, st.CleanupCalls(), 1)
+			assert.Equal(t, ttl+stall, st.CleanupCalls()[0].TTL)
+		})
+	})
+}
+
+// TestService_CleanupWaitsForCommit covers a store without CleanupExcept: nothing is removed during a commit
+func TestService_CleanupWaitsForCommit(t *testing.T) {
+	stalled, release := make(chan struct{}), make(chan struct{})
+	store := StoreMock{
+		CommitFunc: func(string) error {
+			close(stalled)
+			<-release
+			return nil
+		},
+		CleanupFunc: func(context.Context, time.Duration) error { return nil },
+	}
+	svc := NewService(&store, ServiceParams{EditDuration: time.Hour})
+	committed := make(chan error)
+	go func() { committed <- svc.Commit(func() []string { return []string{"id1"} }) }()
+	<-stalled
+	require.NoError(t, svc.cleanup(t.Context(), time.Hour))
+	assert.Empty(t, store.CleanupCalls(), "the image may be past the ttl")
+
+	close(release)
+	require.NoError(t, <-committed)
+	require.NoError(t, svc.cleanup(t.Context(), time.Hour))
+	assert.Len(t, store.CleanupCalls(), 1)
+}
+
 // TestService_CleanupAfterCommitOfCommitted covers a store that fails the commit of an image it has committed
 // already, as the memory store of the example does: the image is safe, and the cleanup goes on
 func TestService_CleanupAfterCommitOfCommitted(t *testing.T) {

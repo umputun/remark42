@@ -260,19 +260,19 @@ func (f *FileSystem) Delete(id string) error {
 
 // Cleanup runs scan of staging and removes old files based on ttl
 func (f *FileSystem) Cleanup(ctx context.Context, ttl time.Duration) error {
-	return f.CleanupExcept(ctx, ttl, nil)
+	return f.CleanupExcept(ctx, time.Now().Add(-ttl), func() []string { return nil })
 }
 
-// CleanupExcept is Cleanup that leaves the images with ids in keep, however old they are
-func (f *FileSystem) CleanupExcept(_ context.Context, ttl time.Duration, keep []string) error {
+// CleanupExcept removes the images staged before the given time, except the ones with the ids keep returns
+func (f *FileSystem) CleanupExcept(_ context.Context, before time.Time, keep func() []string) error {
 	if _, err := os.Stat(f.Staging); os.IsNotExist(err) {
 		return nil
 	}
 	f.moveLock.Lock()
 	defer f.moveLock.Unlock()
 
-	kept := make(map[string]bool, len(keep))
-	for _, id := range keep {
+	kept := map[string]bool{}
+	for _, id := range keep() {
 		kept[filepath.Clean(f.location(f.Staging, id))] = true // as Walk spells it
 	}
 
@@ -287,9 +287,8 @@ func (f *FileSystem) CleanupExcept(_ context.Context, ttl time.Duration, keep []
 		if info.IsDir() || kept[filepath.Clean(fpath)] {
 			return nil
 		}
-		age := time.Since(info.ModTime())
-		if age > (ttl + 100*time.Millisecond) { // delay cleanup triggering to allow commit
-			log.Printf("[INFO] remove staging image %s, age %v", fpath, age)
+		if info.ModTime().Before(before.Add(-100 * time.Millisecond)) { // delay cleanup triggering to allow commit
+			log.Printf("[INFO] remove staging image %s, age %v", fpath, time.Since(info.ModTime()))
 			rmErr := os.Remove(fpath)      //nolint:gosec // staging dir is server-only, no untrusted symlinks land here
 			_ = os.Remove(path.Dir(fpath)) //nolint:gosec // same staging dir
 			return rmErr

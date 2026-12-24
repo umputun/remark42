@@ -117,12 +117,13 @@ func (b *Bolt) Delete(id string) error {
 
 // Cleanup runs scan of staging and removes old data based on ttl
 func (b *Bolt) Cleanup(ctx context.Context, ttl time.Duration) error {
-	return b.CleanupExcept(ctx, ttl, nil)
+	return b.CleanupExcept(ctx, time.Now().Add(-ttl), func() []string { return nil })
 }
 
-// CleanupExcept is Cleanup that leaves the images with ids in keep, however old they are
-func (b *Bolt) CleanupExcept(_ context.Context, ttl time.Duration, keep []string) error {
+// CleanupExcept removes the images staged before the given time, except the ones with the ids keep returns
+func (b *Bolt) CleanupExcept(_ context.Context, before time.Time, keep func() []string) error {
 	return b.db.Update(func(tx *bolt.Tx) error {
+		kept := keep()
 		c := tx.Bucket([]byte(insertTimeBktName)).Cursor()
 
 		var idsToRemove [][]byte
@@ -133,10 +134,8 @@ func (b *Bolt) CleanupExcept(_ context.Context, ttl time.Duration, keep []string
 				return err
 			}
 
-			age := time.Since(ts)
-
-			if age > ttl && !slices.Contains(keep, string(id)) {
-				log.Printf("[INFO] remove staging image %s, age %v", id, age)
+			if ts.Before(before) && !slices.Contains(kept, string(id)) {
+				log.Printf("[INFO] remove staging image %s, age %v", id, time.Since(ts))
 				idsToRemove = append(idsToRemove, id)
 				err := c.Delete()
 				if err != nil {

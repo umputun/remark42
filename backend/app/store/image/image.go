@@ -59,8 +59,10 @@ type Service struct {
 	extPending map[string]int   // external images waiting to be fetched, per user
 	extJobs    chan externalJob // external images waiting to be fetched
 
-	unsavedMu sync.Mutex          // guards unsaved
-	unsaved   map[string]struct{} // staged images whose commit failed: Cleanup keeps them and commits them again
+	unsavedMu  sync.Mutex          // guards unsaved, pending and committing
+	unsaved    map[string]struct{} // staged images whose commit failed: Cleanup keeps them and commits them again
+	pending    map[string]int      // images submitted or being committed, by the number of such requests: Cleanup keeps them
+	committing int                 // Commit calls in progress
 }
 
 // ServiceParams contains externally adjustable parameters of Service
@@ -99,7 +101,9 @@ type Store interface {
 // keepingStore is a Store whose cleanup can leave out images by id. In any other store, a remote one included,
 // Service keeps an image by resetting its cleanup timer
 type keepingStore interface {
-	CleanupExcept(ctx context.Context, ttl time.Duration, keep []string) error // Cleanup that leaves the images in keep
+	// CleanupExcept removes the images staged before the given time, except the ones keep returns. It calls keep once
+	// no commit can run beside it, so an image submitted while it waited for that is kept as well
+	CleanupExcept(ctx context.Context, before time.Time, keep func() []string) error
 }
 
 // stagedStore is a Store that can tell if an image is staged without reading it. In any other store, a remote one
@@ -110,6 +114,7 @@ type stagedStore interface {
 
 type submitReq struct {
 	idsFn func() (ids []string)
+	ids   []string // what idsFn returned on Submit, pending until the commit is over
 	TS    time.Time
 }
 
@@ -123,8 +128,17 @@ func NewService(s Store, p ServiceParams) *Service {
 // Commit multiple ids immediately. An image that is staged and can't be committed is kept there by Cleanup, which
 // commits it again before each of its runs
 func (s *Service) Commit(idsFn func() []string) error {
+	if s == nil {
+		return nil
+	}
+	s.addCommitting(1)
+	defer s.addCommitting(-1)
+	ids := idsFn()
+	s.addPending(ids)
+	defer s.removePending(ids) // after a failure is recorded in unsaved, so Cleanup sees the image in one or the other
+
 	var errs []error
-	for _, id := range idsFn() {
+	for _, id := range ids {
 		err := s.commitImage(id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to commit image %s: %w", id, err))
@@ -170,6 +184,44 @@ func (s *Service) missing(id string) bool {
 	return err != nil
 }
 
+// addCommitting changes the number of Commit calls in progress by n
+func (s *Service) addCommitting(n int) {
+	s.unsavedMu.Lock()
+	defer s.unsavedMu.Unlock()
+	s.committing += n
+}
+
+// addPending makes Cleanup keep the images until removePending is called with the same ids
+func (s *Service) addPending(ids []string) {
+	s.unsavedMu.Lock()
+	defer s.unsavedMu.Unlock()
+	if s.pending == nil {
+		s.pending = map[string]int{}
+	}
+	for _, id := range ids {
+		s.pending[id]++
+	}
+}
+
+// removePending undoes one addPending
+func (s *Service) removePending(ids []string) {
+	s.unsavedMu.Lock()
+	defer s.unsavedMu.Unlock()
+	for _, id := range ids {
+		s.pending[id]--
+		if s.pending[id] <= 0 {
+			delete(s.pending, id)
+		}
+	}
+}
+
+// keepIDs returns the ids of the images the cleanup must not remove: the unsaved and the pending ones
+func (s *Service) keepIDs() []string {
+	s.unsavedMu.Lock()
+	defer s.unsavedMu.Unlock()
+	return slices.AppendSeq(slices.Collect(maps.Keys(s.unsaved)), maps.Keys(s.pending))
+}
+
 // unsavedIDs returns the ids of the staged images whose commit failed
 func (s *Service) unsavedIDs() []string {
 	s.unsavedMu.Lock()
@@ -185,7 +237,9 @@ func (s *Service) Submit(idsFn func() []string) {
 
 	// reset cleanup timer before submitting the images
 	// to prevent them from being cleaned up while waiting for EditDuration to expire
-	for _, imgID := range idsFn() {
+	ids := idsFn()
+	s.addPending(ids) // a commit that stalls can hold up this one for longer than the timer lasts
+	for _, imgID := range ids {
 		_ = s.ResetCleanupTimer(imgID)
 	}
 
@@ -196,6 +250,7 @@ func (s *Service) Submit(idsFn func() []string) {
 		if err := s.Commit(idsFn); err != nil {
 			log.Printf("[WARN] image commit error %v", err)
 		}
+		s.removePending(ids)
 		return
 	default:
 	}
@@ -216,11 +271,12 @@ func (s *Service) Submit(idsFn func() []string) {
 				if err := s.Commit(req.idsFn); err != nil {
 					log.Printf("[WARN] image commit error %v", err)
 				}
+				s.removePending(req.ids)
 			}
 			log.Printf("[INFO] image submitter terminated")
 		})
 	})
-	s.queue = append(s.queue, submitReq{idsFn: idsFn, TS: time.Now()})
+	s.queue = append(s.queue, submitReq{idsFn: idsFn, ids: ids, TS: time.Now()})
 	s.mu.Unlock()
 	s.queued.Signal()
 }
@@ -282,7 +338,10 @@ func (s *Service) Cleanup(ctx context.Context) {
 }
 
 // cleanup commits the unsaved images again and removes old images from staging, except the ones still unsaved
+// and the ones submitted and not committed yet. The age of an image counts at the start: a stalled commit can hold up
+// the retries and the store, and an image staged meanwhile must not grow old before its own commit
 func (s *Service) cleanup(ctx context.Context, ttl time.Duration) error {
+	started := time.Now()
 	for _, id := range s.unsavedIDs() {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -294,14 +353,20 @@ func (s *Service) cleanup(ctx context.Context, ttl time.Duration) error {
 		log.Printf("[INFO] image %s committed after an earlier failure", id)
 	}
 
-	keep := s.unsavedIDs()
-	if len(keep) == 0 {
-		return s.store.Cleanup(ctx, ttl)
-	}
 	if st, ok := s.store.(keepingStore); ok {
-		return st.CleanupExcept(ctx, ttl, keep)
+		return st.CleanupExcept(ctx, started.Add(-ttl), s.keepIDs)
 	}
-	for _, id := range keep {
+
+	s.unsavedMu.Lock()
+	committing := s.committing > 0
+	s.unsavedMu.Unlock()
+	if committing {
+		// the commit may be stalled, with its images and the ones submitted after it past the ttl by now. Resetting their
+		// timers would lose their staging time, see ResetCleanupTimer, so the old images wait for the next run
+		log.Printf("[INFO] pictures cleanup skipped, a commit is in progress")
+		return nil
+	}
+	for _, id := range s.unsavedIDs() {
 		err := s.store.ResetCleanupTimer(id)
 		if err == nil {
 			continue
@@ -316,7 +381,7 @@ func (s *Service) cleanup(ctx context.Context, ttl time.Duration) error {
 			log.Printf("[WARN] can't reset cleanup timer of image %s, not committed yet, %v", id, err)
 		}
 	}
-	return s.store.Cleanup(ctx, ttl)
+	return s.store.Cleanup(ctx, ttl+time.Since(started))
 }
 
 // ResetCleanupTimer resets cleanup timer for the image. An unsaved image is kept without it, and its staging time

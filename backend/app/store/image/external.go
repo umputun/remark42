@@ -182,7 +182,7 @@ func (s *Service) fetchExternal(ctx context.Context, job externalJob) {
 	if !slices.Contains(job.idsFn(), job.ID) {
 		return // the comment was edited or deleted meanwhile, cleanup removes the image from staging
 	}
-	if err := s.commitImage(job.ID); err != nil {
+	if err := s.Commit(func() []string { return []string{job.ID} }); err != nil {
 		log.Printf("[WARN] can't commit external image %s, %v", job.URL, err)
 	}
 }

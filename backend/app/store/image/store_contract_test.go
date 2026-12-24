@@ -1,6 +1,10 @@
 package image
 
 import (
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,8 +76,10 @@ func TestStore_CleanupExcept(t *testing.T) {
 			}
 			st, ok := svc.(keepingStore)
 			require.True(t, ok)
-			// a negative ttl makes the images just saved old enough
-			require.NoError(t, st.CleanupExcept(t.Context(), -time.Hour, []string{"user1/kept", "noUser", "user1/missing"}))
+			// a time ahead makes the images just saved old enough
+			require.NoError(t, st.CleanupExcept(t.Context(), time.Now().Add(time.Hour), func() []string {
+				return []string{"user1/kept", "noUser", "user1/missing"}
+			}))
 			for _, id := range []string{"user1/kept", "noUser"} {
 				_, err := svc.Load(id)
 				require.NoError(t, err, id)
@@ -86,4 +92,56 @@ func TestStore_CleanupExcept(t *testing.T) {
 			require.Error(t, err, "kept only while asked to")
 		})
 	}
+}
+
+// an image submitted while the cleanup waits for a stalled commit is kept, so keep is read after the wait
+func TestStore_CleanupExceptReadsKeepAfterWait(t *testing.T) {
+	fsStore, boltStore := prepareImageTest(t), prepareBoltImageStorageTest(t)
+	tests := []struct {
+		name string
+		st   Store
+		lock func() (unlock func())
+	}{
+		{"fs", fsStore, func() func() {
+			fsStore.moveLock.Lock()
+			return fsStore.moveLock.Unlock
+		}},
+		{"bolt", boltStore, func() func() {
+			tx, err := boltStore.db.Begin(true)
+			require.NoError(t, err)
+			return func() { assert.NoError(t, tx.Rollback()) }
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, tt.st.Save("user1/pic", gopherPNGBytes()))
+			var submitted atomic.Bool
+			keep := func() []string {
+				if submitted.Load() {
+					return []string{"user1/pic"}
+				}
+				return nil
+			}
+
+			unlock := tt.lock()
+			cleaned := make(chan error, 1)
+			go func() { cleaned <- tt.st.(keepingStore).CleanupExcept(t.Context(), time.Now().Add(time.Hour), keep) }()
+			waiting := assert.Eventually(t, cleanupWaitsForLock, 10*time.Second, time.Millisecond, "cleanup doesn't wait for the lock")
+			submitted.Store(true)
+			unlock()
+			require.NoError(t, <-cleaned)
+			require.True(t, waiting)
+			_, err := tt.st.Load("user1/pic")
+			require.NoError(t, err)
+		})
+	}
+}
+
+// cleanupWaitsForLock reports whether a goroutine is blocked on a mutex inside CleanupExcept
+func cleanupWaitsForLock() bool {
+	buf := make([]byte, 1<<20)
+	stacks := strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n")
+	return slices.ContainsFunc(stacks, func(stack string) bool {
+		return strings.Contains(stack, "[sync.Mutex.Lock") && strings.Contains(stack, "CleanupExcept(")
+	})
 }

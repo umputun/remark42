@@ -650,12 +650,6 @@ func (s *DataStore) EditComment(locator store.Locator, commentID string, req Edi
 		return comment, err
 	}
 
-	// the pictures go with the post unlocked as well, finding them reads every comment of the author on the site
-	newText := comment.Text
-	if req.Delete {
-		newText = ""
-	}
-	s.deleteRemovedPictures(locator, commentID, comment.User.ID, res.oldText, newText)
 	if !req.Delete {
 		// the pictures uploaded for the edit are committed now: the comment's delayed commit, submitted when it
 		// was posted, has run already for an administrator's edit after the edit window, an imported comment has
@@ -678,6 +672,14 @@ func (s *DataStore) EditComment(locator store.Locator, commentID string, req Edi
 		s.ImageService.SubmitExternal(comment.User.ID, posted, s.ImageService.ExternalPictures(comment.Text),
 			s.imageIDsFn(comment))
 	}
+
+	// the pictures go with the post unlocked as well, finding them reads every comment of the author on the site. They
+	// go after the commit of the new uploads: a delete that hangs must not leave those in staging for the cleanup
+	newText := comment.Text
+	if req.Delete {
+		newText = ""
+	}
+	s.deleteRemovedPictures(locator, commentID, comment.User.ID, res.oldText, newText)
 	return comment, nil
 }
 

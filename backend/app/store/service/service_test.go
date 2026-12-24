@@ -5126,26 +5126,28 @@ func TestService_ResubmitStagingImagesLateEdit(t *testing.T) {
 	assert.NoError(t, err, "the picture of the comment edited before the stop is committed")
 }
 
-// the uploads of an edit get a full cleanup period before the edit is stored and they are committed
+// the uploads of an edit get a full cleanup period before the edit is stored, and they are committed
+// before the pictures the edit removes are deleted: a delete that hangs must not leave them to the cleanup
 func TestService_EditCommentResetsCleanupTimerOfUploads(t *testing.T) {
 	var events []string
 	mockStore := &image.StoreMock{
 		ResetCleanupTimerFunc: func(id string) error { events = append(events, "reset "+id); return nil },
 		CommitFunc:            func(id string) error { events = append(events, "commit "+id); return nil },
+		DeleteFunc:            func(id string) error { events = append(events, "delete "+id); return nil },
 	}
 	imgSvc := image.NewService(mockStore, image.ServiceParams{EditDuration: 5 * time.Minute, ImageAPI: "/images/"})
 	defer imgSvc.Close(context.Background())
 	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, EditDuration: 5 * time.Minute, AdminEdits: true, ImageService: imgSvc,
 		AdminStore: admin.NewStaticKeyStore("secret 123")}
-	_, err := eng.Create(store.Comment{ID: "old", Text: "old text", Timestamp: time.Now().Add(-time.Hour),
+	_, err := eng.Create(store.Comment{ID: "old", Text: `old text <img src="/images/dev_user/pic3"/>`, Timestamp: time.Now().Add(-time.Hour),
 		Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "dev_user"}})
 	require.NoError(t, err)
 
 	_, err = b.EditComment(store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, "old",
 		EditRequest{Text: `old text <img src="/images/dev_user/pic4"/>`, Admin: true})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"reset dev_user/pic4", "commit dev_user/pic4"}, events)
+	assert.Equal(t, []string{"reset dev_user/pic4", "commit dev_user/pic4", "delete dev_user/pic3"}, events)
 }
 
 // resubmitStagingImages runs the recovery of staged images as the server does after a restart
