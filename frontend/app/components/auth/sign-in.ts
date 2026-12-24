@@ -6,13 +6,9 @@
 // closes, and the token and Telegram steps each time they are entered; within one of them every
 // node stays, so a field keeps its focus and caret.
 
-import { getSignedInUser, getUser } from '../../common/api.ts';
 import { element, placeChildren, setUnavailable, SVG_NS, svgElement } from '../../common/dom.ts';
-import { readXsrfToken, XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';
 import { signin } from '../../state/user.ts';
-import { takeSigninFirst } from '../../state/waiting-signins.ts';
-import { RequestError } from '../../utils/errorUtils.ts';
 import { parseMessage, updateIframeHeight } from '../../utils/post-message.ts';
 import { arrowIcon, crossIcon } from '../icons.ts';
 import { inputElement } from '../input/input-element.ts';
@@ -21,26 +17,13 @@ import { telegramLink } from '../telegram/telegram-link-element.ts';
 import { textareaElement } from '../textarea-element.ts';
 import { buttonClassName, buttonElement, suffixElement } from './components/button-element.ts';
 import { oauthList } from './components/oauth-list.ts';
-import {
-  anonymousSignin,
-  emailSignin,
-  getTelegramSigninParams,
-  verifyEmailSignin,
-  verifyTelegramSignin,
-} from './auth.api.ts';
+import { anonymousSignin, getTelegramSigninParams, verifyTelegramSignin } from './auth.api.ts';
 import { messages } from './auth.messages.ts';
 import { signInErrorText } from './sign-in-error.ts';
 import { prepareHandoff } from './auth.handoff.ts';
-import {
-  getProviders,
-  getTokenInvalidReason,
-  isCompleteToken,
-  persistEmail,
-  tokenStaysSignedIn,
-} from './auth.utils.ts';
+import { getProviders, getTokenInvalidReason, isCompleteToken } from './auth.utils.ts';
+import { createEmailSignin } from './email-signin.ts';
 import { oauthSignin } from './oauth-signin.ts';
-import { sha1Hex } from '../../common/sha1.ts';
-import type { User } from '../../common/types.ts';
 
 const USERNAME_PATTERN = String.raw`\s*[\p{L}\d_.\-][\p{L}\d _.\-]{1,62}[\p{L}\d_.\-]\s*`;
 const EMAIL_USERNAME_PATTERN = String.raw`\s*[\p{L}\d_\-][\p{L}\d _\-]{1,62}[\p{L}\d_\-]\s*`;
@@ -60,14 +43,13 @@ export function mountSignIn(root: HTMLElement) {
   /** why the last attempt failed: a token message's name or what it threw, null for none */
   let reason: unknown = null;
   let shown = false;
-  let telegramParams: { bot: string; token: string } | null = null;
-  let sentTo = '';
+  /** what the Telegram step shows, set before it is entered */
+  let telegramParams = { bot: '', token: '' };
   // whether the reader ticked "Stay signed in" on the form. It starts clear on every tab and every
   // opening, and nothing stores it. The token step reads the choice from the token instead
   let stay = false;
-  let verifying = false;
-  let signedIn = false;
   let destroyed = false;
+  const byEmail = createEmailSignin(signin);
 
   root.className = 'auth';
   const toggle = buttonElement({ className: 'auth-button' });
@@ -79,8 +61,6 @@ export function mountSignIn(root: HTMLElement) {
   root.append(toggle);
 
   let dropdown: ReturnType<typeof openDropdown> | null = null;
-  /** stops watching the cookie on the token step */
-  let stopWatching: (() => void) | null = null;
 
   render();
 
@@ -275,7 +255,7 @@ export function mountSignIn(root: HTMLElement) {
 
       placeChildren(box, !hasOAuth && !hasForm ? [noProviders, form] : [form]);
 
-      const stepWithBack = (view === 'telegram' && telegramParams !== null) || view === 'token';
+      const stepWithBack = view === 'telegram' || view === 'token';
       if (stepWithBack && !backParts) {
         backParts = makeBackRow();
       } else if (!stepWithBack) {
@@ -301,7 +281,7 @@ export function mountSignIn(root: HTMLElement) {
         token = null;
       }
 
-      if (view === 'telegram' && telegramParams !== null) {
+      if (view === 'telegram') {
         const props = { ...telegramParams, errorMessage: message, onSubmit: handleTelegramSubmit };
         if (telegram) {
           telegram.update(props);
@@ -421,87 +401,7 @@ export function mountSignIn(root: HTMLElement) {
     }
     dropdown?.draw();
 
-    watchToken(view === 'token');
-  }
-
-  /**
-   * The link in the email signs the browser in on a page of its own, and this frame shares that
-   * page's cookies wherever the browser lets it. A new XSRF cookie is the sign it happened:
-   * reading the cookie costs no request, so the user is loaded only once it has changed. A browser
-   * keeps a hidden tab's timers slow, so the check also runs when the reader comes back to it. That
-   * page also tells the open tabs, and then the user is loaded whatever the cookie reads: a browser
-   * may show it to this frame a little later.
-   */
-  function watchToken(on: boolean) {
-    if (!on) {
-      stopWatching?.();
-      stopWatching = null;
-      return;
-    }
-    if (stopWatching) {
-      return;
-    }
-
-    let seen = readXsrfToken(XSRF_COOKIE);
-
-    /** says whether it signed the reader in, which a check that finds that done already did not */
-    async function check(told: boolean): Promise<boolean> {
-      const current = readXsrfToken(XSRF_COOKIE);
-
-      if (verifying || signedIn || (!told && (!current || current === seen))) {
-        return false;
-      }
-
-      const previous = seen;
-      // a cookie that does not lead to a user is not looked at again
-      seen = current;
-      verifying = true;
-
-      try {
-        const user = await getSignedInUser();
-        signedIn = true;
-        // the link in the email signed in the account of the address typed here; a session from
-        // another tab is another account, and the address is not kept for it
-        if (sentTo && user.id === `email_${sha1Hex(sentTo)}`) {
-          persistEmail(sentTo);
-        }
-        signin(user);
-        return true;
-      } catch (e) {
-        // a refusal is the answer for this cookie, and the token from the email still works. A
-        // request that did not get through, on the network or at the rate limit, is made again on
-        // the next check
-        if (!(e instanceof RequestError && (e.code === 401 || e.code === 403))) {
-          seen = previous;
-        }
-        return false;
-      } finally {
-        verifying = false;
-      }
-    }
-
-    /** the check under way, which a notice waits for instead of making a second one beside it */
-    let checking: Promise<boolean> | null = null;
-    const run = (told: boolean) => {
-      checking ??= check(told).finally(() => {
-        checking = null;
-      });
-      return checking;
-    };
-    const look = () => {
-      run(false);
-    };
-
-    const timer = setInterval(look, 1000);
-    document.addEventListener('visibilitychange', look);
-    window.addEventListener('focus', look);
-    const stopTaking = takeSigninFirst(() => run(true));
-    stopWatching = () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', look);
-      window.removeEventListener('focus', look);
-      stopTaking();
-    };
+    byEmail.watchLink(view === 'token');
   }
 
   async function handleOauthClick(evt: MouseEvent) {
@@ -544,38 +444,6 @@ export function mountSignIn(root: HTMLElement) {
   }
 
   /**
-   * A confirmation token signs in once, so a second request with the same one is refused, and
-   * the events that can ask twice come before the form is disabled.
-   */
-  async function verifyToken(value: string) {
-    if (verifying || signedIn) {
-      return;
-    }
-    verifying = true;
-
-    try {
-      let user: User | null;
-      try {
-        user = await verifyEmailSignin(value, tokenStaysSignedIn(value));
-        persistEmail(sentTo);
-      } catch (e) {
-        // a token refused as used may be the one that signed this browser in: its first request
-        // went through and the user was not loaded after it. The session is what tells. It can
-        // also belong to another account signed in from another tab, so the address typed here
-        // is not kept for it
-        user = await getUser();
-        if (user === null) {
-          throw e;
-        }
-      }
-      signedIn = true;
-      signin(user);
-    } finally {
-      verifying = false;
-    }
-  }
-
-  /**
    * Signs in as soon as the field holds a whole token, the way the subscription form does. Text
    * that is not one yet is left alone, since it may still be typed, and the submit button
    * reports it.
@@ -583,7 +451,7 @@ export function mountSignIn(root: HTMLElement) {
   async function handleTokenInput(evt: Event) {
     const value = (evt.currentTarget as HTMLTextAreaElement).value.trim();
 
-    if (verifying) {
+    if (byEmail.confirming()) {
       return;
     }
     reason = null;
@@ -603,7 +471,7 @@ export function mountSignIn(root: HTMLElement) {
     loading = true;
     render();
     try {
-      await verifyToken(value);
+      await byEmail.confirm(value);
     } catch (e) {
       reason = e;
     }
@@ -641,8 +509,7 @@ export function mountSignIn(root: HTMLElement) {
         case 'email': {
           const address = data.get('email') as string;
           const name = (data.get('username') as string).trim();
-          sentTo = address;
-          await emailSignin(address, name, stay);
+          await byEmail.send(address, name, stay);
           view = 'token';
           break;
         }
@@ -653,7 +520,7 @@ export function mountSignIn(root: HTMLElement) {
             reason = invalid;
             break;
           }
-          await verifyToken(value);
+          await byEmail.confirm(value);
           break;
         }
         default:
@@ -674,16 +541,6 @@ export function mountSignIn(root: HTMLElement) {
     reason = null;
     render();
 
-    if (telegramParams === null) {
-      try {
-        telegramParams = await getTelegramSigninParams();
-      } catch (e) {
-        reason = e;
-        render();
-        return;
-      }
-    }
-
     try {
       const user = await verifyTelegramSignin(telegramParams.token);
       signin(user);
@@ -703,7 +560,7 @@ export function mountSignIn(root: HTMLElement) {
       if (destroyed) {
         return;
       }
-      watchToken(false);
+      byEmail.watchLink(false);
       dropdown?.close();
       dropdown = null;
       destroyed = true;
