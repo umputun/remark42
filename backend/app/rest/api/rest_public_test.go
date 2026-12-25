@@ -1446,6 +1446,7 @@ func TestRest_ChangeDropsTheSiteAndVoteOnlyWhatShowsIt(t *testing.T) {
 	id := addComment(t, store.Comment{Text: "voted", Locator: store.Locator{SiteID: "remark42", URL: post}}, ts)
 	showVote := []string{ // the author of the comment is provider1_dev, the user of devToken
 		"/api/v1/find?site=remark42&url=" + post,
+		"/api/v1/find?site=remark42", // the comments of the whole site
 		"/api/v1/info?site=remark42&url=" + post,
 		"/api/v1/rss/post?site=remark42&url=" + post,
 		"/api/v1/last/5?site=remark42",
