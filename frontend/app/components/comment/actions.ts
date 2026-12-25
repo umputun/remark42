@@ -32,6 +32,8 @@ export interface ActionsProps {
   editing: boolean | undefined;
   replying: boolean | undefined;
   editable: boolean;
+  /** the server takes a delete of the comment from its author; an admin deletes any */
+  deletable: boolean;
   /** when editing ends, in milliseconds; Infinity for never */
   editDeadline: number | undefined;
   onCopy: () => void;
@@ -121,6 +123,7 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
       editing,
       replying,
       editable,
+      deletable,
       editDeadline,
     } = props;
     const say = (name: keyof typeof messages) => intl.formatMessage(messages[name]);
@@ -165,7 +168,7 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
       }
       more.push(bannedUser || !block ? unblock : block.root);
     }
-    if ((currentUser && editDeadline !== undefined) || admin) {
+    if ((currentUser && deletable) || admin) {
       more.push(remove);
     }
 

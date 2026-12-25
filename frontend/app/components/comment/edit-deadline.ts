@@ -24,6 +24,14 @@ export function editDeadlineFor(comment: Pick<Comment, 'user' | 'time'>, reader:
   return deadline > Date.now() ? deadline : undefined;
 }
 
+/**
+ * How many replies keep a commenter from editing or deleting the comment: the server counts neither a deleted reply nor
+ * one held for a moderator
+ */
+export function lockingReplies(replies: readonly (Pick<Comment, 'delete' | 'pendingApproval'> | undefined)[]): number {
+  return replies.filter((reply) => reply && !reply.delete && !reply.pendingApproval).length;
+}
+
 /** Calls onPassed when the deadline it was given last passes. */
 export function deadlineTimer(onPassed: () => void) {
   let watched: number | undefined;
