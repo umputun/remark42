@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -412,6 +413,63 @@ func TestAuth_CommentPostedRightAfterSigningInStays(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "the comment posted while the thread was loading again went off the list "+
 		"when the older response arrived")
+}
+
+// TestAuth_SessionCookiesComeAfterTheSignInAnswer covers a sign-in whose cookies script cannot read yet when the widget
+// asks for the user, as WebKit sometimes has it. The backend refuses that request, and the widget has to ask again
+// instead of taking the refusal for the end of the session and clearing the cookies as they come
+func TestAuth_SessionCookiesComeAfterTheSignInAnswer(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+
+	// the sign-in is made outside the browser, which gets its answer without the cookies
+	session := make(chan []playwright.OptionalCookie, 1)
+	require.NoError(t, page.Route("**/auth/anonymous/login?**", func(route playwright.Route) {
+		req, err := http.NewRequest(http.MethodGet, strings.Replace(route.Request().URL(), baseURL, probeURL, 1), http.NoBody)
+		if err != nil {
+			t.Errorf("build the sign-in request: %v", err)
+			return
+		}
+		req.Header.Set("X-Real-IP", forwardedReaderIP(1, contextSeq.Add(1)))
+		resp, err := probeClient.Do(req)
+		if err != nil {
+			t.Errorf("sign in outside the browser: %v", err)
+			return
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Errorf("read the sign-in answer: %v", err)
+			return
+		}
+		cookies := make([]playwright.OptionalCookie, 0, 2)
+		for _, c := range resp.Cookies() {
+			cookies = append(cookies, playwright.OptionalCookie{Name: c.Name, Value: c.Value, URL: new(baseURL), HttpOnly: new(c.HttpOnly)})
+		}
+		session <- cookies
+		fulfillJSON(t, route, resp.StatusCode, string(body))
+	}))
+
+	// the cookies come once the backend has refused the first request for the user
+	var refused atomic.Bool
+	page.OnResponse(func(resp playwright.Response) {
+		if !strings.Contains(resp.URL(), "/api/v1/user?") || resp.Status() != http.StatusUnauthorized || refused.Swap(true) {
+			return
+		}
+		go func() {
+			if err := page.Context().AddCookies(<-session); err != nil {
+				t.Errorf("give the browser the cookies of the sign-in: %v", err)
+			}
+		}()
+	})
+
+	signInAnon(t, page, frame, anonName("latecookies"))
+	assert.True(t, refused.Load(), "the widget asked for the user with the cookies already there")
+
+	// the session is whole: a reload finds the reader signed in
+	assertSignedIn(t, page, reload(t, page))
 }
 
 // TestAuth_HostPageMessageDoesNotCloseTheDropdown covers #2139. Every message reaching the widget

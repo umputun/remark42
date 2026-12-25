@@ -116,14 +116,14 @@ async function responseError(res: Response): Promise<unknown> {
 }
 
 /**
- * Asks the API who is signed in, and leaves the session alone whatever the answer: no token from
- * memory is sent, and a refusal clears nothing. For a sign-in that is still settling, where a 401
- * that comes back late would clear the XSRF cookie the sign-in has just set, and a token in memory
- * may be another session's. The status says how it went; the user comes with a 2xx
+ * Asks the API who is signed in, and leaves the session alone whatever the answer: a refusal clears
+ * nothing. For a sign-in that is still settling, where a 401 that comes back late would clear the
+ * XSRF cookie the sign-in has just set. The status says how it went; the user comes with a 2xx
+ * @param withToken  whether the token in memory is sent, which may be another session's
  */
-export async function probeSignedInUser<T>(): Promise<{ status: number; user?: T }> {
+export async function probeSignedInUser<T>(withToken = false): Promise<{ status: number; user?: T }> {
   const url = requestURL(`${BASE_URL}${API_BASE}`, '/user', {}, siteId);
-  const res = await fetch(url, { headers: sessionHeaders(currentSession(), false) });
+  const res = await fetch(url, { headers: sessionHeaders(currentSession(), withToken) });
   if (!res.ok) {
     return { status: res.status };
   }
