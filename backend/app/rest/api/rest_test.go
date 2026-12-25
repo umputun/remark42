@@ -29,6 +29,7 @@ import (
 	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
 	cache "github.com/go-pkgz/lcw/v2"
+	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 	"github.com/go-pkgz/routegroup"
 	"github.com/stretchr/testify/assert"
@@ -1469,4 +1470,39 @@ func TestMain(m *testing.M) {
 		// it ends on its own, but a binary that finishes inside that window is reported as leaking
 		goleak.IgnoreAnyFunction("github.com/dlclark/regexp2/v2.runClock"),
 	)
+}
+
+// panickingEngine panics on the search every list of comments starts with, and on the details of a user
+type panickingEngine struct{ engine.Interface }
+
+func (panickingEngine) Find(engine.FindRequest) ([]store.Comment, error) { panic("oops") }
+
+func (panickingEngine) UserDetail(engine.UserDetailRequest) ([]engine.UserDetailEntry, error) {
+	panic("oops")
+}
+
+// a handler that panics is answered with 500, and the log has that status and a stack trace that names the handler
+func TestRest_PanicInTheRequestLog(t *testing.T) {
+	// the timeout is inside the request log on some routes and outside it on others
+	for _, tt := range []struct{ name, path, cred, handler string }{
+		{"open route", "/api/v1/find?site=remark42&url=https://radio-t.com/blah", "", "findCommentsCtrl"},
+		{"reader route", "/api/v1/email?site=remark42", devToken, "getEmailCtrl"},
+		{"admin route", "/api/v1/admin/user/user1?site=remark42", adminUmputunToken, "getUserInfoCtrl"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := &lockedBuffer{}
+			log.Setup(log.Out(logs), log.Err(logs))
+			t.Cleanup(func() { log.Setup() })
+			ts, srv := startupT(t)
+			srv.DataService.Engine = panickingEngine{srv.DataService.Engine}
+
+			_, code := call(t, http.MethodGet, ts.URL+tt.path, "", tt.cred)
+			require.Equal(t, http.StatusInternalServerError, code)
+
+			path, _, _ := strings.Cut(tt.path, "?")
+			assert.Regexp(t, `GET - `+path+`\S* - .+ - 500 `, logs.String())
+			assert.Contains(t, logs.String(), tt.handler, "the stack trace names the handler")
+			assert.Equal(t, 1, strings.Count(logs.String(), "request panic"), "the panic is reported once")
+		})
+	}
 }
