@@ -104,9 +104,11 @@ func (m *RestrictedWordsMatcher) Match(siteID, text string) bool {
 		return false
 	}
 
-	tokens := m.tokenize(text)
-	tokens = append(tokens, m.tokenize(visibleText(text))...)
-	tokens = append(tokens, m.tokenize(percentDecoded(text))...)
+	var tokens []string
+	for _, s := range []string{text, visibleText(text), percentDecoded(text)} {
+		tokens = append(tokens, m.tokenize(s)...)
+		tokens = append(tokens, m.tokenizeWithMarks(s)...)
+	}
 	trie := newWildcardTrie(restrictedWords...)
 
 	return slices.ContainsFunc(tokens, trie.check)
@@ -134,7 +136,10 @@ var tagStripper = bluemonday.StrictPolicy()
 // characters which are not displayed (soft hyphen, zero-width space and joiners, variation selectors) dropped.
 // Without it any markup or invisible character inside a word splits it in two tokens.
 func visibleText(commentHTML string) string {
-	text := html.UnescapeString(tagStripper.Sanitize(commentHTML))
+	return dropInvisible(html.UnescapeString(tagStripper.Sanitize(commentHTML)))
+}
+
+func dropInvisible(text string) string {
 	return strings.Map(func(r rune) rune {
 		// a format character is not displayed, except the few that are signs put before a number
 		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) &&
@@ -153,6 +158,14 @@ func (m *RestrictedWordsMatcher) tokenize(text string) []string {
 		tokens[i] = strings.ToLower(tokens[i])
 	}
 	return tokens
+}
+
+// tokenizeWithMarks splits text like tokenize, but keeps combining marks in the words. Hindi, Tamil, Thai and
+// other languages write vowels with them, so tokenize cuts such a word in pieces no restricted word matches.
+func (m *RestrictedWordsMatcher) tokenizeWithMarks(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	})
 }
 
 type wildcardTrie struct {
@@ -177,7 +190,7 @@ func (trie *wildcardTrie) addPattern(pattern string) {
 
 	node := trie
 
-	for _, r := range strings.ToLower(strings.TrimSpace(pattern)) {
+	for _, r := range strings.ToLower(strings.TrimSpace(dropInvisible(pattern))) {
 		if childNode, exists := node.children[r]; exists {
 			node = childNode
 			continue
