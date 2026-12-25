@@ -17,7 +17,6 @@ import (
 
 	"github.com/go-pkgz/auth/v2"
 	"github.com/go-pkgz/auth/v2/token"
-	cache "github.com/go-pkgz/lcw/v2"
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 	"github.com/golang-jwt/jwt/v5"
@@ -198,8 +197,7 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't load created comment", rest.ErrInternal)
 		return
 	}
-	s.cache.Flush(cache.Flusher(comment.Locator.SiteID).
-		Scopes(comment.Locator.URL, lastCommentsScope, comment.User.ID, comment.Locator.SiteID))
+	flushSite(s.cache, comment.Locator.SiteID)
 
 	s.announceCreated(finalComment, comment.PendingApproval)
 
@@ -344,7 +342,7 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope, user.ID))
+	flushSite(s.cache, locator.SiteID)
 
 	// a published comment the edit put on hold disappears from the page, so the admins are told about it as about
 	// a new held comment. Its readers see the new text once it is approved; a reply notification goes to them at a
@@ -480,7 +478,7 @@ func (s *private) voteCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't vote for comment", code)
 		return
 	}
-	s.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.URL, comment.User.ID, lastVotesScope))
+	flushVoted(s.cache, comment)
 	R.RenderJSON(w, R.JSON{"id": comment.ID, "score": comment.Score})
 }
 
