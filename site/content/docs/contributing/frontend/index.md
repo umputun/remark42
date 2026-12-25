@@ -126,7 +126,7 @@ from the repository root, or `deno task test` in `frontend` if you have deno ins
 
 The `unit` job in `ci-frontend.yml` runs the same task, and `release.yml` runs it again as a second gate. The task refuses any import that would have to be fetched, which is the point: a test that starts needing a package fails instead of quietly acquiring a dependency. It also fails when it finds no test file, so a renamed suffix cannot pass as a green run.
 
-Where a module mixes the two -- a part that both reads `sessionStorage` and computes something -- split the computation out and test that half here; `app/hooks/session-storage.ts` is kept apart for exactly this reason, and `app/state/loading.ts` takes the request it makes as an argument. A module that only reads the page's address, config or localStorage as it loads can be tested as it is, after importing `app/tests/browser-globals.ts`.
+Where a module mixes the two -- a part that both reads `localStorage` and computes something -- split the computation out and test that half here; `app/common/json-store.ts` takes the storage as an argument for exactly this reason, and `app/state/loading.ts` takes the request it makes as an argument. A module that only reads the page's address, config or localStorage as it loads can be tested as it is, after importing `app/tests/browser-globals.ts`.
 
 ## Notes
 

@@ -1,5 +1,5 @@
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
-import { getItem } from '../common/local-storage.ts';
+import { getJsonItem } from '../common/local-storage.ts';
 import type { User } from '../common/types.ts';
 
 /**
@@ -9,26 +9,18 @@ import type { User } from '../common/types.ts';
  * since the key is readable and writable by anything else on the page, and a shape that reaches
  * the caller unchecked would be spread over the comment list.
  */
-export function parseHiddenUsers(raw: string | null): Record<string, User> {
-  try {
-    const hiddenUsers: Record<string, User> = JSON.parse(raw || '{}');
-
-    // a list, a string or a null would all survive JSON.parse, and only a plain object can be
-    // indexed by user id the way the caller does
-    if (typeof hiddenUsers === 'object' && hiddenUsers !== null && !Array.isArray(hiddenUsers)) {
-      // an entry that is no user would throw where the users are listed
-      return Object.fromEntries(
-        Object.entries(hiddenUsers).filter(([, user]) => typeof user === 'object' && user !== null),
-      );
-    }
-  } catch (e) {
-    console.error('incorrect hidden user data in local storage', e);
+export function parseHiddenUsers(stored: unknown): Record<string, User> {
+  // a list, a string and a null are JSON too, and only a plain object can be indexed by user id the
+  // way the caller does
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) {
+    return {};
   }
 
-  return {};
+  // an entry that is no user would throw where the users are listed
+  return Object.fromEntries(Object.entries(stored).filter(([, user]) => typeof user === 'object' && user !== null));
 }
 
 /** The users this reader has hidden, as stored in the browser. */
 export function getHiddenUsers() {
-  return parseHiddenUsers(getItem(LS_HIDDEN_USERS_KEY));
+  return parseHiddenUsers(getJsonItem(LS_HIDDEN_USERS_KEY));
 }

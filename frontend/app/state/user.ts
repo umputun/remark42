@@ -3,7 +3,7 @@
 
 import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
-import { setItem } from '../common/local-storage.ts';
+import { setJsonItem } from '../common/local-storage.ts';
 import { dropSession } from '../common/session.ts';
 import type { BlockDuration, BlockedUser, Theme, User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
@@ -159,7 +159,7 @@ export function followHiddenUsersAcrossFrames(): void {
 }
 
 export function hideUser(user: User): void {
-  setItem(LS_HIDDEN_USERS_KEY, JSON.stringify({ ...getHiddenUsers(), [user.id]: user }));
+  setJsonItem(LS_HIDDEN_USERS_KEY, { ...getHiddenUsers(), [user.id]: user });
   change((s) => {
     addHidden(s, user);
     const theirs = Object.values(s.comments.allComments).filter((comment) => comment.user.id === user.id);
@@ -177,6 +177,6 @@ export function unhideUser(id: User['id']): void {
   if (Object.prototype.hasOwnProperty.call(hidden, id)) {
     delete hidden[id];
   }
-  setItem(LS_HIDDEN_USERS_KEY, JSON.stringify(hidden));
+  setJsonItem(LS_HIDDEN_USERS_KEY, hidden);
   change((s) => removeHidden(s, id));
 }

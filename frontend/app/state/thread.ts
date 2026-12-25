@@ -2,7 +2,7 @@
 
 import type { Comment } from '../common/types.ts';
 import { LS_COLLAPSE_KEY } from '../common/constants.ts';
-import { getJsonItem, setItem } from '../common/local-storage.ts';
+import { getJsonItem, setJsonItem } from '../common/local-storage.ts';
 import { siteId, url } from '../common/settings.ts';
 import { StaticStore } from '../common/static-store.ts';
 import { change, state } from './state.ts';
@@ -162,5 +162,5 @@ export function setCollapse(id: Comment['id'], collapsed: boolean): void {
   // after the fold is drawn: a browser that refuses to store it loses the fold on the next visit only
   const folded = Object.keys(state.collapsedThreads).filter((key) => state.collapsedThreads[key]);
   folded.push(...openedForLink);
-  setItem(LS_COLLAPSE_KEY, JSON.stringify(writeCollapsed(stored(), siteId, url, folded)));
+  setJsonItem(LS_COLLAPSE_KEY, writeCollapsed(stored(), siteId, url, folded));
 }

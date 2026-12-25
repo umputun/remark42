@@ -338,8 +338,8 @@ The count deno prints is not the number of tests: a top-level `describe` or `it`
 under "passed", and whatever is nested in it is a step.
 
 A module that mixes computation with browser state gets split instead of skipped:
-`app/hooks/session-storage.ts` holds the reading and writing the Telegram subscription keeps its
-link with. It takes the store as an argument instead of reading the `sessionStorage`
+`app/common/json-store.ts` holds the reading and writing of what the widget keeps in the browser. It
+takes the store as an argument instead of reading the `localStorage` or `sessionStorage`
 global, which is what lets a test hand it a plain object. The same goes for the paging and reload
 races in `app/state/loading.ts`, which takes the request for comments, the page size, the state
 and what changes it, and for the reader across frames in `app/state/reader-sync.ts`, which takes

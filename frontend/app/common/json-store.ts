@@ -1,5 +1,6 @@
 /**
- * Reading and writing JSON in a web storage, with the storage passed in.
+ * Reading and writing JSON in a web storage, with the storage passed in: localStorage by way of
+ * local-storage.ts, and the sessionStorage the Telegram subscription keeps its link in.
  *
  * Kept apart from local-storage.ts so it can be tested without a browser: that module binds
  * localStorage at import time, through a constant that probes it, so importing the file at all
@@ -27,7 +28,7 @@ export function readJson<T = unknown>(storage: JsonStore, key: string): T | null
 
     return JSON.parse(json);
   } catch (e) {
-    console.error(`remark42: error on read JSON from ${key} in localStorage`, e);
+    console.error(`remark42: error on read JSON from ${key} in browser storage`, e);
     return null;
   }
 }
@@ -35,13 +36,13 @@ export function readJson<T = unknown>(storage: JsonStore, key: string): T | null
 /**
  * Writes a value as JSON.
  *
- * Failure is reported and swallowed instead of thrown: everything kept here is a preference, and
- * losing one is not worth taking down the caller that was storing it.
+ * Failure is reported and swallowed instead of thrown: everything kept here can be lost, and
+ * losing it is not worth taking down the caller that was storing it.
  */
 export function writeJson<T = unknown>(storage: JsonStore, key: string, data: T): void {
   try {
     storage.setItem(key, JSON.stringify(data));
   } catch (e) {
-    console.error(`remark42: error on parse JSON from ${key} in localStorage`, e);
+    console.error(`remark42: error on write JSON to ${key} in browser storage`, e);
   }
 }
