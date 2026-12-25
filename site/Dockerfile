@@ -1,16 +1,18 @@
-FROM alpine:3.25 AS hugo
+# hugo runs on the platform of the machine that builds, whatever platform the image is for: the pages
+# are the same files for each
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS hugo
 
 ARG HUGO_VERSION=0.165.0
-ARG TARGETARCH
+ARG BUILDARCH
 
 # the extended build is glibc-linked and will not run on alpine; nothing here needs
 # sass or webp, so the plain static build is the one to use
 RUN apk add --no-cache ca-certificates \
-    && case "${TARGETARCH}" in \
+    && case "${BUILDARCH}" in \
          amd64) HUGO_ARCH=amd64 ;; \
          arm64) HUGO_ARCH=arm64 ;; \
-         "") echo "TARGETARCH is empty; build with buildkit" >&2; exit 1 ;; \
-         *) echo "unsupported arch ${TARGETARCH}" >&2; exit 1 ;; \
+         "") echo "BUILDARCH is empty; build with buildkit" >&2; exit 1 ;; \
+         *) echo "unsupported arch ${BUILDARCH}" >&2; exit 1 ;; \
        esac \
     && HUGO_TAR="hugo_${HUGO_VERSION}_linux-${HUGO_ARCH}.tar.gz" \
     && BASE="https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}" \
