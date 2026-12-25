@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 	"github.com/stretchr/testify/assert"
@@ -319,6 +320,45 @@ func TestTelegramSub_AFailedCheckIsClearedByASuccessfulOne(t *testing.T) {
 	waitVisible(t, frame.Locator(`text=You have subscribed to Telegram updates`))
 	waitHidden(t, errorMessage,
 		"the panel kept the failed check message beside the confirmation of the one that worked")
+}
+
+// TestTelegramSub_ClosedPanelStillLearnsOfTheSubscription covers a reader who subscribed in another tab and closes the
+// panel before the server says so: the line under the form has to follow the answer all the same
+func TestTelegramSub_ClosedPanelStillLearnsOfTheSubscription(t *testing.T) {
+	page := newPage(t)
+	frame := openURL(t, page, threadURLOn(t, telegramURL))
+	tgSignIn(t, page, frame, tgReaderID(t), "Closing Reader")
+	frame = clearTelegramSubscription(t, page)
+
+	asked, release := make(chan struct{}), make(chan struct{})
+	var askOnce, releaseOnce sync.Once
+	answer := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(answer)
+	require.NoError(t, page.Route("**/api/v1/telegram/subscribe**", func(route playwright.Route) {
+		askOnce.Do(func() { close(asked) })
+		go func() {
+			<-release
+			_ = route.Fulfill(playwright.RouteFulfillOptions{
+				Status: new(http.StatusConflict), Body: `{"code":0,"details":"already subscribed","error":"already subscribed"}`,
+				ContentType: new("application/json"),
+			})
+		}()
+	}))
+
+	control := frame.Locator(`[title="Subscribe by Telegram"]`)
+	panel := frame.Locator(".subscribe-by-telegram")
+	require.NoError(t, control.Click())
+	waitVisible(t, panel)
+	select {
+	case <-asked:
+	case <-time.After(waitTimeout):
+		require.FailNow(t, "the panel asked the server for nothing")
+	}
+	require.NoError(t, control.Click())
+	waitHidden(t, panel, "the panel did not close")
+
+	answer()
+	waitVisible(t, frame.Locator("text=Replies to your comments come by Telegram"))
 }
 
 // TestTelegramSub_ThePanelSaysItIsWorking covers the loading indicator, which every other case

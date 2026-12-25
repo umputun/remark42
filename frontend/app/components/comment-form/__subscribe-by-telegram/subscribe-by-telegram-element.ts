@@ -208,11 +208,12 @@ function telegramForm(slot: HTMLElement, user: User | null) {
     }
     try {
       const link = await requestTelegramLink();
-      if (destroyed) {
-        return false;
-      }
+      // the line under the form says so even when the panel was closed meanwhile
       if (!link) {
         setStep('subscribed');
+        return false;
+      }
+      if (destroyed) {
         return false;
       }
       setLink(link);
