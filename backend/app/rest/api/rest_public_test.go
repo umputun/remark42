@@ -1234,27 +1234,12 @@ func TestRest_LoadPictureRejectsControlCharsInSegment(t *testing.T) {
 func TestRest_LoadPictureDefenseHeaders(t *testing.T) {
 	ts, _ := startupT(t)
 
-	// upload a real PNG via /api/v1/picture
-	bodyBuf, contentType := multipartFile(t, "picture.png", gopherPNG())
-
+	id := uploadGopher(t, ts.URL, "picture.png")
 	client := http.Client{}
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/v1/picture?site=remark42", ts.URL), bodyBuf)
-	require.NoError(t, err)
-	req.Header.Add("Content-Type", contentType)
-	req.Header.Add("X-JWT", devToken)
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	m := map[string]string{}
-	require.NoError(t, json.Unmarshal(body, &m))
-	require.NotEmpty(t, m["id"])
 
 	// fetch the picture and assert defense headers
-	resp, err = http.Get(fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, m["id"]))
+	resp, err := http.Get(fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, id))
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -1271,7 +1256,7 @@ func TestRest_LoadPictureDefenseHeaders(t *testing.T) {
 	// strings.Contains(header, etag) and would have returned true here.
 	require.True(t, len(realEtag) > 4)
 	substringMatch := "prefix-" + realEtag + "-suffix"
-	req2, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, m["id"]), http.NoBody)
+	req2, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, id), http.NoBody)
 	require.NoError(t, err)
 	req2.Header.Set("If-None-Match", substringMatch)
 	resp2, err := client.Do(req2)
@@ -1281,7 +1266,7 @@ func TestRest_LoadPictureDefenseHeaders(t *testing.T) {
 		"strict etag matcher must NOT 304 when real etag appears only as a substring of If-None-Match; got %q vs real %q", substringMatch, realEtag)
 
 	// sanity: the exact real etag DOES validate
-	req3, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, m["id"]), http.NoBody)
+	req3, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, id), http.NoBody)
 	require.NoError(t, err)
 	req3.Header.Set("If-None-Match", realEtag)
 	resp3, err := client.Do(req3)

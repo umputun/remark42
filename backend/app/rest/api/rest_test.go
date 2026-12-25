@@ -1395,10 +1395,40 @@ func multipartFile(t *testing.T, name string, content io.Reader) (body *bytes.Bu
 	return body, w.FormDataContentType()
 }
 
+// uploadPicture posts img as the "file" field of POST /picture, signed in as the dev user
+func uploadPicture(t *testing.T, url string, img io.Reader) *http.Response {
+	t.Helper()
+	return uploadPictureAs(t, url, devToken, "picture.png", img)
+}
+
+// uploadPictureAs is uploadPicture with the session token tkn and the file name name
+func uploadPictureAs(t *testing.T, url, tkn, name string, img io.Reader) *http.Response {
+	t.Helper()
+	bodyBuf, contentType := multipartFile(t, name, img)
+	req, err := http.NewRequest(http.MethodPost, url+"/api/v1/picture?site=remark42", bodyBuf)
+	require.NoError(t, err)
+	req.Header.Add("Content-Type", contentType)
+	resp, err := sendReq(req, tkn)
+	require.NoError(t, err)
+	return resp
+}
+
+// uploadGopher uploads gopherPNG under the file name name, signed in as the dev user, and returns the id of the picture
+func uploadGopher(t *testing.T, url, name string) (id string) {
+	t.Helper()
+	resp := uploadPictureAs(t, url, devToken, name, gopherPNG())
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	m := map[string]string{}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&m))
+	require.NotEmpty(t, m["id"])
+	return m["id"]
+}
+
 // sendReq sends r with tkn, if any, as the X-JWT header. It is for a request with headers of its own
 // or an answer whose headers are checked; call covers the rest
 func sendReq(r *http.Request, tkn string) (*http.Response, error) {
-	client := http.Client{Timeout: 5 * time.Second}
+	client := http.Client{Timeout: waitTimeout}
 	defer client.CloseIdleConnections()
 	if tkn != "" {
 		r.Header.Set("X-JWT", tkn)

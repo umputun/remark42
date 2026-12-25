@@ -125,24 +125,6 @@ func TestRest_SavePictureNotMultipart(t *testing.T) {
 		Code: 2}, e, "the parser error is sent as it is")
 }
 
-// uploadPicture posts img as the "file" field of POST /picture, signed in as the dev user
-func uploadPicture(t *testing.T, url string, img io.Reader) *http.Response {
-	t.Helper()
-	return uploadPictureAs(t, url, devToken, img)
-}
-
-// uploadPictureAs posts img as the "file" field of POST /picture with the session token tkn
-func uploadPictureAs(t *testing.T, url, tkn string, img io.Reader) *http.Response {
-	t.Helper()
-	bodyBuf, contentType := multipartFile(t, "picture.png", img)
-	req, err := http.NewRequest(http.MethodPost, url+"/api/v1/picture?site=remark42", bodyBuf)
-	require.NoError(t, err)
-	req.Header.Add("Content-Type", contentType)
-	resp, err := sendReq(req, tkn)
-	require.NoError(t, err)
-	return resp
-}
-
 func TestRest_VoteSameIP(t *testing.T) {
 	ts, srv := startupT(t, func(srv *Rest) { srv.DataService.RestrictSameIPVotes.Enabled = true })
 
