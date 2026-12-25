@@ -979,11 +979,60 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 			"the moderation actions are out of order, wanted %v, got %v", want, labels)
 	}
 
-	// the label switches, which is the render branch under test. It says nothing about the
-	// clipboard: copyComment sets isCopied outside its own catch, so the label appears whether the
-	// write succeeded or threw
+	// the label switches, which is the render branch under test. It says nothing about the clipboard,
+	// since it appears whether the write succeeded or threw: what is written is for
+	// TestComment_CopyWritesTheNameTheTimeAndTheShownText
 	require.NoError(t, additional.Locator(`button:has-text("Copy")`).Click())
 	waitVisible(t, additional.Locator(`button:has-text("Copied!")`))
+}
+
+// TestComment_CopyWritesTheNameTheTimeAndTheShownText covers what Copy puts on the clipboard, which the
+// Copied! label does not tell: the author, the time as the header words it, and the text as the reader
+// sees it, without its Markdown. A folded comment shows no text, and its copy has none. The clipboard and its
+// items are stood in for: the suite's pages come over plain http, where a browser has neither
+func TestComment_CopyWritesTheNameTheTimeAndTheShownText(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		window.ClipboardItem = class { constructor(parts) { this.parts = parts; } };
+		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+			write: async ([item]) => { window.copied = await item.parts['text/plain'].text(); },
+		} });
+	`)}))
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+
+	text := "copied " + runID
+	posted := postCommentMatching(t, frame, text+" with **bold** words", text)
+	name, err := pollText(posted.Locator(".comment-username"))
+	require.NoError(t, err)
+	when, err := pollText(posted.Locator(".comment-time"))
+	require.NoError(t, err)
+
+	copied := func(article playwright.Locator, want, msg string) {
+		t.Helper()
+		require.NoError(t, article.Locator(`.comment-actions-additional button:has-text("Copy")`).Click())
+		waitVisible(t, article.Locator(`button:has-text("Copied!")`))
+		got, evalErr := article.Evaluate(`(el) => el.ownerDocument.defaultView.copied`, nil)
+		require.NoError(t, evalErr)
+		assert.Equal(t, want, strings.TrimSpace(fmt.Sprint(got)), msg)
+	}
+	copied(posted, name+" "+when+"\n"+text+" with bold words", "the copy of a comment")
+	id, err := posted.GetAttribute("id")
+	require.NoError(t, err)
+
+	// only a comment with a reply folds
+	require.NoError(t, actions(frame, text).Locator(`button:has-text("Reply")`).Click())
+	reply := "answer to the copy " + runID
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+	article := frame.Locator("article#" + id)
+	require.NoError(t, frame.Locator(`[role="listitem"]:has(> article#`+id+`) > button.thread-collapse-button`).Click())
+	waitVisible(t, article.Locator(".comment-collapsed-note"))
+	// Copied! turns back to Copy after three seconds
+	waitVisible(t, article.Locator(`.comment-actions-additional button:text-is("Copy")`))
+	copied(article, name+" "+when, "the copy of a folded comment")
 }
 
 // TestComment_AdminViewWrapsCleanlyOnAPhone covers #746: on a 320px phone the moderation actions do not

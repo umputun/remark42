@@ -5,10 +5,9 @@
 import { element, FOCUSABLE, focusLost, placeChildren, setAttributes, setUnavailable } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { getUserWebsite, removeUserWebsite, setMyWebsite } from '../../common/api.ts';
-import { inlineConfirm } from '../../common/settings.ts';
 import { extractErrorMessageFromResponse, RequestError } from '../../utils/errorUtils.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
-import { mountConfirmDialog } from '../confirm-dialog/confirm-dialog.ts';
+import { questions } from '../confirm-dialog/questions.ts';
 import { inputElement } from '../input/input-element.ts';
 import { displayWebsite, safeWebsite } from './website-url.ts';
 
@@ -28,7 +27,6 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
   // the website came, so the form changes what is stored and not what failed to load
   let loaded = false;
   let editing = false;
-  let asking = false;
   let saving = false;
   let error = '';
   // the address was refused, not the request that carried it
@@ -88,40 +86,14 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
   const moderate = buttonElement({ kind: 'link', size: 'xs', className: 'profile-website-toggle' });
   moderate.textContent = say('remove');
   moderate.addEventListener('click', () => {
-    if (saving) {
-      return;
+    if (!saving) {
+      question.ask(say('removeQuestion'), () => change(() => removeUserWebsite(props.userId).then(() => '')));
     }
-    // iOS Safari blocks window.confirm inside an iframe, which inline_confirm is for
-    if (!inlineConfirm) {
-      if (window.confirm(say('removeQuestion'))) {
-        moderateWebsite();
-      }
-      return;
-    }
-    asking = true;
-    render();
-    question.focus();
   });
-  const questionBox = element('div');
-  const question = mountConfirmDialog(questionBox, {
-    message: say('removeQuestion'),
-    onConfirm: () => {
-      asking = false;
-      moderateWebsite();
-    },
-    onCancel: () => {
-      asking = false;
-      render();
-      keepFocus();
-    },
-  });
+  const question = questions(root, render, () => keepFocus(moderate));
 
   function store(next: string) {
     change(() => setMyWebsite(next.trim()).then((res) => res.website));
-  }
-
-  function moderateWebsite() {
-    change(() => removeUserWebsite(props.userId).then(() => ''));
   }
 
   /** runs the request, which gives the website as stored after it, and shows that, or why it failed */
@@ -146,10 +118,16 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
     keepFocus();
   }
 
-  /** the pressed button may be gone: the focus goes to what took its place, or to the first control of the profile */
-  function keepFocus() {
+  /**
+   * the pressed button may be gone: the focus goes to `control` while it is on the page, else to what took the
+   * button's place, or to the first control of the profile
+   */
+  function keepFocus(control?: HTMLElement) {
     if (focusLost(document)) {
-      (root.querySelector<HTMLElement>(FOCUSABLE) ?? document.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+      const next = control?.isConnected
+        ? control
+        : root.querySelector<HTMLElement>(FOCUSABLE) ?? document.querySelector<HTMLElement>(FOCUSABLE);
+      next?.focus();
     }
   }
 
@@ -180,7 +158,7 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
       toggle.textContent = say(href ? 'edit' : 'add');
       parts.push(toggle);
     } else if (props.isAdmin && href) {
-      parts.push(asking ? questionBox : moderate);
+      parts.push(question.place() ?? moderate);
       if (error) {
         parts.push(errorText);
       }

@@ -167,6 +167,7 @@ func TestWebsite_AdminRemovesIt(t *testing.T) {
 	assert.Contains(t, mustText(t, question), "Remove this user's website?")
 	require.NoError(t, question.Locator(`button:has-text("Cancel")`).Click())
 	waitHidden(t, question, "Cancel did not close the question")
+	assert.Equal(t, "in", focusIn(t, remove), "the keyboard did not go back to the control that asked")
 	waitVisible(t, link)
 	status, body := pageFetch(t, admin, http.MethodGet, lookup, nil)
 	require.Equal(t, http.StatusOK, status)

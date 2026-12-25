@@ -8,36 +8,22 @@ import { defineMessages, intl } from '../../common/intl.ts';
 import { optionalPart } from '../../common/optional-part.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { StaticStore } from '../../common/static-store.ts';
-import { inlineConfirm } from '../../common/settings.ts';
-import { copy } from '../../common/copy.ts';
 import { deadlineTimer } from '../../common/deadline-timer.ts';
 import { sizeImages } from '../../common/sized-images.ts';
-import {
-  type BlockTTL,
-  type Comment as CommentData,
-  CommentMode,
-  type PostInfo,
-  type User,
-} from '../../common/types.ts';
+import { type Comment as CommentData, CommentMode, type PostInfo, type User } from '../../common/types.ts';
 import * as comments from '../../state/comments.ts';
 import { setCollapse } from '../../state/thread.ts';
 import * as users from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { type CommentFormProps, mountCommentForm } from '../comment-form/comment-form-element.ts';
-import { getBlockingDurations } from './getBlockingDurations.ts';
-import { commentAddress, commentHeader, localDatetime } from './comment-header.ts';
+import { commentAddress, commentHeader } from './comment-header.ts';
 import { editDeadlineFor } from './edit-deadline.ts';
 import { returnFocus } from './return-focus.ts';
 import { isSchemaItem, SCHEMA_COMMENT } from './schema-item.ts';
-import { type ActionsProps, mountActions } from './actions.ts';
-import { mountConfirmDialog } from '../confirm-dialog/confirm-dialog.ts';
+import { mountActions } from './actions.ts';
+import { questions } from '../confirm-dialog/questions.ts';
 import { mountSubscriptionOffer } from '../subscription-offer/subscription-offer.ts';
 import { closeSubscriptionOffer, declineSubscriptionOffer } from '../../state/subscription-offer.ts';
-
-// how long Copy shows that the text was copied, and how long a pick of a blocking period waits
-// for the select to settle before it asks
-const COPIED_MS = 3000;
-const BLOCK_WAIT_MS = 100;
 
 export interface CommentProps {
   data: CommentData;
@@ -71,8 +57,6 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   let props = initial;
   let destroyed = false;
 
-  // the comment's own state, kept across redraws
-  let isCopied = false;
   // the reader is taken from the props the deadline is computed for: a comment stays mounted while
   // the reader signs in or out, and that is exactly when the two differ
   let editDeadline = editDeadlineFor(props.data, props.user);
@@ -82,9 +66,6 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   });
   /** the class last written on the article, which a redraw writes again only when it changes */
   let drawnClass: string | undefined;
-
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  let blockTimer: ReturnType<typeof setTimeout> | undefined;
 
   const say = (name: keyof typeof messages, values: Record<string, string> = {}) =>
     intl.formatMessage(messages[name], values) as string;
@@ -110,15 +91,17 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const text = element('div', { class: 'comment-text raw-content', dir: 'auto' });
   let textHtml: string | undefined;
 
+  const question = questions(root, render, restoreFocus);
   const actions = optionalPart(
-    (node) => mountActions(node, actionsProps()),
+    (node) =>
+      mountActions(node, actionsProps(), {
+        onReply: toggleReplying,
+        onEdit: toggleEditing,
+        ask: question.ask,
+        // a collapsed comment does not show its text
+        shownText: () => text.isConnected ? (text.textContent ?? '') : '',
+      }),
     (part) => part.update(actionsProps()),
-  );
-  /** the question asked inline, with the action it guards and the control the reader asked it from */
-  let confirmation: { message: string; action: () => unknown; opener: HTMLElement | null } | undefined;
-  const dialog = optionalPart(
-    (node) => mountConfirmDialog(node, dialogProps()),
-    (part) => part.update(dialogProps()),
   );
   const offer = optionalPart(
     (node) => mountSubscriptionOffer(node, offerProps(), { onClose: closeOffer, onDecline: declineOffer }),
@@ -168,129 +151,19 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     }
   }
 
-  /**
-   * runs the action once the reader agrees to the question: in a dialog under the actions when the site sets
-   * inline_confirm, since iOS Safari blocks window.confirm inside an iframe, and with window.confirm otherwise
-   */
-  function confirmThen(message: string, action: () => unknown) {
-    if (!inlineConfirm) {
-      if (window.confirm(message)) {
-        action();
-      }
-      return;
-    }
-    // Safari does not focus a button on a click, so a control outside this comment is no opener
-    const active = root.ownerDocument.activeElement;
-    const opener = active instanceof HTMLElement && root.contains(active) && !dialog.root()?.contains(active)
-      ? active
-      : confirmation?.opener ?? null;
-    confirmation = { message, action, opener };
-    render();
-    // a question that replaces a pending one takes the keyboard again
-    dialog.part()?.focus();
-  }
-
-  function answerConfirmation(agreed: boolean) {
-    const asked = confirmation;
-    if (!asked) {
-      return;
-    }
-    // the dialog goes before the action runs, as hiding a user takes this comment off the page
-    confirmation = undefined;
-    render();
-    restoreFocus(asked.opener);
-    if (agreed) {
-      // the action can take the opener away when it lands, as a delete or a hide does
-      void Promise.resolve(asked.action()).finally(() => restoreFocus(asked.opener));
-    }
-  }
-
   function restoreFocus(opener: HTMLElement | null) {
     if (!destroyed) {
       returnFocus(root, opener, actions.root());
     }
   }
 
-  function togglePin() {
-    const value = !props.data.pin;
-    confirmThen(say(value ? 'pinComment' : 'unpinComment'), () => comments.setPinState(props.data.id, value));
-  }
-
   function toggleVerify() {
     const value = !props.data.user.verified;
     const { id, name } = props.data.user;
-    confirmThen(
+    question.ask(
       say(value ? 'verifyUser' : 'unverifyUser', { userName: name }),
       () => users.setVerifiedStatus(id, value),
     );
-  }
-
-  function blockUser(ttl: BlockTTL) {
-    // the select reports a pick at once, and the question waits for it to settle
-    clearTimeout(blockTimer);
-    blockTimer = setTimeout(() => {
-      const { user: author } = props.data;
-      const blockDuration = getBlockingDurations().find((el) => el.value === ttl);
-      // the placeholder option has no duration
-      if (!blockDuration) {
-        return;
-      }
-      // only the first letter is lowered, so the label reads mid-sentence while languages that
-      // capitalise nouns, such as German, keep them capitalised
-      const duration = blockDuration.label;
-      // a permanent block deletes the author's comments on the site too, which the question says
-      const question = ttl === 'permanently'
-        ? say('blockUserPermanently', { userName: author.name })
-        : say('blockUser', {
-          userName: author.name,
-          duration: duration.charAt(0).toLowerCase() + duration.slice(1),
-        });
-      confirmThen(question, () => users.blockUser(author.id, author.name, ttl));
-    }, BLOCK_WAIT_MS);
-  }
-
-  function unblockUser() {
-    const { user: author } = props.data;
-    confirmThen(say('unblockUser', { userName: author.name }), () => users.unblockUser(author.id));
-  }
-
-  function deleteComment() {
-    confirmThen(say('deleteMessage'), () => {
-      setReplyEditState(CommentMode.None);
-      return comments.removeComment(props.data.id);
-    });
-  }
-
-  function toggleApprove() {
-    const { data } = props;
-    comments.approveComment(data.id, data.text, Boolean(data.pendingApproval));
-  }
-
-  function hideUser() {
-    const author = props.data.user;
-    confirmThen(say('hideUserComments', { userName: author.name }), () => users.hideUser(author));
-  }
-
-  async function copyComment() {
-    const { name } = props.data.user;
-    const when = localDatetime(new Date(props.data.time));
-    // the text as shown, which a collapsed comment does not show
-    const content = text.isConnected ? (text.textContent ?? '') : '';
-    try {
-      await copy(`${name} ${when}\n${content}`);
-    } catch (e) {
-      console.log(e);
-    }
-    if (destroyed) {
-      return;
-    }
-    isCopied = true;
-    render();
-    clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
-      isCopied = false;
-      render();
-    }, COPIED_MS);
   }
 
   function formProps(): CommentFormProps {
@@ -375,47 +248,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     }
   }
 
-  function actionsProps(): ActionsProps {
-    const admin = isAdmin();
-    const editing = props.editMode === CommentMode.Edit;
-    return {
-      admin,
-      pinned: props.data.pin,
-      copied: isCopied,
-      pendingApproval: props.data.pendingApproval,
-      premoderation: StaticStore.config.premoderation,
-      deleted: props.data.delete,
-      editing,
-      replying: props.editMode === CommentMode.Reply,
-      // the server takes no edit of a deleted comment, and a commenter's neither on a read-only post nor
-      // under a reply. An editor already open keeps its Cancel
-      editable: editDeadline !== undefined && (editing || (!props.data.delete &&
-        (props.repliesCount === 0 || (admin && Boolean(StaticStore.config.admin_edit))) &&
-        (!props.post_info?.read_only || admin))),
-      // a read-only post still lets commenters delete what they may no longer edit. The button outlives the
-      // comment, so the keyboard focus stays on it
-      deletable: editDeadline !== undefined && props.repliesCount === 0,
-      editDeadline,
-      readOnly: props.post_info?.read_only,
-      onToggleReplying: toggleReplying,
-      currentUser: isCurrentUser(),
-      bannedUser: props.isUserBanned,
-      onCopy: () => copyComment(),
-      onTogglePin: togglePin,
-      onToggleEditing: toggleEditing,
-      onDelete: deleteComment,
-      onHideUser: hideUser,
-      onBlockUser: blockUser,
-      onUnblockUser: unblockUser,
-      onToggleApprove: toggleApprove,
-    };
-  }
-
-  const dialogProps = () => ({
-    message: confirmation?.message ?? '',
-    onConfirm: () => answerConfirmation(true),
-    onCancel: () => answerConfirmation(false),
-  });
+  const actionsProps = () => ({ ...props, editDeadline });
 
   function render() {
     if (!destroyed) {
@@ -537,7 +370,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       actions.place(inThread && !(props.collapsed && o.delete)),
       // a question is asked under the actions, or in place of them where the comment shows none, as a pinned copy
       // does, whose verification badge still asks
-      dialog.place(confirmation !== undefined),
+      question.place(),
       // the offer of a subscription stands under the comment the reader has just posted
       offer.place(inThread && Boolean(props.subscriptionOffer) && !props.collapsed && !o.delete),
     ];
@@ -568,8 +401,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     header.destroy();
     actions.destroy();
     // a question pending on a comment that goes away, as one of a hidden author does, is dropped with it
-    confirmation = undefined;
-    dialog.destroy();
+    question.drop();
     form.destroy();
     opened = undefined;
     offer.destroy();
@@ -586,31 +418,14 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     destroy() {
       destroyed = true;
       deadline.stop();
-      clearTimeout(copiedTimer);
-      clearTimeout(blockTimer);
       destroyParts();
     },
   };
 }
 
 const messages = defineMessages({
-  deleteMessage: { id: 'comment.delete-message', defaultMessage: 'Do you really want to delete this comment?' },
-  hideUserComments: {
-    id: 'comment.hide-user-comment',
-    defaultMessage: 'Do you want to hide all comments by {userName}?',
-  },
-  pinComment: { id: 'comment.pin-comment', defaultMessage: 'Do you want to pin this comment?' },
-  unpinComment: { id: 'comment.unpin-comment', defaultMessage: 'Do you want to unpin this comment?' },
   verifyUser: { id: 'comment.verify-user', defaultMessage: 'Do you want to verify {userName}?' },
   unverifyUser: { id: 'comment.unverify-user', defaultMessage: 'Do you want to unverify {userName}?' },
-  blockUser: { id: 'comment.block-user', defaultMessage: 'Do you want to block {userName} {duration}?' },
-  // the settings list asks the same, in the same words
-  blockUserPermanently: {
-    id: 'settings.block-user-permanently',
-    defaultMessage:
-      'Do you want to block {userName} permanently? A permanent block deletes all of their comments on this site.',
-  },
-  unblockUser: { id: 'comment.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
   deletedComment: { id: 'comment.deleted-comment', defaultMessage: 'This comment was deleted' },
   hiddenComment: { id: 'comment.hidden-comment', defaultMessage: 'Comment by a user you have hidden' },
   collapsedComment: { id: 'comment.collapsed', defaultMessage: 'Collapsed. Show the comment' },
