@@ -257,10 +257,11 @@ func (s *Rest) Shutdown() {
 
 // timeout is R.Timeout with the handler it runs counted by Shutdown's wait as well. R.Timeout runs the handler
 // on a goroutine of its own and returns once the request is canceled, so counting only the outer request would
-// let the stores close under a store write still in progress behind it
+// let the stores close under a store write still in progress behind it. A panic is recovered on that goroutine,
+// whose stack names the handler
 func (s *Rest) timeout(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return R.Timeout(d)(s.requests.track(next))
+		return R.Timeout(d)(s.requests.track(recoverer(log.Default())(next)))
 	}
 }
 
@@ -404,7 +405,12 @@ func (s *Rest) routes() http.Handler {
 	ipFn := func(ip string) string { return store.HashValue(ip, s.SharedSecret)[:12] } // logger uses it for anonymization
 	// request urls and bodies carry email addresses (email login, subscription) and tokens, the log hides both
 	reqLog := logger.Log(rest.MaskedLog{L: log.Default()})
-	logInfoWithBody := logger.New(reqLog, logger.WithBody, logger.IPfn(ipFn), logger.Prefix("[INFO]")).Handler
+	// a panic is recovered inside the request log, which then has the 500 it is answered with
+	logRequests := func(opts ...logger.Option) func(http.Handler) http.Handler {
+		l := logger.New(append([]logger.Option{reqLog, logger.IPfn(ipFn)}, opts...)...)
+		return func(h http.Handler) http.Handler { return l.Handler(recoverer(log.Default())(h)) }
+	}
+	logInfoWithBody := logRequests(logger.WithBody, logger.Prefix("[INFO]"))
 
 	authHandler, avatarHandler := s.Authenticator.Handlers()
 
@@ -422,7 +428,7 @@ func (s *Rest) routes() http.Handler {
 		r.Use(noCORS, sessionCookies)
 		r.Use(s.timeout(handoffStatusWait + 10*time.Second))
 		// without the body, which carries the verifier that redeems a sign-in
-		r.Use(logger.New(reqLog, logger.IPfn(ipFn), logger.Prefix("[INFO]")).Handler, rejectEmbedded, rateLimiter(2), R.NoCache)
+		r.Use(logRequests(logger.Prefix("[INFO]")), rejectEmbedded, rateLimiter(2), R.NoCache)
 		r.HandleFunc("GET /start", ho.startCtrl)
 		r.HandleFunc("GET /done", ho.doneCtrl)
 		r.HandleFunc("POST /status", ho.statusCtrl)
@@ -585,7 +591,7 @@ func (s *Rest) routes() http.Handler {
 		rauth.Use(s.timeout(10 * time.Second))
 		rauth.Use(rateLimiter(s.updateLimiter()))
 		rauth.Use(authMiddleware.Auth, rejectAnonUser, matchSiteID, subscribersOnly(s.SubscribersOnly))
-		rauth.Use(logger.New(reqLog, logger.Prefix("[DEBUG]"), logger.IPfn(ipFn)).Handler)
+		rauth.Use(logRequests(logger.Prefix("[DEBUG]")))
 		rauth.HandleFunc("POST /picture", s.privRest.savePictureCtrl)
 	})
 
