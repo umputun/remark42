@@ -1,8 +1,5 @@
-/**
- * The seconds left until a moment, as text such as `42s`, counting down once a second. When it
- * reaches zero it stops and calls onTimePassed, once per moment it was given.
- */
-export function countdown(onTimePassed: () => void) {
+/** The seconds left until a moment, as text such as `42s`, counting down once a second to zero. */
+export function countdown() {
   const text = document.createTextNode('');
   let timestamp: number | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -12,7 +9,6 @@ export function countdown(onTimePassed: () => void) {
     text.data = `${left}s`;
     if (left === 0) {
       stop();
-      onTimePassed();
     }
   }
 

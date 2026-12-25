@@ -46,8 +46,6 @@ export interface ActionsProps {
   onUnblockUser: () => void;
   /** approves or rejects the comment */
   onToggleApprove: () => void;
-  /** the edit deadline has passed */
-  onDisableEditing: () => void;
 }
 
 /** @param root  an empty element; its attributes and children are this component's */
@@ -67,7 +65,7 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
   };
   const reply = link();
   const edit = link();
-  const timeLeft = countdown(() => props.onDisableEditing());
+  const timeLeft = countdown();
   const timer = element(
     'span',
     {
@@ -179,7 +177,6 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
     }
     placeChildren(root, top);
 
-    // last, since reaching the deadline calls back into the caller
     if (counting) {
       timeLeft.countTo(editDeadline as number);
     } else {

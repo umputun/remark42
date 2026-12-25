@@ -10,6 +10,7 @@ import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts'
 import { StaticStore } from '../../common/static-store.ts';
 import { inlineConfirm } from '../../common/settings.ts';
 import { copy } from '../../common/copy.ts';
+import { deadlineTimer } from '../../common/deadline-timer.ts';
 import { sizeImages } from '../../common/sized-images.ts';
 import {
   type BlockTTL,
@@ -25,7 +26,7 @@ import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { type CommentFormProps, mountCommentForm } from '../comment-form/comment-form-element.ts';
 import { getBlockingDurations } from './getBlockingDurations.ts';
 import { commentAddress, commentHeader, localDatetime } from './comment-header.ts';
-import { deadlineTimer, editDeadlineFor } from './edit-deadline.ts';
+import { editDeadlineFor } from './edit-deadline.ts';
 import { returnFocus } from './return-focus.ts';
 import { isSchemaItem, SCHEMA_COMMENT } from './schema-item.ts';
 import { type ActionsProps, mountActions } from './actions.ts';
@@ -69,15 +70,12 @@ export interface CommentProps {
 export function mountComment(root: HTMLElement, initial: CommentProps) {
   let props = initial;
   let destroyed = false;
-  let rendering = false;
-  let again = false;
 
   // the comment's own state, kept across redraws
   let isCopied = false;
   // the reader is taken from the props the deadline is computed for: a comment stays mounted while
   // the reader signs in or out, and that is exactly when the two differ
   let editDeadline = editDeadlineFor(props.data, props.user);
-  // clears the deadline when it passes, whether or not the countdown next to Edit is shown
   const deadline = deadlineTimer(() => {
     editDeadline = undefined;
     render();
@@ -400,10 +398,6 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       editDeadline,
       readOnly: props.post_info?.read_only,
       onToggleReplying: toggleReplying,
-      onDisableEditing: () => {
-        editDeadline = undefined;
-        render();
-      },
       currentUser: isCurrentUser(),
       bannedUser: props.isUserBanned,
       onCopy: () => copyComment(),
@@ -424,23 +418,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   });
 
   function render() {
-    if (destroyed) {
-      return;
-    }
-    // a part may call back while it is being drawn, as the countdown does when it runs out: the
-    // comment then draws once more after this pass instead of inside it
-    if (rendering) {
-      again = true;
-      return;
-    }
-    rendering = true;
-    try {
-      do {
-        again = false;
-        draw();
-      } while (again && !destroyed);
-    } finally {
-      rendering = false;
+    if (!destroyed) {
+      draw();
     }
   }
 

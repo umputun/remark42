@@ -6,6 +6,7 @@
 
 import { readStored, type SessionStore, writeStored } from '../../../hooks/session-storage.ts';
 import { telegramCurrentSubscribtion, telegramUnsubcribe } from '../../../common/api.ts';
+import { deadlineTimer } from '../../../common/deadline-timer.ts';
 import { element, placeChildren } from '../../../common/dom.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
 import { siteId } from '../../../common/settings.ts';
@@ -17,12 +18,6 @@ import { preloaderElement } from '../../preloader-element.ts';
 import { telegramLink } from '../../telegram/telegram-link-element.ts';
 import { subscriptionDropdown } from '../subscription-dropdown.ts';
 import type { User } from '../../../common/types.ts';
-
-/**
- * the longest an open panel goes without comparing the link's deadline with the clock. One timer
- * set for the whole lifetime would not count the time a computer spends asleep
- */
-const EXPIRY_CHECK_INTERVAL = 10 * 1000;
 
 type Step = 'initial' | 'subscribed' | 'unsubscribed';
 
@@ -91,9 +86,13 @@ function telegramForm(slot: HTMLElement, user: User | null) {
   let loading = false;
   let error: string | null = null;
   let destroyed = false;
-  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-  /** the link the expiry timer watches */
-  let watchedToken: string | undefined;
+  // a link the server has forgotten is dropped and a new one is asked for. An error on screen came
+  // from checking the dropped link, so it goes with it
+  const expiry = deadlineTimer(() => {
+    error = null;
+    setLink(null);
+    void fetchLink();
+  });
 
   const root = element('div', { class: 'subscribe-by-telegram' });
   const preloader = preloaderElement('subscribe-by-telegram-preloader');
@@ -104,9 +103,12 @@ function telegramForm(slot: HTMLElement, user: User | null) {
   action.addEventListener('click', () => void (step === 'subscribed' ? leave() : rejoin()));
   placeChildren(slot, [root]);
 
+  // a stored link that is already too old is never drawn
+  if (step === 'initial' && telegram && telegram.expires <= Date.now()) {
+    setLink(null);
+  }
   render();
-  // a stored link that has expired was dropped by the first render, which asked for a new one
-  if (!telegram && !loading) {
+  if (!telegram) {
     void fetchLink();
   }
 
@@ -155,49 +157,7 @@ function telegramForm(slot: HTMLElement, user: User | null) {
       }
     }
     placeChildren(root, children);
-    watchExpiry();
-  }
-
-  // a link the server has forgotten is dropped, at once when it is already that old and by the
-  // timer when it gets there with the panel open, and a new one is asked for. An error on screen
-  // came from checking the dropped link, so it goes with it
-  function watchExpiry() {
-    const shown = telegram && step === 'initial' ? telegram : null;
-    if (shown?.token === watchedToken && (shown !== null) === (expiryTimer !== undefined)) {
-      return;
-    }
-    clearTimeout(expiryTimer);
-    expiryTimer = undefined;
-    watchedToken = shown?.token;
-    if (!shown) {
-      return;
-    }
-    const dropIfExpired = () => {
-      if (shown.expires > Date.now()) {
-        return false;
-      }
-      expiryTimer = undefined;
-      watchedToken = undefined;
-      error = null;
-      setLink(null);
-      render();
-      void fetchLink();
-      return true;
-    };
-    if (dropIfExpired()) {
-      return;
-    }
-    const checkLater = () => {
-      expiryTimer = setTimeout(
-        () => {
-          if (!dropIfExpired()) {
-            checkLater();
-          }
-        },
-        Math.min(EXPIRY_CHECK_INTERVAL, shown.expires - Date.now()),
-      );
-    };
-    checkLater();
+    expiry.watch(step === 'initial' ? telegram?.expires : undefined);
   }
 
   /** @returns whether a link came */
@@ -288,8 +248,7 @@ function telegramForm(slot: HTMLElement, user: User | null) {
     },
     destroy() {
       destroyed = true;
-      clearTimeout(expiryTimer);
-      expiryTimer = undefined;
+      expiry.stop();
     },
   };
 }
