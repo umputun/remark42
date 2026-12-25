@@ -78,16 +78,16 @@ func (w *WordPress) Import(r io.Reader, siteID string) (size int, err error) {
 	pictures := map[string]string{}
 	if w.Avatars != nil {
 		// the export is read twice, avatars first, so the site keeps its comments while they are fetched
-		rs, start, cleanup, e := seekable(r)
+		export, cleanup, e := rereadable(r)
 		if e != nil {
 			return 0, e
 		}
 		defer cleanup()
-		pictures = w.fetchAvatars(rs, siteID)
-		if _, e = rs.Seek(start, io.SeekStart); e != nil {
-			return 0, fmt.Errorf("can't rewind wordpress export: %w", e)
+		pictures = w.fetchAvatars(export, siteID)
+		if e := export.rewind(); e != nil {
+			return 0, e
 		}
-		r = rs
+		r = export
 	}
 	return importComments(w.DataStore, r, siteID, func(r io.Reader, siteID string, emit func(store.Comment) error) error {
 		return w.read(r, siteID, func(c store.Comment, _ string) error {
@@ -142,20 +142,20 @@ func (w *WordPress) convert(r io.Reader, siteID string, emit func(store.Comment)
 	return w.read(r, siteID, func(c store.Comment, _ string) error { return emit(c) })
 }
 
+// wpStats counts what a read of a WordPress export found
+type wpStats struct {
+	inpItems, failedItems int
+	inpComments           int
+	rejectedComments      int // not approved
+	skippedComments       int // pingbacks, trackbacks and other non-comment types
+}
+
 // read reads WordPress export (xml) from r and passes each approved comment to emit, with the email its
 // author left
 func (w *WordPress) read(r io.Reader, siteID string, emit func(c store.Comment, email string) error) error {
 	decoder := xml.NewDecoder(&xmlCharReader{r: r})
-
-	stats := struct {
-		inpItems, failedItems       int
-		inpComments, failedComments int
-		rejectedComments            int // not approved
-		skippedComments             int // pingbacks, trackbacks and other non-comment types
-	}{}
-
-	commentFormatter := store.NewCommentFormatter()
-
+	formatter := store.NewCommentFormatter()
+	stats := wpStats{}
 	rootSeen, wxrSeen := false, false // a WordPress export (WXR) is an rss document with <wp:wxr_version> in its channel
 	for {
 		t, err := decoder.Token()
@@ -165,74 +165,42 @@ func (w *WordPress) read(r io.Reader, siteID string, emit func(c store.Comment, 
 		if err != nil {
 			return fmt.Errorf("can't read wordpress export: %w", err)
 		}
-		if se, ok := t.(xml.StartElement); ok && !rootSeen {
+		se, ok := t.(xml.StartElement)
+		switch {
+		case !ok:
+		case !rootSeen:
 			if se.Name.Local != "rss" {
 				return fmt.Errorf("not a wordpress export, the root element is <%s>", se.Name.Local)
 			}
 			rootSeen = true
-			continue
-		}
-
-		if el, ok := t.(xml.StartElement); ok {
-			if el.Name.Local == "wxr_version" {
-				wxrSeen = true
+		case se.Name.Local == "wxr_version":
+			wxrSeen = true
+		case se.Name.Local == "item":
+			if !wxrSeen {
+				return fmt.Errorf("not a wordpress export, no <wp:wxr_version> before the first item")
+			}
+			stats.inpItems++
+			item := wpItem{}
+			if err = decoder.DecodeElement(&item, &se); err != nil {
+				log.Printf("[WARN] Can't decode item, %s", err)
+				stats.failedItems++
 				continue
 			}
-			if el.Name.Local == "item" {
-				if !wxrSeen {
-					return fmt.Errorf("not a wordpress export, no <wp:wxr_version> before the first item")
-				}
-				stats.inpItems++
-				item := wpItem{}
-				if err = decoder.DecodeElement(&item, &el); err != nil {
-					log.Printf("[WARN] Can't decode item, %s", err)
-					stats.failedItems++
+			for _, comment := range item.Comments {
+				if comment.Approved != "1" {
+					stats.rejectedComments++
 					continue
 				}
-				if item.Comments != nil {
-					for _, comment := range item.Comments {
-						if comment.Approved != "1" {
-							stats.rejectedComments++
-							continue
-						}
-						if !wpReaderComment(comment.Type) {
-							stats.skippedComments++
-							continue
-						}
-
-						if comment.PID == "0" {
-							comment.PID = ""
-						}
-
-						if comment.Date.time.IsZero() {
-							// as good as there is, the site's own time read as GMT; one that can't be read is no date
-							if t, err := time.Parse(wpTimeLayout, strings.TrimSpace(comment.LocalDate)); err == nil {
-								comment.Date.time = t
-							}
-						}
-
-						c := store.Comment{
-							ID:        comment.ID,
-							Locator:   store.Locator{URL: item.Link, SiteID: siteID},
-							PostTitle: item.Title,
-							User: store.User{
-								ID:   "wordpress_" + store.EncodeID(comment.Author),
-								Name: comment.Author,
-								IP:   comment.AuthorIP,
-							},
-							Text:      commentFormatter.FormatHTML(wpCommentHTML(comment.Content, !w.DisableFancyTextFormatting)),
-							Timestamp: comment.Date.time,
-							ParentID:  comment.PID,
-							Imported:  true,
-						}
-						if err := emit(c, comment.AuthorEmail); err != nil {
-							return err
-						}
-						stats.inpComments++
-						if stats.inpComments%1000 == 0 {
-							log.Printf("[DEBUG] processed %d comments", stats.inpComments)
-						}
-					}
+				if !wpReaderComment(comment.Type) {
+					stats.skippedComments++
+					continue
+				}
+				if err := emit(w.comment(item, comment, siteID, formatter), comment.AuthorEmail); err != nil {
+					return err
+				}
+				stats.inpComments++
+				if stats.inpComments%1000 == 0 {
+					log.Printf("[DEBUG] processed %d comments", stats.inpComments)
 				}
 			}
 		}
@@ -243,8 +211,43 @@ func (w *WordPress) read(r io.Reader, siteID string, emit func(c store.Comment, 
 	if stats.inpComments == 0 && stats.failedItems > 0 {
 		return fmt.Errorf("no comments could be read from the wordpress export, %d items failed to decode", stats.failedItems)
 	}
-	log.Printf("[INFO] converted %d comments, %+v", stats.inpComments-stats.failedComments, stats)
+	log.Printf("[INFO] converted %d comments, %+v", stats.inpComments, stats)
 	return nil
+}
+
+// comment makes a comment of siteID from a comment of the export and the post it was left on
+func (w *WordPress) comment(post wpItem, c wpComment, siteID string, formatter *store.CommentFormatter) store.Comment {
+	parentID := c.PID
+	if parentID == "0" {
+		parentID = ""
+	}
+	return store.Comment{
+		ID:        c.ID,
+		Locator:   store.Locator{URL: post.Link, SiteID: siteID},
+		PostTitle: post.Title,
+		User: store.User{
+			ID:   "wordpress_" + store.EncodeID(c.Author),
+			Name: c.Author,
+			IP:   c.AuthorIP,
+		},
+		Text:      formatter.FormatHTML(wpCommentHTML(c.Content, !w.DisableFancyTextFormatting)),
+		Timestamp: c.timestamp(),
+		ParentID:  parentID,
+		Imported:  true,
+	}
+}
+
+// timestamp is the GMT date of the comment. Without one it is as good as there is, the site's own time read
+// as GMT; one that can't be read is no date
+func (c wpComment) timestamp() time.Time {
+	if !c.Date.time.IsZero() {
+		return c.Date.time
+	}
+	t, err := time.Parse(wpTimeLayout, strings.TrimSpace(c.LocalDate))
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // wpReaderComment reports whether a WordPress comment of the given type was written by a reader.

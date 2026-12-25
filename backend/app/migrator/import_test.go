@@ -62,6 +62,10 @@ func TestImporters_UnreadableInput(t *testing.T) {
 			`<?xml version="1.0"?><rss version="2.0"><channel><title>Blog</title><link>https://example.com</link>` +
 				`<item><title>Post</title><link>https://example.com/p2</link><description>text</description></item>` +
 				`</channel></rss>`, true},
+		{"wordpress given rss feed with comments", func(ds Store) Importer { return &WordPress{DataStore: ds} },
+			`<rss version="2.0"><channel><title>Blog</title><item><title>Post</title><link>https://example.com/p2</link>` +
+				`<comment><comment_id>1</comment_id><comment_author>reader</comment_author><comment_approved>1</comment_approved>` +
+				`<comment_content>text</comment_content></comment></item></channel></rss>`, true},
 		{"wordpress given empty rss feed", func(ds Store) Importer { return &WordPress{DataStore: ds} },
 			`<rss version="2.0"><channel><title>Blog</title></channel></rss>`, true},
 		{"commento empty", func(ds Store) Importer { return &Commento{DataStore: ds} }, "", true},
