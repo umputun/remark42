@@ -86,6 +86,16 @@ export function mountSignIn(root: HTMLElement) {
     reason = null;
   }
 
+  /**
+   * Keeps why an attempt failed, for the step it was made on. The reader can leave that step while the
+   * request is on its way, and the step they are on then has nothing to do with the refusal
+   */
+  function refuse(from: string | undefined, e: unknown) {
+    if (view === from) {
+      reason = e;
+    }
+  }
+
   /** the text of the error to show, if any, in the language of the widget as it is now */
   function errorText() {
     return reason === null ? null : signInErrorText(reason, intl);
@@ -385,8 +395,7 @@ export function mountSignIn(root: HTMLElement) {
       try {
         telegramParams = await getTelegramSigninParams();
       } catch (e) {
-        reason = e;
-        render();
+        refuseProvider(e);
         return;
       }
       view = 'telegram';
@@ -402,6 +411,13 @@ export function mountSignIn(root: HTMLElement) {
       }
       signin(user);
     } catch (e) {
+      refuseProvider(e);
+    }
+  }
+
+  /** shows why a provider's button failed: the buttons are on every tab of the form, but not on the token and Telegram steps */
+  function refuseProvider(e: unknown) {
+    if (!closingDisabled()) {
       reason = e;
       render();
     }
@@ -446,7 +462,7 @@ export function mountSignIn(root: HTMLElement) {
     try {
       await byEmail.confirm(value);
     } catch (e) {
-      reason = e;
+      refuse('token', e);
     }
     loading = false;
     render();
@@ -469,8 +485,9 @@ export function mountSignIn(root: HTMLElement) {
     reason = null;
     render();
 
+    const from = view;
     try {
-      switch (view) {
+      switch (from) {
         case 'anonymous': {
           // the field is trimmed on blur, which pressing Enter skips, and the server refuses a
           // space at either end
@@ -484,6 +501,8 @@ export function mountSignIn(root: HTMLElement) {
           const name = (data.get('username') as string).trim();
           await byEmail.send(address, name, stay);
           view = 'token';
+          // of a provider's button pressed meanwhile
+          reason = null;
           break;
         }
         case 'token': {
@@ -501,7 +520,7 @@ export function mountSignIn(root: HTMLElement) {
           break;
       }
     } catch (e) {
-      reason = e;
+      refuse(from, e);
     }
 
     loading = false;
@@ -518,7 +537,7 @@ export function mountSignIn(root: HTMLElement) {
       const user = await verifyTelegramSignin(telegramParams.token);
       signin(user);
     } catch (e) {
-      reason = e;
+      refuse('telegram', e);
     }
     loading = false;
     render();

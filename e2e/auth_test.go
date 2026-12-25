@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -718,6 +719,59 @@ func TestAuth_SignInErrorIsInTheReadersLanguage(t *testing.T) {
 
 	waitText(t, frame.Locator(".auth-dropdown .auth-error"), russianText(t, "errors.unexpected-error"),
 		"the failed sign-in was not explained in the reader's language")
+}
+
+// TestAuth_RefusalStaysWithItsStep covers a reader who leaves a step of the sign-in form while its request is on its
+// way. The refusal is about what they sent there, so the step they are on by then does not show it
+func TestAuth_RefusalStaysWithItsStep(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	refuse := make(chan struct{})
+	refused := func(route playwright.Route) {
+		go func() {
+			<-refuse
+			_ = route.Fulfill(playwright.RouteFulfillOptions{
+				Status: new(http.StatusInternalServerError), ContentType: new("application/json"), Body: `{"error":"failed"}`,
+			})
+		}()
+	}
+	t.Cleanup(func() { close(refuse) })
+	require.NoError(t, page.Route("**/auth/anonymous/login**", refused))
+	require.NoError(t, page.Route("**/auth/email/login**", func(route playwright.Route) {
+		if strings.Contains(route.Request().URL(), "token=") {
+			refused(route)
+			return
+		}
+		fulfillJSON(t, route, http.StatusOK, `{}`)
+	}))
+	frame := openThread(t, page)
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	waitVisible(t, frame.Locator(".auth-dropdown"))
+	leaves := func(step string, leave playwright.Locator) {
+		t.Helper()
+		waitVisible(t, frame.Locator(`.auth-submit[aria-disabled="true"]`))
+		require.NoError(t, leave.Click())
+		waitVisible(t, frame.Locator(".auth-input-email"))
+		refuse <- struct{}{}
+		waitVisible(t, frame.Locator(`.auth-submit:not([aria-disabled="true"])`))
+		n, err := frame.Locator(".auth-error").Count()
+		require.NoError(t, err)
+		assert.Zero(t, n, "the email form shows the refusal of the %s step", step)
+	}
+
+	require.NoError(t, frame.Locator(`label[for="form-provider-anonymous"]`).Click())
+	require.NoError(t, frame.Locator(".auth-input-username").Fill(anonName("leaves")))
+	require.NoError(t, frame.Locator(".auth-submit").Click())
+	leaves("anonymous", frame.Locator(`label[for="form-provider-email"]`))
+
+	require.NoError(t, frame.Locator(".auth-input-username").Fill("leaves"))
+	require.NoError(t, frame.Locator(".auth-input-email").Fill("leaves@example.com"))
+	require.NoError(t, frame.Locator(".auth-submit").Click())
+	token := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(`{"exp":4102444800}`)) + "." + strings.Repeat("A", 43)
+	require.NoError(t, frame.Locator(".auth-token-textarea").Fill(token))
+	leaves("token", frame.Locator(".auth-back-button"))
 }
 
 // TestAuth_CloseButtonIsTitledInTheReadersLanguage covers the cross of the token step, an icon
