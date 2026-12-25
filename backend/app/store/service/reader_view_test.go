@@ -63,17 +63,20 @@ func TestService_ReadSanitizesStoredSummary(t *testing.T) {
 	assert.Equal(t, raw, c.Edit.Summary, "reading does not rewrite the stored record")
 }
 
-// comments stored by a release that marked links nofollow only are read back with ugc added
+// comments stored by a release that marked links nofollow only, or kept opener on an area, are read back with ugc
+// and without opener
 func TestService_ReadMarksStoredLinksUGC(t *testing.T) {
 	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticStore("secret 123", nil, []string{"user2"}, "user@email.com")}
 
 	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
-	_, err := b.Engine.Create(store.Comment{ID: "stored", Text: `see <a href="http://radio-t.com" rel="nofollow">link</a>`,
+	_, err := b.Engine.Create(store.Comment{ID: "stored", Text: `see <a href="http://radio-t.com" rel="nofollow">link</a>` +
+		`<map name="m"><area href="http://radio-t.com" rel="opener nofollow ugc"></map>`,
 		Timestamp: time.Date(2017, 12, 20, 15, 18, 24, 0, time.UTC), Locator: locator,
 		User: store.User{ID: "user1", Name: "user name"}}) // written directly, as an earlier release stored it
 	require.NoError(t, err)
-	want := `see <a href="http://radio-t.com" rel="nofollow ugc">link</a>`
+	want := `see <a href="http://radio-t.com" rel="nofollow ugc">link</a>` +
+		`<map name="m"><area href="http://radio-t.com" rel="nofollow ugc"></map>`
 
 	res, err := b.Find(locator, "time", store.User{})
 	require.NoError(t, err)
