@@ -10,7 +10,6 @@ import {
   frameNamesSource,
   localePath,
   locales,
-  missingFrameNameIds,
   readCatalogue,
 } from './translations.ts';
 
@@ -37,19 +36,6 @@ export function englishFrom(
         `${dropped.length} of the ${Object.keys(current).length} messages in en.json are no longer in the source: ` +
         `${dropped.join(', ')}.\n` +
         `If they were removed on purpose, run "make frontend-translations ARGS=--allow-removal".`,
-      ],
-    };
-  }
-
-  // the table of frame names cannot be written without them, and the catalogues would be rewritten
-  // with a stale table beside them
-  const lost = missingFrameNameIds(english);
-  if (lost.length) {
-    return {
-      english,
-      errors: [
-        `${lost.join(', ')} no longer in the source, though app/common/frame-names.ts names a frame with it. ` +
-        `Update FRAME_NAME_IDS in tasks/translations.ts.`,
       ],
     };
   }

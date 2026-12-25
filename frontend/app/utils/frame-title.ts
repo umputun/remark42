@@ -2,9 +2,8 @@ import { FRAME_NAMES } from '../common/frame-names.ts';
 import { LEGACY_LOCALES, own } from './legacy-locales.ts';
 
 /**
- * The name of the comments or the profile frame in the reader's language, as the frame's document gives
- * it: English for a locale without a catalogue. The frame is named with it when it is created, since
- * VoiceOver in Safari keeps that first name when the document renames the frame later.
+ * The name of the comments or the profile frame in the reader's language: English for a locale without
+ * a catalogue. The frame is named with it when it is created, since VoiceOver in Safari keeps that name.
  *
  * The locale is found as resolveLocale finds its catalogue, through the table's own keys, which are the
  * catalogue names in lower case: the embed script then needs no list of the catalogues.

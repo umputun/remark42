@@ -192,12 +192,6 @@ export function profileMounted() {
   }
 }
 
-/** names the profile frame and its dialog in the reader's language, as the frame reports it */
-export function nameProfile(title: string) {
-  iframe?.setAttribute('title', title);
-  root?.setAttribute('aria-label', title);
-}
-
 // Turbo Drive keeps a copy of the page to show again on Back and Forward, taken as it leaves the page. An open
 // profile goes first: in the copy it would be an overlay with nobody to talk to, over host content left inert
 document.addEventListener('turbo:before-cache', () => removeProfile());

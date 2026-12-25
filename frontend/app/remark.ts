@@ -103,13 +103,6 @@ async function init(): Promise<void> {
     simple_view: config.simple_view || rawParams.simple_view === 'true',
   };
 
-  // the page embedding the widget names this frame for a screen reader; only the document knows the
-  // reader's language
-  postMessageToParent({
-    frameTitle: `${
-      intl.formatMessage(rawParams.page === 'profile' ? frameNames.profile : frameNames.comments)
-    } | Remark42`,
-  });
   if (rawParams.page === 'profile') {
     drawProfile(node);
   } else {
@@ -142,7 +135,7 @@ function loadConfig(node: HTMLElement): Promise<Config> {
 /** the message of a failed request for the configuration, with the button that asks again */
 function showConfigError(node: HTMLElement, err: unknown, focus: boolean, retry: (held: boolean) => void) {
   const button = buttonElement({ className: 'root-more-comments' });
-  button.textContent = intl.formatMessage(frameNames.retry);
+  button.textContent = intl.formatMessage(errorMessages.retry);
   // the frame follows the message's height, which changes as the window does, until Retry replaces it
   const heightObserver = new ResizeObserver(() => updateIframeHeight());
   button.addEventListener('click', () => {
@@ -169,9 +162,7 @@ function drawProfile(node: HTMLElement) {
   mountProfile(anchor);
 }
 
-const frameNames = defineMessages({
-  comments: { id: 'user.comments', defaultMessage: 'Comments' },
-  profile: { id: 'profile.title', defaultMessage: 'Profile' },
+const errorMessages = defineMessages({
   // the root's, for a failed first load of the comments
   retry: { id: 'retry', defaultMessage: 'Retry' },
 });
