@@ -31,7 +31,7 @@ A request over the limit gets 429 with a plain-text body.
 
 Request bodies are limited to 64 KiB for comment creation, editing and preview and for email subscription and confirmation, to 128 KiB for `POST /api/v1/counts`, to 32 MiB for a picture upload and to 256 MiB for `POST /api/v1/admin/import/form`.
 
-Most `/api/v1` handlers report an error with an HTTP status and a JSON body, `{"error": "error text", "details": "what failed", "code": 4}`. Avatar errors carry only `error`, and a `GET /api/v1/admin/wait` timeout carries `status` and `site_id`. Rejections by the authentication, admin, site and anonymous-user checks have a plain-text body, and a request that runs out of its time limit gets 504 with an empty body. The `code` values are:
+Most `/api/v1` handlers report an error with an HTTP status and a JSON body, `{"error": "error text", "details": "what failed", "code": 4}`. Avatar errors carry only `error`, and a `GET /api/v1/admin/wait` timeout carries `status` and `site_id`. Rejections by the authentication, admin, site and anonymous-user checks have a plain-text body, and a request that runs out of its time limit gets 504 with an empty body. No call uses the body of a `GET` or `HEAD` request, and one that does not arrive within 5 seconds gets 408. The `code` values are:
 
 ```go
 const (
