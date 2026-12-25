@@ -45,7 +45,7 @@ Remark42 is designed to store as little personal information as it can:
 - Login uses an HttpOnly JWT cookie, marked Secure when Remark42 runs on HTTPS, and an XSRF-TOKEN cookie, a random ID that protects against CSRF.
 - There is no cross-site login: every Remark42 instance has its own sign-in and its own data, and instances exchange nothing. The same account gets the same public user ID on each, so public comments can be matched across sites.
 - A signed-in user can download their comments as a gz file through the API.
-- A user can request deletion of their data. Once the site administrator confirms the request, their comments, notification addresses and avatar are removed, and so are the pictures those comments show, unless another comment on the same page shows them too. The votes they gave on other comments stay, kept under their user ID.
+- A user can request deletion of their data. Once the site administrator confirms the request, their comments, notification addresses and avatar are removed, and so are the pictures they uploaded that those comments show, unless another comment on the same page, or the user's comment on another site of the same server, shows them too. The votes they gave on other comments stay, kept under their user ID.
 
 What a site running Remark42 does with this data is up to its operator: the [privacy section of the installation guide](/docs/getting-started/installation/#privacy) lists the settings that matter. The [privacy policy](/privacy/) describes remark42.com itself.
 

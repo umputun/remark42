@@ -26,6 +26,7 @@ type DataStore struct {
 	Engine              engine.Interface
 	EditDuration        time.Duration // how long the author can edit or delete a comment, 0 allows neither
 	AdminStore          admin.Store
+	Sites               []string // sites of the server, they share the image store
 	MinCommentSize      int
 	MaxCommentSize      int
 	MaxVotes            int
@@ -279,7 +280,7 @@ func (s *DataStore) EditComment(locator store.Locator, commentID string, req Edi
 		s.commitEditedImages(comment)
 	}
 
-	// the pictures go with the post unlocked as well, finding them reads every comment of the author on the site. They
+	// the pictures go with the post unlocked as well, finding them reads every comment of the author. They
 	// go after the commit of the new uploads: a delete that hangs must not leave those in staging for the cleanup
 	newText := comment.Text
 	if req.Delete {
@@ -781,7 +782,7 @@ func (s *DataStore) Delete(locator store.Locator, commentID string, mode store.D
 	if err != nil {
 		return err
 	}
-	// the pictures go with the post unlocked, finding them reads every comment of the author on the site
+	// the pictures go with the post unlocked, finding them reads every comment of the author
 	s.deleteRemovedPictures(locator, commentID, comment.User.ID, comment.Text, "")
 	return nil
 }
@@ -798,7 +799,8 @@ func (s *DataStore) deleteComment(locator store.Locator, commentID string, mode 
 	return comment, s.Engine.Delete(engine.DeleteRequest{Locator: locator, CommentID: commentID, DeleteMode: mode})
 }
 
-// DeleteUser removes all comments from user, along with the pictures used in them
+// DeleteUser removes all comments from user, along with the pictures used in them that the user's comments on
+// other sites don't show
 func (s *DataStore) DeleteUser(siteID, userID string, mode store.DeleteMode) error {
 	// collect the pictures before the comments are blanked, delete them only once the comments are gone
 	imgIDs := s.userPictures(siteID, userID)
@@ -806,7 +808,20 @@ func (s *DataStore) DeleteUser(siteID, userID string, mode store.DeleteMode) err
 	if err := s.Engine.Delete(req); err != nil {
 		return err
 	}
+	if len(imgIDs) == 0 {
+		return nil
+	}
+
+	// read after the comments are gone: of two sites deleting the user at once, the last one finds no other
+	keep, err := s.picturesOnOtherSites(siteID, userID)
+	if err != nil {
+		log.Printf("[WARN] can't get comments of user %s for image cleanup, %v", userID, err)
+		return nil
+	}
 	for _, id := range imgIDs {
+		if slices.Contains(keep, id) {
+			continue
+		}
 		if err := s.ImageService.Delete(id); err != nil {
 			log.Printf("[WARN] failed to delete image %s on user %s deletion, %v", id, userID, err)
 		}
