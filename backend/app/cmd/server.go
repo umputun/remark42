@@ -752,6 +752,7 @@ func (a *serverApp) run(ctx context.Context) error {
 	if a.Auth.Dev {
 		go a.devAuth.Run(ctx) // dev oauth2 server on :8084
 	}
+	go a.expireCache(ctx, a.restSrv.Cache)
 
 	// the pictures of comments posted before a restart are submitted again, then the cleanup of staging starts.
 	// Staging is read before the server answers anything, as a preview moves the staging time of the pictures it
@@ -1126,6 +1127,26 @@ type busCache struct {
 // Close closes the cache, then its event bus
 func (c busCache) Close() error {
 	return errors.Join(c.Scache.Close(), c.bus.Close())
+}
+
+// cachedFor is how long an answer stays in the cache at most. A block that runs out and a post that gets too old for
+// new comments change the answers with nothing written, so no write removes them
+const cachedFor = 5 * time.Minute
+
+// expireCache empties the cache of every site each cachedFor, until ctx is done
+func (s *ServerCommand) expireCache(ctx context.Context, c api.LoadingCache) {
+	ticker := time.NewTicker(cachedFor)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for _, site := range s.Sites {
+				c.Flush(cache.Flusher(site))
+			}
+		}
+	}
 }
 
 func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
