@@ -11,7 +11,8 @@
  */
 
 import { BASE_URL } from '../../common/constants.config.ts';
-import { forgetToken, framedHeaders, probeSignedInUser } from '../../common/fetcher.ts';
+import { probeSignedInUser } from '../../common/fetcher.ts';
+import { forgetToken, framedHeaders } from '../../common/session.ts';
 import type { User } from '../../common/types.ts';
 import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
 
