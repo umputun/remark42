@@ -103,6 +103,11 @@
   color: rgb(var(--lighter-text-color));
 }
 
+/* the radio button itself has no size, so its label shows the focus */
+.auth-tabs-radio:focus-visible + .auth-tabs-item {
+  box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
+}
+
 .auth-tabs-radio:checked + .auth-tabs-item {
   color: rgb(var(--primary-color));
   background-color: rgb(var(--primary-color), 0.1);
@@ -112,6 +117,21 @@
 .dark .auth-tabs-radio:checked + .auth-tabs-item {
   color: rgb(var(--inverse-text-color));
   background-color: rgb(var(--primary-color), 0.4);
+}
+
+@media (forced-colors: active) {
+  /* the browser draws a plate of its own behind the text, which would hide it */
+  :root .auth-tabs-radio:checked + .auth-tabs-item {
+    color: HighlightText;
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .auth-tabs-radio:focus-visible + .auth-tabs-item {
+    box-shadow: none;
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
 .auth-row {

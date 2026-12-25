@@ -31,6 +31,13 @@
   color: rgb(var(--primary-background-color));
   text-decoration: none;
   background-color: rgb(var(--primary-text-color));
+
+  /* the browser draws a plate of its own behind the text, which would hide it */
+  @media (forced-colors: active) {
+    color: HighlightText;
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
 }
 
 .text-expander-item:first-child {

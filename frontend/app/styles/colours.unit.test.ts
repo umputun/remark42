@@ -3,8 +3,8 @@ import { describe, it } from 'node:test';
 
 import { argumentsOf, bare, declarations, stylesheets } from '../tests/stylesheets.ts';
 
-// what `color` may be besides a variable, in lower case
-const KEYWORDS = ['transparent', 'inherit', 'currentcolor', 'none', '-webkit-focus-ring-color'];
+// what `color` may be besides a variable, in lower case. The last one is of the reader's own theme in forced colors
+const KEYWORDS = ['transparent', 'inherit', 'currentcolor', 'none', '-webkit-focus-ring-color', 'highlighttext'];
 
 const HEX = /#[0-9a-f]{3,8}\b/i;
 const COLOUR_FUNCTION = /rgba?|hsla?|hwb|lab|lch|oklab|oklch|color/;
