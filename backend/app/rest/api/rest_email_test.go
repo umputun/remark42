@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -299,16 +302,16 @@ func TestRest_EmailSubscribeUsesVerifiedSite(t *testing.T) {
 func TestRest_EmailChangeKeepsTheRenewedToken(t *testing.T) {
 	ts, srv := startupT(t)
 
-	userToken := func(email string, expires time.Time) string {
+	userToken := func(expires time.Time) string {
 		tkn, err := srv.Authenticator.TokenService().Token(token.Claims{
 			ID: "xsrf-id", Audience: jwt.ClaimStrings{"remark42"},
 			Issuer: "remark42", ExpiresAt: jwt.NewNumericDate(expires),
-			User: &token.User{ID: "provider1_dev", Name: "developer one", Email: email},
+			User: &token.User{ID: "provider1_dev", Name: "developer one"},
 		})
 		require.NoError(t, err)
 		return tkn
 	}
-	expired := func(email string) string { return userToken(email, time.Now().Add(-time.Minute)) }
+	expired := func() string { return userToken(time.Now().Add(-time.Minute)) }
 	confirmation := handshakeToken(t, srv, "provider1_dev::new@example.com", emailSubscribeProvider)
 
 	client := http.Client{}
@@ -340,14 +343,14 @@ func TestRest_EmailChangeKeepsTheRenewedToken(t *testing.T) {
 	}
 
 	status, left := send(http.MethodPost, "/api/v1/email/confirm?site=remark42",
-		fmt.Sprintf(`{"site":"remark42","token":%q}`, confirmation), expired(""))
+		fmt.Sprintf(`{"site":"remark42","token":%q}`, confirmation), expired())
 	require.Equal(t, http.StatusOK, status)
 	require.NotNil(t, left.User)
 	assert.Equal(t, "new@example.com", left.User.Email, "the token carries the confirmed address")
 	assert.False(t, srv.Authenticator.TokenService().IsExpired(left),
 		"confirming the email left the client with a token that has expired already")
 
-	status, left = send(http.MethodDelete, "/api/v1/email?site=remark42", "", expired("new@example.com"))
+	status, left = send(http.MethodDelete, "/api/v1/email?site=remark42", "", expired())
 	require.Equal(t, http.StatusOK, status)
 	require.NotNil(t, left.User)
 	assert.Empty(t, left.User.Email, "the token no longer carries the address")
@@ -357,11 +360,90 @@ func TestRest_EmailChangeKeepsTheRenewedToken(t *testing.T) {
 	// a token that is still valid is not renewed on the way: it keeps the expiry it came with. a day
 	// ahead, so no stall of the test process can turn it into an expired one before it is sent
 	expires := time.Now().Add(24 * time.Hour).Truncate(time.Second)
-	status, left = send(http.MethodDelete, "/api/v1/email?site=remark42", "", userToken("new@example.com", expires))
+	status, left = send(http.MethodDelete, "/api/v1/email?site=remark42", "", userToken(expires))
 	require.Equal(t, http.StatusOK, status)
 	require.NotNil(t, left.ExpiresAt)
 	assert.True(t, expires.Equal(left.ExpiresAt.Time),
 		"a valid token's expiry moved from %s to %s", expires, left.ExpiresAt.Time)
+}
+
+// GET /auth/user answers with the email in the session. Subscribing and removing the email write the session again
+// with what is stored. The unsubscribe page writes none, so a session made before it carries the email until renewed
+func TestRest_EmailInTheSession(t *testing.T) {
+	ts, srv := startupT(t)
+	base, err := url.Parse(ts.URL)
+	require.NoError(t, err)
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	client := http.Client{Jar: jar, Timeout: waitTimeout}
+	defer client.CloseIdleConnections()
+
+	sessionToken := func(expires time.Time) string {
+		tkn, tknErr := srv.Authenticator.TokenService().Token(token.Claims{
+			ID: "xsrf-id", Audience: jwt.ClaimStrings{"remark42"},
+			Issuer: "remark42", ExpiresAt: jwt.NewNumericDate(expires),
+			User: &token.User{ID: "provider1_dev", Name: "developer one"},
+		})
+		require.NoError(t, tknErr)
+		return tkn
+	}
+	signIn := func(tkn string) { jar.SetCookies(base, []*http.Cookie{{Name: "JWT", Value: tkn, Path: "/"}}) }
+	// send makes a request in the session and returns the cookies the answer sets
+	send := func(method, path, body, xsrf string) []*http.Cookie {
+		req, reqErr := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		require.NoError(t, reqErr)
+		if xsrf != "" {
+			req.Header.Set("X-XSRF-TOKEN", xsrf)
+		}
+		resp, reqErr := client.Do(req)
+		require.NoError(t, reqErr)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		return resp.Cookies()
+	}
+	authHandler, _ := srv.Authenticator.Handlers()
+	// what GET /auth/user answers, past the limit of two such requests a second
+	sessionEmail := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/auth/user", http.NoBody)
+		for _, c := range jar.Cookies(base) {
+			req.AddCookie(c)
+		}
+		req.Header.Set("X-XSRF-TOKEN", "xsrf-id")
+		rec := httptest.NewRecorder()
+		authHandler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		user := token.User{}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &user))
+		require.Equal(t, "provider1_dev", user.ID)
+		return user.Email
+	}
+	subscribe := func() {
+		tkn := handshakeToken(t, srv, "provider1_dev::new@example.com", emailSubscribeProvider)
+		send(http.MethodPost, "/api/v1/email/confirm?site=remark42", fmt.Sprintf(`{"site":"remark42","token":%q}`, tkn), "xsrf-id")
+	}
+
+	signIn(sessionToken(time.Now().Add(time.Hour)))
+	require.Empty(t, sessionEmail())
+	subscribe()
+	assert.Equal(t, "new@example.com", sessionEmail(), "after subscribing")
+	send(http.MethodDelete, "/api/v1/email?site=remark42", "", "xsrf-id")
+	assert.Empty(t, sessionEmail(), "after removing the email")
+
+	page := "/email/unsubscribe.html?site=remark42&tkn=" + handshakeToken(t, srv, "provider1_dev::new@example.com", "")
+	for name, xsrf := range map[string]string{"opened from the mail": "", "called with the header of the session": "xsrf-id"} {
+		t.Run("unsubscribe page "+name, func(t *testing.T) {
+			subscribe()
+			expired := sessionToken(time.Now().Add(-time.Minute)) // with the address, as it is stored by now
+			assert.Empty(t, send(http.MethodGet, page, "", xsrf), "the page wrote a session")
+			stored, storeErr := srv.DataService.GetUserEmail("remark42", "provider1_dev")
+			require.NoError(t, storeErr)
+			assert.Empty(t, stored)
+			assert.Equal(t, "new@example.com", sessionEmail(), "the session is the one made before")
+			signIn(expired)
+			assert.Empty(t, sessionEmail(), "the session is renewed")
+			signIn(sessionToken(time.Now().Add(time.Hour)))
+		})
+	}
 }
 
 // the admin password sent along with a token that has no user, such as a confirmation token, passes
@@ -387,6 +469,7 @@ func TestRest_EmailWithAdminPasswordAndTokenWithoutUser(t *testing.T) {
 		b, reqErr := io.ReadAll(resp.Body)
 		require.NoError(t, reqErr)
 		require.NoError(t, resp.Body.Close())
+		assert.Empty(t, resp.Cookies(), "a token without a user was written as a session")
 		return resp.StatusCode, string(b)
 	}
 
