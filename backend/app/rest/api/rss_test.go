@@ -174,11 +174,7 @@ func TestServer_RssReplyQuotesParentAsText(t *testing.T) {
 // a reply quotes its parent, but a parent held for premoderation is quoted only for those who can see it,
 // and the feed of a reader who sees held comments is not served to the others
 func TestServer_RssReplyDoesNotQuoteHeldParent(t *testing.T) {
-	ts, rst := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, rst := startupT(t, withPremoderation(t, "all"))
 
 	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}
 	parent := store.Comment{ID: "parent", Text: "<p>held parent text</p>", Locator: locator, Timestamp: time.Now(),
@@ -324,15 +320,12 @@ func TestServer_RssRepliesWithOrphanReply(t *testing.T) {
 // another reader. The author of a held comment sees it in their feed, and the feed of a regular user is
 // cached apart from the anonymous one
 func TestServer_RssFeedIsNotSharedBetweenReaders(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
+	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
 		backend, err := cache.NewLruCache[[]byte]()
 		require.NoError(t, err)
 		lc := cache.NewScache[[]byte](backend)
 		t.Cleanup(func() { assert.NoError(t, lc.Close()) })
 		srv.Cache = lc
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
 	})
 
 	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}
@@ -362,15 +355,12 @@ func TestServer_RssFeedIsNotSharedBetweenReaders(t *testing.T) {
 // the site and reply feeds are cached per reader too: a reply quotes its held parent only for a reader who
 // may see it, so the feed of the parent's author must not be served to another reader
 func TestServer_RssSiteAndReplyFeedsAreNotSharedBetweenReaders(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
+	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
 		backend, err := cache.NewLruCache[[]byte]()
 		require.NoError(t, err)
 		lc := cache.NewScache[[]byte](backend)
 		t.Cleanup(func() { assert.NoError(t, lc.Close()) })
 		srv.Cache = lc
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
 	})
 
 	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}

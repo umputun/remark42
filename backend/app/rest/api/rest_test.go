@@ -1280,6 +1280,15 @@ func startupT(t *testing.T, srvHook ...func(srv *Rest)) (ts *httptest.Server, sr
 	return ts, srv
 }
 
+// withPremoderation is a hook for startupT that turns premoderation on with the strategy
+func withPremoderation(t *testing.T, strategy string) func(srv *Rest) {
+	return func(srv *Rest) {
+		p, err := NewPremoderator(strategy, srv.DataService)
+		require.NoError(t, err)
+		srv.Premoderator = p
+	}
+}
+
 // avatarDir is where the server started by startupT keeps avatars, given its temporary directory
 func avatarDir(tmp string) string { return filepath.Join(tmp, "ava-remark42") }
 
