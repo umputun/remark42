@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - master
-    paths:
+    paths: &paths
       - ".github/workflows/ci-frontend.yml"
       - ".github/actions/setup-go/**"
       - "frontend/**"
@@ -20,21 +20,7 @@ on:
       # and that the widget's document keeps the classes of its own markup
       - "backend/app/webassets/assets/iframe.html"
   pull_request:
-    paths:
-      - ".github/workflows/ci-frontend.yml"
-      - ".github/actions/setup-go/**"
-      - "frontend/**"
-      # the type check and lint settings, at the repository root
-      - "deno.json"
-      # what the checks read of the backend's assets: the message catalogs, for the translation
-      # check and the tests, and counter.mjs, which is type checked and linted with the widget
-      - "backend/app/webassets/assets/*.json"
-      - "backend/app/webassets/assets/counter.mjs"
-      - "!**.md"
-      # the unit tests check this page lists the class names and colour variables the widget has
-      - "site/content/docs/configuration/frontend/custom-styles.md"
-      # and that the widget's document keeps the classes of its own markup
-      - "backend/app/webassets/assets/iframe.html"
+    paths: *paths
 
 jobs:
   # every job below but the builder's runs deno in the image `make frontend-checks` runs on a
@@ -51,11 +37,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the checks image
-        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
-
       - name: Translations check
-        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks translation:check
+        run: make frontend-checks CHECKS=translation:check
 
   # the format check covers the whole repository and runs in ci-checks.yml, on every change
   source-checks:
@@ -69,14 +52,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the checks image
-        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
-
       - name: Type check
-        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks types
+        run: make frontend-checks CHECKS=types
 
       - name: Lint
-        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks lint
+        run: make frontend-checks CHECKS=lint
 
   size-limit:
     name: Size limit
@@ -103,11 +83,8 @@ jobs:
         run: go -C build run .
         working-directory: ./frontend
 
-      - name: Build the checks image
-        run: docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
-
       - name: Check bundle size
-        run: docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks size
+        run: make frontend-checks CHECKS=size
 
   builder:
     name: Builder tests & lint

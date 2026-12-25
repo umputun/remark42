@@ -51,7 +51,7 @@ tests, which run with `--no-npm`.
 
 `frontend/Dockerfile.checks`, the production `Dockerfile` and `.oss-scanner/Dockerfile` each
 name the deno release in their `FROM denoland/deno:…` line. `scripts/check-documented-versions.sh`,
-run by `ci-docs-versions.yml`, fails when the last two differ from the first. A new release can
+run by `ci-checks.yml`, fails when the last two differ from the first. A new release can
 change what `deno fmt` writes and what the bundled TypeScript accepts, so move all three in one
 change and run `make frontend-format` in it.
 

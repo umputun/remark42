@@ -6,15 +6,12 @@ on:
   push:
     branches:
       - master
-    paths:
+    paths: &paths
       - ".github/workflows/ci-site.yml"
       - "site/**"
       - "!site/README.md"
   pull_request:
-    paths:
-      - ".github/workflows/ci-site.yml"
-      - "site/**"
-      - "!site/README.md"
+    paths: *paths
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

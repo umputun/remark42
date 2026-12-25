@@ -3,7 +3,7 @@ name: e2e
 on:
   push:
     branches: [master]
-    paths:
+    paths: &paths
       - ".github/workflows/e2e-tests.yml"
       - ".github/actions/setup-go/**"
       - "backend/**"
@@ -19,19 +19,7 @@ on:
 
   pull_request:
     branches: [master]
-    paths:
-      - ".github/workflows/e2e-tests.yml"
-      - ".github/actions/setup-go/**"
-      - "backend/**"
-      - "frontend/**"
-      - "e2e/**"
-      - "compose-e2e-test.yml"
-      - "Dockerfile"
-      # the type check and lint settings the image's test stage reads
-      - "deno.json"
-      - "docker-init.sh"
-      - ".dockerignore"
-      - "!**.md"
+    paths: *paths
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
