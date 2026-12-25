@@ -88,12 +88,6 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   back.setAttribute('role', 'button');
   back.tabIndex = 0;
   back.addEventListener('click', toEmailStep);
-  back.addEventListener('keypress', (evt) => {
-    if (evt.key === ' ' || evt.key === 'Enter') {
-      evt.preventDefault();
-      toEmailStep();
-    }
-  });
   const tokenField = textareaElement(
     { class: 'subscribe-by-email-token-input', placeholder: say('token'), autofocus: true },
     { onInput: onToken, controlled: true },

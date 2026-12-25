@@ -176,20 +176,12 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   };
 }
 
-/**
- * A button drawn as a link, working from the keyboard as a link does.
- */
+/** A button drawn as a link. The browser presses it on Space and on Enter */
 function linkButton(onPress: () => void) {
   const button = buttonElement({ kind: 'link', className: 'auth-panel-admin-action' });
   button.setAttribute('role', 'link');
   button.tabIndex = 0;
   button.addEventListener('click', () => onPress());
-  button.addEventListener('keypress', (evt) => {
-    if (evt.key === ' ' || evt.key === 'Enter') {
-      evt.preventDefault();
-      onPress();
-    }
-  });
   return button;
 }
 

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -246,4 +247,28 @@ func hideWithoutStorage(t *testing.T, name, script string) {
 	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Click())
 	hidden := frame.Locator(`[role="region"][aria-label="Hidden users"]`)
 	waitVisible(t, hidden.GetByText(authorName, playwright.LocatorGetByTextOptions{Exact: new(true)}))
+}
+
+// TestSettings_SpacePressesAnActionOnce covers the actions above the comments worked from the keyboard: Space presses a
+// button once, so the settings it opens stay open, and closing the post for comments is asked for once
+func TestSettings_SpacePressesAnActionOnce(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	var asked atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/api/v1/admin/readonly") {
+			asked.Add(1)
+		}
+	})
+
+	require.NoError(t, frame.Locator(`button:has-text("Disable comments")`).Press("Space"))
+	waitVisible(t, frame.Locator(`button:has-text("Enable comments")`))
+	assert.EqualValues(t, 1, asked.Load(), "one press asked to close the post more than once")
+
+	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Press("Space"))
+	waitVisible(t, frame.Locator(`button:has-text("Hide settings")`))
 }
