@@ -44,11 +44,11 @@ func TestAssets_InstanceURLIsFilledIn(t *testing.T) {
 }
 
 // TestAssets_WidgetAddressesTheInstanceThatServedIt pins where the widget document sends its
-// requests. iframe.html builds remark_config out of its own query string, and any page can frame
-// it with a query of its choosing. Every request the widget makes carries the reader's session
-// and XSRF token, so the host must come from the address the document was served from: a host in
-// the query ending in `#` or an open query would otherwise swallow the paths the widget appends
-// and send all of them to the one endpoint it names.
+// requests. Any page can frame iframe.html with a query of its choosing, a host included. Every
+// request the widget makes carries the reader's session and XSRF token, so the host must come from
+// the address the document was served from: a host in the query ending in `#` or an open query
+// would otherwise swallow the paths the widget appends and send all of them to the one endpoint it
+// names.
 //
 // The no-host case is the plain document opened on its own. The prefixed case serves the instance
 // under /remark42 on this origin, as a reverse proxy mounting it on a path would, so the address the

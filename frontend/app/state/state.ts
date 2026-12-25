@@ -15,7 +15,7 @@
 
 import type { BlockedUser, Comment, CommentMode, PostInfo, Sorting, Theme, User } from '../common/types.ts';
 import { LS_SORT_KEY } from '../common/constants.ts';
-import { defaultSort, theme } from '../common/settings.ts';
+import { defaultSort } from '../common/settings.ts';
 import { getItem } from '../common/local-storage.ts';
 import { parseSorting } from '../common/sorting.ts';
 
@@ -75,7 +75,8 @@ export function createState(): State {
     user: null,
     bannedUsers: [],
     hiddenUsers: {},
-    theme,
+    // remark.ts sets the document's before the first draw
+    theme: 'light',
     info: { url: '', count: 0, read_only: false, first_time: '', last_time: '' },
     collapsedThreads: {},
     lastVisit: null,

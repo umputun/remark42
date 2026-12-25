@@ -15,7 +15,7 @@ import { preloaderElement } from './components/preloader-element.ts';
 import { extractErrorMessageFromResponse } from './utils/errorUtils.ts';
 import { fetchHiddenUsers, followHiddenUsersAcrossFrames, followReaderAcrossFrames, setTheme } from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
-import { locale, rawParams, theme } from './common/settings.ts';
+import { locale, rawParams } from './common/settings.ts';
 import { markSiteFills, passedNames } from './common/site-fills.ts';
 
 if (document.readyState === 'loading') {
@@ -46,7 +46,6 @@ function applyTheme(next: Theme) {
   document.documentElement.classList.toggle('dark', next === 'dark');
   document.documentElement.style.colorScheme = next;
   markFills();
-  // the widget draws from the state, whose initial theme is the URL's
   setTheme(next);
 }
 
@@ -75,10 +74,9 @@ async function init(): Promise<void> {
     }
   });
 
-  // the inline listener in iframe.html keeps the latest theme the parent posted before this bundle
-  // ran; the URL only has the one the iframe was built with
-  const current = window.remark_config?.theme;
-  applyTheme(isTheme(current) ? current : theme);
+  // iframe.html shows the theme of the address, and then the latest one the parent posted before this
+  // bundle ran
+  applyTheme(document.documentElement.style.colorScheme === 'dark' ? 'dark' : 'light');
 
   const messages = await loadLocale(locale).catch(() => ({}));
   // before the configuration: a failure to get it is said in the reader's language

@@ -80,7 +80,7 @@ declare global {
   interface Window {
     remark_config: RemarkConfig;
     // the host page's title as the embed script last posted it, kept by iframe.html in the
-    // widget document and out of remark_config, which the iframe URL fills
+    // widget document
     remark42HostPageTitle?: string;
     REMARK42: {
       changeTheme?: (theme: ThemeSetting) => void;

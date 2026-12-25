@@ -601,7 +601,7 @@ func TestConfig_ElementCannotStandInForThePageTitle(t *testing.T) {
 // sent with a comment it was stored as the thread's title "Comments", because the backend reads
 // the page's title only when the widget sends none. Spam gets posted this way, from the widget's
 // own address. A host_page_title in the document's query must not stand in for a posted title
-// either: the widget used to keep the posted title in remark_config, which the query fills
+// either: the widget used to keep the posted title in remark_config, which the query filled then
 func TestConfig_StandaloneWidgetSendsNoPlaceholderTitle(t *testing.T) {
 	t.Parallel()
 
