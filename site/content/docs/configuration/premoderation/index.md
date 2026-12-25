@@ -11,13 +11,19 @@ The parameter takes one of four values:
 | Value   | What is held                                                                                                                               |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `none`  | nothing, every comment is approved on arrival                                                                                              |
-| `links` | a comment that contains a link, until its author has a published comment with a link, after which their comments are not held; the default |
+| `links` | a comment that contains a link, until its author has a published comment with a link, after which they are trusted with links; the default |
 | `first` | every comment of a user until one of their comments is approved, after which their comments are approved on arrival                        |
 | `all`   | every comment                                                                                                                              |
 
 Admins and verified users are never held, whatever the value. Under `links`, one published comment with a link on the site is enough for its author to be trusted with links there: one an admin approved, or one posted while it was not held, with `PREMODERATION=none` for example. A comment that is held, rejected or deleted does not count, and only about the author's latest 2,000 comments on the site are checked. Approving a comment does not release the author's other held comments, which wait for their own approval.
 
 A comment that is edited is checked again: under `all` a changed text is held again, a change of case included, and under `links` a comment without links that gains one is held again unless its author is trusted with links. A published comment with a link makes its author trusted by itself, so changing or removing its links keeps it published, as does leaving the text as it was. An edit never releases a held comment, whatever the value: only an admin's approval does.
+
+### Pages on other hosts
+
+With [`ALLOWED_HOSTS`](https://remark42.com/docs/configuration/parameters/) set, `links` also holds every new comment on a page whose address is on another host than the ones listed there and the host of `REMARK_URL`, with or without a link in the comment, and for an author who is trusted with links as well. `http` and `https` are treated alike, the port does not matter, and `*.example.com` covers the subdomains of `example.com` only. A page known by a path or an ID, without a host, is not affected.
+
+Nothing more is held when `ALLOWED_HOSTS` is empty, names no host, as `'self'` alone does, or has an entry that allows any host, such as `*` or `https:`.
 
 ## Approving and rejecting
 

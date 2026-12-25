@@ -108,6 +108,93 @@ func TestNewPremoderator(t *testing.T) {
 	})
 }
 
+func TestPremoderator_WithPageHosts(t *testing.T) {
+	user, admin, verified := store.User{ID: "user1"}, store.User{ID: "admin", Admin: true}, store.User{ID: "user2"}
+	hosts := []string{"'self'", "https://blog.example:8443", " *.sub.example:* ", "[2001:db8::1]", "bücher.example/shop"}
+	tbl := []struct {
+		name    string
+		allowed []string
+		page    string
+		user    store.User
+		held    bool
+	}{
+		{"listed host", hosts, "https://blog.example/post", user, false},
+		{"listed host, another port, http and upper case", hosts, "http://BLOG.example:8080/post", user, false},
+		{"listed host without a scheme", hosts, "//blog.example/post", user, false},
+		{"subdomain of a wildcard", hosts, "https://a.b.sub.example/post", user, false},
+		{"listed address", hosts, "http://[2001:db8:0::1]:8080/post", user, false},
+		{"listed international name", hosts, "https://xn--bcher-kva.example/post", user, false},
+		{"host of remark42", hosts, "https://remark.example:8080/web/", user, false},
+		{"listed host after one slash", hosts, "https:/blog.example/post", user, false},
+		{"listed host after three slashes", hosts, "///blog.example/post", user, false},
+		{"listed host without slashes", hosts, "https:blog.example/post", user, false},
+		{"path", hosts, "/post/1", user, false},
+		{"id", hosts, "post-1", user, false},
+
+		{"other host", hosts, "https://other.example/post", user, true},
+		{"other host without a scheme", hosts, "//other.example/post", user, true},
+		{"other host after three slashes", hosts, "///other.example/post", user, true},
+		{"other host without slashes", hosts, "https:other.example/post", user, true},
+		{"other host after a user name", hosts, "https://blog.example@other.example/post", user, true},
+		{"subdomain of a listed host", hosts, "https://a.blog.example/post", user, true},
+		{"host that ends like a listed one", hosts, "https://notblog.example/post", user, true},
+		{"domain of a wildcard", hosts, "https://sub.example/post", user, true},
+		{"mail address", hosts, "mailto:user@blog.example", user, true},
+		{"admin", hosts, "https://other.example/post", admin, false},
+		{"verified user", hosts, "https://other.example/post", verified, false},
+
+		{"no list", nil, "https://other.example/post", user, false},
+		{"empty entry", []string{""}, "https://other.example/post", user, false},
+		{"keyword only", []string{"'self'"}, "https://other.example/post", user, false},
+		{"schemes of no web page only", []string{"file:", "capacitor:"}, "https://other.example/post", user, false},
+		{"scheme of no web page", []string{"https://blog.example", "file:"}, "https://other.example/post", user, true},
+		{"path that ends like a scheme", []string{"https://blog.example/docs:"}, "https://other.example/post", user, true},
+		{"any host", []string{"https://blog.example", "*"}, "https://other.example/post", user, false},
+		{"any host of a scheme", []string{"https://blog.example", " HTTPS:"}, "https://other.example/post", user, false},
+		{"any host with a port", []string{"https://blog.example", "https://*:443"}, "https://other.example/post", user, false},
+		{"any host of a scheme, with a wildcard", []string{"https://blog.example", "https://*"}, "https://other.example/post", user, false},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			c := store.Comment{Text: "<p>text</p>", User: tt.user, Locator: store.Locator{SiteID: "site1", URL: tt.page}}
+			require.Equal(t, tt.page, c.SanitizeAsURL(tt.page), "the address is one a comment can have")
+			p, err := NewPremoderator("links", &mockPremoderationStore{isVerified: tt.user.ID == verified.ID})
+			require.NoError(t, err)
+			got, err := p.premoderateComment(c, tt.user)
+			require.NoError(t, err)
+			assert.False(t, got.PendingApproval, "not held without the page hosts")
+
+			p = p.WithPageHosts("https://remark.example/comments", tt.allowed)
+			got, err = p.premoderateComment(c, tt.user)
+			require.NoError(t, err)
+			assert.Equal(t, tt.held, got.PendingApproval)
+		})
+	}
+
+	t.Run("author trusted with links", func(t *testing.T) {
+		link := `<a href="https://link.example">link</a>`
+		p, err := NewPremoderator("links", &mockPremoderationStore{userComments: []store.Comment{{ID: "published", Text: link}}})
+		require.NoError(t, err)
+		p = p.WithPageHosts("https://remark.example", hosts)
+		for page, held := range map[string]bool{"https://blog.example/post": false, "https://other.example/post": true} {
+			got, err := p.premoderateComment(store.Comment{Text: link, Locator: store.Locator{SiteID: "site1", URL: page}}, user)
+			require.NoError(t, err)
+			assert.Equal(t, held, got.PendingApproval, page)
+		}
+	})
+
+	for _, strategy := range []string{"none", "first"} {
+		t.Run("not under "+strategy, func(t *testing.T) {
+			p, err := NewPremoderator(strategy, &mockPremoderationStore{userComments: []store.Comment{{ID: "approved"}}})
+			require.NoError(t, err)
+			p = p.WithPageHosts("https://remark.example", hosts)
+			got, err := p.premoderateComment(store.Comment{Locator: store.Locator{SiteID: "site1", URL: "https://other.example"}}, user)
+			require.NoError(t, err)
+			assert.False(t, got.PendingApproval)
+		})
+	}
+}
+
 func TestPremoderateComment(t *testing.T) {
 	adminUser := store.User{ID: "admin", Admin: true}
 	regularUser := store.User{ID: "user1", SiteID: "site1"}

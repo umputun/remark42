@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -64,8 +66,9 @@ type PremoderationStore interface {
 // Premoderator holds the premoderation strategy and decides which comments wait for approval and which
 // readers see them while they wait.
 type Premoderator struct {
-	strategy Premoderation
-	store    PremoderationStore
+	strategy  Premoderation
+	store     PremoderationStore
+	pageHosts []string // the hosts of the pages with comments, as pictureHosts gives them; empty for any host
 }
 
 // NewPremoderator creates a Premoderator with the given strategy and store.
@@ -75,6 +78,44 @@ func NewPremoderator(strategy string, dataStore PremoderationStore) (Premoderato
 		return Premoderator{}, err
 	}
 	return Premoderator{strategy: ps, store: dataStore}, nil
+}
+
+// WithPageHosts returns a Premoderator that, under PremoderationLinks, also holds the comments on pages outside the host
+// of remarkURL and allowedHosts, the ALLOWED_HOSTS entries. It changes nothing when these name no host or allow any
+func (p Premoderator) WithPageHosts(remarkURL string, allowedHosts []string) Premoderator {
+	for _, entry := range allowedHosts {
+		switch strings.ToLower(strings.TrimSpace(entry)) {
+		case "*", "http:", "https:":
+			return p
+		}
+	}
+	if hosts := pictureHosts("", allowedHosts); len(hosts) > 0 && !slices.Contains(hosts, "*") {
+		p.pageHosts = append([]string{ownHost(remarkURL)}, hosts...)
+	}
+	return p
+}
+
+// webAddress matches what comes before the host in the address of a web page. A browser takes any number of slashes
+// after the scheme, and takes an address that starts with two for one with the scheme of the page it is on
+var webAddress = regexp.MustCompile(`(?i)^(?:https?:/*|//+)`)
+
+// elsewhere reports whether the address of a page, cleaned by SanitizeAsURL, leads to a host other than pageHosts. An
+// address without a host does not, be it a path or an id the site gives its pages
+func (p *Premoderator) elsewhere(page string) bool {
+	if len(p.pageHosts) == 0 {
+		return false
+	}
+	start := webAddress.FindString(page)
+	if start == "" {
+		u, err := url.Parse(page)
+		return err != nil || u.Scheme != ""
+	}
+	page = "https://" + page[len(start):]
+	if u, err := url.Parse(page); err != nil || u.Hostname() == "" {
+		return true
+	}
+	_, other := hotlinkHost(page, p.pageHosts)
+	return other
 }
 
 // IsAdmin reports whether the user administers the site, as admin status is kept per site.
@@ -93,6 +134,10 @@ func (p *Premoderator) premoderateComment(comment store.Comment, user store.User
 	// if previous comments were approved and the strategy is "first" approve other comments by default
 	switch p.strategy {
 	case PremoderationLinks:
+		if p.elsewhere(comment.Locator.URL) {
+			comment.PendingApproval = true
+			return comment, nil
+		}
 		hasLink, err := comment.ContainsLinks()
 		if err != nil {
 			return store.Comment{}, err
