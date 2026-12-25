@@ -382,8 +382,8 @@ func TestBuildRefusesAMisspelledCSSProperty(t *testing.T) {
 
 	// what esbuild reports is a near miss of a property it knows: a name that resembles none
 	// builds, and so does the fixture once it is restored
-	path := filepath.Join(app, "app", "other", "shared.module.css")
-	if err := os.WriteFile(path, []byte(fixture["app/other/shared.module.css"]+"\n.fixtureTitle { zzqqx: 1px; }\n"), 0o600); err != nil {
+	path := filepath.Join(app, "app", "other", "spinner.css")
+	if err := os.WriteFile(path, []byte(read(t, path)+"\n.fixture-spinner { zzqqx: 1px; }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := build(app, out); err != nil {

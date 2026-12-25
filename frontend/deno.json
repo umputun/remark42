@@ -4,7 +4,7 @@
     "types": "deno check --no-remote --no-npm app tasks ../backend/app/webassets/assets/counter.mjs",
     "lint": "deno lint app tasks ../backend/app/webassets/assets/counter.mjs",
     "format": "deno fmt --check ..",
-    "fix": "deno fmt .. && deno lint --fix app tasks",
+    "fix": "deno fmt .. && deno lint --fix app tasks ../backend/app/webassets/assets/counter.mjs",
     "test": "deno test --no-remote --no-npm --no-check --allow-read --allow-write --allow-env app tasks",
     "translation:generate": "deno run --no-remote --no-npm --allow-read --allow-write=../backend/app/webassets/assets,app/common/frame-names.ts tasks/generateDictionary.ts",
     "translation:check": "deno run --no-remote --no-npm --allow-read tasks/checkTranslation.ts",
