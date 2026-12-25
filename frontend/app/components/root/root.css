@@ -14,7 +14,6 @@
 .root-pinned-comment {
   &:last-child {
     margin-bottom: 0;
-    border-bottom: 0;
     padding-bottom: 0;
   }
 }
@@ -23,6 +22,7 @@
   margin-top: 20px;
   padding: 0 12px 12px;
   border-radius: 2px;
+  background: rgb(var(--highlight-color));
 }
 
 .root-preloader {
@@ -39,6 +39,18 @@
   margin: 24px 0 0;
   font-size: 12px;
   text-align: end;
+  color: rgb(var(--lighter-text-color));
+}
+
+.root-copyright-link {
+  /* told from the text around it by more than its colour */
+  text-decoration: underline;
+  color: rgb(var(--primary-text-color));
+
+  /* a:hover outweighs one class */
+  &:hover {
+    color: rgb(var(--primary-text-color));
+  }
 }
 
 /* the heading with the count and the live region are for a screen reader: they take no room */
@@ -64,23 +76,4 @@
   display: block;
   max-width: 320px;
   margin: 20px auto;
-}
-
-.root .root-copyright {
-  color: rgb(var(--lighter-text-color));
-}
-
-.root .root-copyright-link {
-  color: rgb(var(--primary-text-color));
-
-  /* told from the text around it by more than its colour */
-  text-decoration: underline;
-}
-
-.root .root-pinned-comment {
-  border-bottom-color: rgb(var(--line-color));
-}
-
-.root .root-pinned-comments {
-  background: rgb(var(--highlight-color));
 }

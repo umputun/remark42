@@ -1,7 +1,7 @@
 /* the instance owner's stylesheet the main instance of the e2e stack serves as /web/custom.css,
-   which TestCustomCSS_OwnRuleBeatsALongerBuiltInOne reads back. One short rule on the footer of the
-   widget, whose built-in color comes from the longer .root .root-copyright, and which no other test
-   reads */
-.root-copyright {
+   which TestCustomCSS_OwnRuleBeatsALongerBuiltInOne reads back. One short rule on the link in the
+   widget's footer, whose built-in color under the pointer comes from the longer
+   .root-copyright-link:hover, and which no other test reads */
+.root-copyright-link {
   color: rgb(12, 34, 56);
 }

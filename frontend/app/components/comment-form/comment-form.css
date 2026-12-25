@@ -58,6 +58,8 @@
   border: 0;
   resize: none;
   overflow: hidden;
+  background: rgb(var(--primary-background-color));
+  color: rgb(var(--primary-text-color));
   backface-visibility: hidden;
   transform: translateZ(0);
 
@@ -65,10 +67,6 @@
     box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
     border-color: rgb(var(--primary-color));
     outline: none;
-  }
-
-  &:disabled {
-    color: rgb(var(--lighter-text-color));
   }
 
   /* dir="auto" only sniffs the field's own value, never the placeholder, so an
@@ -93,6 +91,9 @@
 .comment-form-error {
   margin: 0;
   padding: 10px 12px;
+  border-top: 8px solid rgb(var(--secondary-background-color));
+  background: rgb(var(--error-background));
+  color: rgb(var(--error-color));
   font-size: 14px;
   line-height: 18px;
 }
@@ -105,6 +106,8 @@
   justify-content: space-between;
   min-height: 30px;
   gap: 12px;
+  background: rgb(var(--secondary-background-color));
+  color: rgb(var(--primary-text-color));
 }
 
 .comment-form-button {
@@ -137,6 +140,7 @@
 
 .comment-form-preview-wrapper {
   overflow: hidden;
+  background: rgb(var(--secondary-background-color));
 }
 
 .comment-form-preview {
@@ -145,8 +149,10 @@
   overflow: hidden;
   font-size: 16px;
   line-height: 1.2;
-  border: 1px dashed;
+  border: 1px dashed rgb(var(--secondary-background-color));
   border-radius: 2px;
+  background: rgb(var(--primary-background-color));
+  color: rgb(var(--primary-text-color));
 }
 
 .comment-form-markdown {
@@ -157,32 +163,6 @@
 .comment-form-markdown-link {
   font-weight: 700;
   white-space: nowrap;
-}
-
-.comment-form .comment-form-actions {
-  background: rgb(var(--secondary-background-color));
-  color: rgb(var(--primary-text-color));
-}
-
-.comment-form .comment-form-error {
-  border-top: 8px solid rgb(var(--secondary-background-color));
-  background: rgb(var(--error-background));
-  color: rgb(var(--error-color));
-}
-
-.comment-form .comment-form-field {
-  background: rgb(var(--primary-background-color));
-  color: rgb(var(--primary-text-color));
-}
-
-.comment-form .comment-form-preview {
-  border-color: rgb(var(--secondary-background-color));
-  background: rgb(var(--primary-background-color));
-  color: rgb(var(--primary-text-color));
-}
-
-.comment-form .comment-form-preview-wrapper {
-  background: rgb(var(--secondary-background-color));
 }
 
 .dark {

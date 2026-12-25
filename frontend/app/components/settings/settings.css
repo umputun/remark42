@@ -1,11 +1,5 @@
 .settings {
   padding: 10px 0;
-
-  & .settings-action {
-    &::before {
-      color: rgb(var(--lighter-text-color));
-    }
-  }
 }
 
 .settings-section + .settings-section {
@@ -25,6 +19,7 @@
   &::before {
     content: '•';
     margin-inline-end: 8px;
+    color: rgb(var(--lighter-text-color));
   }
 }
 

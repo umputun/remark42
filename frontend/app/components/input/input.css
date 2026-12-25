@@ -61,9 +61,10 @@
     background-color: rgb(var(--secondary-background-color));
     color: rgb(var(--primary-text-color), 0.8);
 
+    /* the border again: the rule of the subscription offer for a read-only field, which comes later, weighs as much as
+       the one above */
     &:focus {
       border-color: rgb(var(--primary-color));
-      box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
     }
 
     &::placeholder {
@@ -80,7 +81,6 @@
       box-shadow:
         0 0 0 1000px rgb(var(--secondary-background-color)) inset,
         0 0 0 2px rgb(var(--primary-color), 0.4);
-      -webkit-text-fill-color: rgb(var(--primary-text-color), 0.8);
     }
 
     &::placeholder {

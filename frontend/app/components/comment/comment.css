@@ -44,43 +44,12 @@
   }
 }
 
-.dark .comment-thread-starter {
-  color: rgb(var(--lighter-text-color));
-
-  &:hover {
-    color: rgb(var(--primary-text-color));
-  }
-}
-
 .comment {
   display: block;
   padding: 12px 0 8px;
   font-size: 16px;
   line-height: 1.4;
   transition: background 0.3s ease-in-out;
-
-  & .comment-status {
-    color: rgb(var(--lighter-text-color));
-  }
-
-  & .comment-time {
-    color: rgb(var(--lighter-text-color));
-
-    &:hover {
-      color: rgb(var(--lighter-text-color));
-    }
-  }
-
-  &.comment_editing,
-  &.comment_replying {
-    & .comment-input {
-      border-color: rgb(var(--secondary-background-color));
-    }
-
-    @media (pointer: coarse) and (width <= 768px) {
-      border-color: rgb(var(--secondary-background-color));
-    }
-  }
 
   /* posted since the reader's last visit. Before the link's highlight, which wins over it while it lasts */
   &.comment_new {
@@ -138,6 +107,7 @@
   margin-inline-start: 8px;
   vertical-align: middle;
   font-weight: 700;
+  color: rgb(var(--lighter-text-color));
 }
 
 .comment-text {
@@ -150,12 +120,15 @@
   margin-inline-end: 8px;
   vertical-align: middle;
   text-decoration: none;
+  color: rgb(var(--lighter-text-color));
 
   &:first-child {
     margin-inline-start: 0;
   }
 
+  /* the color again: a link under the pointer takes its own from a:hover, which outweighs one class */
   &:hover {
+    color: rgb(var(--lighter-text-color));
     text-decoration: underline;
   }
 }
@@ -219,9 +192,25 @@
   & .comment-text {
     display: none;
   }
+}
+
+.comment_replying {
+  padding-bottom: 0;
+  position: relative;
+  z-index: 1;
 
   @media (pointer: coarse) and (width <= 768px) {
-    border: 8px solid;
+    & .comment-info {
+      padding-inline-start: 8px;
+    }
+  }
+}
+
+/* on a phone the comment and the form open in it stand in one frame */
+.comment_editing,
+.comment_replying {
+  @media (pointer: coarse) and (width <= 768px) {
+    border: 8px solid rgb(var(--secondary-background-color));
     padding-bottom: 0;
 
     & .comment-warning {
@@ -233,39 +222,7 @@
     }
 
     & .comment-input {
-      border-inline-start-width: 0;
-      border-inline-end-width: 0;
-      border-bottom-width: 0;
-      border-top-width: 8px;
-    }
-  }
-}
-
-.comment_replying {
-  padding-bottom: 0;
-  position: relative;
-  z-index: 1;
-
-  @media (pointer: coarse) and (width <= 768px) {
-    border: 8px solid;
-
-    & .comment-info {
-      padding-inline-start: 8px;
-    }
-
-    & .comment-warning {
-      margin-inline-start: 8px;
-    }
-
-    & .comment-body {
-      padding: 8px 8px 0;
-    }
-
-    & .comment-input {
-      border-inline-start-width: 0;
-      border-inline-end-width: 0;
-      border-bottom-width: 0;
-      border-top-width: 8px;
+      border-width: 8px 0 0;
     }
   }
 }
@@ -298,12 +255,6 @@
 }
 
 .comment_view-user {
-  &.comment_collapsed {
-    & .comment-text {
-      display: block;
-    }
-  }
-
   & .comment-title {
     margin-bottom: 0.2rem;
   }
