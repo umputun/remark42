@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -321,29 +322,88 @@ func TestSubscribe_ConfirmByLink(t *testing.T) {
 func TestSubscribe_PanelGoesWithItsReader(t *testing.T) {
 	t.Parallel()
 
-	address := func(name string) string { return fmt.Sprintf("%s-%s-%d@example.com", name, runID, os.Getpid()) }
-	asking := newPage(t)
-	link := signInLink(t, requestSignInEmail(t, openThread(t, asking), "panelsecond", address("panel-second")), baseURL)
-
-	page := newPageInContextOf(t, asking)
-	frame := openThread(t, page)
-	require.NoError(t, asking.Close())
-	signInEmail(t, page, frame, "panelfirst", address("panel-first"))
-	frame, email := openEmailStep(t, page)
-	held, err := email.InputValue()
-	require.NoError(t, err)
-	require.Equal(t, address("panel-first"), held, "the panel does not start with the address its reader signed in with")
-
-	pressSignIn(t, openAsMailClient(t, page.Context(), link))
-	waitText(t, frame.Locator(`[title="Open your profile"]`), "panelsecond", "the page still shows the reader before")
+	_, frame, email, replace := openPanelToReplace(t, "panel")
+	replace()
 	waitHidden(t, email, "the panel of the reader before is still open")
 
 	// opened again on the same page, with nothing loaded anew
 	require.NoError(t, frame.Locator(`[title="Subscribe by email"]`).Click())
 	waitVisible(t, email)
-	held, err = email.InputValue()
+	held, err := email.InputValue()
 	require.NoError(t, err)
 	assert.Empty(t, held, "the panel offers the address of the reader before")
+}
+
+// TestSubscribe_LateAnswerLeavesTheNextReaderAlone covers an account that replaces another while a subscription is
+// under way: the answer is about the reader who asked, and must not show the one who is there by then as subscribed
+func TestSubscribe_LateAnswerLeavesTheNextReaderAlone(t *testing.T) {
+	t.Parallel()
+
+	page, frame, email, replace := openPanelToReplace(t, "late")
+	answered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(letGo)
+	var fetchErr error // read once answered is closed
+	require.NoError(t, page.Route("**/api/v1/email/subscribe**", func(route playwright.Route) {
+		go func() {
+			// the fetch is made outside the browser, which is the only place the stack's name resolves
+			resp, err := route.Fetch(playwright.RouteFetchOptions{
+				URL: new(strings.Replace(route.Request().URL(), baseURL, probeURL, 1)),
+			})
+			fetchErr = err
+			close(answered)
+			<-release
+			if err != nil {
+				_ = route.Abort()
+				return
+			}
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+		}()
+	}))
+	require.NoError(t, frame.Locator(`button:text-is("Submit")`).Click())
+	select {
+	case <-answered:
+	case <-time.After(waitTimeout):
+		require.FailNow(t, "the panel asked the server for nothing")
+	}
+	require.NoError(t, fetchErr, "the subscription could not be passed on to the server")
+
+	replace()
+	resp, err := page.ExpectResponse("**/api/v1/email/subscribe**", func() error {
+		letGo()
+		return nil
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.Status(), "the server did not subscribe the reader before")
+
+	// the panel opens on the subscription of a reader who has one
+	require.NoError(t, frame.Locator(`[title="Subscribe by email"]`).Click())
+	waitVisible(t, email)
+}
+
+// openPanelToReplace opens the email panel for one account signed in by email, and returns the page, the frame, the
+// panel's address field and a function that puts another account in its place, by the link of an email it was sent
+func openPanelToReplace(t *testing.T, tag string) (playwright.Page, playwright.FrameLocator, playwright.Locator, func()) {
+	t.Helper()
+	address := func(name string) string { return fmt.Sprintf("%s-%s-%s-%d@example.com", tag, name, runID, os.Getpid()) }
+	asking := newPage(t)
+	link := signInLink(t, requestSignInEmail(t, openThread(t, asking), tag+"second", address("second")), baseURL)
+
+	page := newPageInContextOf(t, asking)
+	frame := openThread(t, page)
+	require.NoError(t, asking.Close())
+	signInEmail(t, page, frame, tag+"first", address("first"))
+	frame, email := openEmailStep(t, page)
+	held, err := email.InputValue()
+	require.NoError(t, err)
+	require.Equal(t, address("first"), held, "the panel does not start with the address its reader signed in with")
+
+	return page, frame, email, func() {
+		t.Helper()
+		pressSignIn(t, openAsMailClient(t, page.Context(), link))
+		waitText(t, frame.Locator(`[title="Open your profile"]`), tag+"second", "the page still shows the reader before")
+	}
 }
 
 // openEmailStep clears the dev user's email subscription, reloads, opens the subscription panel and

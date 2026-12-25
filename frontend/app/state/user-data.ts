@@ -6,9 +6,18 @@ import type { State } from './state.ts';
 
 type Lists = Pick<State, 'user' | 'bannedUsers' | 'hiddenUsers'>;
 
-/** whether replies to the reader come by the channel given. Nobody signed in stays nobody */
-export function setSubscribed(s: Lists, channel: 'email' | 'telegram', subscribed: boolean): void {
-  if (s.user === null) {
+/**
+ * Whether replies to the reader come by the channel given. The answer that says so can arrive after the
+ * reader has signed out or another account has signed in, and says nothing about either
+ * @param reader  the id of the reader the answer is about
+ */
+export function setSubscribed(
+  s: Lists,
+  reader: User['id'] | undefined,
+  channel: 'email' | 'telegram',
+  subscribed: boolean,
+): void {
+  if (s.user === null || s.user.id !== reader) {
     return;
   }
   // the same reader when nothing changes, so nothing is drawn again for it

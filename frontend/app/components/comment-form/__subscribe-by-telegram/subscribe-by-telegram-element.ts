@@ -114,7 +114,7 @@ function telegramForm(slot: HTMLElement, user: User | null) {
     step = next;
     writeStored(storage, stepKey, step);
     if (next !== 'initial') {
-      setUserSubscribed('telegram', next === 'subscribed');
+      setUserSubscribed(user?.id, 'telegram', next === 'subscribed');
     }
   }
 

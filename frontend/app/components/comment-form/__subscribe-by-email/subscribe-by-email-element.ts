@@ -52,6 +52,8 @@ export function mountSubscribeByEmail(root: HTMLElement, initial: User | null) {
  */
 function emailForm(slot: HTMLElement, initial: User | null, control: DropdownControl) {
   let user = initial;
+  // the panel closes when another account signs in, and an answer still on its way is about this one
+  const reader = initial?.id;
   let step: Step = user?.email_subscription ? 'subscribed' : 'email';
   let token = '';
   let address = signInAddress(initial);
@@ -205,7 +207,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   function showSubscription(isNew: boolean) {
     justSubscribed = isNew;
     step = 'subscribed';
-    setUserSubscribed('email', true);
+    setUserSubscribed(reader, 'email', true);
   }
 
   // asks the server whether the link in the email has confirmed the subscription: once on the
@@ -270,7 +272,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
           step = 'token';
           // started here and not when the step is drawn: a panel closed before the answer came draws
           // nothing, and the reader may still open the link
-          awaitConfirmation(address);
+          awaitConfirmation(address, reader);
         }
       } else if (sending === 'token') {
         await emailConfirmationForSubscribe(currentToken);
@@ -314,7 +316,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     render();
     try {
       await unsubscribeFromEmailUpdates();
-      setUserSubscribed('email', false);
+      setUserSubscribed(reader, 'email', false);
       step = 'unsubscribed';
     } catch (err) {
       error = extractErrorMessageFromResponse(err, intl);
