@@ -59,10 +59,7 @@ jobs:
       # prepare-release-assets.sh compiles them with the go program in frontend/build
       - name: check and test frontend
         if: github.event_name == 'push'
-        run: |
-          docker build -f frontend/Dockerfile.checks -t remark42-frontend-checks frontend
-          docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks check
-          docker run --rm -v "$PWD:/repo:ro" remark42-frontend-checks test
+        run: make frontend-checks
 
       - name: check goreleaser snapshot
         if: github.event_name == 'pull_request'

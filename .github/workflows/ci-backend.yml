@@ -3,9 +3,11 @@ name: backend
 on:
   push:
     branches:
+      - master
     tags:
+      - "v*"
     # backend/scripts belongs here: the image has it, and docker.yml builds the image after this workflow runs for a push
-    paths:
+    paths: &paths
       - ".github/workflows/ci-backend.yml"
       - ".github/actions/setup-go/**"
       - "backend/**"
@@ -14,15 +16,7 @@ on:
       - ".dockerignore"
       - "!**.md"
   pull_request:
-    paths:
-      - ".github/workflows/ci-backend.yml"
-      - ".github/actions/setup-go/**"
-      - "backend/**"
-      - "Dockerfile"
-      - "docker-init.sh"
-      - ".dockerignore"
-      - "!backend/scripts/**"
-      - "!**.md"
+    paths: *paths
 
 jobs:
   test:
