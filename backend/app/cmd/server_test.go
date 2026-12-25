@@ -1352,6 +1352,46 @@ func TestServerApp_MakeCacheKeepsLargeValuesByDefault(t *testing.T) {
 	assert.Equal(t, 1, loads, "a 300 KB value must be served from cache with default limits")
 }
 
+func TestServerApp_ExpireCache(t *testing.T) {
+	orig := newRedisBus
+	newRedisBus = func(string, string) (redisBus, error) { return &fakeRedisBus{}, nil }
+	t.Cleanup(func() { newRedisBus = orig })
+
+	for _, cacheType := range []string{"mem", "redis_pub_sub"} {
+		t.Run(cacheType, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opts := ServerCommand{}
+				parseCmd(t, &opts, "https://demo.remark42.com", "--cache.type="+cacheType, "--site=first", "--site=second")
+				c, err := opts.makeCache()
+				require.NoError(t, err)
+				go opts.expireCache(t.Context(), c)
+
+				blockedUntil := time.Now().Add(cachedFor + time.Minute)
+				blocked := func(site string) string {
+					data, err := c.Get(cache.NewKey(site).ID("find").Scopes(site), func() ([]byte, error) {
+						return fmt.Append(nil, time.Now().Before(blockedUntil)), nil
+					})
+					require.NoError(t, err)
+					return string(data)
+				}
+
+				time.Sleep(cachedFor + time.Second) // past the first time the cache is emptied
+				for _, site := range opts.Sites {
+					assert.Equal(t, "true", blocked(site))
+				}
+				time.Sleep(cachedFor - 2*time.Second)
+				for _, site := range opts.Sites {
+					assert.Equal(t, "true", blocked(site), "a value stays in the cache until then")
+				}
+				time.Sleep(2 * time.Second)
+				for _, site := range opts.Sites {
+					assert.Equal(t, "false", blocked(site), "a block that ran out is still shown")
+				}
+			})
+		})
+	}
+}
+
 func TestServerCommand_identiconSize(t *testing.T) {
 	tbl := []struct {
 		name string
