@@ -124,84 +124,98 @@ func TestBoltDB_UnknownUser(t *testing.T) {
 	assert.Zero(t, count)
 }
 
-func TestBoltDB_CountUserUnparsableRef(t *testing.T) {
-	b := prep(t)
-
-	// a user's reference without the "!!" separator cannot be parsed and is passed over
-	require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
-		userBkt, e := b.getUserBucket(tx, "user1")
-		if e != nil {
-			return e
+// TestBoltDB_UserBrokenRefs checks that a reference that leads to no readable comment is passed over: a user's list
+// and count agree on the comments that are left, a page is filled past it, and a blocked user keeps their name
+func TestBoltDB_UserBrokenRefs(t *testing.T) {
+	putRef := func(ref string) func(t *testing.T, b *BoltDB, tx *bolt.Tx) {
+		return func(t *testing.T, b *BoltDB, tx *bolt.Tx) {
+			t.Helper()
+			userBkt, err := b.getUserBucket(tx, "user1")
+			require.NoError(t, err)
+			key := []byte(time.Date(2017, 12, 20, 15, 18, 25, 0, time.UTC).Format(tsNano)) // the newest one
+			require.NoError(t, userBkt.Put(key, []byte(ref)))
 		}
-		key := []byte(time.Date(2017, 12, 20, 15, 18, 25, 0, time.UTC).Format(tsNano))
-		return userBkt.Put(key, []byte("https://radio-t.com/no-separator"))
-	}))
-	req := FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1"}
-	c, err := b.Count(req)
-	require.NoError(t, err)
-	assert.Equal(t, 2, c, "unparsable reference is not counted")
-	req.Sort = "-time"
-	comments, err := b.Find(req)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"id-2", "id-1"}, commentIDs(comments))
+	}
+	tbl := []struct {
+		name string
+		harm func(t *testing.T, b *BoltDB, tx *bolt.Tx)
+		left []string
+	}{
+		{name: "no separator", harm: putRef("https://radio-t.com/no-separator"), left: []string{"id-2", "id-1"}},
+		{name: "post gone", harm: putRef("https://radio-t.com/gone!!id-9"), left: []string{"id-2", "id-1"}},
+		{name: "comment missing", harm: putRef("https://radio-t.com!!id-9"), left: []string{"id-2", "id-1"}},
+		{name: "comment can't be decoded", left: []string{"id-1"}, harm: func(t *testing.T, b *BoltDB, tx *bolt.Tx) {
+			t.Helper()
+			postBkt, err := b.getPostBucket(tx, "https://radio-t.com")
+			require.NoError(t, err)
+			require.NoError(t, postBkt.Put([]byte("id-2"), []byte("{not json")))
+		}},
+	}
+	site := store.Locator{SiteID: "radio-t"}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			b := prep(t)
+			_, err := b.Flag(FlagRequest{Flag: Blocked, Locator: site, UserID: "user1", Update: FlagTrue})
+			require.NoError(t, err)
+			require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
+				tt.harm(t, b, tx)
+				return nil
+			}))
+
+			comments, err := b.Find(FindRequest{Locator: site, UserID: "user1", Sort: "-time"})
+			require.NoError(t, err)
+			assert.Equal(t, tt.left, commentIDs(comments))
+			count, err := b.Count(FindRequest{Locator: site, UserID: "user1"})
+			require.NoError(t, err)
+			assert.Equal(t, len(tt.left), count)
+
+			comments, err = b.Find(FindRequest{Locator: site, UserID: "user1", Sort: "-time", Limit: 1})
+			require.NoError(t, err)
+			assert.Equal(t, tt.left[:1], commentIDs(comments), "the page is filled")
+
+			blocked, err := b.ListFlags(FlagRequest{Flag: Blocked, Locator: site})
+			require.NoError(t, err)
+			require.Len(t, blocked, 1)
+			assert.Equal(t, "user name", blocked[0].(store.BlockedUser).Name)
+		})
+	}
 }
 
-// TestBoltDB_CountUserBrokenRefs pins how a user's count treats references that don't lead to a readable comment:
-// one to a post that is gone is passed over, while one to a missing comment of a stored post, or to a comment that
-// can't be decoded, fails the count
-func TestBoltDB_CountUserBrokenRefs(t *testing.T) {
-	putRef := func(t *testing.T, b *BoltDB, sec int, ref string) {
-		t.Helper()
-		require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
-			userBkt, e := b.getUserBucket(tx, "user1")
-			if e != nil {
-				return e
-			}
-			return userBkt.Put([]byte(time.Date(2017, 12, 20, 15, 18, sec, 0, time.UTC).Format(tsNano)), []byte(ref))
-		}))
+// TestBoltDB_UserUnreadableField checks that a comment with a field that can't be decoded keeps its place in the pages
+// of the user's list, so no page repeats a comment of another one
+func TestBoltDB_UserUnreadableField(t *testing.T) {
+	b := prep(t)
+	require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
+		postBkt, err := b.getPostBucket(tx, "https://radio-t.com")
+		require.NoError(t, err)
+		return postBkt.Put([]byte("id-2"), []byte(`{"id":"id-2","time":"not a time"}`))
+	}))
+	page := func(skip int) []string {
+		comments, err := b.Find(FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1", Sort: "-time", Limit: 1, Skip: skip})
+		require.NoError(t, err)
+		return commentIDs(comments)
 	}
-	req := FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1"}
+	assert.Empty(t, page(0))
+	assert.Equal(t, []string{"id-1"}, page(1))
+	assert.Empty(t, page(2))
+}
 
-	t.Run("post gone", func(t *testing.T) {
-		b := prep(t)
-		putRef(t, b, 25, "https://radio-t.com/gone!!id-9")
-		c, err := b.Count(req)
-		require.NoError(t, err)
-		assert.Equal(t, 2, c)
-	})
-	t.Run("comment missing", func(t *testing.T) {
-		b := prep(t)
-		putRef(t, b, 25, "https://radio-t.com!!id-9")
-		_, err := b.Count(req)
-		assert.Error(t, err)
-	})
-	t.Run("comment can't be decoded", func(t *testing.T) {
-		b := prep(t)
-		require.NoError(t, b.dbs["radio-t"].Update(func(tx *bolt.Tx) error {
-			postBkt, e := b.getPostBucket(tx, "https://radio-t.com")
-			if e != nil {
-				return e
-			}
-			return postBkt.Put([]byte("id-1"), []byte("{not json"))
-		}))
-		_, err := b.Count(req)
-		assert.Error(t, err)
-	})
-	t.Run("held comment counted for an admin only", func(t *testing.T) {
-		b := prep(t)
-		c, err := b.Get(GetRequest{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1"})
-		require.NoError(t, err)
-		c.PendingApproval = true
-		require.NoError(t, b.Update(c))
-		count, err := b.Count(req)
-		require.NoError(t, err)
-		assert.Equal(t, 1, count, "reader")
-		req := req
-		req.AdminRequest = true
-		count, err = b.Count(req)
-		require.NoError(t, err)
-		assert.Equal(t, 2, count, "admin")
-	})
+// TestBoltDB_CountUserHeld checks that a held comment is counted for an admin request only
+func TestBoltDB_CountUserHeld(t *testing.T) {
+	b := prep(t)
+	c, err := b.Get(GetRequest{Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, CommentID: "id-1"})
+	require.NoError(t, err)
+	c.PendingApproval = true
+	require.NoError(t, b.Update(c))
+
+	req := FindRequest{Locator: store.Locator{SiteID: "radio-t"}, UserID: "user1"}
+	count, err := b.Count(req)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count, "reader")
+	req.AdminRequest = true
+	count, err = b.Count(req)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count, "admin")
 }
 
 // TestBoltDB_FlagListBlockedExpires checks that a block ends once its TTL has passed. It stays per engine
