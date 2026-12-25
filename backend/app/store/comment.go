@@ -256,7 +256,8 @@ func BalanceHTML(fragment string) (string, error) {
 // rel on every such link with an address and keeps the rel a commenter wrote on an <area>, appending
 // nofollow only when the value does not already contain those letters, so rel="nofollowed" would stay
 // followed. The text is tokenized because an attribute value such as id="item rel=" can look like the
-// start of a rel attribute. Only the tags whose rel changes are written again, the same way bluemonday
+// start of a rel attribute. The opener token, which only an <area> can still hold here, has no use in a
+// comment and is taken out. Only the tags whose rel changes are written again, the same way bluemonday
 // writes them, and every other token is copied as it is. Text stored by earlier releases came out of the
 // same sanitizer, so the read path applies this too.
 func (c *Comment) MarkLinksUGC() {
@@ -288,8 +289,8 @@ func (c *Comment) MarkLinksUGC() {
 	c.Text = b.String()
 }
 
-// markRelUGC adds nofollow and ugc to the rel attribute of an <a> or <area> token, reporting whether
-// the token changed
+// markRelUGC adds nofollow and ugc to the rel attribute of an <a> or <area> token and takes opener out of it,
+// reporting whether the token changed. A browser ignores the case of a rel value
 func markRelUGC(tok *nethtml.Token) bool {
 	if tok.DataAtom != atom.A && tok.DataAtom != atom.Area {
 		return false
@@ -299,7 +300,9 @@ func markRelUGC(tok *nethtml.Token) bool {
 		if attr.Key != "rel" {
 			continue
 		}
-		tokens := strings.Fields(attr.Val)
+		written := strings.Fields(attr.Val)
+		tokens := slices.DeleteFunc(slices.Clone(written), func(t string) bool { return strings.EqualFold(t, "opener") })
+		changed = changed || len(tokens) != len(written)
 		for _, want := range []string{"nofollow", "ugc"} {
 			if !slices.Contains(tokens, want) {
 				tokens = append(tokens, want)
