@@ -77,17 +77,19 @@ func TestRest_SavePictureRejectedImage(t *testing.T) {
 
 	tbl := []struct {
 		name, img, want string
+		code            int
 	}{
-		{"too large", "\x89PNG\r\n\x1a\n" + strings.Repeat("x", 20000), "can't load image: file is too large (limit=10000)"},
-		{"not an image", "plain text, not an image", "can't load image: file format not allowed"},
-		{"malformed", "\x89PNG\r\n\x1a\n" + strings.Repeat("x", 100), "image rejected: malformed or exceeds 16777216-pixel safe limit"},
+		{"too large", "\x89PNG\r\n\x1a\n" + strings.Repeat("x", 20000), "can't load image: file is too large (limit=10000)", 0},
+		{"not an image", "plain text, not an image", "can't load image: file format not allowed", 0},
+		{"malformed", "\x89PNG\r\n\x1a\n" + strings.Repeat("x", 100), "image rejected: malformed or exceeds 16777216-pixel safe limit", 0},
+		{"too many pixels", "GIF87a\xff\xff\xff\xff\x00\x00\x00;", "image rejected: malformed or exceeds 16777216-pixel safe limit", 22},
 	}
 	for _, tc := range tbl {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := uploadPicture(t, ts.URL, strings.NewReader(tc.img))
 			_, e := readErrorResponse(t, resp)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-			assert.Equal(t, errorResponse{Error: tc.want, Details: "can't save image", Code: 0}, e)
+			assert.Equal(t, errorResponse{Error: tc.want, Details: "can't save image", Code: tc.code}, e)
 		})
 	}
 }

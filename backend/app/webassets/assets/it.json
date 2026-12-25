@@ -126,6 +126,7 @@
   "errors.19": "Il commento contiene parole non autorizzate.",
   "errors.2": "Impossibile leggere la richiesta. Aggiorna la pagina e riprova.",
   "errors.20": "Immagine caricata non trovata. Prova a caricarla nuovamente.",
+  "errors.22": "L'immagine ha troppi pixel. Riducine le dimensioni e prova a caricarla nuovamente.",
   "errors.3": "Non hai i permessi per questa operazione.",
   "errors.4": "Dati del commento non validi.",
   "errors.5": "Impossibile caricare i commenti di questa pagina. Aggiorna la pagina e riprova.",

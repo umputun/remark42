@@ -126,6 +126,7 @@
   "errors.19": "A hozzászólás tiltott szavakat tartalmaz.",
   "errors.2": "A kérést nem sikerült beolvasni. Kérjük, frissítse az oldalt, és próbálja újra.",
   "errors.20": "A feltöltött kép nem található. Kérjük, próbálja meg újra feltölteni.",
+  "errors.22": "A kép túl sok képpontból áll. Kérjük, kicsinyítse le, és próbálja meg újra feltölteni.",
   "errors.3": "Nincs jogosultsága ehhez a művelethez.",
   "errors.4": "Érvénytelen hozzászólási adat.",
   "errors.5": "Az oldal hozzászólásait nem sikerült betölteni. Kérjük, frissítse az oldalt, és próbálja újra.",

@@ -126,6 +126,7 @@
   "errors.19": "Kommentar enthält verbotene Wörter.",
   "errors.2": "Die Anfrage konnte nicht gelesen werden. Bitte laden Sie die Seite neu und versuchen Sie es erneut.",
   "errors.20": "Hochgeladenes Bild nicht gefunden. Bitte versuchen Sie, es erneut hochzuladen.",
+  "errors.22": "Das Bild hat zu viele Pixel. Bitte verkleinern Sie es und versuchen Sie, es erneut hochzuladen.",
   "errors.3": "Für diesen Vorgang haben Sie keine ausreichende Berechtigung.",
   "errors.4": "Ungültige Kommentardaten.",
   "errors.5": "Die Kommentare für diese Seite konnten nicht geladen werden. Bitte laden Sie die Seite neu und versuchen Sie es erneut.",

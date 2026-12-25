@@ -126,6 +126,7 @@
   "errors.19": "Comentariul conține cuvinte restricționate.",
   "errors.2": "Cererea nu a putut fi citită. Reîmprospătează pagina și încearcă din nou.",
   "errors.20": "Imaginea încărcată nu a fost găsită. Te rugăm să încerci să o încarci din nou.",
+  "errors.22": "Imaginea are prea mulți pixeli. Te rugăm să o micșorezi și să încerci să o încarci din nou.",
   "errors.3": "Nu ai permisiunea pentru această operațiune.",
   "errors.4": "Date de comentariu nevalide.",
   "errors.5": "Comentariile pentru această pagină nu au putut fi încărcate. Reîmprospătează pagina și încearcă din nou.",

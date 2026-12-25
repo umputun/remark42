@@ -79,7 +79,7 @@ describe('extractErrorMessageFromResponse', () => {
 
 describe('backendErrorCode', () => {
   it('returns every code the backend defines a message for', () => {
-    for (let code = 1; code <= 20; code++) {
+    for (const code of [...Array.from({ length: 20 }, (_, i) => i + 1), 22]) {
       assert.equal(backendErrorCode({ code, error: 'x' }), code);
     }
   });

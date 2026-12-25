@@ -126,6 +126,7 @@
   "errors.19": "Kommentaren innehåller otillåtna ord.",
   "errors.2": "Det gick inte att läsa begäran. Uppdatera sidan och försök igen.",
   "errors.20": "Den uppladdade bilden hittades inte. Försök att ladda upp den igen.",
+  "errors.22": "Bilden har för många pixlar. Förminska den och försök att ladda upp den igen.",
   "errors.3": "Du har inte behörighet för den här åtgärden.",
   "errors.4": "Ogiltig kommentardata.",
   "errors.5": "Det gick inte att ladda kommentarerna för den här sidan. Uppdatera sidan och försök igen.",

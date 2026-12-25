@@ -41,6 +41,7 @@ const (
 	ErrCommentRestrictWords = 19 // restricted words in a comment
 	ErrImgNotFound          = 20 // posted image not found in the storage
 	ErrPremoderationFailure = 21 // unable to promote comment
+	ErrImgTooManyPixels     = 22 // uploaded image exceeds the pixel limit
 )
 
 // errTmplData store data for error message
