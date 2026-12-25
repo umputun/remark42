@@ -1661,3 +1661,37 @@ func TestAdmin_Access(t *testing.T) {
 		})
 	}
 }
+
+// a new title and a pin show in the comments of their author, whose list is cached apart from the thread
+func TestAdmin_TitleAndPinReachTheCommentsOfTheUser(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+		require.NoError(t, err)
+		srv.Cache = cache.NewScache(lru)
+	})
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html><title>new title</title><body>text</body></html>"))
+	}))
+	defer page.Close()
+	srv.DataService.TitleExtractor = service.NewTitleExtractor(http.Client{Timeout: time.Second}, []string{"127.0.0.1"})
+	id, err := srv.DataService.Create(store.Comment{Text: "text", PostTitle: "old title", User: store.User{ID: "u1", Name: "name"},
+		Locator: store.Locator{SiteID: "remark42", URL: page.URL + "/post1"}})
+	require.NoError(t, err)
+
+	byUser := func() string {
+		body, code := get(t, ts.URL+"/api/v1/comments?site=remark42&user=u1")
+		require.Equal(t, http.StatusOK, code, body)
+		return body
+	}
+	require.Contains(t, byUser(), "old title")
+
+	body, code := call(t, http.MethodPut, fmt.Sprintf("%s/api/v1/admin/title/%s?site=remark42&url=%s/post1", ts.URL, id, page.URL),
+		"", adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Contains(t, byUser(), "new title")
+
+	body, code = call(t, http.MethodPut, fmt.Sprintf("%s/api/v1/admin/pin/%s?site=remark42&url=%s/post1&pin=1", ts.URL, id, page.URL),
+		"", adminUmputunToken)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Contains(t, byUser(), `"pin":true`)
+}
