@@ -5,10 +5,11 @@
 // panel, or reloading the page, does not ask for a new link while the server still keeps the old one.
 
 import { readStored, type SessionStore, writeStored } from '../../../hooks/session-storage.ts';
-import { telegramCurrentSubscribtion, telegramSubscribe, telegramUnsubcribe } from '../../../common/api.ts';
+import { telegramCurrentSubscribtion, telegramUnsubcribe } from '../../../common/api.ts';
 import { element, placeChildren } from '../../../common/dom.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
 import { siteId } from '../../../common/settings.ts';
+import { requestTelegramLink, type TelegramLink } from '../../../common/subscription-requests.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { buttonElement } from '../../button/button-element.ts';
@@ -17,9 +18,6 @@ import { telegramLink } from '../../telegram/telegram-link-element.ts';
 import { subscriptionDropdown } from '../subscription-dropdown.ts';
 import type { User } from '../../../common/types.ts';
 
-/** how long the server keeps a subscription link, see telegramSubscribeCtrl in the backend */
-const LINK_LIFETIME = 10 * 60 * 1000;
-
 /**
  * the longest an open panel goes without comparing the link's deadline with the clock. One timer
  * set for the whole lifetime would not count the time a computer spends asleep
@@ -27,8 +25,6 @@ const LINK_LIFETIME = 10 * 60 * 1000;
 const EXPIRY_CHECK_INTERVAL = 10 * 1000;
 
 type Step = 'initial' | 'subscribed' | 'unsubscribed';
-/** a link and the time the server forgets it */
-type TelegramLinkState = { token: string; bot: string; expires: number };
 
 /**
  * @param root  an empty div; its attributes and children are this component's
@@ -80,7 +76,7 @@ function telegramForm(slot: HTMLElement, user: User | null) {
   // subscription coming from the server
   const storage = sessionStore();
   let step: Step = readStored(storage, stepKey, 'initial') as Step;
-  let telegram: TelegramLinkState | null = readStored(storage, linkKey, null) as TelegramLinkState | null;
+  let telegram: TelegramLink | null = readStored(storage, linkKey, null) as TelegramLink | null;
   // the server knows the subscription, which the reader may have started or ended in another tab, so
   // it decides between subscribed and not; the stored step keeps the link of a subscription under way.
   // A link that ended in a subscription was used up, so it goes when the subscription has gone
@@ -122,7 +118,7 @@ function telegramForm(slot: HTMLElement, user: User | null) {
     }
   }
 
-  function setLink(next: TelegramLinkState | null) {
+  function setLink(next: TelegramLink | null) {
     telegram = next;
     writeStored(storage, linkKey, telegram);
   }
@@ -211,22 +207,18 @@ function telegramForm(slot: HTMLElement, user: User | null) {
       render();
     }
     try {
-      // counted from before the request, so the link is never shown past the server's own deadline
-      const expires = Date.now() + LINK_LIFETIME;
-      const { token, bot } = await telegramSubscribe();
+      const link = await requestTelegramLink();
       if (destroyed) {
         return false;
       }
-      setLink({ token, bot, expires });
+      if (!link) {
+        setStep('subscribed');
+        return false;
+      }
+      setLink(link);
       return true;
     } catch (err) {
       if (destroyed) {
-        return false;
-      }
-      // a 409 means the reader is subscribed already, whatever code picks its message
-      const refusal = err as { error?: string; status?: number };
-      if (refusal.error === 'already subscribed' || refusal.status === 409) {
-        setStep('subscribed');
         return false;
       }
       error = extractErrorMessageFromResponse(err, intl);
