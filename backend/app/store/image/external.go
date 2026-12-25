@@ -83,11 +83,10 @@ func (s *Service) proxiedImage(src string) (External, bool) {
 
 // SubmitExternal fetches the external images of a comment posted at posted, or previewed, and stores them in
 // staging, so the comment's delayed commit keeps them like its uploads. idsFn is the func given to Submit for the
-// comment, one returning nothing for a preview. An
-// image fetched, or found already stored, after the commit ran is committed right away if the comment still
-// shows it; a zero posted means no delayed commit waits for the comment. Does nothing
-// without FetchExternal, which is set only when external images are cached, and after Close. An image the
-// queue has no room for is not stored, and the proxy keeps fetching it from its site on each view
+// comment, one returning nothing for a preview. An image fetched, or found already stored, after the commit ran is
+// committed right away if the comment still shows it; a zero posted means no delayed commit waits for the comment.
+// Does nothing without FetchExternal, which is set only when external images are cached, and after Close. An image
+// the queue has no room for is not stored, and the proxy keeps fetching it from its site on each view
 func (s *Service) SubmitExternal(userID string, posted time.Time, imgs []External, idsFn func() []string) {
 	if s == nil || s.FetchExternal == nil || len(imgs) == 0 {
 		return
