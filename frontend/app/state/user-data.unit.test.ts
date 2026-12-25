@@ -22,7 +22,7 @@ describe('the reader', () => {
   it('records the subscription without disturbing the rest of the user', () => {
     const s = lists({ user: person('github_1') });
 
-    setSubscribed(s, 'email', true);
+    setSubscribed(s, 'github_1', 'email', true);
 
     assert.equal(s.user?.email_subscription, true);
     assert.equal(s.user?.id, 'github_1');
@@ -31,11 +31,11 @@ describe('the reader', () => {
   it('marks a Telegram subscription on the reader, leaving the email one alone', () => {
     const s = lists({ user: { ...person('github_1'), email_subscription: true } });
 
-    setSubscribed(s, 'telegram', true);
+    setSubscribed(s, 'github_1', 'telegram', true);
     assert.equal(s.user?.telegram_subscription, true);
     assert.equal(s.user?.email_subscription, true);
 
-    setSubscribed(s, 'email', false);
+    setSubscribed(s, 'github_1', 'email', false);
     assert.equal(s.user?.email_subscription, false);
     assert.equal(s.user?.telegram_subscription, true);
   });
@@ -45,8 +45,8 @@ describe('the reader', () => {
     const someone = { ...person('github_1'), telegram_subscription: true };
     const s = lists({ user: someone });
 
-    setSubscribed(s, 'telegram', true);
-    setSubscribed(s, 'email', false);
+    setSubscribed(s, 'github_1', 'telegram', true);
+    setSubscribed(s, 'github_1', 'email', false);
 
     assert.equal(s.user, someone);
   });
@@ -55,9 +55,20 @@ describe('the reader', () => {
   it('ignores a subscription when nobody is signed in', () => {
     const s = lists();
 
-    setSubscribed(s, 'email', true);
+    setSubscribed(s, 'github_1', 'email', true);
 
     assert.equal(s.user, null);
+  });
+
+  // the answer to a request can arrive after another account has signed in
+  it('ignores a subscription of another reader', () => {
+    const someone = person('email_2');
+    const s = lists({ user: someone });
+
+    setSubscribed(s, 'github_1', 'email', true);
+    setSubscribed(s, undefined, 'telegram', true);
+
+    assert.equal(s.user, someone);
   });
 
   // a new object, not the old one edited: the parts draw again by identity
@@ -65,7 +76,7 @@ describe('the reader', () => {
     const someone = person('github_1');
     const s = lists({ user: someone });
 
-    setSubscribed(s, 'email', true);
+    setSubscribed(s, 'github_1', 'email', true);
 
     assert.notEqual(s.user, someone);
     assert.equal(someone.email_subscription, undefined);

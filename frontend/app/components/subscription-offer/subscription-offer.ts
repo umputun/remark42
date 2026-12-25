@@ -74,6 +74,8 @@ export function mountSubscriptionOffer(
   { onClose, onDecline }: SubscriptionOfferHandlers,
 ) {
   let props = initial;
+  // the box goes when another account signs in, and an answer still on its way is about this one
+  const reader = initial.user?.id;
   if (kept?.id !== props.id) {
     kept = { id: props.id, step: 'offer', address: '', typing: false, channel: 'email' };
   }
@@ -373,7 +375,7 @@ export function mountSubscriptionOffer(
     box.channel = channel;
     box.step = 'done';
     // the state draws the widget again, the box with it
-    setUserSubscribed(channel, true);
+    setUserSubscribed(reader, channel, true);
     render();
   }
 
@@ -394,12 +396,12 @@ export function mountSubscriptionOffer(
       const subscribed = await requestEmailSubscription(address) !== 'unconfirmed';
       if (subscribed) {
         // the reader is subscribed whether or not the box is still there to say so
-        setUserSubscribed('email', true);
+        setUserSubscribed(reader, 'email', true);
       } else {
         // the address needs confirming after all, the one this browser holds included
         box.typing = true;
         box.step = 'sent';
-        awaitConfirmation(address);
+        awaitConfirmation(address, reader);
       }
       if (destroyed) {
         return;
@@ -431,7 +433,7 @@ export function mountSubscriptionOffer(
       const answer = await requestTelegramLink();
       if (!answer) {
         // the reader is subscribed whether or not the box is still there to say so
-        setUserSubscribed('telegram', true);
+        setUserSubscribed(reader, 'telegram', true);
       }
       // a box drawn after this one shares its step, so a late answer leaves that alone
       if (destroyed) {

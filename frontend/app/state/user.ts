@@ -92,8 +92,13 @@ export async function signout(): Promise<void> {
   readerSync.announce('signout');
 }
 
-export function setUserSubscribed(channel: 'email' | 'telegram', subscribed: boolean): void {
-  change((s) => setSubscribed(s, channel, subscribed));
+/** @param reader  the id of the reader who asked, see setSubscribed */
+export function setUserSubscribed(
+  reader: User['id'] | undefined,
+  channel: 'email' | 'telegram',
+  subscribed: boolean,
+): void {
+  change((s) => setSubscribed(s, reader, channel, subscribed));
 }
 
 export function setTheme(theme: Theme): void {
