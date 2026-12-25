@@ -180,3 +180,18 @@ describe('a reply posted before the page of its parent came', () => {
     assert.deepEqual(c.childComments.c9, ['r9', 'r8']);
   });
 });
+
+describe('a comment posted while a load brought it already', () => {
+  it('is listed once, first in the thread', () => {
+    const c = loaded();
+    data.insertComment(c, comment('c3'));
+    assert.deepEqual(c.topComments, ['c3', 'c1']);
+  });
+
+  it('is listed once, first among the replies', () => {
+    const c = createState().comments;
+    data.setThread(c, [node('c1', [node('c2'), node('c4')])]);
+    data.insertComment(c, comment('c4', { pid: 'c1' }));
+    assert.deepEqual(c.childComments.c1, ['c4', 'c2']);
+  });
+});

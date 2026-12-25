@@ -66,12 +66,16 @@ export function appendPage(c: CommentsState, nodes: Node[]): void {
   c.revision++;
 }
 
-/** a comment the reader has just posted: first among the replies to its parent, or first in the thread */
+/**
+ * a comment the reader has just posted: first among the replies to its parent, or first in the thread. A load that
+ * answered before the post did has listed it already, and it moves from its place there
+ */
 export function insertComment(c: CommentsState, comment: Comment): void {
+  const first = (ids: Comment['id'][] = []) => [comment.id, ...ids.filter((id) => id !== comment.id)];
   if (comment.pid) {
-    c.childComments = { ...c.childComments, [comment.pid]: [comment.id, ...(c.childComments[comment.pid] || [])] };
+    c.childComments = { ...c.childComments, [comment.pid]: first(c.childComments[comment.pid]) };
   } else {
-    c.topComments = [comment.id, ...c.topComments];
+    c.topComments = first(c.topComments);
   }
   c.allComments[comment.id] = comment;
   c.revision++;

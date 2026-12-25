@@ -65,8 +65,9 @@ export async function addComment(text: string, title: string, pid?: Comment['id'
   // a newer comment takes the offer over, and one posted after subscribing takes it away
   const offer = offersAfterPosting(state.user);
   change((s) => {
+    // a load that answered before the post did has brought the comment, and counted it
+    recount(s, s.comments.allComments[comment.id], comment);
     insertComment(s.comments, comment);
-    recount(s, undefined, comment);
     s.subscriptionOffer = offer ? comment.id : null;
   });
   return comment;
