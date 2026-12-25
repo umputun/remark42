@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -453,6 +454,42 @@ func TestRest_subscribersOnly(t *testing.T) {
 			resp := w.Result()
 			assert.Equal(t, tt.status, resp.StatusCode)
 			assert.NoError(t, resp.Body.Close())
+		})
+	}
+}
+
+func Test_enabledSiteOnly(t *testing.T) {
+	enabled := func(site string) (bool, error) {
+		if site == "unknown" {
+			return false, errors.New("answer of the store")
+		}
+		return site == "site1" || site == "my site", nil
+	}
+	tbl := []struct {
+		name, target string
+		status       int
+	}{
+		{"enabled site", "/auth/github/login?site=site1", http.StatusOK},
+		{"enabled site as aud", "/auth/anonymous/login?user=reader&aud=my+site", http.StatusOK},
+		{"no site", "/auth/email/login?token=123", http.StatusOK},
+		{"empty site", "/auth/github/login?site=&aud=", http.StatusOK},
+		{"site not enabled", "/auth/github/login?site=site2", http.StatusForbidden},
+		{"site not enabled as aud", "/auth/anonymous/login?user=reader&aud=site2", http.StatusForbidden},
+		{"one of the two not enabled", "/auth/github/login?site=site1&aud=site2", http.StatusForbidden},
+		{"error of the store", "/auth/github/login?site=unknown", http.StatusForbidden},
+		{"callback", "/auth/github/callback?code=1&state=2", http.StatusOK},
+		{"sign-out", "/auth/logout?site=site2", http.StatusOK},
+		{"session probe", "/auth/status?site=site2", http.StatusOK},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h := enabledSiteOnly(enabled)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.target, http.NoBody))
+			assert.Equal(t, tt.status, w.Code)
+			if tt.status != http.StatusOK {
+				assert.JSONEq(t, `{"code":6,"details":"sign-in refused","error":"site is not enabled"}`, w.Body.String())
+			}
 		})
 	}
 }

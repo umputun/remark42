@@ -71,6 +71,8 @@ const (
 - `GET /auth/list` - list of enabled providers
 - `GET /auth/logout` - logout
 
+A login whose `site` or `aud` parameter names a site that is not enabled gets 403 with error code 6. With the default `ADMIN_TYPE=shared`, a site is enabled when `SITE` lists it; with `ADMIN_TYPE=rpc`, the remote admin store alone decides.
+
 The authentication handler answers no other path under `/auth/` and returns 404 for it, apart from `/auth/{provider}/callback`, where a provider sends the user back, and `/auth/{provider}/logout` of a registered provider, which signs out as `/auth/logout` does. Paths under `/auth/handoff/` are internal to the widget framed by another site, which uses them to bring a sign-in made in a popup into its own cookies.
 
 ## Commenting
