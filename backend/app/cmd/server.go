@@ -831,81 +831,49 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	}, nil
 }
 
-// Extract domains from s.AllowedHosts and second level domain from s.RemarkURL.
-// It can be and IP like http://127.0.0.1 in which case we need to use whole IP as domain
-// Beware, if s.RemarkURL is in third-level domain like https://example.co.uk, co.uk will be returned.
+// getAllowedDomains returns the domains page titles are fetched from, in the form service.NewTitleExtractor expects:
+// those of ALLOWED_HOSTS and the last two labels of the RemarkURL host, as remark42 may be on a subdomain of the site
+// it serves. Beware, for https://example.co.uk that is co.uk. An IP address counts as a whole. A name of one label,
+// such as com, would allow too much and an empty one everything, so of those only localhost is taken
 func (s *ServerCommand) getAllowedDomains() []string {
-	rawDomains := s.AllowedHosts
-	rawDomains = append(rawDomains, s.RemarkURL)
-	allowedDomains := []string{}
-	for _, rawURL := range rawDomains {
-		// case of 'self' AllowedHosts, which is not a valid rawURL name
-		if rawURL == "self" || rawURL == "'self'" || rawURL == "\"self\"" {
-			continue
+	hosts := api.ParseAllowedHosts(s.AllowedHosts)
+	if u, err := url.Parse(s.RemarkURL); err != nil {
+		log.Printf("[WARN] failed to parse URL %s for TitleExtract whitelist: %v", s.RemarkURL, err)
+	} else {
+		domain := u.Hostname()
+		if labels := strings.Split(domain, "."); len(labels) > 2 && net.ParseIP(domain) == nil {
+			domain = strings.Join(labels[len(labels)-2:], ".")
 		}
-		// AllowedHosts usually don't have https:// prefix, so we're adding it just to make parsing below work the same way as for RemarkURL
-		if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
-			rawURL = "https://" + rawURL
-		}
-		parsedURL, err := url.Parse(rawURL)
-		if err != nil {
-			log.Printf("[WARN] failed to parse URL %s for TitleExtract whitelist: %v", rawURL, err)
-			continue
-		}
-		domain := parsedURL.Hostname()
-
-		if domain == "" || // don't add empty domain as it will allow everything to be extracted
-			(len(strings.Split(domain, ".")) < 2 && // don't allow single-word domains like "com"
-				domain != "localhost") { // localhost is an exceptional single-word domain which is allowed
-			continue
-		}
-
-		// only for RemarkURL if domain is not IP and has more than two levels, extract second level domain.
-		// for AllowedHosts we don't do this as they are exact list of domains which can host comments, but
-		// remarkURL might be on a subdomain and we must allow parent domain to be used for TitleExtract.
-		if rawURL == s.RemarkURL && net.ParseIP(domain) == nil && len(strings.Split(domain, ".")) > 2 {
-			domain = strings.Join(strings.Split(domain, ".")[len(strings.Split(domain, "."))-2:], ".")
-		}
-
-		allowedDomains = append(allowedDomains, domain)
+		hosts = append(hosts, api.AllowedHost{Name: domain})
 	}
-	return allowedDomains
+
+	domains := []string{}
+	for _, h := range hosts {
+		if h.Name != "localhost" && !strings.Contains(h.Name, ".") {
+			continue
+		}
+		if h.Subdomains {
+			domains = append(domains, "*."+h.Name)
+			continue
+		}
+		domains = append(domains, h.Name)
+	}
+	return domains
 }
 
-// getAllowedRedirectHosts normalises s.AllowedHosts into the form that
-// go-pkgz/auth's redirect validator expects. Strips http(s) schemes and
-// paths; preserves explicit ports (the validator matches both host-only
-// and host:port, so an entry without a port accepts any port while an
-// entry with a port restricts to that port). Skips CSP sentinels
-// ('self' / "self") and wildcard entries (*, *.example.com) that are
-// valid CSP source expressions but not valid hostnames.
+// getAllowedRedirectHosts returns the hosts of ALLOWED_HOSTS in the form go-pkgz/auth's redirect validator expects:
+// host:port allows that port only, a host alone allows any. An entry with a `*` anywhere allows no redirect
 func (s *ServerCommand) getAllowedRedirectHosts() []string {
-	out := make([]string, 0, len(s.AllowedHosts))
-	for _, raw := range s.AllowedHosts {
-		raw = strings.TrimSpace(raw)
-		if raw == "" || raw == "self" || raw == "'self'" || raw == `"self"` {
+	plain := slices.DeleteFunc(slices.Clone(s.AllowedHosts), func(entry string) bool { return strings.Contains(entry, "*") })
+	hosts := []string{}
+	for _, h := range api.ParseAllowedHosts(plain) {
+		if h.Port != "" {
+			hosts = append(hosts, net.JoinHostPort(h.Name, h.Port))
 			continue
 		}
-		if strings.ContainsRune(raw, '*') { // CSP wildcard, not a host
-			continue
-		}
-		// add scheme so url.Parse populates Hostname()/Host consistently for bare hosts
-		toParse := raw
-		if !strings.HasPrefix(toParse, "http://") && !strings.HasPrefix(toParse, "https://") {
-			toParse = "https://" + toParse
-		}
-		u, err := url.Parse(toParse)
-		if err != nil || u.Hostname() == "" {
-			log.Printf("[WARN] skipping invalid AllowedHosts entry %q for redirect allowlist: %v", raw, err)
-			continue
-		}
-		if u.Port() != "" {
-			out = append(out, u.Host) // preserve explicit host:port so allowlist is port-specific
-			continue
-		}
-		out = append(out, u.Hostname())
+		hosts = append(hosts, h.Name)
 	}
-	return out
+	return hosts
 }
 
 // Run all application objects

@@ -572,39 +572,54 @@ func refuseHotlinks(on bool, remarkURL string, allowedHosts []string) func(http.
 	}
 }
 
-// cspAnyPort is a CSP wildcard port, `:*`, ending the authority of a source
-var cspAnyPort = regexp.MustCompile(`:\*(/|$)`)
+// AllowedHost is an ALLOWED_HOSTS entry that names a host. The entries are CSP sources: a host with an optional
+// scheme, port and path
+type AllowedHost struct {
+	Name       string // as written, without the `*.` of a wildcard and without the brackets of an IPv6 address
+	Subdomains bool   // written as `*.Name`, which in CSP stands for the subdomains of Name and not for Name itself
+	Port       string // empty for any port
+}
 
-// pictureHosts returns the hosts whose pages get uploaded pictures, in the form canonicalHost gives: the host of
-// remarkURL and those of allowedHosts. An entry may name a scheme and a port, a CSP `*` included, which do not
-// count, and one of the
-// form `*.example.com` comes back as `*.example.com`; CSP keywords such as 'self' are left out
-func pictureHosts(remarkURL string, allowedHosts []string) []string {
-	var hosts []string
-	if own := ownHost(remarkURL); own != "" {
-		hosts = append(hosts, own)
-	}
-	for _, raw := range allowedHosts {
+// ParseAllowedHosts reads the ALLOWED_HOSTS entries, spaces around one included. CSP keywords such as 'self', and a
+// lone `*`, name no host and are left out; an entry it can't parse is left out with a warning
+func ParseAllowedHosts(entries []string) []AllowedHost {
+	var hosts []AllowedHost
+	for _, raw := range entries {
 		entry := strings.TrimSpace(raw)
-		if entry == "" || strings.HasPrefix(entry, "'") || strings.HasPrefix(entry, "\"") {
+		if entry == "" || entry == "*" || entry == "self" || strings.HasPrefix(entry, "'") || strings.HasPrefix(entry, `"`) {
 			continue
 		}
 		if !strings.Contains(entry, "://") {
 			entry = "https://" + entry
 		}
-		entry = cspAnyPort.ReplaceAllString(entry, "$1") // a CSP wildcard port, which url.Parse refuses
-		u, err := url.Parse(entry)
+		u, err := url.Parse(cspAnyPort.ReplaceAllString(entry, "$1"))
 		if err != nil || u.Hostname() == "" {
-			log.Printf("[WARN] ALLOWED_HOSTS entry %q gets no uploaded pictures under hotlink protection, can't parse it",
-				strings.TrimSpace(raw))
+			log.Printf("[WARN] ALLOWED_HOSTS entry %q names no host, can't parse it", strings.TrimSpace(raw))
 			continue
 		}
-		host := u.Hostname()
-		if base, ok := strings.CutPrefix(host, "*."); ok {
-			hosts = append(hosts, "*."+canonicalHost(base))
-			continue
+		host := AllowedHost{Port: u.Port()}
+		host.Name, host.Subdomains = strings.CutPrefix(u.Hostname(), "*.")
+		hosts = append(hosts, host)
+	}
+	return hosts
+}
+
+// cspAnyPort is a CSP wildcard port, `:*`, ending the authority of a source, which url.Parse refuses
+var cspAnyPort = regexp.MustCompile(`:\*(/|$)`)
+
+// pictureHosts returns the hosts whose pages get uploaded pictures, in the form canonicalHost gives: the host of
+// remarkURL and those of allowedHosts on any port, with `*.` before a host that stands for its subdomains
+func pictureHosts(remarkURL string, allowedHosts []string) []string {
+	var hosts []string
+	if own := ownHost(remarkURL); own != "" {
+		hosts = append(hosts, own)
+	}
+	for _, h := range ParseAllowedHosts(allowedHosts) {
+		name := canonicalHost(h.Name)
+		if h.Subdomains {
+			name = "*." + name
 		}
-		hosts = append(hosts, canonicalHost(host))
+		hosts = append(hosts, name)
 	}
 	return hosts
 }
