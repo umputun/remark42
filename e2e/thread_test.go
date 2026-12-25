@@ -903,6 +903,66 @@ func TestThread_RetryFollowsALinkToAComment(t *testing.T) {
 	waitVisible(t, frame.Locator("#"+id+".comment_highlighting"))
 }
 
+// TestThread_ReplacedLinkLoadsNothing covers a link to a comment that is not loaded yet, replaced by another while
+// the widget asks whether that comment is of this thread: nobody waits for the comment any more, so the answer must not
+// load the rest of the thread for it
+func TestThread_ReplacedLinkLoadsNothing(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	text := func(i int) string { return fmt.Sprintf("replaced link %d %s", i, runID) }
+	ids := make([]string, 3)
+	for i := range ids {
+		ids[i] = seedComment(t, thread, text(i), "")
+	}
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	var rests atomic.Int32
+	require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+		u, err := neturl.Parse(route.Request().URL())
+		if err != nil {
+			_ = route.Continue()
+			return
+		}
+		q := u.Query()
+		if q.Has("offset_id") {
+			rests.Add(1)
+		}
+		if q.Has("limit") {
+			q.Set("limit", "1")
+			u.RawQuery = q.Encode()
+		}
+		_ = route.Continue(playwright.RouteContinueOptions{URL: new(u.String())})
+	}))
+	lookup := "**/api/v1/id/" + ids[0] + "**"
+	release := holdRequests(t, page, lookup)
+	embedConfigOn(t, page, "/web/privacy.html", map[string]any{"url": thread, "default_sort": sortNewestFirst})
+	frame := widget(t, page)
+	waitVisible(t, comment(frame, text(2)))
+	require.Equal(t, 1, articleCount(t, frame), "the comment the first link leads to is loaded already")
+	follow := func(id string) error {
+		_, err := page.Evaluate(`id => { window.location.hash = '#remark42__comment-' + id; }`, id)
+		return err
+	}
+	timeout := new(float64(waitTimeout.Milliseconds()))
+
+	_, err := page.ExpectRequest(lookup, func() error { return follow(ids[0]) }, playwright.PageExpectRequestOptions{Timeout: timeout})
+	require.NoError(t, err, "the widget did not look up the comment of the first link")
+	require.NoError(t, follow(ids[2]))
+	waitVisible(t, frame.Locator("#remark42__comment-"+ids[2]+".comment_highlighting"))
+	_, err = page.ExpectResponse(lookup, func() error {
+		release()
+		return nil
+	}, playwright.PageExpectResponseOptions{Timeout: timeout})
+	require.NoError(t, err)
+
+	// the rest was asked for as soon as the answer had come
+	_, err = frame.Locator("body").Evaluate(`() => new Promise((resolve) => setTimeout(resolve, 500))`, nil)
+	require.NoError(t, err)
+	assert.Zero(t, rests.Load(), "the link that was replaced loaded the rest of the thread")
+}
+
 // regression: a sort change during a link's rest-of-thread load left the link unfollowed
 func TestThread_LinkFollowedAfterASortDropsItsPage(t *testing.T) {
 	t.Parallel()

@@ -52,7 +52,7 @@ export function commentLinks(threads: Threads) {
       // the page the link reaches all of them, and the others would load their whole threads for a comment
       // none of them holds
       const ours = await getComment(linked).then(() => true, () => false);
-      if (!ours) {
+      if (!ours || overtaken()) {
         return;
       }
       try {
