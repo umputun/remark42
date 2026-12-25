@@ -62,6 +62,17 @@ describe('valueErrors', () => {
     assert.match(errors[1], /"a\.link" in "ru" has markup the widget cannot resolve/);
   });
 
+  it('reports an English string that is broken itself, and not its translations', () => {
+    const errors = valueErrors({
+      en: { 'a.count': 'Comments: {count', 'a.link': 'See <a>this', 'a.time': 'at {time}' },
+      ru: { 'a.count': 'Комментариев: {count}', 'a.link': 'Смотри <a>это</a>', 'a.time': 'в {time}' },
+    });
+
+    assert.equal(errors.length, 2);
+    assert.match(errors[0], /"a\.count" in "en" has braces the widget cannot resolve/);
+    assert.match(errors[1], /"a\.link" in "en" has markup the widget cannot resolve/);
+  });
+
   it('reports a placeholder named like a property every object has', () => {
     const errors = valueErrors({ en: { 'a.time': 'at {time}' }, ru: { 'a.time': 'в {constructor}' } });
 
