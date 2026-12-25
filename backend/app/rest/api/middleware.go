@@ -481,13 +481,15 @@ type AllowedHost struct {
 	Port       string // empty for any port
 }
 
-// ParseAllowedHosts reads the ALLOWED_HOSTS entries, spaces around one included. CSP keywords such as 'self', and a
-// lone `*`, name no host and are left out; an entry it can't parse is left out with a warning
+// ParseAllowedHosts reads the ALLOWED_HOSTS entries, spaces around one included. CSP keywords such as 'self', a
+// lone `*` and a scheme alone, as `https:`, name no host and are left out; an entry it can't parse is left out with a
+// warning
 func ParseAllowedHosts(entries []string) []AllowedHost {
 	var hosts []AllowedHost
 	for _, raw := range entries {
 		entry := strings.TrimSpace(raw)
-		if entry == "" || entry == "*" || entry == "self" || strings.HasPrefix(entry, "'") || strings.HasPrefix(entry, `"`) {
+		if entry == "" || entry == "*" || entry == "self" || strings.HasPrefix(entry, "'") || strings.HasPrefix(entry, `"`) ||
+			cspScheme.MatchString(entry) {
 			continue
 		}
 		if !strings.Contains(entry, "://") {
@@ -504,6 +506,9 @@ func ParseAllowedHosts(entries []string) []AllowedHost {
 	}
 	return hosts
 }
+
+// cspScheme is a CSP source of a scheme alone
+var cspScheme = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:$`)
 
 // cspAnyPort is a CSP wildcard port, `:*`, ending the authority of a source, which url.Parse refuses
 var cspAnyPort = regexp.MustCompile(`:\*(/|$)`)

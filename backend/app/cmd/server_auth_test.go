@@ -878,6 +878,46 @@ func signRawToken(t *testing.T, claims token.Claims) string {
 	return tkn
 }
 
+// with ALLOWED_HOSTS set, comments on pages of other hosts are held for approval
+func TestServerApp_PremoderationPageHosts(t *testing.T) {
+	app := startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.AllowedHosts = []string{"'self'", "https://*.example.com"}
+		return o
+	})
+	tkn, err := app.restSrv.Authenticator.TokenService().Token(token.Claims{
+		Audience:  jwt.ClaimStrings{"remark"},
+		Issuer:    "remark",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		User:      &token.User{ID: "github_dev", Name: "developer one"},
+	})
+	require.NoError(t, err)
+	client := http.Client{Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+
+	for _, tt := range []struct {
+		page string
+		held bool
+	}{{"https://blog.example.com/post", false}, {"https://demo.remark42.com/web/", false}, {"https://example.org/post", true}} {
+		req, e := http.NewRequest(http.MethodPost, fmt.Sprintf("http://localhost:%d/api/v1/comment?site=remark", app.Port),
+			// with a title in the request the server does not fetch the page for it
+			strings.NewReader(`{"text": "test 123", "title": "page", "locator": {"url": "`+tt.page+`", "site": "remark"}}`))
+		require.NoError(t, e)
+		req.Header.Set("X-JWT", tkn)
+		resp, e := client.Do(req)
+		require.NoError(t, e)
+		var comment struct {
+			Title           string
+			PendingApproval bool
+		}
+		e = json.NewDecoder(resp.Body).Decode(&comment)
+		require.NoError(t, resp.Body.Close())
+		require.NoError(t, e)
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+		assert.Equal(t, "page", comment.Title)
+		assert.Equal(t, tt.held, comment.PendingApproval, tt.page)
+	}
+}
+
 // TestServerApp_LoginRejectsUnknownSite covers the audience a user names at login: it ends up in
 // the session token and is echoed back in responses, so a site the instance does not serve gets
 // no session at all.

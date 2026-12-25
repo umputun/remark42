@@ -660,7 +660,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		DisableFancyTextFormatting: s.DisableFancyTextFormatting,
 		DisableImages:              s.Image.Disable,
 		ExternalImageProxy:         s.ImageProxy.CacheExternal,
-		Premoderator:               premoderator,
+		Premoderator:               premoderator.WithPageHosts(s.RemarkURL, s.AllowedHosts),
 	}
 
 	// assigned only when there is one: telegramService is an interface field, so a nil
