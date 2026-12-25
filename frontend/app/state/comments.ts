@@ -121,7 +121,8 @@ export async function removeComment(id: Comment['id']): Promise<void> {
   await (state.user.admin ? api.removeComment(id) : api.removeMyComment(id));
   change((s) => {
     const before = s.comments.allComments[id];
-    replaceComment(s.comments, { ...before, delete: true });
+    // the server clears the pin of a deleted comment
+    replaceComment(s.comments, { ...before, delete: true, pin: false });
     recount(s, before, s.comments.allComments[id]);
   });
 }
