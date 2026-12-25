@@ -161,8 +161,13 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   }
 
   function toggleEditing() {
+    const focused = actions.root()?.contains(root.ownerDocument.activeElement);
     formRequested = props.editMode !== CommentMode.Edit;
     setReplyEditState(props.editMode === CommentMode.Edit ? CommentMode.None : CommentMode.Edit);
+    // Cancel goes with the form when the comment can't be edited any more
+    if (focused) {
+      restoreFocus(null);
+    }
   }
 
   /**
@@ -384,11 +389,14 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       deleted: props.data.delete,
       editing,
       replying: props.editMode === CommentMode.Reply,
-      editable: editDeadline !== undefined &&
+      // the server takes no edit of a deleted comment, and a commenter's neither on a read-only post nor
+      // under a reply. An editor already open keeps its Cancel
+      editable: editDeadline !== undefined && (editing || (!props.data.delete &&
         (props.repliesCount === 0 || (admin && Boolean(StaticStore.config.admin_edit))) &&
-        // the server refuses a commenter's edit on a read-only post; an admin's still goes through.
-        // An editor already open keeps its Cancel
-        (!props.post_info?.read_only || admin || editing),
+        (!props.post_info?.read_only || admin))),
+      // a read-only post still lets commenters delete what they may no longer edit. The button outlives the
+      // comment, so the keyboard focus stays on it
+      deletable: editDeadline !== undefined && props.repliesCount === 0,
       editDeadline,
       readOnly: props.post_info?.read_only,
       onToggleReplying: toggleReplying,

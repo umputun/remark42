@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { StaticStore } from '../../common/static-store.ts';
 import type { User } from '../../common/types.ts';
-import { deadlineTimer, editDeadlineFor } from './edit-deadline.ts';
+import { deadlineTimer, editDeadlineFor, lockingReplies } from './edit-deadline.ts';
 
 const NOW = Date.UTC(2026, 0, 1);
 const user = (id: string, admin = false) => ({ id, admin }) as User;
@@ -19,6 +19,13 @@ beforeEach(() => {
   StaticStore.serverClientTimeDiffMs = undefined;
 });
 afterEach(() => mock.timers.reset());
+
+describe('lockingReplies', () => {
+  it('counts the replies readers see, and neither a deleted nor a held one', () => {
+    assert.equal(lockingReplies([{}, { delete: true }, { pendingApproval: true }, undefined]), 1);
+    assert.equal(lockingReplies([]), 0);
+  });
+});
 
 describe('editDeadlineFor', () => {
   it("ends the window of the reader's own comment its length after the comment was written", () => {

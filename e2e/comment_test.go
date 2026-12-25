@@ -197,6 +197,114 @@ func TestComment_DeleteRemovesTheText(t *testing.T) {
 	assert.Equal(t, 1, articleCount(t, frame), "the deleted comment should be gone from the thread")
 }
 
+// TestComment_ReplyTakesEditAndDeleteAway covers the author's own actions under a comment somebody answered: the
+// server refuses to edit or delete it, so neither is offered until the reply is deleted
+func TestComment_ReplyTakesEditAndDeleteAway(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("answered"))
+
+	parent := "answered " + runID
+	postComment(t, frame, parent)
+	editParent := actions(frame, parent).Locator(`button:has-text("Edit")`)
+	deleteParent := actions(frame, parent).Locator(`button:has-text("Delete")`)
+	waitVisible(t, editParent)
+	waitVisible(t, deleteParent)
+
+	require.NoError(t, actions(frame, parent).Locator(`button:has-text("Reply")`).Click())
+	reply := "the answer " + runID
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+	waitHidden(t, editParent, "Edit is offered on a comment with a reply")
+	waitHidden(t, deleteParent, "Delete is offered on a comment with a reply")
+
+	require.NoError(t, actions(frame, reply).Locator(`button:has-text("Delete")`).Click())
+	waitHidden(t, comment(frame, reply), "the reply was not deleted")
+	waitVisible(t, editParent)
+	id, err := comment(frame, parent).GetAttribute("id")
+	require.NoError(t, err)
+	// by the keyboard, which the redrawn row must not drop at the top of the page
+	require.NoError(t, deleteParent.Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+	waitHidden(t, comment(frame, parent), "the server refused to delete a comment whose only reply is deleted")
+
+	deleted := frame.Locator("article#" + id)
+	waitVisible(t, deleted.Locator(`text="This comment was deleted"`))
+	waitHidden(t, deleted.Locator(`button:has-text("Edit")`), "Edit is offered on a deleted comment")
+	assert.Contains(t, focused(t, frame), "button:Delete", "the keyboard lost its place")
+}
+
+// TestComment_OpenEditorKeepsCancel covers a reply that arrives while the author edits: the comment can't be edited any
+// more, and the author still needs a way out of the form
+func TestComment_OpenEditorKeepsCancel(t *testing.T) {
+	t.Parallel()
+
+	url := threadURL(t)
+	author := newPage(t)
+	frame := openURL(t, author, url)
+	signInAnon(t, author, frame, anonName("editing"))
+	text := "edited while answered " + runID
+	postComment(t, frame, text)
+	id, err := comment(frame, text).GetAttribute("id")
+	require.NoError(t, err)
+	own := frame.Locator("article#" + id + " .comment-actions").First()
+
+	other := newPage(t)
+	otherFrame := openURL(t, other, url)
+	signInAnon(t, other, otherFrame, anonName("answering"))
+	require.NoError(t, actions(otherFrame, text).Locator(`button:has-text("Reply")`).Click())
+
+	require.NoError(t, own.Locator(`button:has-text("Edit")`).Click())
+	waitVisible(t, own.Locator(`button:has-text("Cancel")`))
+	answer := "the late answer " + runID
+	submitForm(t, replyForm(t, otherFrame), answer)
+	waitVisible(t, comment(otherFrame, answer))
+
+	// another order loads the thread again, with the reply in it
+	setSort(t, frame, sortOldestFirst)
+	waitVisible(t, comment(frame, answer))
+	require.NoError(t, own.Locator(`button:has-text("Cancel")`).Focus())
+	require.NoError(t, author.Keyboard().Press("Enter"))
+	waitVisible(t, comment(frame, text))
+	waitHidden(t, own.Locator(`button:has-text("Edit")`), "Edit is offered on a comment with a reply")
+	waitHidden(t, own.Locator(`button:has-text("Cancel")`), "Cancel did not close the editor")
+	assert.Equal(t, "button:Reply in "+text, focused(t, frame), "the keyboard lost its place")
+}
+
+// TestComment_ClosedPostLeavesDeleteToTheAuthor covers a reader's own comment on a post closed for comments: the server
+// takes no edit there, and still lets them delete it
+func TestComment_ClosedPostLeavesDeleteToTheAuthor(t *testing.T) {
+	t.Parallel()
+
+	url := threadURL(t)
+	author := newPage(t)
+	author.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	frame := openURL(t, author, url)
+	signInAnon(t, author, frame, anonName("closedpost"))
+	text := "on a closed post " + runID
+	postComment(t, frame, text)
+	waitVisible(t, actions(frame, text).Locator(`button:has-text("Edit")`))
+
+	admin := newPage(t)
+	adminFrame := openURL(t, admin, url)
+	signInDev(t, admin, adminFrame)
+	require.NoError(t, adminFrame.Locator(`button:has-text("Disable comments")`).Click())
+	waitVisible(t, adminFrame.Locator(`button:has-text("Enable comments")`))
+
+	// not the reload helper, which waits for the comment form
+	_, err := author.Reload(playwright.PageReloadOptions{WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+	require.NoError(t, err)
+	waitVisible(t, frame.Locator(`text="Comments disabled"`))
+	remove := actions(frame, text).Locator(`button:has-text("Delete")`)
+	waitVisible(t, remove)
+	waitHidden(t, actions(frame, text).Locator(`button:has-text("Edit")`), "Edit is offered on a closed post")
+	require.NoError(t, remove.Click())
+	waitHidden(t, comment(frame, text), "the author could not delete their comment on a closed post")
+}
+
 // TestComment_EditKeepsTheOriginalSource covers what the widget puts back in the textarea when a
 // comment is edited. The thread shows rendered html, so the form has to hold the source it was
 // posted with: #2040 shipped a version that handed back the rendered text, and everything the

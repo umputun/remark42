@@ -7,6 +7,7 @@ import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
 import { mountConnectedComment, type OwnProps } from '../comment/connect.ts';
+import { lockingReplies } from '../comment/edit-deadline.ts';
 
 /** the deepest indent. Replies to a comment at this level are drawn at this level too */
 export const MAX_LEVEL = 6;
@@ -94,7 +95,9 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     return {
       view: 'main' as const,
       data,
-      repliesCount: state.comments.childComments[id]?.length ?? 0,
+      repliesCount: lockingReplies(
+        (state.comments.childComments[id] ?? noReplies).map((r) => state.comments.allComments[r]),
+      ),
       level,
       // the replies a folded thread does not draw are not its comments on the page. A string, which
       // compares by value: a reload builds the lists of replies anew, and a comment whose replies did
