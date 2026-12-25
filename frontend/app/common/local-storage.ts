@@ -3,15 +3,23 @@ import { readJson, writeJson } from './json-store.ts';
 
 /**
  * Where the JSON helpers in json-store.ts meet localStorage, plus the guarded accessors used
- * directly. Storage can be switched off in browser preferences, and every one of these has to keep
- * working when it is: the widget stores nothing it cannot do without.
+ * directly. Storage can be switched off in browser preferences, or full, and every one of these has to
+ * keep working when it is: the widget stores nothing it cannot do without.
  */
 
 const failMessage = 'remark42: localStorage access denied, check browser preferences';
 
-export const setItem = IS_STORAGE_AVAILABLE ? localStorage.setItem.bind(localStorage) : () => {
-  console.error(failMessage);
-};
+export const setItem = IS_STORAGE_AVAILABLE
+  ? (key: string, value: string) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch (e) {
+      console.error(`remark42: error on write ${key} to localStorage`, e);
+    }
+  }
+  : () => {
+    console.error(failMessage);
+  };
 
 export const getItem = IS_STORAGE_AVAILABLE ? localStorage.getItem.bind(localStorage) : () => {
   console.error(failMessage);

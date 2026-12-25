@@ -86,7 +86,7 @@ describe('a fold the reader makes', () => {
     setRedraw(() => draws++);
     refuseStorage();
 
-    assert.throws(() => setCollapse('c2', true), /QuotaExceededError/);
+    setCollapse('c2', true);
     refuseStorage(false);
     setRedraw(() => undefined);
 

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { readStored, type SessionStore, writeStored } from './session-storage.ts';
@@ -59,4 +59,19 @@ test('writes in the form the read expects to find', () => {
 
   assert.equal(s.written.k, '{"a":1}');
   assert.deepEqual(readStored(s, 'k'), { a: 1 });
+});
+
+test('reports a write the browser refuses and lets the caller go on', () => {
+  const report = mock.method(console, 'error', () => undefined);
+  const full: SessionStore = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error('QuotaExceededError');
+    },
+  };
+
+  assert.doesNotThrow(() => writeStored(full, 'k', { a: 1 }));
+
+  assert.equal(report.mock.callCount(), 1);
+  report.mock.restore();
 });
