@@ -1221,6 +1221,13 @@ func startupT(t *testing.T, srvHook ...func(srv *Rest)) (ts *httptest.Server, sr
 			JWTQuery:        "jwt",   // as in the server, "token" carries the delete-me token
 			DisableJWTQuery: true,    // as in the server
 			AuthRoutePath:   "/auth", // as in the server
+			// as in the server, which reads the email from the store for every token it makes
+			ClaimsUpd: token.ClaimsUpdFunc(func(c token.Claims) token.Claims {
+				if c.User != nil && len(c.Audience) == 1 {
+					c.User.Email, _ = dataStore.GetUserEmail(c.Audience[0], c.User.ID)
+				}
+				return c
+			}),
 		}),
 		Cache:     memCache,
 		WebRoot:   webRoot,

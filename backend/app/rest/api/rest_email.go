@@ -174,15 +174,9 @@ func (s *private) setEmail(w http.ResponseWriter, r *http.Request, userID, siteI
 		return
 	}
 
-	// update User.Email field of the session token. The admin password signs in without one, and a token
-	// without a user, such as a handshake token sent along with that password, has no email to update
-	claims, ok := s.sessionClaims(r)
-	if ok && claims.User != nil {
-		claims.User.Email = address
-		if err = s.setTokenClaims(w, claims); err != nil {
-			rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "failed to set token", rest.ErrInternal)
-			return
-		}
+	if err = s.renewSession(w, r); err != nil {
+		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "failed to set token", rest.ErrInternal)
+		return
 	}
 	R.RenderJSON(w, R.JSON{"updated": true, "address": val})
 }
@@ -197,40 +191,29 @@ func (s *private) deleteEmailCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't delete email for user", rest.ErrInternal)
 		return
 	}
-	// clean User.Email from the session token, if the request has one
-	claims, ok := s.sessionClaims(r)
-	if ok && claims.User != nil && claims.User.Email != "" {
-		claims.User.Email = ""
-		if err := s.setTokenClaims(w, claims); err != nil {
-			rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "failed to set token", rest.ErrInternal)
-			return
-		}
+	if err := s.renewSession(w, r); err != nil {
+		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "failed to set token", rest.ErrInternal)
+		return
 	}
 	R.RenderJSON(w, R.JSON{"deleted": true})
 }
 
-// sessionClaims returns the claims of the token the request carries, and false when it carries none. The auth
-// middleware also accepts the admin password, which needs no token, and the change the caller made is already
-// stored by then, so the caller has only the token left to update and skips it
-func (s *private) sessionClaims(r *http.Request) (token.Claims, bool) {
-	claims, _, err := s.authenticator.TokenService().Get(r)
-	if err != nil {
-		log.Printf("[DEBUG] no session token to update: %v", err)
-		return token.Claims{}, false
+// renewSession writes the session token of the request once more after a change of the user's email. The
+// authenticator reads the email from the store for every token it makes, so nothing is set here. The auth
+// middleware also accepts the admin password, which comes with no session, or with a token that names no
+// user, and then there is nothing to write.
+// The token on the request may be an expired one the middleware renewed a moment ago. Set keeps an ExpiresAt
+// it is given, so an expired token gets a new lifetime here and one still valid keeps its own.
+func (s *private) renewSession(w http.ResponseWriter, r *http.Request) error {
+	tokens := s.authenticator.TokenService()
+	claims, _, err := tokens.Get(r)
+	if err != nil || claims.User == nil {
+		return nil // the change is stored already, and there is no session to carry it
 	}
-	return claims, true
-}
-
-// setTokenClaims writes changed claims back to the client, for a handler behind the auth middleware.
-// The claims are read off the request, and the token there may be an expired one the middleware renewed
-// a moment ago. Set keeps an ExpiresAt it is given, so writing such claims as they are would replace the
-// renewed token, in the cookie and in the X-JWT header, with one that has expired already. An expired
-// token therefore gets a new lifetime here, as the middleware gave it; one still valid keeps its own.
-func (s *private) setTokenClaims(w http.ResponseWriter, claims token.Claims) error {
-	if s.authenticator.TokenService().IsExpired(claims) {
+	if tokens.IsExpired(claims) {
 		claims.ExpiresAt = nil
 	}
-	_, err := s.authenticator.TokenService().Set(w, claims)
+	_, err = tokens.Set(w, claims)
 	return err
 }
 
@@ -298,7 +281,9 @@ func (s *private) emailSubscribeCtrl(w http.ResponseWriter, r *http.Request) {
 	}{Site: siteID, Confirmed: confirmed, Nonce: nonce})
 }
 
-// POST/GET /email/unsubscribe.html?site=siteID&tkn=jwt - unsubscribe the user in token from email notifications
+// emailUnsubscribeCtrl unsubscribes the user in the token from email notifications, with no session: whoever is
+// signed in where the link opens keeps the session they have
+// GET/POST /email/unsubscribe.html?site=siteID&tkn=jwt
 func (s *private) emailUnsubscribeCtrl(w http.ResponseWriter, r *http.Request) {
 	tkn := r.URL.Query().Get("tkn")
 	if tkn == "" {
@@ -340,19 +325,6 @@ func (s *private) emailUnsubscribeCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorHTML(w, r, http.StatusBadRequest, err, "can't delete email for user", rest.ErrInternal)
 		return
 	}
-	// clean User.Email from the token, if user has the token
-	session, _, err := s.authenticator.TokenService().Get(r)
-	if err != nil {
-		log.Printf("[DEBUG] unsubscribed user doesn't have valid JWT token to update %s, %v", userID, err)
-	}
-	if session.User != nil && session.User.Email != "" {
-		session.User.Email = ""
-		if _, err = s.authenticator.TokenService().Set(w, session); err != nil {
-			rest.SendErrorHTML(w, r, http.StatusInternalServerError, err, "failed to set token", rest.ErrInternal)
-			return
-		}
-	}
-
 	sendPage(w, "unsubscribe", "email_unsubscribe.html.tmpl", nil)
 }
 
