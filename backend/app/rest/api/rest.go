@@ -103,11 +103,26 @@ type LoadingCache interface {
 
 const hardBodyLimit = 1024 * 64 // limit size of body
 const openRouteLimiter = 10     // limit for open routes
+
+// lastCommentsScope is in the keys of the last comments and of the feeds that list them. No flush here asks for it.
+// It stays, as nodes that tell each other which keys to drop, older versions among them, have to build the same keys
 const lastCommentsScope = "last"
 
 // lastVotesScope is carried only by the JSON last comments, the one response under that scope with
 // per-user vote data, so a vote does not also drop the feeds
 const lastVotesScope = "last-votes"
+
+// flushSite drops every cached answer of the site, as the key of each carries the site id. Every change but a vote
+// uses it: a comment shows on its page, in the last comments, the list of its author, the counts and the feeds
+func flushSite(c LoadingCache, siteID string) {
+	c.Flush(lcw.Flusher(siteID).Scopes(siteID))
+}
+
+// flushVoted drops the cached answers that can show the vote for the comment: those about its page, the comments
+// of its author and the last comments. Votes are frequent, so the counts, the lists and other pages stay cached
+func flushVoted(c LoadingCache, comment store.Comment) {
+	c.Flush(lcw.Flusher(comment.Locator.SiteID).Scopes(comment.Locator.URL, comment.User.ID, lastVotesScope))
+}
 
 // avatars are served at two routes: AvatarRoutePath, where the avatar proxy makes user pictures, and
 // LegacyAvatarRoutePath at the root, where pictures stored by older versions point

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1432,6 +1433,59 @@ func TestRest_CacheKeys(t *testing.T) {
 		}
 	}
 	assert.Equal(t, want, got)
+}
+
+// every cached read of a site is dropped by a change on any page of it, and a vote drops only the answers that
+// can show it
+func TestRest_ChangeDropsTheSiteAndVoteOnlyWhatShowsIt(t *testing.T) {
+	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+	require.NoError(t, err)
+	ts, _ := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
+
+	const post, otherPost = "https://radio-t.com/blah1", "https://radio-t.com/blah2"
+	id := addComment(t, store.Comment{Text: "voted", Locator: store.Locator{SiteID: "remark42", URL: post}}, ts)
+	showVote := []string{ // the author of the comment is provider1_dev, the user of devToken
+		"/api/v1/find?site=remark42&url=" + post,
+		"/api/v1/info?site=remark42&url=" + post,
+		"/api/v1/rss/post?site=remark42&url=" + post,
+		"/api/v1/last/5?site=remark42",
+		"/api/v1/comments?site=remark42&user=provider1_dev",
+	}
+	showNoVote := []string{
+		"/api/v1/find?site=remark42&url=" + otherPost,
+		"/api/v1/comments?site=remark42&user=provider1_other",
+		"/api/v1/list?site=remark42",
+		"/api/v1/rss/site?site=remark42",
+		"/api/v1/rss/reply?site=remark42&user=provider1_dev",
+	}
+	const counts = "/api/v1/counts?site=remark42"
+	read := func() {
+		for _, path := range slices.Concat(showVote, showNoVote) {
+			body, code := get(t, ts.URL+path)
+			require.Equal(t, http.StatusOK, code, "%s: %s", path, body)
+		}
+		body, code := call(t, http.MethodPost, ts.URL+counts, `["`+post+`"]`, "")
+		require.Equal(t, http.StatusOK, code, body)
+	}
+	cached := func(path string) bool { // the key of an anonymous read is the site, the request and the scopes
+		return slices.ContainsFunc(lru.Keys(), func(key string) bool { return strings.HasPrefix(key, "remark42@@"+path+"@@") })
+	}
+
+	read()
+	require.Len(t, lru.Keys(), len(showVote)+len(showNoVote)+1, "every read is cached")
+	body, code := call(t, http.MethodPut, fmt.Sprintf("%s/api/v1/vote/%s?site=remark42&url=%s&vote=1", ts.URL, id, post), "", dev2Token)
+	require.Equal(t, http.StatusOK, code, body)
+	for _, path := range showVote {
+		assert.False(t, cached(path), "%s is read again after a vote", path)
+	}
+	for _, path := range showNoVote {
+		assert.True(t, cached(path), "%s stays cached after a vote", path)
+	}
+	assert.Len(t, lru.Keys(), len(showNoVote)+1, "the counts stay cached after a vote")
+
+	read()
+	addComment(t, store.Comment{Text: "new", Locator: store.Locator{SiteID: "remark42", URL: otherPost}}, ts)
+	assert.Empty(t, lru.Keys(), "a change on one page drops every cached answer of the site")
 }
 
 // with an admin store that lists admins per site, a user can be admin of one site of the instance and

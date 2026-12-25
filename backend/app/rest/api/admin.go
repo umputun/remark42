@@ -12,7 +12,6 @@ import (
 
 	"github.com/go-pkgz/auth/v2"
 	"github.com/go-pkgz/auth/v2/avatar"
-	cache "github.com/go-pkgz/lcw/v2"
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 
@@ -60,7 +59,7 @@ func (a *admin) deleteCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't delete comment", rest.ErrInternal)
 		return
 	}
-	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
+	flushSite(a.cache, locator.SiteID)
 	R.RenderJSON(w, R.JSON{"id": id, "locator": locator})
 }
 
@@ -77,7 +76,7 @@ func (a *admin) deleteUserCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "can't delete user", rest.ErrInternal)
 		return
 	}
-	a.cache.Flush(cache.Flusher(siteID).Scopes(userID, siteID, lastCommentsScope))
+	flushSite(a.cache, siteID)
 	R.RenderJSON(w, R.JSON{"user_id": userID, "site_id": siteID})
 }
 
@@ -156,7 +155,7 @@ func (a *admin) deleteMeRequestCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// flush before the avatar removal, which can fail after the comments are gone
-	a.cache.Flush(cache.Flusher(audience).Scopes(audience, claims.User.ID, lastCommentsScope))
+	flushSite(a.cache, audience)
 
 	if err = a.removeAvatar(claims.User.Picture, claims.User.ID, audience); err != nil {
 		rest.SendErrorJSONAs(w, r, http.StatusInternalServerError, err, fmt.Errorf("avatar store error"),
@@ -248,7 +247,7 @@ func (a *admin) setBlockCtrl(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[WARN] can't delete comments for blocked user %s on site %s, %v", userID, siteID, err)
 		}
 	}
-	a.cache.Flush(cache.Flusher(siteID).Scopes(userID, siteID, lastCommentsScope))
+	flushSite(a.cache, siteID)
 	R.RenderJSON(w, R.JSON{"user_id": userID, "site_id": siteID, "block": blockStatus})
 }
 
@@ -306,7 +305,7 @@ func (a *admin) setReadOnlyCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't set readonly status", rest.ErrPostNotFound)
 		return
 	}
-	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.URL, locator.SiteID))
+	flushSite(a.cache, locator.SiteID)
 	R.RenderJSON(w, R.JSON{"locator": locator, "read-only": roStatus})
 }
 
@@ -322,7 +321,7 @@ func (a *admin) setTitleCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[INFO] set comment's title %s to %q", id, c.PostTitle)
 
-	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
+	flushSite(a.cache, locator.SiteID)
 	R.RenderJSON(w, R.JSON{"id": id, "locator": locator})
 }
 
@@ -336,7 +335,7 @@ func (a *admin) setVerifyCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't set verify status", rest.ErrActionRejected)
 		return
 	}
-	a.cache.Flush(cache.Flusher(siteID).Scopes(siteID, userID))
+	flushSite(a.cache, siteID)
 	R.RenderJSON(w, R.JSON{"user": userID, "verified": verifyStatus})
 }
 
@@ -351,7 +350,7 @@ func (a *admin) setPinCtrl(w http.ResponseWriter, r *http.Request) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't set pin status", rest.ErrActionRejected)
 		return
 	}
-	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
+	flushSite(a.cache, locator.SiteID)
 	R.RenderJSON(w, R.JSON{"id": commentID, "locator": locator, "pin": pinStatus})
 }
 
@@ -378,7 +377,7 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 		a.notifyService.SubmitAll(reqs)
 	}
-	a.cache.Flush(cache.Flusher(locator.SiteID).Scopes(locator.SiteID, locator.URL, lastCommentsScope))
+	flushSite(a.cache, locator.SiteID)
 	if err != nil {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't approve comment", rest.ErrInternal)
 		return

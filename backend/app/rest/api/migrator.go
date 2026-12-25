@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	cache "github.com/go-pkgz/lcw/v2"
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
 
@@ -264,7 +263,7 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		size, err := m.NativeImporter.Import(mapped, siteID)
-		m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
+		flushSite(m.Cache, siteID) // a failed import may have changed the site's comments too
 		return size, err
 	})
 
@@ -338,7 +337,7 @@ func (m *Migrator) runImport(siteID, provider, tmpfile string) {
 		}
 		defer fh.Close()
 		size, err := importer.Import(fh, siteID)
-		m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID)) // a failed import may have changed the site's comments too
+		flushSite(m.Cache, siteID) // a failed import may have changed the site's comments too
 		return size, err
 	})
 }
@@ -352,7 +351,7 @@ func (m *Migrator) runInBackground(what, siteID string, work func() (int, error)
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("[ERROR] %s panicked, %v\n%s", what, rec, debug.Stack())
-			m.Cache.Flush(cache.Flusher(siteID).Scopes(siteID))
+			flushSite(m.Cache, siteID)
 		}
 	}()
 	log.Printf("[DEBUG] %s started", what)
