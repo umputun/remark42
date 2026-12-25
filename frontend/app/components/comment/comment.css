@@ -174,12 +174,6 @@
   padding-block: 12px;
   padding-inline: 28px 0;
 
-  & > .comment-body {
-    & .comment-text {
-      display: none;
-    }
-  }
-
   & .comment-info {
     margin-bottom: 0;
     opacity: 0.8;

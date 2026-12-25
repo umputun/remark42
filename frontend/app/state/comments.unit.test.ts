@@ -180,6 +180,21 @@ describe('approving a comment', () => {
 
 // the count heads the thread for a screen reader, and the server leaves held and deleted comments
 // out of it; the reader's own changes move it until the next load brings the server's
+describe('deleting a pinned comment', () => {
+  it('takes it out of the pinned block', async () => {
+    change((s) => {
+      insertComment(s.comments, { id: 'p1', pin: true, user: { id: 'u1' } } as Comment);
+      s.comments.pinnedComments = ['p1'];
+      s.user = { id: 'admin', admin: true } as typeof s.user;
+    });
+    answer = json({});
+
+    await removeComment('p1');
+
+    assert.deepEqual(state.comments.pinnedComments, []);
+  });
+});
+
 describe('the post count', () => {
   const count = (n: number) =>
     change((s) => {
