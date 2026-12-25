@@ -56,6 +56,47 @@ func (s suite) userDetail(t *testing.T) {
 	}
 }
 
+// eachUserDetail sets, reads and deletes every detail in turn, next to an email the user keeps. The entries name
+// their fields, as UserDetailEntry.Field, which the engines use, is checked here as well
+func (s suite) eachUserDetail(t *testing.T) {
+	const email = "u1@example.com"
+	tests := []struct {
+		detail     engine.UserDetail
+		only, both engine.UserDetailEntry
+	}{
+		{engine.UserTelegram, engine.UserDetailEntry{UserID: "u1", Telegram: "value"},
+			engine.UserDetailEntry{UserID: "u1", Email: email, Telegram: "value"}},
+		{engine.UserGithubAccount, engine.UserDetailEntry{UserID: "u1", GithubAccount: "value"},
+			engine.UserDetailEntry{UserID: "u1", Email: email, GithubAccount: "value"}},
+		{engine.UserWebsite, engine.UserDetailEntry{UserID: "u1", Website: "value"},
+			engine.UserDetailEntry{UserID: "u1", Email: email, Website: "value"}},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.detail), func(t *testing.T) {
+			e := s.prep(t)
+			_, err := e.UserDetail(engine.UserDetailRequest{Locator: site, UserID: "u1", Detail: engine.UserEmail, Update: email})
+			require.NoError(t, err)
+
+			res, err := e.UserDetail(engine.UserDetailRequest{Locator: site, UserID: "u1", Detail: tt.detail, Update: "value"})
+			require.NoError(t, err)
+			assert.Equal(t, []engine.UserDetailEntry{tt.both}, res, "a set returns the complete entry")
+			res, err = e.UserDetail(engine.UserDetailRequest{Locator: site, UserID: "u1", Detail: tt.detail})
+			require.NoError(t, err)
+			assert.Equal(t, []engine.UserDetailEntry{tt.only}, res, "a read returns the one asked for")
+
+			require.NoError(t, e.Delete(engine.DeleteRequest{Locator: site, UserID: "u1", UserDetail: tt.detail}))
+			res, err = e.UserDetail(engine.UserDetailRequest{Locator: site, UserID: "u1", Detail: tt.detail})
+			require.NoError(t, err)
+			for _, entry := range res { // no entry, or one without any detail
+				assert.Equal(t, engine.UserDetailEntry{UserID: "u1"}, entry, "the detail is gone, and no other is returned")
+			}
+			res, err = e.UserDetail(engine.UserDetailRequest{Locator: site, Detail: engine.AllUserDetails})
+			require.NoError(t, err)
+			assert.Equal(t, []engine.UserDetailEntry{{UserID: "u1", Email: email}}, res, "the email is kept")
+		})
+	}
+}
+
 func (s suite) userDetailAllEmpty(t *testing.T) {
 	e := s.prep(t)
 	val, err := e.UserDetail(engine.UserDetailRequest{Locator: site, Detail: engine.AllUserDetails})
@@ -77,7 +118,8 @@ func (s suite) setUserDetailReturnsEntry(t *testing.T) {
 // details, as the block and admin right of the id do, and goes only when deleted by itself
 func (s suite) deleteAllDetailsKeepsGithubAccount(t *testing.T) {
 	e := s.prep(t)
-	for detail, value := range map[engine.UserDetail]string{engine.UserEmail: "u1@example.com", engine.UserGithubAccount: "github_account"} {
+	for detail, value := range map[engine.UserDetail]string{engine.UserEmail: "u1@example.com",
+		engine.UserWebsite: "https://u1.example.com", engine.UserGithubAccount: "github_account"} {
 		_, err := e.UserDetail(engine.UserDetailRequest{Detail: detail, Locator: site, UserID: "u1", Update: value})
 		require.NoError(t, err)
 	}
@@ -129,8 +171,11 @@ func (s suite) deleteUserDetail(t *testing.T) {
 		readEmailUser      = engine.UserDetailRequest{Locator: site, UserID: "user1", Detail: engine.UserEmail}
 		createTelegramUser = engine.UserDetailRequest{Locator: site, UserID: "user1", Detail: engine.UserTelegram, Update: "value1"}
 		readTelegramUser   = engine.UserDetailRequest{Locator: site, UserID: "user1", Detail: engine.UserTelegram}
+		createWebsiteUser  = engine.UserDetailRequest{Locator: site, UserID: "user1", Detail: engine.UserWebsite, Update: "value1"}
+		readWebsiteUser    = engine.UserDetailRequest{Locator: site, UserID: "user1", Detail: engine.UserWebsite}
 		emailSet           = []engine.UserDetailEntry{{UserID: "user1", Email: "value1"}}
 		telegramSet        = []engine.UserDetailEntry{{UserID: "user1", Telegram: "value1"}}
+		websiteSet         = []engine.UserDetailEntry{{UserID: "user1", Website: "value1"}}
 	)
 
 	e := s.prep(t)
@@ -153,6 +198,10 @@ func (s suite) deleteUserDetail(t *testing.T) {
 			detailReq: readTelegramUser, expected: telegramSet},
 		{delReq: engine.DeleteRequest{Locator: site, UserID: "user1", UserDetail: engine.UserTelegram},
 			detailReq: readTelegramUser},
+		{delReq: engine.DeleteRequest{Locator: site, UserID: "user1", UserDetail: engine.UserWebsite},
+			detailReq: createWebsiteUser, expected: websiteSet},
+		{delReq: engine.DeleteRequest{Locator: site, UserID: "user1", UserDetail: engine.UserWebsite},
+			detailReq: readWebsiteUser},
 		{delReq: engine.DeleteRequest{Locator: site, UserID: "user1", UserDetail: engine.AllUserDetails},
 			detailReq: createEmailUser, expected: emailSet},
 		{delReq: engine.DeleteRequest{Locator: site, UserID: "user1", UserDetail: engine.AllUserDetails},

@@ -1,5 +1,6 @@
-// Package enginetest is the test set every engine.Interface implementation runs: the bolt engine and the
-// memory engine in the example both do, and an author of another engine can run it the same way:
+// Package enginetest is the test set every engine.Interface implementation runs: the bolt engine, the memory
+// engine in the example and the remote engine in front of that one do, and an author of another engine can run
+// it the same way:
 //
 //	func TestMyEngine(t *testing.T) {
 //		enginetest.Run(t, func(t *testing.T) engine.Interface {
@@ -79,6 +80,7 @@ func Run(t *testing.T, newEngine func(t *testing.T) engine.Interface) {
 		{"FlagsKeepUserMeta", s.flagsKeepUserMeta},
 		{"UserMetaPerSite", s.userMetaPerSite},
 		{"UserDetail", s.userDetail},
+		{"EachUserDetail", s.eachUserDetail},
 		{"UserDetailAllEmpty", s.userDetailAllEmpty},
 		{"SetUserDetailReturnsEntry", s.setUserDetailReturnsEntry},
 		{"DeleteAllDetailsKeepsGithubAccount", s.deleteAllDetailsKeepsGithubAccount},

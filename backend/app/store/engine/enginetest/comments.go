@@ -19,7 +19,8 @@ func (s suite) createAndFind(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res, 2)
 	assert.Equal(t, `some text, <a href="http://radio-t.com">link</a>`, res[0].Text)
-	assert.Equal(t, "user1", res[0].User.ID)
+	assert.Equal(t, store.User{ID: "user1", Name: "user name"}, res[0].User)
+	assert.Equal(t, loc(postURL), res[0].Locator)
 
 	dup := res[0]
 	dup.Text = "another text"

@@ -19,8 +19,9 @@ func (s suite) flagBlockedUser(t *testing.T) {
 		return v
 	}
 	setBlocked := func(user string, status engine.FlagStatus) {
-		_, err := e.Flag(engine.FlagRequest{Flag: engine.Blocked, Locator: site, UserID: user, Update: status})
+		v, err := e.Flag(engine.FlagRequest{Flag: engine.Blocked, Locator: site, UserID: user, Update: status})
 		require.NoError(t, err)
+		assert.Equal(t, status == engine.FlagTrue, v, "a set returns the new status")
 	}
 
 	val, err := e.Flag(engine.FlagRequest{Locator: site, UserID: "user1"})
@@ -72,7 +73,8 @@ func (s suite) flagVerified(t *testing.T) {
 		return v
 	}
 	setVerified := func(user string, status engine.FlagStatus) error {
-		_, err := e.Flag(engine.FlagRequest{Flag: engine.Verified, Locator: site, UserID: user, Update: status})
+		v, err := e.Flag(engine.FlagRequest{Flag: engine.Verified, Locator: site, UserID: user, Update: status})
+		assert.Equal(t, status == engine.FlagTrue, v, "a set returns the new status")
 		return err
 	}
 
@@ -140,6 +142,11 @@ func (s suite) flagListBlocked(t *testing.T) {
 
 	assert.Equal(t, []string{"user1", "user2"}, blockedIDs(SiteID), "a permanent block and one that has not run out")
 	assert.Empty(t, blockedIDs(OtherSiteID), "blocks are listed for their own site only")
+
+	blocked, err := e.ListFlags(engine.FlagRequest{Flag: engine.Blocked, Locator: site})
+	require.NoError(t, err)
+	require.Len(t, blocked, 2)
+	assert.WithinDuration(t, time.Now().Add(time.Hour), blocked[1].(store.BlockedUser).Until, time.Minute, "blocked for as long as asked")
 }
 
 func (s suite) flagListsSortedWithNames(t *testing.T) {
@@ -205,6 +212,15 @@ func (s suite) userMetaPerSite(t *testing.T) {
 	_, err = e.UserDetail(engine.UserDetailRequest{Detail: engine.UserEmail, Locator: siteA, UserID: "u1", Update: "u1@example.com"})
 	require.NoError(t, err)
 
+	other, err := e.UserDetail(engine.UserDetailRequest{Detail: engine.UserEmail, Locator: siteB, UserID: "u1"})
+	require.NoError(t, err)
+	assert.Empty(t, other, "an email on site a is not read on site b")
+	other, err = e.UserDetail(engine.UserDetailRequest{Detail: engine.UserEmail, Locator: siteB, UserID: "u1", Update: "other@example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, []engine.UserDetailEntry{{UserID: "u1", Email: "other@example.com"}}, other, "site b has an entry of its own")
+	all, err := e.UserDetail(engine.UserDetailRequest{Detail: engine.AllUserDetails, Locator: siteA})
+	require.NoError(t, err)
+	assert.Equal(t, []engine.UserDetailEntry{{UserID: "u1", Email: "u1@example.com"}}, all, "site a lists its own entries only")
 	_, err = e.Flag(engine.FlagRequest{Flag: engine.Blocked, Locator: siteB, UserID: "u1", Update: engine.FlagTrue})
 	require.NoError(t, err)
 
@@ -213,7 +229,8 @@ func (s suite) userMetaPerSite(t *testing.T) {
 	assert.True(t, verified, "a flag on site b keeps the verified mark on site a")
 	email, err := e.UserDetail(engine.UserDetailRequest{Detail: engine.UserEmail, Locator: siteA, UserID: "u1"})
 	require.NoError(t, err)
-	assert.Equal(t, []engine.UserDetailEntry{{UserID: "u1", Email: "u1@example.com"}}, email, "a flag on site b keeps the email on site a")
+	assert.Equal(t, []engine.UserDetailEntry{{UserID: "u1", Email: "u1@example.com"}}, email,
+		"a flag and an email on site b keep the email on site a")
 
 	_, err = e.UserDetail(engine.UserDetailRequest{Detail: engine.UserTelegram, Locator: siteA, UserID: "u1", Update: "u1_tg"})
 	require.NoError(t, err)
