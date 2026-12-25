@@ -870,10 +870,6 @@ func (h *heldDeleteEngine) Delete(req engine.DeleteRequest) error {
 func TestService_DeleteHoldsPostLock(t *testing.T) {
 	for _, hold := range []string{"read", "engine delete"} {
 		t.Run("held at "+hold, func(t *testing.T) {
-			mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-				ResetCleanupTimerFunc: func(string) error { return nil }}
-			imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-			defer imgSvc.Close(context.TODO())
 			eng := prepStoreEngine(t)
 			locator := store.Locator{URL: "https://radio-t.com/post", SiteID: "radio-t"}
 			_, err := eng.Create(store.Comment{ID: "c1", Text: "text", Locator: locator, Timestamp: time.Now(),
@@ -886,8 +882,7 @@ func TestService_DeleteHoldsPostLock(t *testing.T) {
 			if hold == "engine delete" {
 				wrapped = &heldDeleteEngine{Interface: eng, deleting: reached, release: releaseCh}
 			}
-			b := DataStore{Engine: wrapped, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"),
-				ImageService: imgSvc}
+			b, mockStore := pictureStore(t, wrapped, time.Hour)
 			defer b.Close()
 
 			var releaseOnce sync.Once
@@ -903,7 +898,7 @@ func TestService_DeleteHoldsPostLock(t *testing.T) {
 				editErr <- e
 				editDone.Store(true)
 			}()
-			require.Eventually(t, func() bool { return postLockWaited(&b, locator.URL) || editDone.Load() },
+			require.Eventually(t, func() bool { return postLockWaited(b, locator.URL) || editDone.Load() },
 				30*time.Second, time.Millisecond, "edit neither waits for the lock nor completes")
 			assert.False(t, editDone.Load(), "the edit waits for the delete")
 			release()
