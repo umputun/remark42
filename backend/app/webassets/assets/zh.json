@@ -74,6 +74,7 @@
   "comment.verify-user": "您想要验证 {userName} 吗？",
   "commentForm.anonymous-uploading-disabled": "匿名用户无法上传图片。请登录账号以添加图片。",
   "commentForm.edit-form": "编辑评论",
+  "commentForm.emoji-suggestions": "表情符号建议",
   "commentForm.exceeded-size": "{fileName} 超出了 {maxImageSize} 大小的限制",
   "commentForm.field-label": "您的评论",
   "commentForm.field-label-reply": "您的回复",

@@ -74,6 +74,7 @@
   "comment.verify-user": "Підтвердити справжність облікового запису для{userName}?",
   "commentForm.anonymous-uploading-disabled": "Анонімні користувачі не можуть завантажувати зображення. Увійдіть в обліковий запис, щоб прикріплювати зображення.",
   "commentForm.edit-form": "Редагування коментаря",
+  "commentForm.emoji-suggestions": "Підказки емодзі",
   "commentForm.exceeded-size": "Розмір файлу {fileName} повинен бути менший ніж {maxImageSize}",
   "commentForm.field-label": "Ваш коментар",
   "commentForm.field-label-reply": "Ваша відповідь",

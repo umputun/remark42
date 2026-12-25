@@ -1,24 +1,14 @@
 ---
 worth: yes
-where: frontend/app/components/comment-form/emoji-completion.ts, frontend/app/common/fetcher.ts
+where: frontend/app/common/fetcher.ts
 added: 2026-11-30
 ---
 
 # known widget defects
 
-Two defects on master, found while the widget's other defects were fixed, which none of those
-fixes caused and each of which needs a change of its own. Paths are under
+One defect on master, found while the widget's other defects were fixed, which none of those
+fixes caused and which needs a change of its own. Paths are under
 `frontend/app`.
-
-## The emoji completion popup has no accessible name
-
-`components/comment-form/emoji-completion.ts`, `suggestions` and `activate`: typing `:` and a few
-letters opens a list of matches. The textarea becomes a combobox that announces a listbox popup,
-and the list is a `ul` with `role="listbox"` and `role="option"` items, but it has no name. A name,
-such as "Emoji suggestions", needs a new message in every catalogue.
-
-Reproduce: on a server with emoji enabled (`EMOJI=true`), sign in, type `:smi` into the comment
-form, and inspect the popup in the accessibility tree.
 
 ## A sign-in error with a JSON `null` body shows no error
 

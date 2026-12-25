@@ -74,6 +74,7 @@
   "comment.verify-user": "Czy chcesz zweryfikować użytkownika {userName}?",
   "commentForm.anonymous-uploading-disabled": "Anonimowi użytkownicy nie mogą dodawać zdjęć. Zaloguj się na konto, aby móc dołączać zdjęcia.",
   "commentForm.edit-form": "Edytuj komentarz",
+  "commentForm.emoji-suggestions": "Propozycje emoji",
   "commentForm.exceeded-size": "{fileName} przekracza maksymalny limit {maxImageSize}",
   "commentForm.field-label": "Twój komentarz",
   "commentForm.field-label-reply": "Twoja odpowiedź",

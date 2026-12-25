@@ -74,6 +74,7 @@
   "comment.verify-user": "Do you want to verify {userName}?",
   "commentForm.anonymous-uploading-disabled": "Anonymous users cannot upload images. Sign in with an account to attach images.",
   "commentForm.edit-form": "Edit comment",
+  "commentForm.emoji-suggestions": "Emoji suggestions",
   "commentForm.exceeded-size": "{fileName} exceeds size limit of {maxImageSize}",
   "commentForm.field-label": "Your comment",
   "commentForm.field-label-reply": "Your reply",

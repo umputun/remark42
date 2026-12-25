@@ -74,6 +74,7 @@
   "comment.verify-user": "คุณต้องการที่จะยืนยันผู้ใช้นี้ {userName}?",
   "commentForm.anonymous-uploading-disabled": "ผู้ใช้ที่ไม่ระบุชื่อไม่สามารถอัปโหลดรูปภาพได้ โปรดเข้าสู่ระบบด้วยบัญชีเพื่อแนบรูปภาพ",
   "commentForm.edit-form": "แก้ไขความคิดเห็น",
+  "commentForm.emoji-suggestions": "อีโมจิที่แนะนำ",
   "commentForm.exceeded-size": "{fileName} ไฟล์เกินขนาด {maxImageSize}",
   "commentForm.field-label": "ความคิดเห็นของคุณ",
   "commentForm.field-label-reply": "การตอบกลับของคุณ",

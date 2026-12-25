@@ -74,6 +74,7 @@
   "comment.verify-user": "{userName}を検証済みにしますか？",
   "commentForm.anonymous-uploading-disabled": "匿名ユーザーは画像をアップロードできません。画像を添付するには、アカウントでサインインしてください。",
   "commentForm.edit-form": "コメントを編集",
+  "commentForm.emoji-suggestions": "絵文字の候補",
   "commentForm.exceeded-size": "{fileName} のサイズが上限値の {maxImageSize} を超えています",
   "commentForm.field-label": "あなたのコメント",
   "commentForm.field-label-reply": "あなたの返信",
