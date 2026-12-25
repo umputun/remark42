@@ -159,8 +159,8 @@ func (s *DataStore) ownPictures(userID, commentHTML string) []string {
 
 // deleteRemovedPictures deletes the pictures authorID uploaded that oldHTML shows and newHTML does not, once the
 // edit or delete of comment commentID is stored. A picture another comment on the same page shows stays, and
-// so does one any other comment of the author shows, on any page: the address of an upload can be pasted into
-// another comment. Other users' uploads and cached external images stay too. A picture still
+// so does one any other comment of the author shows, on any page of any site: the address of an upload can be
+// pasted into another comment. Other users' uploads and cached external images stay too. A picture still
 // waiting in staging is deleted there, and the delayed commit, which reads the comment's stored text, no longer
 // looks for it
 func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, authorID, oldHTML, newHTML string) {
@@ -187,7 +187,8 @@ func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, auth
 	for _, c := range comments {
 		keep = append(keep, s.ImageService.ExtractPictures(c.Text)...)
 	}
-	if !slices.ContainsFunc(removed, func(id string) bool { return !slices.Contains(keep, id) }) {
+	shown := func(id string) bool { return slices.Contains(keep, id) }
+	if removed = slices.DeleteFunc(removed, shown); len(removed) == 0 {
 		return
 	}
 
@@ -198,14 +199,38 @@ func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, auth
 		log.Printf("[WARN] can't get comments of user %s for image cleanup of comment %s, %v", authorID, commentID, err)
 		return
 	}
-	for _, id := range removed {
-		if slices.Contains(keep, id) {
-			continue
-		}
+	if removed = slices.DeleteFunc(removed, shown); len(removed) == 0 {
+		return
+	}
+
+	keep, err = s.picturesOnOtherSites(locator.SiteID, authorID)
+	if err != nil {
+		log.Printf("[WARN] can't get comments of user %s for image cleanup of comment %s, %v", authorID, commentID, err)
+		return
+	}
+	for _, id := range slices.DeleteFunc(removed, shown) {
 		if err := s.ImageService.Delete(id); err != nil {
 			log.Printf("[WARN] failed to delete image %s removed from comment %s, %v", id, commentID, err)
 		}
 	}
+}
+
+// picturesOnOtherSites returns IDs of the pictures userID uploaded that their comments on the other sites of the
+// server show. A site it can't read is an error, as its comments may show any of them
+func (s *DataStore) picturesOnOtherSites(siteID, userID string) ([]string, error) {
+	res := []string{}
+	for _, site := range s.Sites {
+		if site == siteID {
+			continue
+		}
+		err := s.eachUserComment(site, userID, func(c store.Comment) {
+			res = append(res, s.ownPictures(userID, c.Text)...)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("site %s: %w", site, err)
+		}
+	}
+	return res, nil
 }
 
 // userPictures returns IDs of the pictures the user uploaded and used in their comments, leaving out

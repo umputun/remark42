@@ -65,9 +65,9 @@ func (a *admin) deleteCommentCtrl(w http.ResponseWriter, r *http.Request) {
 }
 
 // DELETE /user/{userid}?site=siteID - hard-deletes all the user's comments on the site and the pictures
-// they uploaded that no other user's comment on those pages uses, and drops their stored details. The
-// avatar stays: the avatar store is shared by every site of the server, and a site admin can't tell
-// whether the user's comments on another site still show it
+// they uploaded that neither another user's comment on those pages nor the user's comment on another site
+// uses, and drops their stored details. The avatar stays: the avatar store is shared by every site of the
+// server, and a site admin can't tell whether the user's comments on another site still show it
 func (a *admin) deleteUserCtrl(w http.ResponseWriter, r *http.Request) {
 	userID := r.PathValue("userid")
 	siteID := r.URL.Query().Get("site")

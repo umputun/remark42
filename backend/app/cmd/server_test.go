@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	stdimage "image"
 	"image/png"
 	"io"
 	"mime/multipart"
@@ -1390,6 +1391,37 @@ func TestServerApp_ExpireCache(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestServerApp_PictureShownOnAnotherSite checks that the server tells its data store about all of its sites: they
+// share the image store, so a picture has to stay until the last site showing it lets it go
+func TestServerApp_PictureShownOnAnotherSite(t *testing.T) {
+	app := startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Sites = []string{"first", "second"}
+		return o
+	})
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, stdimage.NewRGBA(stdimage.Rect(0, 0, 4, 4))))
+	picture, err := app.imageService.Save("user1", &buf)
+	require.NoError(t, err)
+
+	ids := map[string]string{}
+	locator := func(site string) store.Locator {
+		return store.Locator{SiteID: site, URL: "https://" + site + ".example.com/post"}
+	}
+	for _, site := range app.Sites {
+		ids[site], err = app.dataService.Create(store.Comment{Locator: locator(site), User: store.User{ID: "user1", Name: "user 1"},
+			PostTitle: "post", Text: `<img src="` + app.imageService.ImageAPI + picture + `"/>`})
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, app.dataService.Delete(locator("first"), ids["first"], store.SoftDelete))
+	_, err = app.imageService.Load(picture)
+	require.NoError(t, err, "the second site still shows the picture")
+
+	require.NoError(t, app.dataService.Delete(locator("second"), ids["second"], store.SoftDelete))
+	_, err = app.imageService.Load(picture)
+	require.Error(t, err, "no site shows the picture any more")
 }
 
 func TestServerCommand_identiconSize(t *testing.T) {

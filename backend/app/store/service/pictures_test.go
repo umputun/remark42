@@ -337,6 +337,130 @@ func TestService_PicturesOfHeldComments(t *testing.T) {
 	}
 }
 
+func TestService_PicturesUsedOnAnotherSite(t *testing.T) {
+	first := store.Locator{SiteID: "first", URL: "https://first.example.com/post"}
+	second := store.Locator{SiteID: "second", URL: "https://second.example.com/post"}
+	own, other := "user1/own.png", "user1/other.png"
+
+	tbl := []struct {
+		name   string
+		change func(b *DataStore, locator store.Locator) error
+	}{
+		{name: "comment deleted", change: func(b *DataStore, locator store.Locator) error {
+			return b.Delete(locator, "c1", store.SoftDelete)
+		}},
+		{name: "pictures edited out", change: func(b *DataStore, locator store.Locator) error {
+			_, err := b.EditComment(locator, "c1", EditRequest{Text: "no pictures"})
+			return err
+		}},
+		{name: "user deleted", change: func(b *DataStore, locator store.Locator) error {
+			return b.DeleteUser(locator.SiteID, "user1", store.HardDelete)
+		}},
+	}
+	for _, tt := range tbl {
+		// the sites are the ones the server is started with, the store knows only the first two
+		prep := func(t *testing.T, sites ...string) (*DataStore, *image.StoreMock) {
+			mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
+				ResetCleanupTimerFunc: func(string) error { return nil }}
+			imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
+			t.Cleanup(func() { imgSvc.Close(context.TODO()) })
+			eng, err := engine.NewBoltDB(bolt.Options{NoSync: true},
+				engine.BoltSite{SiteID: first.SiteID, FileName: filepath.Join(t.TempDir(), "first.db")},
+				engine.BoltSite{SiteID: second.SiteID, FileName: filepath.Join(t.TempDir(), "second.db")})
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, eng.Close()) })
+			for _, c := range []store.Comment{
+				{Locator: first, Text: `<img src="/images/` + own + `"/> <img src="/images/` + other + `"/>`},
+				{Locator: second, Text: `<img src="/images/` + own + `"/>`},
+			} {
+				c.ID, c.User, c.Timestamp = "c1", store.User{ID: "user1"}, time.Now()
+				_, err = eng.Create(c) // create directly with engine, doesn't call submitImages
+				require.NoError(t, err)
+			}
+			return &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"),
+				Sites: sites, ImageService: imgSvc}, mockStore
+		}
+
+		t.Run(tt.name, func(t *testing.T) {
+			b, mockStore := prep(t, "first", "second")
+			require.NoError(t, tt.change(b, first))
+			assert.Equal(t, []string{other}, deletedImages(mockStore), "the second site still shows the other picture")
+			require.NoError(t, tt.change(b, second))
+			assert.Equal(t, []string{other, own}, deletedImages(mockStore), "no site shows it any more")
+		})
+
+		t.Run(tt.name+", a site can't be read", func(t *testing.T) {
+			b, mockStore := prep(t, "first", "second", "unknown")
+			require.NoError(t, tt.change(b, first))
+			assert.Empty(t, deletedImages(mockStore), "the comments that can't be read may show the pictures")
+		})
+	}
+}
+
+func TestService_OtherSitesReadOnlyBeforeDeletingPicture(t *testing.T) {
+	post := store.Locator{SiteID: "first", URL: "https://first.example.com/post"}
+	comment := func(id, userID, url string) store.Comment {
+		return store.Comment{ID: id, Text: `<img src="/images/user1/own.png"/>`, User: store.User{ID: userID},
+			Locator: store.Locator{SiteID: "first", URL: url}}
+	}
+	deleteComment := func(b *DataStore) error { return b.Delete(post, "c1", store.SoftDelete) }
+	deleteUser := func(b *DataStore) error { return b.DeleteUser("first", "user1", store.HardDelete) }
+	c1 := comment("c1", "user1", post.URL)
+
+	tbl := []struct {
+		name         string
+		onPage       []store.Comment
+		byUser       []store.Comment
+		onAnother    []store.Comment // the user's comments on the other site until the deletion on this one ends
+		change       func(b *DataStore) error
+		readsAnother bool
+	}{
+		{name: "comment deleted, another user shows the picture on the page",
+			onPage: []store.Comment{comment("c2", "user2", post.URL)}, change: deleteComment},
+		{name: "comment deleted, its author shows the picture on another page",
+			byUser: []store.Comment{comment("c3", "user1", "https://first.example.com/other")}, change: deleteComment},
+		{name: "comment deleted, nobody on the site shows the picture", change: deleteComment, readsAnother: true},
+		{name: "user deleted, another user shows the picture on the page",
+			onPage: []store.Comment{c1, comment("c2", "user2", post.URL)}, byUser: []store.Comment{c1}, change: deleteUser},
+		{name: "user deleted, nobody else shows the picture",
+			onPage: []store.Comment{c1}, byUser: []store.Comment{c1}, change: deleteUser, readsAnother: true},
+		{name: "user deleted on both sites at once",
+			onPage: []store.Comment{c1}, byUser: []store.Comment{c1}, onAnother: []store.Comment{c1}, change: deleteUser, readsAnother: true},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			mockStore := image.StoreMock{DeleteFunc: func(string) error { return nil }}
+			imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
+			defer imgSvc.Close(context.TODO())
+			readsAnother, onAnother := false, tt.onAnother
+			eng := engine.InterfaceMock{
+				GetFunc: func(engine.GetRequest) (store.Comment, error) { return c1, nil },
+				FindFunc: func(req engine.FindRequest) ([]store.Comment, error) {
+					if req.Locator.SiteID != "first" {
+						readsAnother = true
+						return onAnother, nil
+					}
+					assert.False(t, readsAnother, "the site itself is read once more")
+					if req.UserID != "" {
+						return tt.byUser, nil
+					}
+					return tt.onPage, nil
+				},
+				DeleteFunc: func(engine.DeleteRequest) error {
+					onAnother = nil
+					return nil
+				},
+			}
+			b := &DataStore{Engine: &eng, AdminStore: admin.NewStaticKeyStore("secret 123"), Sites: []string{"second", "first"},
+				ImageService: imgSvc}
+
+			require.NoError(t, tt.change(b))
+			assert.Equal(t, tt.readsAnother, readsAnother, "another site read")
+			assert.Equal(t, tt.readsAnother, len(deletedImages(&mockStore)) == 1, "picture deleted")
+		})
+	}
+}
+
 // an admin's delete removes pictures only once the engine has deleted the comment, and only when the page could be read
 func TestService_DeletePicturesEngineError(t *testing.T) {
 	tbl := []struct {
