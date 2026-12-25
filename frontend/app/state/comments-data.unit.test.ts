@@ -82,6 +82,13 @@ const cases: Record<keyof typeof data, Case[]> = {
       replaced: [(c) => c.allComments.c1],
     },
   ],
+  patchAuthor: [
+    {
+      what: 'an author verified',
+      change: (c) => data.patchAuthor(c, 'author', { verified: true }),
+      replaced: [(c) => c.allComments.c1, (c) => c.allComments.c2, (c) => c.allComments.c3],
+    },
+  ],
   patchComments: [
     {
       what: 'comments hidden',
@@ -133,9 +140,30 @@ describe('every change of the comments', () => {
   });
 });
 
+describe('a change to an author', () => {
+  it('keeps the name and picture each comment was posted with, and leaves other authors alone', () => {
+    const c = createState().comments;
+    const posted = [
+      { id: 'author', name: 'old', picture: 'old.png' },
+      { id: 'author', name: 'new', picture: 'new.png' },
+      { id: 'other', name: 'other', picture: 'other.png' },
+    ] as User[];
+    data.setThread(c, posted.map((user, i) => ({ comment: comment(`c${i}`, { user }) })));
+
+    data.patchAuthor(c, 'author', { verified: true });
+
+    assert.deepEqual(['c0', 'c1', 'c2'].map((id) => c.allComments[id].user), [
+      { ...posted[0], verified: true },
+      { ...posted[1], verified: true },
+      posted[2],
+    ]);
+  });
+});
+
 describe('a call that changes nothing', () => {
   const nothing: Array<[string, (c: CommentsState) => void]> = [
     ['a page with no threads', (c) => data.appendPage(c, [])],
+    ['a change to an author with no loaded comment', (c) => data.patchAuthor(c, 'nobody', { verified: true })],
     ['a change to comments that are not loaded', (c) => data.patchComments(c, ['c9'], { hidden: true })],
   ];
   for (const [what, call] of nothing) {

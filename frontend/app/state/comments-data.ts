@@ -9,7 +9,7 @@
 //   same object as last time has nothing to draw. `allComments` is the one container edited in
 //   place: nothing draws from the map itself
 
-import type { Comment, Node } from '../common/types.ts';
+import type { Comment, Node, User } from '../common/types.ts';
 import { cmpRef } from '../utils/cmpRef.ts';
 import { getPinnedComments, walkTree } from './comment-tree.ts';
 import type { CommentsState } from './state.ts';
@@ -99,11 +99,20 @@ export function patchComment(c: CommentsState, patch: Pick<Comment, 'id'> & Part
   c.revision++;
 }
 
-/** the same fields on several comments, as verifying their author or hiding them changes all of them */
+/** the same change to an author on each of their comments, which keeps the name and picture it was posted with */
+export function patchAuthor(c: CommentsState, id: User['id'], fields: Partial<User>): void {
+  const theirs = Object.values(c.allComments).filter((comment) => comment.user.id === id);
+  for (const comment of theirs) {
+    c.allComments[comment.id] = { ...comment, user: { ...comment.user, ...fields } };
+  }
+  if (theirs.length > 0) c.revision++;
+}
+
+/** the same fields on several comments, as hiding their author changes all of them */
 export function patchComments(
   c: CommentsState,
   ids: Comment['id'][],
-  patch: Partial<Pick<Comment, 'user' | 'hidden'>>,
+  patch: Partial<Pick<Comment, 'hidden'>>,
 ): void {
   let changed = false;
   for (const id of ids) {

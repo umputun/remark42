@@ -11,11 +11,10 @@ import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
 import { ttlToTime } from '../utils/ttl-to-time.ts';
 import { reloadComments } from './comments.ts';
-import { patchComments } from './comments-data.ts';
+import { patchAuthor, patchComments } from './comments-data.ts';
 import { noteReader } from './visits.ts';
 import { createReaderSync } from './reader-sync.ts';
 import { change, state } from './state.ts';
-import type { State } from './state.ts';
 import { addBlocked, addHidden, removeBlocked, removeHidden, setSubscribed } from './user-data.ts';
 import { takeSignin } from './waiting-signins.ts';
 
@@ -107,17 +106,6 @@ export function setTheme(theme: Theme): void {
   });
 }
 
-/** the same change to every loaded comment of one author */
-function patchAuthor(s: State, id: User['id'], fields: Partial<User>) {
-  const theirs = Object.values(s.comments.allComments).filter((comment) => comment.user.id === id);
-  if (theirs.length === 0) return;
-  patchComments(
-    s.comments,
-    theirs.map((comment) => comment.id),
-    { user: { ...theirs[0].user, ...fields } },
-  );
-}
-
 export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
   const blocked = (await api.getBlocked()) || [];
   change((s) => {
@@ -135,13 +123,13 @@ export async function unblockUser(id: User['id']): Promise<void> {
   await api.unblockUser(id);
   change((s) => {
     removeBlocked(s, id);
-    patchAuthor(s, id, { block: false });
+    patchAuthor(s.comments, id, { block: false });
   });
 }
 
 export async function setVerifiedStatus(id: User['id'], verified: boolean): Promise<void> {
   await (verified ? api.setVerifiedStatus(id) : api.removeVerifiedStatus(id));
-  change((s) => patchAuthor(s, id, { verified }));
+  change((s) => patchAuthor(s.comments, id, { verified }));
 }
 
 /** takes the users the reader hid before, from the browser's storage */
