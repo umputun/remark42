@@ -548,6 +548,80 @@ func TestProfile_CloseButtonWaitsForTheSlide(t *testing.T) {
 		"the profile asked to be closed while its sidebar was still sliding out")
 }
 
+// TestProfile_ClosesDuringTheOpeningSlide covers the close button used before the sidebar is in its place. The
+// opening slide is held at one moment, so the case does not depend on how fast the browser draws. At its start the
+// sidebar is outside the window: the focus on the close button must not scroll the frame to it. Closed from any
+// moment, the profile goes, and only once its sidebar is out of the window again
+func TestProfile_ClosesDuringTheOpeningSlide(t *testing.T) {
+	t.Parallel()
+
+	forEachEngine(t, func(t *testing.T, page playwright.Page) {
+		frame := openURL(t, page, renderURL(t))
+		signInAnon(t, page, frame, anonName("profileslide"))
+		_, err := page.Evaluate(`() => {
+			window.addEventListener('message', (e) => {
+				if (!e.data || typeof e.data !== 'object' || e.data.profile !== null) return;
+				const frame = document.querySelector('iframe[src*="page=profile"]');
+				const { left } = frame.contentDocument.querySelector('.profile-sidebar').getBoundingClientRect();
+				window.e2eLeft ??= left - frame.contentWindow.innerWidth;
+			});
+		}`)
+		require.NoError(t, err)
+
+		for _, tc := range []struct{ name, moment string }{
+			{"at its start", `slide.currentTime = 0`},
+			{"half way", `slide.currentTime = 250`},
+			{"as it ends", `slide.finish()`},
+		} {
+			_, err := page.Evaluate(`() => { window.e2eLeft = undefined; }`)
+			require.NoError(t, err)
+
+			// the profile draws nothing before it has the configuration, so the slide is watched for from the start
+			release := holdRequests(t, page, "**/api/v1/config?**")
+			_, err = page.ExpectRequest("**/api/v1/config?**", func() error {
+				return frame.Locator(`[title="Open your profile"]`).Click()
+			}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err, "the profile never asked for the configuration")
+			body := page.FrameLocator(`iframe[src*="page=profile"]`).Locator("body")
+			_, err = body.Evaluate(`() => {
+				new MutationObserver((records, observer) => {
+					const profile = document.querySelector('.profile_appear');
+					if (!profile) return;
+					observer.disconnect();
+					window.e2eSlide = profile.getAnimations().find((a) => a.transitionProperty === 'transform');
+					window.e2eSlide.pause();
+				}).observe(document.body, { subtree: true, childList: true, attributes: true });
+			}`, nil)
+			require.NoError(t, err)
+			release()
+
+			eventually(t, waitTimeout, "the focus did not start on the profile's close button", func() bool {
+				v, ferr := body.Evaluate(`() => document.hasFocus() && document.activeElement.title`, nil)
+				return ferr == nil && v == "Close profile"
+			})
+			v, err := body.Evaluate(`() => document.querySelector('.profile-sidebar').getBoundingClientRect().left - innerWidth`, nil)
+			require.NoError(t, err)
+			left, ok := number(v)
+			require.True(t, ok, "the sidebar's position is not a number: %v", v)
+			assert.GreaterOrEqual(t, left, -0.5, "the sidebar is in the window before it slides in")
+
+			// in one task, so no frame is drawn between the moment and the click
+			_, err = body.Evaluate(`() => {
+				const slide = window.e2eSlide;
+				`+tc.moment+`;
+				document.querySelector('[title="Close profile"]').click();
+			}`, nil)
+			require.NoError(t, err)
+			waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the profile closed "+tc.name+" stayed open")
+			v, err = page.Evaluate(`() => window.e2eLeft`)
+			require.NoError(t, err)
+			left, ok = number(v)
+			require.True(t, ok, "the page never read the sidebar when the profile asked to close: %v", v)
+			assert.GreaterOrEqual(t, left, -0.5, "the profile closed "+tc.name+" asked to go while its sidebar was in the window")
+		}
+	})
+}
+
 // elapsed is the difference of two times read with performance.now() in the page, or NaN when
 // either is missing
 func elapsed(from, to any) float64 {

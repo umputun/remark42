@@ -48,11 +48,9 @@ function signout() {
   postMessageToParent({ profile: null, signout: true });
 }
 
-/** whether the element's transform moves over time, so that a transitionend is coming */
-function hasTransition(node: HTMLElement) {
-  const { transitionDuration, transitionProperty } = getComputedStyle(node);
-  const moves = transitionDuration.split(',').some((duration) => parseFloat(duration) > 0);
-  return moves && /\b(all|transform)\b/.test(transitionProperty);
+/** whether the profile's own slide runs, so that a transitionend is coming */
+function sliding(profile: HTMLElement): boolean {
+  return profile.getAnimations().some((a) => (a as CSSTransition).transitionProperty === 'transform');
 }
 
 /** @param anchor  the profile goes right after it, in the same parent */
@@ -178,15 +176,17 @@ export function mountProfile(anchor: Node) {
     }
     root.classList.remove('profile_appear');
     root.classList.add('profile_disappear');
-    // with no slide to wait for, under reduced motion or a site's own styles, no transition ends
-    if (!hasTransition(root)) {
+    // no transition ends when nothing slides: under reduced motion, with a site's own styles, or when the
+    // opening slide has not moved yet
+    if (!sliding(root)) {
       postMessageToParent({ profile: null });
       return;
     }
     // the page removes the frame on the message, so the listener goes with it. transitionend
-    // bubbles, and the close button's own transition ends first
+    // bubbles, and the close button's own transition ends first. The end of the opening slide can
+    // still be on its way too, and comes while the closing one runs
     root.addEventListener('transitionend', (evt) => {
-      if (evt.target === root) {
+      if (root && evt.target === root && !sliding(root)) {
         postMessageToParent({ profile: null });
       }
     });
@@ -351,14 +351,17 @@ export function mountProfile(anchor: Node) {
     // the dialog starts at its close button: the page moves the focus into this frame once it
     // shows it, and the frame's focus is where the document had it
     if (first && root) {
-      close.focus();
+      // the sidebar is still outside the window, and a browser that scrolled to the button would show it
+      // before it slides in, and cut its way out short
+      const focusClose = () => close.focus({ preventScroll: true });
+      focusClose();
       // a frame the page still hides takes no focus, so the close button takes it when the page
       // shows the frame and moves the focus into it
       window.addEventListener(
         'focus',
         () => {
           if (document.activeElement === document.body) {
-            close.focus();
+            focusClose();
           }
         },
         { once: true },
