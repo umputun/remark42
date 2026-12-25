@@ -114,11 +114,18 @@ func (c *Comment) PrepareUntrusted() {
 	}
 }
 
+// HideText clears everything the author wrote in the comment: the text, the post title, which the commenter can set,
+// and the summary of the edit. A deleted comment has none of it, and a held one is shown without it
+func (c *Comment) HideText() {
+	c.Text, c.Orig, c.PostTitle = "", "", ""
+	if c.Edit != nil {
+		c.Edit = &Edit{Timestamp: c.Edit.Timestamp} // a copy, as the edit can be shared with another copy of the comment
+	}
+}
+
 // SetDeleted clears comment info, reset to deleted state. hard flag will clear all user info as well
 func (c *Comment) SetDeleted(mode DeleteMode) {
-	c.Text = ""
-	c.Orig = ""
-	c.PostTitle = "" // the commenter can set it, so it goes with the text
+	c.HideText()
 	c.Score = 0
 	c.Controversy = 0
 	c.Votes = map[string]bool{}

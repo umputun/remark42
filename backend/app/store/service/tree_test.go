@@ -551,6 +551,50 @@ func TestMakeTreeActiveOrderIgnoresHiddenReplies(t *testing.T) {
 	assert.Equal(t, []string{"older", "newer"}, order(reader, true), "an admin sees the reply and its activity")
 }
 
+// a deleted reply is no activity of its thread, even one newer than the replies under it, as an import can bring,
+// while those replies are; a deleted top-level comment keeps its own time
+func TestMakeTreeActiveOrderIgnoresDeletedReplies(t *testing.T) {
+	ts := func(minute int) time.Time { return time.Date(2017, 12, 25, 19, minute, 0, 0, time.UTC) }
+	nodes := MakeTree([]store.Comment{
+		{ID: "a", Timestamp: ts(1)},
+		{ID: "a-deleted", ParentID: "a", Timestamp: ts(9), Deleted: true},
+		{ID: "a-reply", ParentID: "a-deleted", Timestamp: ts(3)},
+		{ID: "b", Timestamp: ts(4)},
+		{ID: "c", Timestamp: ts(6), Deleted: true},
+		{ID: "c-reply", ParentID: "c", Timestamp: ts(2)},
+	}, "-active", 0, "", store.User{}, false).Nodes
+	require.Len(t, nodes, 3)
+	assert.Equal(t, []string{"c", "b", "a"}, []string{nodes[0].Comment.ID, nodes[1].Comment.ID, nodes[2].Comment.ID})
+	assert.Equal(t, ts(3), nodes[2].tsModified, "the reply under the deleted one")
+}
+
+// a held comment with a published reply is shown to other readers without what its author wrote, be it a top-level
+// comment or a reply, and the comments the tree is made from stay as they are
+func TestMakeTreeHidesTextOfHeldParent(t *testing.T) {
+	ts := func(minute int) time.Time { return time.Date(2017, 12, 25, 19, minute, 0, 0, time.UTC) }
+	author, reader := store.User{ID: "author"}, store.User{ID: "reader"}
+	held := store.Comment{ID: "held", User: author, Text: "text", Orig: "orig", PostTitle: "title", Timestamp: ts(2),
+		Edit: &store.Edit{Timestamp: ts(3), Summary: "summary"}, PendingApproval: true}
+	hidden := held
+	hidden.Text, hidden.Orig, hidden.PostTitle, hidden.Edit = "", "", "", &store.Edit{Timestamp: ts(3)}
+
+	t.Run("top-level", func(t *testing.T) {
+		comments := []store.Comment{held, {ID: "reply", ParentID: "held", Timestamp: ts(4)}}
+		assert.Equal(t, hidden, MakeTree(comments, "time", 0, "", reader, false).Nodes[0].Comment, "reader")
+		assert.Equal(t, held, MakeTree(comments, "time", 0, "", author, false).Nodes[0].Comment, "author")
+		assert.Equal(t, held, MakeTree(comments, "time", 0, "", reader, true).Nodes[0].Comment, "admin")
+		assert.Equal(t, "summary", comments[0].Edit.Summary, "the comment passed in")
+	})
+	t.Run("reply", func(t *testing.T) {
+		held, hidden := held, hidden
+		held.ParentID, hidden.ParentID = "root", "root"
+		comments := []store.Comment{{ID: "root", Timestamp: ts(1)}, held, {ID: "reply", ParentID: "held", Timestamp: ts(4)}}
+		assert.Equal(t, hidden, MakeTree(comments, "time", 0, "", reader, false).Nodes[0].Replies[0].Comment, "reader")
+		assert.Equal(t, held, MakeTree(comments, "time", 0, "", author, false).Nodes[0].Replies[0].Comment, "author")
+		assert.Equal(t, "summary", comments[1].Edit.Summary, "the comment passed in")
+	})
+}
+
 func countNodes(nodes []*Node, count int) int {
 	for _, node := range nodes {
 		if node == nil {

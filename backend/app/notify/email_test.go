@@ -867,3 +867,30 @@ func TestEmail_AdminMailNeedsNoToken(t *testing.T) {
 	_, err = email.buildMessageFromRequest(req, "reader@example.org", false)
 	assert.Error(t, err, "reader mail")
 }
+
+// a reader's mail about a reply does not show what the author of a parent held for premoderation wrote, while the
+// admins' mail does
+func TestEmail_HeldParent(t *testing.T) {
+	email, err := NewEmail(EmailParams{From: "from@example.org", TokenGenFn: TokenGenFn}, ntf.SMTPParams{})
+	require.NoError(t, err)
+	req := Request{
+		Comment: store.Comment{ID: "2", ParentID: "1", Text: "<p>the reply text</p>", User: store.User{ID: "u2", Name: "from"},
+			Locator: store.Locator{SiteID: "remark", URL: "https://example.org/post"}},
+		parent: store.Comment{ID: "1", Text: "<p>the parent text</p>", User: store.User{ID: "u1", Name: "to"}, PendingApproval: true},
+	}
+
+	msg, err := email.buildMessageFromRequest(req, "reader@example.org", false)
+	require.NoError(t, err)
+	assert.Contains(t, msg.body, "the reply text")
+	assert.Contains(t, msg.body, pendingApprovalText)
+	assert.NotContains(t, msg.body, "the parent text")
+
+	msg, err = email.buildMessageFromRequest(req, "admin@example.org", true)
+	require.NoError(t, err)
+	assert.Contains(t, msg.body, "the parent text")
+
+	req.parent.PendingApproval = false
+	msg, err = email.buildMessageFromRequest(req, "reader@example.org", false)
+	require.NoError(t, err)
+	assert.Contains(t, msg.body, "the parent text", "a published parent is quoted")
+}

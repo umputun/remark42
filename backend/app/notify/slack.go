@@ -56,24 +56,19 @@ func slackMessage(req Request) string {
 }
 
 // destination builds the slack: address carrying the attachment of the message. The attachment text is the
-// comment as its author typed it, escaped for Slack, or a note that it is held for premoderation. The post
-// title is left as it is: a comment is read back sanitized before it is sent, so its title holds no < or >,
-// and escaping it again would show its entities. A held comment's title is not shown, as the commenter can
-// set it and it is held with the text
+// comment as its author typed it, escaped for Slack. The post title is left as it is: a comment is read
+// back sanitized before it is sent, so its title holds no < or >, and escaping it again would show its entities
 func (s *Slack) destination(req Request) string {
+	req = req.withoutHeldText()
 	title := "↦ original comment"
-	if req.Comment.PostTitle != "" && !req.Comment.PendingApproval {
+	if req.Comment.PostTitle != "" {
 		title = "↦ " + req.Comment.PostTitle
-	}
-	text := req.Comment.Orig
-	if req.Comment.PendingApproval {
-		text = pendingApprovalText
 	}
 	return fmt.Sprintf(
 		"slack:%s?title=%s&attachmentText=%s&titleLink=%s",
 		s.channelName,
 		url.QueryEscape(title),
-		url.QueryEscape(slackEscaper.Replace(text)),
+		url.QueryEscape(slackEscaper.Replace(req.Comment.Orig)),
 		url.QueryEscape(req.Comment.Locator.URL+uiNav+req.Comment.ID),
 	)
 }

@@ -110,6 +110,19 @@ const uiNav = "#remark42__comment-"
 // a comment announces it without showing it, as the text is not visible on the site yet.
 const pendingApprovalText = "comment is pending approval"
 
+// withoutHeldText returns the request with pendingApprovalText in place of what the author of a comment held for
+// premoderation wrote, for the comment and for its parent. Everything but the mail to admins is made from it.
+// A deleted parent stays held and has no text left to hide
+func (r Request) withoutHeldText() Request {
+	for _, c := range []*store.Comment{&r.Comment, &r.parent} {
+		if c.PendingApproval && !c.Deleted {
+			c.HideText()
+			c.Text, c.Orig = pendingApprovalText, pendingApprovalText
+		}
+	}
+	return r
+}
+
 // NewService makes notification service routing comments to all destinations.
 func NewService(dataService Store, size int, destinations ...Destination) *Service {
 	if size <= 0 {
