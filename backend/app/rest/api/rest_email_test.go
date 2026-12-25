@@ -407,7 +407,7 @@ func TestRest_EmailWithAdminPasswordAndTokenWithoutUser(t *testing.T) {
 func TestRest_EmailMalformedHandshakeHidesAddress(t *testing.T) {
 	ts, srv := startupT(t)
 
-	tkn := handshakeToken(t, srv, "provider1_dev::secret@example.com::extra", "")
+	tkn := handshakeToken(t, srv, "provider1_dev:secret@example.com", "")
 
 	b, code := call(t, http.MethodPost, ts.URL+"/api/v1/email/confirm?site=remark42",
 		fmt.Sprintf(`{"site":"remark42","token":%q}`, tkn), devToken)
@@ -417,6 +417,33 @@ func TestRest_EmailMalformedHandshakeHidesAddress(t *testing.T) {
 	body, code := get(t, ts.URL+"/email/unsubscribe.html?site=remark42&tkn="+tkn)
 	assert.Equal(t, http.StatusBadRequest, code, body)
 	assert.NotContains(t, body, "secret@example.com", "unsubscribe error echoes the address")
+}
+
+// an address can have the separator of the handshake in it. It is subscribed, and its unsubscribe link works
+func TestRest_EmailAddressWithTwoColons(t *testing.T) {
+	const address = "good@[IPv6:2001:db8::1]"
+	ts, srv := startupT(t)
+	mockDestination := &fakeDestination{}
+	srv.privRest.notifyService = notify.NewService(srv.DataService, 1, mockDestination)
+	defer srv.privRest.notifyService.Close()
+
+	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/email/subscribe?site=remark42",
+		fmt.Sprintf(`{"site":"remark42","address":%q}`, address), devToken)
+	require.Equal(t, http.StatusOK, code, body)
+	waitForCount(t, 1, func() int { return len(mockDestination.GetVerify()) })
+
+	body, code = call(t, http.MethodPost, ts.URL+"/api/v1/email/confirm?site=remark42",
+		fmt.Sprintf(`{"site":"remark42","token":%q}`, mockDestination.GetVerify()[0].Token), devToken)
+	require.Equal(t, http.StatusOK, code, body)
+	stored, err := srv.DataService.GetUserEmail("remark42", "provider1_dev")
+	require.NoError(t, err)
+	assert.Equal(t, address, stored)
+
+	body, code = get(t, ts.URL+"/email/unsubscribe.html?site=remark42&tkn="+handshakeToken(t, srv, "provider1_dev::"+address, ""))
+	require.Equal(t, http.StatusOK, code, body)
+	stored, err = srv.DataService.GetUserEmail("remark42", "provider1_dev")
+	require.NoError(t, err)
+	assert.Empty(t, stored)
 }
 
 // a handshake with an empty user or address is rejected, not acted on with the empty part
