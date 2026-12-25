@@ -448,6 +448,7 @@ func (s *Rest) routes() http.Handler {
 		// sign-out also at each provider's path (auth.Opts.AuthRoutePath), so a path made up in front of
 		// an endpoint gets 404
 		r.Use(logInfoWithBody, rejectEmbedded, authRateLimiter(), R.NoCache)
+		r.Use(enabledSiteOnly(func(site string) (bool, error) { return s.DataService.AdminStore.Enabled(site) }))
 		r.Use(validEmailAuth()) // reject suspicious email logins
 		r.Handle(authRoutePrefix, authHandler)
 	})

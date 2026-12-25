@@ -907,6 +907,62 @@ func TestServerApp_LoginRejectsUnknownSite(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
+// TestServerApp_LoginEnabledSiteOnly asks every provider for a sign-in to a site that is not enabled, and every one
+// except Twitter for a sign-in to the enabled site
+func TestServerApp_LoginEnabledSiteOnly(t *testing.T) {
+	smtpSrv := startSMTPCapture(t) // before the app, so it is closed after the app stops
+	telegramAPI := newTelegramAPITestServer(t)
+	app := startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.port()
+		o.SMTP.Username, o.SMTP.Password = "", "" // the capture server offers no AUTH
+		o.Auth.Anonymous, o.Auth.Telegram = true, true
+		o.Telegram.Token, o.Telegram.Timeout, o.Telegram.APIURL = "stub-token", time.Second, telegramAPI.URL
+		return o
+	})
+	client := http.Client{Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	defer client.CloseIdleConnections()
+
+	type provider struct {
+		query  string // the site goes to the end of it
+		status int    // of a sign-in to the enabled site
+	}
+	own := map[string]provider{
+		"anonymous": {"user=reader&aud=", http.StatusOK},
+		"email":     {"user=reader&address=reader@example.org&site=", http.StatusOK},
+		"telegram":  {"site=", http.StatusOK},
+	}
+	providers := app.restSrv.Authenticator.Providers()
+	require.Len(t, providers, 12)
+	for _, pr := range providers {
+		t.Run(pr.Name(), func(t *testing.T) {
+			p, ok := own[pr.Name()]
+			if !ok {
+				p = provider{"site=", http.StatusFound} // to the provider's own sign-in page
+			}
+			address := fmt.Sprintf("http://localhost:%d/auth/%s/login?%s", app.Port, pr.Name(), p.query)
+
+			if pr.Name() != "twitter" { // the server asks Twitter for a token before the redirect
+				resp := getRetryThrottled(t, &client, address+"remark")
+				require.NoError(t, resp.Body.Close())
+				assert.Equal(t, p.status, resp.StatusCode)
+				assert.Equal(t, p.status == http.StatusFound, resp.Header.Get("Location") != "")
+			}
+
+			resp := getRetryThrottled(t, &client, address+"other")
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+			assert.JSONEq(t, `{"code":6,"details":"sign-in refused","error":"site is not enabled"}`, string(body))
+			assert.Empty(t, resp.Cookies())
+			if pr.Name() == "email" {
+				assert.Len(t, smtpSrv.messages(), 1, "a mail for the enabled site only")
+			}
+		})
+	}
+}
+
 func TestNewEmailSender_MasksRecipientInLog(t *testing.T) {
 	var lines []string
 	l := log.Func(func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) })

@@ -2,6 +2,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -321,6 +322,37 @@ func isPlainEmail(s string) bool {
 	}
 	// net/mail lets any non-ASCII rune into an address, spaces and invisible ones included
 	return !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+var errSiteNotEnabled = errors.New("site is not enabled")
+
+// enabledSiteOnly is a middleware for auth endpoints. It refuses a sign-in when the site or the aud query parameter
+// names a site that the admin store does not confirm to be enabled. A remote store can answer for an unknown site
+// with an error, so an error refuses the sign-in too
+func enabledSiteOnly(enabled func(siteID string) (bool, error)) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/login") { // sign-out and the session probe work for any site
+				next.ServeHTTP(w, r)
+				return
+			}
+			for _, param := range []string{"site", "aud"} {
+				site := r.URL.Query().Get(param)
+				if site == "" {
+					continue
+				}
+				ok, err := enabled(site)
+				if err == nil && !ok {
+					err = errSiteNotEnabled
+				}
+				if err != nil {
+					rest.SendErrorJSONAs(w, r, http.StatusForbidden, err, errSiteNotEnabled, "sign-in refused", rest.ErrSiteNotFound)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // validEmailAuth is a middleware for auth endpoints for email method.
