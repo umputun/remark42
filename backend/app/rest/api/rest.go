@@ -118,10 +118,11 @@ func flushSite(c LoadingCache, siteID string) {
 	c.Flush(lcw.Flusher(siteID).Scopes(siteID))
 }
 
-// flushVoted drops the cached answers that can show the vote for the comment: those about its page, the comments
-// of its author and the last comments. Votes are frequent, so the counts, the lists and other pages stay cached
+// flushVoted drops the cached answers that can show the vote for the comment: those about its page, the comments of
+// the whole site, whose key has no page, the comments of its author and the last comments. Votes are frequent, so the
+// counts, the lists and other pages stay cached
 func flushVoted(c LoadingCache, comment store.Comment) {
-	c.Flush(lcw.Flusher(comment.Locator.SiteID).Scopes(comment.Locator.URL, comment.User.ID, lastVotesScope))
+	c.Flush(lcw.Flusher(comment.Locator.SiteID).Scopes(comment.Locator.URL, "", comment.User.ID, lastVotesScope))
 }
 
 // avatars are served at two routes: AvatarRoutePath, where the avatar proxy makes user pictures, and
