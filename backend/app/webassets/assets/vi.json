@@ -126,6 +126,7 @@
   "errors.19": "Bình luận chứa từ bị cấm.",
   "errors.2": "Không thể đọc yêu cầu. Vui lòng tải lại trang và thử lại.",
   "errors.20": "Ảnh đã tải lên không tồn tại. Vui lòng thử tải lên 1 lần nữa.",
+  "errors.22": "Ảnh có quá nhiều điểm ảnh. Vui lòng thu nhỏ ảnh và thử tải lên lại.",
   "errors.3": "Bạn không có quyền thực hiện thao tác này.",
   "errors.4": "Dữ liệu bình luận không hợp lệ.",
   "errors.5": "Không thể tải bình luận cho trang này. Vui lòng tải lại trang và thử lại.",

@@ -56,6 +56,8 @@ const (
     ErrAssetNotFound        = 18 // requested file not found
     ErrCommentRestrictWords = 19 // restricted words in a comment
     ErrImgNotFound          = 20 // posted image not found in the storage
+    ErrPremoderationFailure = 21 // unable to promote comment
+    ErrImgTooManyPixels     = 22 // uploaded image exceeds the pixel limit
 )
 ```
 
@@ -283,7 +285,7 @@ data: {"url":"https://radio-t.com/blah1","count":9,"first_time":"2019-06-18T12:5
 ## Images Management
 
 - `GET /api/v1/picture/{user}/{id}` - load stored image. A malformed or unknown ID gets 400, and stored content that is not an image gets 415. With `IMAGE_HOTLINK_PROTECTION` set, a request whose `Referer` is a web page on a host other than the `REMARK_URL` host and those in `ALLOWED_HOSTS` gets 403, see [Hotlink protection](https://remark42.com/docs/configuration/parameters/#hotlink-protection)
-- `POST /api/v1/picture?site=site-id` - upload and store image, uses post form with `FormFile("file")`. Returns `{"id": "user/imgid"}`, _auth required_. Accepts GIF, JPEG, PNG and WebP. A file larger than `IMAGE_MAX_SIZE` bytes, reported as `max_image_size` in `/api/v1/config`, a file in another format, a malformed image or one over 16,777,216 pixels is rejected with 400; a form that cannot be parsed, a request over 32 MiB included, gets 500. With `IMAGE_DISABLE` set, every upload gets 403
+- `POST /api/v1/picture?site=site-id` - upload and store image, uses post form with `FormFile("file")`. Returns `{"id": "user/imgid"}`, _auth required_. Accepts GIF, JPEG, PNG and WebP. A file larger than `IMAGE_MAX_SIZE` bytes, reported as `max_image_size` in `/api/v1/config`, a file in another format, a malformed image or one over 16,777,216 pixels is rejected with 400, and so is a PNG over 8,388,608 pixels that is interlaced or has 16 bits per channel, or one over 4,194,304 with both; a form that cannot be parsed, a request over 32 MiB included, gets 500. With `IMAGE_DISABLE` set, every upload gets 403
 
 _returned ID should be appended to load image URL on the caller side_
 

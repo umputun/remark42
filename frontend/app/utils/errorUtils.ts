@@ -95,6 +95,10 @@ export const errorMessages = defineMessages<string | number>({
     id: 'errors.20',
     defaultMessage: 'Uploaded image not found. Please try to upload it again.',
   },
+  22: {
+    id: 'errors.22',
+    defaultMessage: 'The image has too many pixels. Please make it smaller and try to upload it again.',
+  },
   401: {
     id: 'errors.not-authorized',
     defaultMessage: 'Please sign in to do this.',

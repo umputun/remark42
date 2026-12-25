@@ -126,6 +126,7 @@
   "errors.19": "Yorum yasaklı kelimeler içeriyor.",
   "errors.2": "İstek okunamadı. Lütfen sayfayı yenileyip tekrar deneyin.",
   "errors.20": "Yüklenen görsel bulunamadı. Lütfen yeniden yüklemeyi deneyin.",
+  "errors.22": "Görselde çok fazla piksel var. Lütfen görseli küçültüp yeniden yüklemeyi deneyin.",
   "errors.3": "Bu işlemi yapmak için yetkiniz yok.",
   "errors.4": "Yorum verisi geçersiz.",
   "errors.5": "Bu sayfanın yorumları yüklenemedi. Lütfen sayfayı yenileyip tekrar deneyin.",

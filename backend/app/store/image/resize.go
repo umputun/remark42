@@ -9,6 +9,8 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"runtime"
+	"sync"
 
 	log "github.com/go-pkgz/lgr"
 	"golang.org/x/image/draw"
@@ -21,6 +23,13 @@ import (
 // and OOM the service on a single comment upload. 16 MP covers any realistic image
 // (~4096x4096) while keeping peak allocation bounded.
 const maxImagePixels = 16 * 1024 * 1024
+
+// ErrTooManyPixels is returned for a picture with more pixels than pixelLimit. A malformed one is refused with the same text
+// and another error
+var ErrTooManyPixels = fmt.Errorf("image rejected: malformed or exceeds %d-pixel safe limit", maxImagePixels)
+
+// decodeLock lets one picture be decoded and scaled at a time, so the memory this takes does not add up
+var decodeLock sync.Mutex
 
 // maxJPEGScans caps the number of scans of a jpeg before the full decode is allowed.
 // The pixel cap bounds memory, not time: a progressive jpeg may carry any number of
@@ -38,6 +47,9 @@ func (s *Service) prepareImage(r io.Reader) ([]byte, error) {
 
 	resized := resize(data, s.MaxWidth, s.MaxHeight)
 	if resized == nil {
+		if cfg, format, e := image.DecodeConfig(bytes.NewReader(data)); e == nil && tooManyPixels(cfg, format, data) {
+			return nil, ErrTooManyPixels
+		}
 		return nil, fmt.Errorf("image rejected: malformed or exceeds %d-pixel safe limit", maxImagePixels)
 	}
 	return resized, nil
@@ -65,11 +77,8 @@ func resize(data []byte, limitW, limitH int) []byte {
 		log.Printf("[WARN] can't decode image config, %s", err)
 		return nil
 	}
-	// multiply in int64 — on 32-bit builds (GOARCH=386, 32-bit arm) the int
-	// product of two 16-bit-or-larger dimensions can overflow and wrap below
-	// maxImagePixels, bypassing the cap.
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > int64(maxImagePixels) {
-		log.Printf("[WARN] image dimensions %dx%d exceed safe limit", cfg.Width, cfg.Height)
+	if cfg.Width <= 0 || cfg.Height <= 0 || tooManyPixels(cfg, format, data) {
+		log.Printf("[WARN] %s image of %dx%d exceeds safe limit", format, cfg.Width, cfg.Height)
 		return nil
 	}
 	if format == "jpeg" {
@@ -85,6 +94,14 @@ func resize(data []byte, limitW, limitH int) []byte {
 	// no-resize path without ever touching the pixels. Decode unconditionally,
 	// then either return the original bytes (no resize needed, multi-frame intact)
 	// or the re-encoded result.
+	large := int64(cfg.Width)*int64(cfg.Height) > pixelLimit(format, data)/4
+	decodeLock.Lock()
+	defer func() {
+		if large {
+			runtime.GC() // the next picture would otherwise add to the memory of this one
+		}
+		decodeLock.Unlock()
+	}()
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		log.Printf("[WARN] can't decode image after dim-check, %s", err)
@@ -120,6 +137,7 @@ func resize(data []byte, limitW, limitH int) []byte {
 	if orientation >= 5 {
 		newW, newH = newH, newW
 	}
+	large = true // scaling can take more memory than the picture itself
 	m := image.NewRGBA(image.Rect(0, 0, newW, newH))
 	draw.CatmullRom.Scale(m, m.Bounds(), src, src.Bounds(), draw.Src, nil)
 	m = orient(m, orientation)
@@ -130,6 +148,30 @@ func resize(data []byte, limitW, limitH int) []byte {
 		return data // fall back to the validated original
 	}
 	return out.Bytes()
+}
+
+// tooManyPixels reports whether a picture has more pixels than pixelLimit
+func tooManyPixels(cfg image.Config, format string, data []byte) bool {
+	// in int64, as on 32-bit builds the int product of the dimensions can wrap below the limit
+	return int64(cfg.Width)*int64(cfg.Height) > pixelLimit(format, data)
+}
+
+// pixelLimit returns how many pixels a picture may have: maxImagePixels, and half of it for a png with 16 bits per
+// channel and for an interlaced one, as a pixel of these takes twice the memory while the picture is decoded
+func pixelLimit(format string, data []byte) int64 {
+	limit := int64(maxImagePixels)
+	if format == "png" {
+		// the header is the first chunk of a png; the decoder takes one with another chunk before it, and that one gets
+		// the lowest limit
+		header := len(data) > 28 && string(data[12:16]) == "IHDR"
+		if !header || data[24] == 16 { // bits per channel
+			limit /= 2
+		}
+		if !header || data[28] != 0 { // interlace method
+			limit /= 2
+		}
+	}
+	return limit
 }
 
 // orient returns the picture as its EXIF orientation shows it: 2 to 8 mirror it, turn it, or both, and 1 or any

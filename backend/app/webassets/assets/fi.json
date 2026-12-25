@@ -126,6 +126,7 @@
   "errors.19": "Kommentti sisältää kiellettyjä sanoja.",
   "errors.2": "Pyyntöä ei voitu lukea. Päivitä sivu ja yritä uudelleen.",
   "errors.20": "Ladattua kuvaa ei löydy. Yritä ladata se uudelleen.",
+  "errors.22": "Kuvassa on liikaa pikseleitä. Pienennä kuvaa ja yritä ladata se uudelleen.",
   "errors.3": "Sinulla ei ole lupaa tähän operaatioon.",
   "errors.4": "Virheellinen kommentti.",
   "errors.5": "Tämän sivun kommentteja ei voitu ladata. Päivitä sivu ja yritä uudelleen.",

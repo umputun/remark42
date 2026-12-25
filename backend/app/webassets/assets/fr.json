@@ -126,6 +126,7 @@
   "errors.19": "Le commentaire contient des mots restreints.",
   "errors.2": "Impossible de lire la requête. Rafraîchissez la page et réessayez.",
   "errors.20": "L'image téléversée est introuvable. Veuillez réessayer de la téléverser.",
+  "errors.22": "L'image contient trop de pixels. Veuillez réduire ses dimensions et réessayer de la téléverser.",
   "errors.3": "Vous n'avez pas l'autorisation d'effectuer cette opération.",
   "errors.4": "Données de commentaire non valides.",
   "errors.5": "Impossible de charger les commentaires de cette page. Rafraîchissez la page et réessayez.",

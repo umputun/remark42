@@ -2,12 +2,18 @@ package image
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
+	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
+	"image/png"
+	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -192,6 +198,135 @@ func TestService_resizeRejectsDecompressionBomb(t *testing.T) {
 	err = svc.SaveWithID("bomb_id", bytes.NewReader(bomb))
 	require.Error(t, err, "SaveWithID must reject decompression bomb")
 	assert.Equal(t, 0, len(store.SaveCalls()), "rejected bomb must not be stored")
+}
+
+// a pixel takes up more memory with 16 bits per channel and in an interlaced png, so such pictures may have fewer pixels
+func TestService_tooManyPixels(t *testing.T) {
+	const gray, rgb, rgba = 0, 2, 6
+	tbl := []struct {
+		name                        string
+		w, h                        uint32
+		depth, colorType, interlace byte
+		refused                     bool
+	}{
+		{"the most pixels", 4096, 4096, 8, rgba, 0, false},
+		{"one row more", 4096, 4097, 8, rgba, 0, true},
+		{"the most pixels, 16 bits per channel", 4096, 4096, 16, rgba, 0, true},
+		{"the most pixels, 16-bit gray", 4096, 4096, 16, gray, 0, true},
+		{"the most pixels, interlaced", 4096, 4096, 8, rgba, 1, true},
+		{"half of them, 16 bits per channel", 4096, 2048, 16, rgba, 0, false},
+		{"half of them, interlaced", 4096, 2048, 8, rgb, 1, false},
+		{"half of them, both", 4096, 2048, 16, rgba, 1, true},
+		{"a quarter of them, both", 2048, 2048, 16, rgba, 1, false},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			data := pngHeader(tt.w, tt.h, tt.depth, tt.colorType, tt.interlace)
+			cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+			require.NoError(t, err)
+			assert.Equal(t, tt.refused, tooManyPixels(cfg, format, data))
+
+			// no pixels follow the header, so the picture is refused either way, and the error tells the two apart
+			svc := Service{store: &StoreMock{}, ServiceParams: ServiceParams{MaxSize: 1500}}
+			err = svc.SaveWithID("id", bytes.NewReader(data))
+			require.EqualError(t, err, "image rejected: malformed or exceeds 16777216-pixel safe limit")
+			assert.Equal(t, tt.refused, errors.Is(err, ErrTooManyPixels))
+		})
+	}
+}
+
+// the header is not where it belongs, so the limit is the lowest one
+func TestService_tooManyPixelsHeaderNotFirst(t *testing.T) {
+	text := append([]byte("tEXt"), make([]byte, 20)...)
+	chunk := binary.BigEndian.AppendUint32(append([]byte{0, 0, 0, 20}, text...), crc32.ChecksumIEEE(text))
+	for _, tt := range []struct {
+		h       uint32
+		refused bool
+	}{{2048, false}, {2049, true}} {
+		data := pngHeader(2048, tt.h, 8, 6, 0)
+		data = slices.Insert(data, len("\x89PNG\r\n\x1a\n"), chunk...)
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+		require.NoError(t, err)
+		assert.Equal(t, tt.refused, tooManyPixels(cfg, format, data), "%dx%d", cfg.Width, cfg.Height)
+	}
+}
+
+// a complete picture, which could be decoded, is refused by its pixels alone
+func TestService_tooManyPixelsNotStored(t *testing.T) {
+	store := StoreMock{SaveFunc: func(string, []byte) error { return nil }}
+	svc := Service{store: &store, ServiceParams: ServiceParams{MaxSize: 1024 * 1024}}
+	require.NoError(t, svc.SaveWithID("id", bytes.NewReader(png16(t, 4096, 2048))))
+	assert.Len(t, store.SaveCalls(), 1)
+	require.ErrorIs(t, svc.SaveWithID("id", bytes.NewReader(png16(t, 4096, 2049))), ErrTooManyPixels)
+	assert.Len(t, store.SaveCalls(), 1)
+}
+
+// pngHeader returns the start of a png up to its first chunk, the header, which is all that image.DecodeConfig reads
+func pngHeader(w, h uint32, depth, colorType, interlace byte) []byte {
+	chunk := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32([]byte("IHDR"), w), h)
+	chunk = append(chunk, depth, colorType, 0, 0, interlace)
+	res := append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0d"), chunk...)
+	return binary.BigEndian.AppendUint32(res, crc32.ChecksumIEEE(chunk))
+}
+
+// pictures are decoded and scaled one at a time, and garbage is collected after a large or a scaled one
+func TestService_resizeOneAtATime(t *testing.T) {
+	magic := "resizeOneAtATime" + rand.Text() // the first format registered for a signature is the one used, so each run has its own
+	var size image.Point
+	checks := 0
+	locked := func() {
+		checks++
+		if decodeLock.TryLock() {
+			decodeLock.Unlock()
+			t.Error("another picture could be decoded now")
+		}
+	}
+	image.RegisterFormat(magic, magic, func(io.Reader) (image.Image, error) {
+		locked()
+		return watchedImage{Uniform: image.NewUniform(color.White), size: size, watch: locked}, nil
+	}, func(io.Reader) (image.Config, error) {
+		return image.Config{ColorModel: color.RGBAModel, Width: size.X, Height: size.Y}, nil
+	})
+	collected := func(data []byte, limit int) uint32 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		require.NotNil(t, resize(data, limit, limit))
+		runtime.ReadMemStats(&after)
+		require.True(t, decodeLock.TryLock(), "the next picture can be decoded")
+		decodeLock.Unlock()
+		return after.NumForcedGC - before.NumForcedGC
+	}
+
+	size = image.Pt(2048, 2048)
+	assert.Zero(t, collected([]byte(magic), 0), "a quarter of the pixels a picture may have")
+	size = image.Pt(2048, 2049)
+	assert.Equal(t, uint32(1), collected([]byte(magic), 0))
+	assert.Zero(t, collected(png16(t, 2048, 1024), 0), "a quarter of the pixels a png with 16 bits per channel may have")
+	assert.Equal(t, uint32(1), collected(png16(t, 2048, 1025), 0))
+
+	size, checks = image.Pt(8, 8), 0
+	assert.Equal(t, uint32(1), collected([]byte(magic), 4), "scaled")
+	assert.Greater(t, checks, 1, "seen while decoded and while scaled")
+}
+
+// png16 returns a complete black png with 16 bits per channel
+func png16(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, image.NewGray16(image.Rect(0, 0, w, h))))
+	return buf.Bytes()
+}
+
+// watchedImage is a picture of one color that calls watch when its size is asked for, as scaling does
+type watchedImage struct {
+	*image.Uniform
+	size  image.Point
+	watch func()
+}
+
+func (i watchedImage) Bounds() image.Rectangle {
+	i.watch()
+	return image.Rectangle{Max: i.size}
 }
 
 // TestService_resizeRejectsManyScanJPEG verifies the scan cap. A progressive jpeg may

@@ -738,7 +738,11 @@ func (s *private) savePictureCtrl(w http.ResponseWriter, r *http.Request) {
 
 	id, err := s.imageService.Save(user.ID, file)
 	if err != nil {
-		rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, imageRejection(err), "can't save image", rest.ErrInternal)
+		code := rest.ErrInternal
+		if errors.Is(err, image.ErrTooManyPixels) {
+			code = rest.ErrImgTooManyPixels
+		}
+		rest.SendErrorJSONAs(w, r, http.StatusBadRequest, err, imageRejection(err), "can't save image", code)
 		return
 	}
 
