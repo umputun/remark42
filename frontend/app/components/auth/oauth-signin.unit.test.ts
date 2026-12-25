@@ -275,9 +275,32 @@ describe('oauthSignin with the handoff', () => {
     });
     const pending = signin();
     postFromPopup({ type: HANDOFF_MESSAGE, txn });
+    await advance(HANDOFF_SETTLE_MS + HANDOFF_SETTLE_POLL_MS * 2);
 
     assert.ok((await ended(pending)).error instanceof Error);
     assert.equal(calls('/handoff/redeem'), 1);
+  });
+
+  it('waits for the session of a redeemed sign-in whose cookies arrive after the answer', async () => {
+    let sinceRedeem = 0;
+    serve({
+      '/handoff/status': () => ({ body: { status: 'done', user: user.id } }),
+      '/api/v1/user': () => {
+        if (calls('/handoff/redeem') === 0) {
+          return { status: 401 };
+        }
+        sinceRedeem++;
+        return sinceRedeem <= 2 ? { status: 401 } : { body: user };
+      },
+      '/handoff/redeem': () => ({ body: { user: user.id } }),
+    });
+    const pending = signin();
+    postFromPopup({ type: HANDOFF_MESSAGE, txn });
+    await advance(HANDOFF_SETTLE_POLL_MS * 3);
+
+    assert.deepEqual((await ended(pending)).value, user);
+    assert.equal(calls('/handoff/redeem'), 1);
+    assert.deepEqual(cookieWrites, []);
   });
 
   it('never takes an earlier session for the sign-in once the popup handed it over', async () => {
@@ -670,6 +693,7 @@ describe('oauthSignin with the handoff', () => {
     });
     const pending = signin();
     postFromPopup({ type: HANDOFF_MESSAGE, txn });
+    await advance(HANDOFF_SETTLE_MS + HANDOFF_SETTLE_POLL_MS * 2);
 
     assert.ok((await ended(pending)).error);
     assert.equal(popupCloses, 0);

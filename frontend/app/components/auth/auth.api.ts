@@ -1,6 +1,6 @@
 import type { User } from '../../common/types.ts';
 
-import { authFetcher } from '../../common/fetcher.ts';
+import { authFetcher, probeSignedInUser } from '../../common/fetcher.ts';
 import { currentSession, dropSession } from '../../common/session.ts';
 import { siteId } from '../../common/settings.ts';
 import { getSignedInUser } from '../../common/api.ts';
@@ -8,6 +8,10 @@ import { RequestError } from '../../utils/errorUtils.ts';
 
 const EMAIL_SIGNIN_ENDPOINT = '/email/login';
 const TELEGRAM_SIGNIN_ENDPOINT = '/telegram/login';
+
+/** How long a sign-in asks for the user again while its session is refused, and how often */
+export const SIGNIN_SETTLE_MS = 3000;
+export const SIGNIN_SETTLE_POLL_MS = 100;
 
 /**
  * The user a sign-in endpoint answers with is the auth library's own shape, which carries the
@@ -18,6 +22,24 @@ const TELEGRAM_SIGNIN_ENDPOINT = '/telegram/login';
  */
 async function signin(endpoint: string, query: Record<string, string>): Promise<User> {
   await authFetcher.get(endpoint, query);
+
+  // WebKit reads document.cookie from a copy it updates apart from this answer, so the next request
+  // can go out without the XSRF token the answer has set. The backend refuses it with a 401, which
+  // the fetcher would take for the end of the session and clear its cookies. The user is asked for
+  // without that until the token is there. A JWT the answer brought is sent as well: it is all a
+  // browser without cookies has, though a frame on its embedded session needs the XSRF token even so.
+  // Any other failure is left to the last request, which reports it the usual way
+  const deadline = Date.now() + SIGNIN_SETTLE_MS;
+  while (Date.now() < deadline) {
+    const { status, user } = await probeSignedInUser<User>(true).catch(() => ({ status: 0, user: undefined }));
+    if (user) {
+      return user;
+    }
+    if (status !== 401) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, SIGNIN_SETTLE_POLL_MS));
+  }
   return getSignedInUser();
 }
 

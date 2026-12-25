@@ -1,10 +1,19 @@
-import { beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 // first, so the modules after it find a browser to read as they load
 import '../../tests/browser-globals.ts';
-import { anonymousSignin, emailSignin, logout, verifyEmailSignin } from './auth.api.ts';
-import { EMBEDDED_XSRF_COOKIE, XSRF_COOKIE } from '../../common/session.ts';
+import {
+  anonymousSignin,
+  emailSignin,
+  logout,
+  SIGNIN_SETTLE_MS,
+  SIGNIN_SETTLE_POLL_MS,
+  verifyEmailSignin,
+  verifyTelegramSignin,
+} from './auth.api.ts';
+import { JWT_HEADER } from '../../common/fetcher-core.ts';
+import { EMBEDDED_XSRF_COOKIE, forgetToken, XSRF_COOKIE } from '../../common/session.ts';
 
 const user = { id: 'email_1', name: 'John', picture: 'some_picture', admin: false, block: false, verified: false };
 
@@ -131,5 +140,115 @@ describe('the lifetime of a form sign-in', () => {
     assert.deepEqual(Object.fromEntries(anonymous), { site: 'remark', user: 'reader', aud: 'remark' });
     assert.deepEqual(Object.fromEntries(email), { site: 'remark', address: 'r@example.com', user: 'reader' });
     assert.deepEqual(Object.fromEntries(token), { site: 'remark', token: 'a.b.c' });
+  });
+});
+
+/**
+ * WebKit can show script the XSRF cookie a moment after the sign-in's answer that set it. The backend
+ * refuses requests without its token until then, and that refusal must neither fail the sign-in nor
+ * clear the cookies as they arrive
+ */
+describe('a sign-in whose cookies arrive after its answer', () => {
+  /** how many requests for the user are refused before the cookies are there */
+  let refusals = 0;
+  let offline = false;
+  let loginHeaders: Record<string, string> = {};
+  let sentTokens: Array<string | undefined> = [];
+
+  beforeEach(() => {
+    requests = [];
+    cookieWrites = [];
+    jar = {};
+    sentTokens = [];
+    loginHeaders = {};
+    offline = false;
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    globalThis.fetch = (async (input: string, init?: { headers?: Record<string, string> }) => {
+      const { pathname: path, searchParams: query } = new URL(String(input));
+      requests.push({ path, query });
+      const json = { 'Content-Type': 'application/json' };
+      if (path.endsWith('/login')) {
+        return new Response(JSON.stringify(user), { headers: { ...json, ...loginHeaders } });
+      }
+      sentTokens.push(init?.headers?.[JWT_HEADER]);
+      if (offline) {
+        throw new TypeError('Failed to fetch');
+      }
+      return calls('/api/v1/user') <= refusals
+        ? new Response('Unauthorized', { status: 401 })
+        : new Response(JSON.stringify({ ...user, admin: true }), { headers: json });
+    }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    mock.timers.reset();
+    forgetToken();
+  });
+
+  /** lets the requests in flight answer, then moves the clock, until this much time has passed */
+  async function advance(ms: number) {
+    for (let left = ms; left > 0; left -= SIGNIN_SETTLE_POLL_MS) {
+      await new Promise((resolve) => setImmediate(resolve));
+      mock.timers.tick(SIGNIN_SETTLE_POLL_MS);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  (
+    [
+      ['anonymous', () => anonymousSignin('reader', false)],
+      ['email', () => verifyEmailSignin('a.b.c', false)],
+      ['Telegram', () => verifyTelegramSignin('token')],
+    ] as const
+  ).forEach(([name, signin]) => {
+    it(`waits for the session of the ${name} sign-in and leaves its cookies alone`, async () => {
+      refusals = 2;
+      const signedIn = signin();
+      await advance(SIGNIN_SETTLE_POLL_MS * 3);
+
+      assert.deepEqual(await signedIn, { ...user, admin: true });
+      assert.equal(calls('/api/v1/user'), 3);
+      assert.deepEqual(cookieWrites, []);
+    });
+  });
+
+  it('asks for the user once when the cookies are there', async () => {
+    refusals = 0;
+    assert.deepEqual(await anonymousSignin('reader', false), { ...user, admin: true });
+    assert.equal(calls('/api/v1/user'), 1);
+  });
+
+  it('ends the session once the cookies have had their time to come', async () => {
+    refusals = Infinity;
+    let done = false;
+    const failed = assert.rejects(anonymousSignin('reader', false), { status: 401 }).finally(() => (done = true));
+    await advance(SIGNIN_SETTLE_MS - SIGNIN_SETTLE_POLL_MS);
+    assert.equal(done, false);
+    assert.equal(cookieWrites.length, 0);
+
+    await advance(SIGNIN_SETTLE_POLL_MS * 2);
+    await failed;
+    assert.deepEqual(cookieWrites.map((c) => c.split('=')[0]).sort(), ['JWT', XSRF_COOKIE]);
+  });
+
+  it('reports a connection lost after the sign-in as such', async () => {
+    offline = true;
+    await assert.rejects(anonymousSignin('reader', false), { code: 'fetch-error' });
+  });
+
+  // a browser that stores no cookies has the token alone, and a frame on its embedded session is
+  // refused with it until the cookies are there
+  [0, 2].forEach((refused) => {
+    it(`sends the token its answer brought, after ${refused} refusals`, async () => {
+      refusals = refused;
+      const token = `h.${btoa(JSON.stringify({ exp: 4_102_444_800 }))}.s`;
+      loginHeaders = { [JWT_HEADER]: token };
+      const signedIn = anonymousSignin('reader', false);
+      await advance(SIGNIN_SETTLE_POLL_MS * (refused + 1));
+
+      assert.deepEqual(await signedIn, { ...user, admin: true });
+      assert.deepEqual(sentTokens, Array(refused + 1).fill(token));
+      assert.deepEqual(cookieWrites, []);
+    });
   });
 });

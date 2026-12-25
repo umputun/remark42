@@ -114,9 +114,10 @@ export const HANDOFF_RETRIES = 4;
 export const HANDOFF_POLL_MIN_MS = 1000;
 
 /**
- * How long the frame looks for the session again after the backend refused it a session of its own
- * because it shares the site's cookies, and how often. The refusal also comes while the popup's
- * callback response, which sets that session, is still on its way to the browser
+ * How long the frame looks for the session of a sign-in it has redeemed, and how often: WebKit can show
+ * script the XSRF cookie a moment after the answer that set it. The same goes for a redeem refused
+ * because the frame shares the site's cookies, which also comes while the popup's callback response,
+ * which sets that session, is still on its way to the browser
  */
 export const HANDOFF_SETTLE_MS = 5000;
 export const HANDOFF_SETTLE_POLL_MS = 250;
@@ -272,6 +273,20 @@ export async function completeHandoff(handoff: Handoff, live: () => boolean): Pr
     throw left();
   }
 
+  /** Looks for the account until its session has had the time to arrive */
+  const settled = async (): Promise<User | null> => {
+    // the token in memory, if any, is the other session's
+    forgetToken();
+    const deadline = Date.now() + HANDOFF_SETTLE_MS;
+    for (;;) {
+      const user = await seenUser(live);
+      if (isAccount(user) || Date.now() >= deadline || !live()) {
+        return user;
+      }
+      await pause(HANDOFF_SETTLE_POLL_MS);
+    }
+  };
+
   try {
     // the rate limit answers ahead of the handler, so the transaction is still there to redeem
     await retried(() => call('redeem', handoff), (e) => isStatus(e, 429), live);
@@ -281,23 +296,14 @@ export async function completeHandoff(handoff: Handoff, live: () => boolean): Pr
     if (!isStatus(e, 409)) {
       throw e;
     }
-    forgetToken();
-    const deadline = Date.now() + HANDOFF_SETTLE_MS;
-    for (;;) {
-      const user = await seenUser(live);
-      if (isAccount(user)) {
-        cancelHandoff(handoff);
-        return user;
-      }
-      if (Date.now() >= deadline || !live()) {
-        throw e;
-      }
-      await pause(HANDOFF_SETTLE_POLL_MS);
+    const user = await settled();
+    if (!isAccount(user)) {
+      throw e;
     }
+    cancelHandoff(handoff);
+    return user;
   }
-  // the token in memory, if any, is the other session's
-  forgetToken();
-  const user = await seenUser(live);
+  const user = await settled();
   if (!isAccount(user)) {
     throw generalError();
   }
