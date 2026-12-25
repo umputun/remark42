@@ -417,8 +417,10 @@ func (s *private) parseHandshake(tkn, providerName string) (claims token.Claims,
 	if claims.Handshake == nil {
 		return refuse(http.StatusBadRequest, errors.New("no handshake in token"), "invalid handshake token")
 	}
-	elems := strings.Split(claims.Handshake.ID, "::")
-	if len(elems) != 2 || elems[0] == "" || elems[1] == "" {
+	// at the first separator only: neither a user ID nor a user name has a colon, and an address can have two of
+	// them in a row, as in user@[IPv6:2001:db8::1]
+	userID, address, _ = strings.Cut(claims.Handshake.ID, "::")
+	if userID == "" || address == "" {
 		// the handshake carries the address, so it is not echoed into the error
 		return refuse(http.StatusBadRequest, errors.New("malformed handshake"), "invalid handshake token")
 	}
@@ -429,7 +431,7 @@ func (s *private) parseHandshake(tkn, providerName string) (claims token.Claims,
 	if tokenProvider != providerName {
 		return refuse(http.StatusBadRequest, errors.New("token made for another use"), "invalid handshake token")
 	}
-	return claims, elems[0], elems[1], nil
+	return claims, userID, address, nil
 }
 
 // tokenSite returns the site a confirmation or unsubscribe token was issued for, or an empty string when
