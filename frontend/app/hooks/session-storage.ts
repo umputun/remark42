@@ -35,7 +35,14 @@ export function readStored<T>(storage: SessionStore, key: string, initial?: T): 
   }
 }
 
-/** Writes a value under key, in the form readStored expects to find. */
+/**
+ * Writes a value under key, in the form readStored expects to find. A full storage is reported and
+ * costs the value alone, since the caller has more to do than to store it.
+ */
 export function writeStored<T>(storage: SessionStore, key: string, value: T): void {
-  storage.setItem(key, JSON.stringify(value));
+  try {
+    storage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.error(`remark42: error on write ${key} to sessionStorage`, e);
+  }
 }

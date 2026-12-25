@@ -8,6 +8,7 @@ import { IS_STORAGE_AVAILABLE, IS_THIRD_PARTY } from '../../common/constants.ts'
 import { defineMessages, intl } from '../../common/intl.ts';
 import { setCommentsReadOnlyState } from '../../state/comments.ts';
 import { signout } from '../../state/user.ts';
+import { getHiddenUsers } from '../../utils/hidden-users.ts';
 import { postMessageToParent } from '../../utils/post-message.ts';
 import { rememberProfileOpener } from '../../utils/profile-opener.ts';
 import { issueReaderToken } from '../../utils/reader.ts';
@@ -149,8 +150,9 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
     const shown: Node[] = [];
     // a signed-in reader finds the users they hid in their profile, which reads them from the
     // browser's storage; an admin comes here for the blocked ones, and a reader who is not signed
-    // in has no profile. Without storage the list lives in this page alone, and only here
-    if (((!user || !IS_STORAGE_AVAILABLE) && Object.keys(hiddenUsers).length > 0) || admin || settingsShown) {
+    // in has no profile. A user that could not be stored is known to this page alone, and shown only here
+    const inProfile = user && IS_STORAGE_AVAILABLE ? getHiddenUsers() : {};
+    if (Object.keys(hiddenUsers).some((id) => !(id in inProfile)) || admin || settingsShown) {
       shown.push(settingsBox);
     }
     if (admin) {

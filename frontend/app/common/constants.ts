@@ -31,14 +31,19 @@ export const IS_MOBILE = /Android|webOS|iPhone|iPad|iPod|Opera Mini|Windows Phon
 
 /**
  * Defines if browser storage features (cookies, localsrotage)
- * are available or blocked via browser preferences
+ * are available or blocked via browser preferences. A full storage is available: what it holds can be read
  */
 export const IS_STORAGE_AVAILABLE: boolean = (() => {
   try {
     localStorage.setItem('localstorage_availability_test', '');
     localStorage.removeItem('localstorage_availability_test');
   } catch {
-    return false;
+    try {
+      // a storage that is refused throws here too, and one with no room at all, as in old private modes, is empty
+      return localStorage.length > 0;
+    } catch {
+      return false;
+    }
   }
   return true;
 })();

@@ -196,15 +196,35 @@ func TestSettings_SignedOutReaderKeepsTheHiddenUsersInTheSettings(t *testing.T) 
 
 // TestSettings_SignedInReaderWithoutStorageKeepsTheHiddenUsersInTheSettings covers a signed-in
 // reader whose browser refuses the widget its storage, as Firefox does with every third-party cookie
-// blocked. The users they hide live in the page alone, the profile cannot read them, and the
-// settings stay the place to show one again. The reader signs in with storage, and the reload that
-// takes it away keeps the session, which is a cookie
+// blocked, or has no room left in it. The users they hide live in the page alone, the profile cannot
+// read them, and the settings stay the place to show one again. The reader signs in with storage, and
+// the reload that takes it away keeps the session, which is a cookie
 func TestSettings_SignedInReaderWithoutStorageKeepsTheHiddenUsersInTheSettings(t *testing.T) {
 	t.Parallel()
 
+	for _, tt := range []struct{ name, script string }{
+		{"refused", `Object.defineProperty(window, 'localStorage', {
+			get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
+		});`},
+		{"full", `for (let size = 1 << 22, n = 0; size > 0; n++) {
+			try { localStorage.setItem('filler' + n, 'x'.repeat(size)); } catch { size >>= 1; }
+		}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			hideWithoutStorage(t, tt.name, tt.script)
+		})
+	}
+}
+
+// hideWithoutStorage hides a user as a signed-in reader once script has taken the frame's storage away,
+// and looks for that user in the settings
+func hideWithoutStorage(t *testing.T, name, script string) {
+	t.Helper()
+
 	thread := threadURL(t)
 	text := "hidden without storage " + runID
-	authorName := anonName("hiddennostorage")
+	authorName := anonName("hidden" + name)
 	author := newPage(t)
 	authorFrame := openURL(t, author, thread)
 	signInAnon(t, author, authorFrame, authorName)
@@ -212,14 +232,9 @@ func TestSettings_SignedInReaderWithoutStorageKeepsTheHiddenUsersInTheSettings(t
 
 	page := newPage(t)
 	frame := openURL(t, page, thread)
-	signInAnon(t, page, frame, anonName("nostorage"))
-	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
-		if (location.pathname.startsWith('/web/') && window !== window.top) {
-			Object.defineProperty(window, 'localStorage', {
-				get() { throw new DOMException('The operation is insecure.', 'SecurityError'); },
-			});
-		}
-	`)}))
+	signInAnon(t, page, frame, anonName("storage"+name))
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(
+		`if (location.pathname.startsWith('/web/') && window !== window.top) { ` + script + ` }`)}))
 	frame = reload(t, page)
 	waitVisible(t, frame.Locator(`[title="Open your profile"]`))
 	waitVisible(t, comment(frame, text))

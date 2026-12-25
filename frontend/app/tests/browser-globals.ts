@@ -34,5 +34,8 @@ Object.defineProperty(globalThis, 'localStorage', {
       stored.set(key, String(value));
     },
     removeItem: (key: string) => stored.delete(key),
+    get length() {
+      return stored.size;
+    },
   },
 });
