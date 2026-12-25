@@ -214,6 +214,16 @@ describe('the post count', () => {
     assert.equal(state.info.count, 4);
   });
 
+  it('counts once a comment that a load brought before the post was answered', async () => {
+    change((s) => insertComment(s.comments, comment('r1')));
+    count(4);
+    answer = json(comment('r1'));
+
+    await addComment('text', 'title');
+
+    assert.equal(state.info.count, 4);
+  });
+
   it('takes out a comment an edit holds again, and one deleted', async () => {
     change((s) => {
       insertComment(s.comments, comment('e1'));
