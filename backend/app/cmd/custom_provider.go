@@ -76,8 +76,8 @@ func customProviderLargeInt(raw []byte, field string) string {
 // digest already: token.HashID returns such a value as it is, and a user whose identifier at the
 // provider spells the hash of another user's would get that user's id.
 //
-// User info with neither a value in the id field nor an email gives a user without an id, whom
-// customAvatarSaver refuses to sign in.
+// User info with neither a value in the id field nor an email gives a user without an id, whose
+// sign-in the auth library refuses.
 //
 // With cfg.Gravatar set, a user without a picture gets the address of the Gravatar one for their
 // email. Nothing is requested here: customAvatarSaver fetches it with the sign-in, and a user whose
@@ -150,11 +150,8 @@ func (s *ServerCommand) addCustomProvider(authenticator *auth.Service) error {
 		return fmt.Errorf("custom oauth provider name %q is reserved", customName)
 	}
 
-	// registered as a handler of our own making and not with AddCustomProvider, which gives the provider the
-	// avatar proxy as it is: the proxy requests any address the user info names as the picture
-	params := s.providerParams(authenticator, s.Auth.Custom.CID, s.Auth.Custom.CSEC)
-	params.AvatarSaver = customAvatarSaver{proxy: authenticator.AvatarProxy()}
-	authenticator.AddCustomHandler(provider.NewCustom(customName, params, provider.CustomHandlerOpt{
+	client := auth.Client{Cid: s.Auth.Custom.CID, Csecret: s.Auth.Custom.CSEC}
+	authenticator.AddCustomProvider(customName, client, provider.CustomHandlerOpt{
 		Endpoint: oauth2.Endpoint{
 			AuthURL:  s.Auth.Custom.AuthURL,
 			TokenURL: s.Auth.Custom.TokenURL,
@@ -164,6 +161,7 @@ func (s *ServerCommand) addCustomProvider(authenticator *auth.Service) error {
 		MapUserFn: func(data provider.UserData, raw []byte) token.User {
 			return customProviderUser(customName, data, raw, s.Auth.Custom)
 		},
-	}))
+		AvatarSaver: customAvatarSaver{proxy: authenticator.AvatarProxy()},
+	})
 	return nil
 }

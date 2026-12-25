@@ -199,11 +199,16 @@ func TestServerApp_CustomOAuthProviderSignIn(t *testing.T) {
 
 // newCustomOAuthStub starts an OAuth2 provider for the custom provider tests. users maps an
 // authorization code to the user info answered for it: the token endpoint hands the code back as
-// the access token, and the user info endpoint looks the user up by that token
+// the access token, and the user info endpoint looks the user up by that token. A client other than
+// the one of startCustomOAuthApp gets no token
 func newCustomOAuthStub(t *testing.T, users map[string]string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		if id, secret, _ := r.BasicAuth(); id != "custom-cid" || secret != "custom-csec" {
+			http.Error(w, "unknown client", http.StatusUnauthorized)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer"}`, r.FormValue("code"))
 	})
@@ -228,8 +233,9 @@ func startCustomOAuthApp(t *testing.T, idp *httptest.Server, fn func(o ServerCom
 	return startServerApp(t, func(o ServerCommand) ServerCommand {
 		o.RemarkURL = fmt.Sprintf("http://localhost:%d", o.Port)
 		o.Auth.Custom.Name = "oidc"
-		o.Auth.Custom.CID = "cid"
-		o.Auth.Custom.CSEC = "csec"
+		o.Auth.Custom.CID = "custom-cid" // not the one of the other providers
+		o.Auth.Custom.CSEC = "custom-csec"
+		o.Auth.Custom.Scopes = []string{"openid", "email"}
 		o.Auth.Custom.AuthURL = idp.URL + "/authorize"
 		o.Auth.Custom.TokenURL = idp.URL + "/token"
 		o.Auth.Custom.InfoURL = idp.URL + "/userinfo"
@@ -262,6 +268,8 @@ func customOAuthSignIn(t *testing.T, app *serverApp, code, loginQuery string) (s
 	require.NoError(t, err)
 	state := loc.Query().Get("state")
 	require.NotEmpty(t, state, "login redirect carries the state, %s", loc)
+	assert.Equal(t, "custom-cid", loc.Query().Get("client_id"))
+	assert.Equal(t, "openid email", loc.Query().Get("scope"))
 
 	resp = getRetryThrottled(t, &client, base+"/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(state))
 	require.NoError(t, resp.Body.Close())
