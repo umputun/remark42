@@ -44,7 +44,7 @@ type SSLConfig struct {
 func (s *Rest) httpRouter(m *autocert.Manager) http.Handler {
 	router := routegroup.New(http.NewServeMux())
 	router.Use(recoverer(log.Default()))
-	router.Use(R.Throttle(1000), R.Timeout(60*time.Second))
+	router.Use(s.stallLimit(), limitRequests(maxRequests), R.Timeout(60*time.Second))
 	handler := s.redirectHandler()
 	if m != nil {
 		handler = m.HTTPHandler(handler)

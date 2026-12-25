@@ -4,6 +4,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/mail"
@@ -404,6 +405,43 @@ func validEmailAuth() func(http.Handler) http.Handler {
 			h.ServeHTTP(w, r)
 		}
 		return http.HandlerFunc(fn)
+	}
+}
+
+// maxRequests is how many requests a port of the server handles at a time, the others get 503
+const maxRequests = 1000
+
+// getBodyTimeout is how long the body of a GET or HEAD request may take to arrive
+const getBodyTimeout = 5 * time.Second
+
+// limitRequests lets up to limit requests be handled at a time. No route uses the body of a GET or HEAD, so it is read
+// and dropped here, and the request counts once it has arrived in full; 408 if that takes longer than getBodyTimeout
+func limitRequests(limit int64) func(http.Handler) http.Handler {
+	throttle := R.Throttle(limit) // one count for every handler it wraps
+	return func(next http.Handler) http.Handler {
+		counted := throttle(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// the length does not tell: an HTTP/2 request that declares 0 bytes can still leave its body open
+			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.Body != http.NoBody {
+				rc, deadline := http.NewResponseController(w), time.Now().Add(getBodyTimeout)
+				_ = rc.SetReadDeadline(deadline)
+				if r.ProtoMajor == 1 { // the first read can write "100 Continue"; over HTTP/2 this would end the stream without a 408
+					_ = rc.SetWriteDeadline(deadline)
+				}
+				if _, err := io.Copy(io.Discard, r.Body); err != nil {
+					_ = r.Body.Close() // under the deadline, as the server reads the rest of an open body before it answers
+					code := http.StatusBadRequest
+					if !time.Now().Before(deadline) { // the error itself can be another one, as for a chunked body without its end
+						code = http.StatusRequestTimeout
+					}
+					http.Error(w, "can't read request body", code)
+					return
+				}
+				_ = rc.SetReadDeadline(time.Time{})
+				_ = rc.SetWriteDeadline(time.Time{})
+			}
+			counted.ServeHTTP(w, r)
+		})
 	}
 }
 
