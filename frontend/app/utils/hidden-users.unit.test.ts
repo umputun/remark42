@@ -33,6 +33,12 @@ describe('parseHiddenUsers', () => {
     assert.deepEqual(parseHiddenUsers('["github_1"]'), {});
   });
 
+  it('leaves out an entry that is no user, which the lists would throw on', () => {
+    const stored = { github_1: { id: 'github_1', name: 'someone' } as User };
+
+    assert.deepEqual(parseHiddenUsers(JSON.stringify({ a: null, ...stored, b: 'github_2' })), stored);
+  });
+
   it('rejects a stored null, which typeof also calls an object', () => {
     assert.deepEqual(parseHiddenUsers('null'), {});
   });

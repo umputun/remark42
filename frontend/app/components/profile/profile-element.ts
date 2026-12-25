@@ -336,10 +336,7 @@ export function mountProfile(anchor: Node) {
     if (hiddenUsers || !IS_STORAGE_AVAILABLE) {
       return;
     }
-    // an entry written by something else may be no user at all, and the list would throw on it
-    const hidden = Object.fromEntries(
-      Object.entries(getHiddenUsers()).filter(([, user]) => typeof user === 'object' && user !== null),
-    );
+    const hidden = getHiddenUsers();
     if (Object.keys(hidden).length === 0) {
       return;
     }
