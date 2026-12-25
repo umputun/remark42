@@ -98,21 +98,20 @@ const (
 const shortURLLen = 48
 const snippetLen = 200
 
-// PrepareUntrusted pre-processes a comment received from untrusted source by clearing all
-// autogen fields and reset everything users not supposed to provide
+// PrepareUntrusted pre-processes a comment received from untrusted source: what a commenter may supply is kept, and
+// everything else is reset, a field added to Comment later included. The id and the time are generated on create
 func (c *Comment) PrepareUntrusted() {
-	c.ID = ""                 // don't allow user to define ID, force auto-gen
-	c.Timestamp = time.Time{} // reset time, force auto-gen
-	c.Votes = make(map[string]bool)
-	c.VotedIPs = make(map[string]VotedIPInfo)
-	c.Score = 0
-	c.Controversy = 0
-	c.Edit = nil
-	c.Pin = false
-	c.Deleted = false
-	c.Imported = false
-	c.PendingApproval = true
-	c.Released = false
+	*c = Comment{
+		ParentID:        c.ParentID,
+		Text:            c.Text,
+		Orig:            c.Orig,
+		User:            c.User,
+		Locator:         c.Locator,
+		PostTitle:       c.PostTitle,
+		Votes:           map[string]bool{},
+		VotedIPs:        map[string]VotedIPInfo{},
+		PendingApproval: true,
+	}
 }
 
 // SetDeleted clears comment info, reset to deleted state. hard flag will clear all user info as well
