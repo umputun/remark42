@@ -75,21 +75,25 @@ function namesIn(message: string, pattern: RegExp): string[] {
 }
 
 /**
- * What is wrong with the translated values: markup and placeholders the English string lacks. The rule
- * is the widget's own: it shows a message that breaks it in English where values are passed, and with
- * the broken text as it is where they are not. Neither the extraction nor the comparison of keys looks
- * at a value.
+ * What is wrong with the values: braces and markup in an English string that are not whole, and
+ * placeholders and markup in a translation that the English string lacks. The rule is the widget's own:
+ * it shows a translation that breaks it in English where values are passed, and with the broken text as
+ * it is where they are not, and a broken English string as it is. Neither the extraction nor the
+ * comparison of keys looks at a value.
  */
 export function valueErrors(catalogues: Record<string, Catalogue>): string[] {
   const { en, ...translations } = catalogues;
   const errors: string[] = [];
+  // a broken English string is reported once, without the translations that no longer match it
+  const broken = new Set<string>();
 
-  for (const [locale, dict] of Object.entries(translations)) {
+  for (const [locale, dict] of Object.entries({ en, ...translations })) {
     for (const [key, value] of Object.entries(dict)) {
       const source = en[key];
-      if (typeof source !== 'string' || typeof value !== 'string') {
+      if (typeof source !== 'string' || typeof value !== 'string' || broken.has(key)) {
         continue;
       }
+      const found = errors.length;
 
       const tags = namesIn(source, /<(\w+)>/g);
       if (hasBrokenMarkup(value, tags)) {
@@ -109,6 +113,10 @@ export function valueErrors(catalogues: Record<string, Catalogue>): string[] {
           `"${key}" in "${locale}" has braces the widget cannot resolve: ${JSON.stringify(value)}. ` +
             `The placeholders of the English string are ${names.map((name) => `{${name}}`).join(', ') || 'none'}.`,
         );
+      }
+
+      if (locale === 'en' && errors.length > found) {
+        broken.add(key);
       }
     }
   }
