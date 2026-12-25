@@ -381,6 +381,7 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 	// admin mail has no unsubscribe link, so it signs no token, and a failure to sign one can't stop it
 	unsubscribeLink := ""
 	if !forAdmin {
+		req = req.withoutHeldText()
 		var err error
 		if unsubscribeLink, err = e.unsubscribeLink(req, email); err != nil {
 			return emailMessage{}, err
@@ -421,10 +422,6 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 		tmplData.ParentUserName = req.parent.User.Name
 		tmplData.ParentUserPicture = e.storedAvatar(req.parent.User.Picture)
 		tmplData.ParentCommentText = emailSafeHTML(req.parent.Text)
-		if req.parent.PendingApproval && !req.parent.Deleted && !forAdmin {
-			// a reader is not shown a comment held for premoderation, so a reply to it does not quote it
-			tmplData.ParentCommentText = pendingApprovalText
-		}
 		tmplData.ParentCommentLink = commentLink(req.parent.ID)
 		tmplData.ParentCommentDate = req.parent.Timestamp
 	}

@@ -127,6 +127,7 @@ func (t *Telegram) Send(ctx context.Context, req Request) error {
 
 // buildMessage generates message for generic notification about new comment
 func (t *Telegram) buildMessage(req Request) string {
+	req = req.withoutHeldText()
 	commentURLPrefix := req.Comment.Locator.URL + uiNav
 
 	msg := fmt.Sprintf(`<a href=%q>%s</a>`, html.EscapeString(commentURLPrefix+req.Comment.ID), ntf.EscapeTelegramText(req.Comment.User.Name))
@@ -135,24 +136,13 @@ func (t *Telegram) buildMessage(req Request) string {
 		msg += fmt.Sprintf(` -> <a href=%q>%s</a>`, html.EscapeString(commentURLPrefix+req.parent.ID), ntf.EscapeTelegramText(req.parent.User.Name))
 	}
 
-	if req.Comment.PendingApproval {
-		msg += fmt.Sprintf("\n\n%s", pruneHTML(ntf.TelegramSupportedHTML(pendingApprovalText), commentTextLengthLimit, commentMarkupLengthLimit))
-	} else {
-		msg += fmt.Sprintf("\n\n%s", pruneHTML(telegramCommentHTML(req.Comment.Text), commentTextLengthLimit, commentMarkupLengthLimit))
-	}
+	msg += fmt.Sprintf("\n\n%s", pruneHTML(telegramCommentHTML(req.Comment.Text), commentTextLengthLimit, commentMarkupLengthLimit))
 
 	if req.Comment.ParentID != "" {
-		// a parent held for premoderation is not shown, only the comment being notified about is; a deleted one
-		// stays held but has no text left to hide
-		if req.parent.PendingApproval && !req.parent.Deleted {
-			msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(ntf.TelegramSupportedHTML(pendingApprovalText), commentTextLengthLimit, commentMarkupLengthLimit))
-		} else {
-			msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(telegramCommentHTML(req.parent.Text), commentTextLengthLimit, commentMarkupLengthLimit))
-		}
+		msg += fmt.Sprintf("\n\n\"<i>%s</i>\"", pruneHTML(telegramCommentHTML(req.parent.Text), commentTextLengthLimit, commentMarkupLengthLimit))
 	}
 
-	// a held comment's title is not shown, as the commenter can set it and it is held with the text
-	if req.Comment.PostTitle != "" && !req.Comment.PendingApproval {
+	if req.Comment.PostTitle != "" {
 		msg += fmt.Sprintf("\n\n↦  <a href=%q>%s</a>", html.EscapeString(req.Comment.Locator.URL), ntf.EscapeTelegramText(shortenTitle(req.Comment.PostTitle)))
 	}
 

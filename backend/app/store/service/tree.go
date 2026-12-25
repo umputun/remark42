@@ -20,7 +20,7 @@ type Tree struct {
 type Node struct {
 	Comment    store.Comment `json:"comment"`
 	Replies    []*Node       `json:"replies,omitempty"`
-	tsModified time.Time
+	tsModified time.Time     // time of the newest comment of the thread the reader is shown
 }
 
 // MakeTree gets unsorted list of comments and produces Tree. isAdmin tells whether the viewer is an admin
@@ -32,36 +32,17 @@ func MakeTree(comments []store.Comment, sortType string, limit int, offsetID str
 		return &Tree{}
 	}
 
-	res := Tree{}
-
 	// index replies by parent once, keeping input order within each parent
 	byParent := make(map[string][]*store.Comment)
 	for i := range comments {
 		byParent[comments[i].ParentID] = append(byParent[comments[i].ParentID], &comments[i])
 	}
 
-	res.Nodes = []*Node{}
-	for _, rootPtr := range byParent[""] {
-		rootComment := *rootPtr // a copy, so masking below leaves the caller's slice intact
-
-		authorOrAdmin := isAdmin || rootComment.User.ID == user.ID
-		if rootComment.PendingApproval && !authorOrAdmin {
-			rootComment = maskHeld(rootComment)
+	res := Tree{Nodes: []*Node{}}
+	for _, c := range byParent[""] {
+		if node := makeNode(*c, byParent, user, isAdmin); node != nil {
+			res.Nodes = append(res.Nodes, node)
 		}
-
-		node := Node{Comment: rootComment}
-
-		var tsModified time.Time
-		commentsTree := res.proc(byParent, &node, &tsModified, user, isAdmin)
-
-		// skip deleted with no sub-comments and all sub-comments deleted, and held ones the viewer may not see
-		hide := rootComment.Deleted || (!authorOrAdmin && rootComment.PendingApproval)
-
-		if hide && len(commentsTree.Replies) == 0 {
-			continue
-		}
-
-		res.Nodes = append(res.Nodes, commentsTree)
 	}
 
 	res.sortNodes(sortType)
@@ -79,55 +60,36 @@ func (t *Tree) LastComment() string {
 	return t.lastLimitedComment
 }
 
-// maskHeld clears what the author of a held comment wrote, for a reader who sees the comment only as the parent
-// of a reply: its text, the summary of its edit and the post title it carries
-func maskHeld(c store.Comment) store.Comment {
-	c.Text, c.Orig, c.PostTitle = "", "", ""
-	if c.Edit != nil {
-		c.Edit = &store.Edit{Timestamp: c.Edit.Timestamp} // a copy, as the comment shares the edit with the caller's
-	}
-	return c
-}
-
-// proc makes tree for one top-level comment recursively. tsModified carries the time of the newest comment of the
-// thread the reader is shown through the recursion
-func (t *Tree) proc(byParent map[string][]*store.Comment, node *Node, tsModified *time.Time, user store.User,
-	isAdmin bool) (result *Node) {
-	if tsModified.IsZero() {
-		*tsModified = node.Comment.Timestamp
+// makeNode makes the node of a comment with its replies, as the reader is shown them. It returns nil for a comment
+// that is deleted, or held and not the reader's to see, when no reply under it is shown either
+func makeNode(c store.Comment, byParent map[string][]*store.Comment, user store.User, isAdmin bool) *Node {
+	masked := c.PendingApproval && !isAdmin && c.User.ID != user.ID
+	if masked {
+		c.HideText() // it is shown only as the parent of a reply
 	}
 
-	for _, rcPtr := range byParent[node.Comment.ID] {
-		rc := *rcPtr // a copy, so masking below leaves the caller's slice intact
-
-		authorOrAdmin := isAdmin || rc.User.ID == user.ID
-		if rc.PendingApproval && !authorOrAdmin {
-			rc = maskHeld(rc)
-		}
-
-		rnode := &Node{Comment: rc, Replies: []*Node{}}
-
-		node.Replies = append(node.Replies, rnode)
-
-		t.proc(byParent, rnode, tsModified, user, isAdmin)
-
-		// if the comment is not approved AND the user is not admin AND it's a leaf, hide it
-		shouldHide := !authorOrAdmin && len(rnode.Replies) == 0 && rc.PendingApproval
-
-		if shouldHide || (len(rnode.Replies) == 0 && rc.Deleted) { // clean all-deleted subtree
-			node.Replies = node.Replies[:len(node.Replies)-1]
+	node := &Node{Comment: c}
+	if !c.Deleted || c.ParentID == "" { // a deleted reply is no activity of its thread
+		node.tsModified = c.Timestamp
+	}
+	for _, reply := range byParent[c.ID] {
+		rnode := makeNode(*reply, byParent, user, isAdmin)
+		if rnode == nil {
 			continue
 		}
-		// only a reply the reader is shown is activity of the thread
-		if !rc.Timestamp.IsZero() && rc.Timestamp.After(*tsModified) && !rc.Deleted {
-			*tsModified = rc.Timestamp
+		node.Replies = append(node.Replies, rnode)
+		if rnode.tsModified.After(node.tsModified) {
+			node.tsModified = rnode.tsModified
 		}
 	}
+	if (c.Deleted || masked) && len(node.Replies) == 0 {
+		return nil
+	}
+
 	// replies always sorted by time
 	sort.Slice(node.Replies, func(i, j int) bool {
 		return node.Replies[i].Comment.Timestamp.Before(node.Replies[j].Comment.Timestamp)
 	})
-	node.tsModified = *tsModified
 	return node
 }
 
