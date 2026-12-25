@@ -29,7 +29,7 @@ aliases:
 - **`show_user_website`** `: boolean` (optional, `false` by default) – shows a user's website in their profile and lets signed-in readers add their own, see [User website](#user-website)
 - **`simple_view`** `: boolean` (optional, `false` by default) – simplifies the comment form, hiding the formatting toolbar and the preview button; `false` does not disable `SIMPLE_VIEW` enabled on the backend
 - **`no_footer`** `: boolean` (optional, `false` by default) – hides footer with signature and links to Remark42
-- **`inline_confirm`** `: boolean` (optional, `false` by default) – asks for confirmation of comment actions (delete, pin, verify, block, hide) and of removing a user's website inline instead of with `window.confirm()`, which iOS Safari blocks inside iframes
+- **`inline_confirm`** `: boolean` (optional, `false` by default) – asks for confirmation of comment actions (delete, pin, verify, block, hide), of blocking and unblocking a user in the settings and of removing a user's website inline instead of with `window.confirm()`, which iOS Safari blocks inside iframes
 - **`custom_properties`** `: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font) and [Changing the widget's colors](#changing-the-widgets-colors)
 - **`custom_properties_dark`** `: object` (optional) – CSS custom properties for the dark theme only, see [Changing the widget's colors](#changing-the-widgets-colors)
 

@@ -488,8 +488,8 @@ export function mountCommentForm(
         continue;
       }
 
+      // not saved as a draft: a placeholder found there after a reload would stand for no upload
       setState({ text: state.text.substring(0, selection[0]) + placeholder + state.text.substring(selection[1]) });
-      updatePersistedComments(props.id, state.text);
 
       if (i !== 0) {
         await wait(UPLOAD_DELAY);

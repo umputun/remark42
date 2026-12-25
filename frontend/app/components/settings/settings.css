@@ -69,3 +69,9 @@
 .settings-dimmed {
   opacity: 0.5;
 }
+
+.settings-error {
+  margin: 4px 0 0;
+  font-size: 0.8em;
+  color: rgb(var(--error-color));
+}

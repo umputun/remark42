@@ -344,7 +344,7 @@ The last comments widget and the comment counter draw into your own page, so the
 
 ### Settings
 
-`settings`, `settings-section`, `settings-action`, `settings-list`, `settings-list-item`, `settings-username`, `settings-user-id`, `settings-username_invisible`, `settings-dimmed`
+`settings`, `settings-section`, `settings-action`, `settings-list`, `settings-list-item`, `settings-username`, `settings-user-id`, `settings-username_invisible`, `settings-dimmed`, `settings-error`
 
 ### Profile
 
