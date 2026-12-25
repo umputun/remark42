@@ -19,7 +19,7 @@ describe('sha1Hex', () => {
     assert.equal(sha1Hex('анна@пример.рф'), '6d93c246efa5a4845299b8c371737c7f554285f0');
   });
 
-  // the id the server gives the reader who signs in as good@example.com, from rest_private_test.go
+  // the id the server gives the reader who signs in as good@example.com, from rest_email_test.go
   it('matches the id of a reader signed in by email', () => {
     assert.equal(`email_${sha1Hex('good@example.com')}`, 'email_f5dfe9d2e6bd75fc74ea5fabf273b45b5baeb195');
   });
