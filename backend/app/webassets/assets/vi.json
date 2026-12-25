@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Bình luận của bạn đã được lưu và đang chờ duyệt.",
   "commentForm.send": "Gửi",
   "commentForm.unauthorized-uploading-disabled": "Đăng nhập để tải ảnh lên.",
-  "commentForm.unexpected-error": "Có gì đó sai sai. Vui lòng thử lại sau",
   "commentForm.upload-file-fail": "Tải lên {fileName} thất bại với \"{errorMessage}\"",
   "commentForm.uploading": "Đang tải lên...",
   "commentForm.uploading-file": "đang tải lên {fileName}...",

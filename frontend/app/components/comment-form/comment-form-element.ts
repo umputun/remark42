@@ -50,11 +50,8 @@ export interface CommentFormProps {
 
 interface FormState {
   preview: string | null;
-  isErrorShown: boolean;
   /** several errors are separate lines */
   errorMessage: string | null;
-  /** typing leaves the error in place */
-  errorLock: boolean;
   isDisabled: boolean;
   text: string;
   /** in place of the submit button's label */
@@ -102,9 +99,7 @@ export function mountCommentForm(
 
   const state: FormState = {
     preview: null,
-    isErrorShown: false,
     errorMessage: null,
-    errorLock: false,
     isDisabled: false,
     text: props.value ?? getPersistedComment(draftId) ?? '',
     buttonText: null,
@@ -245,11 +240,7 @@ export function mountCommentForm(
         }
       });
     }
-    if (state.errorLock) {
-      setState({ preview: null, text });
-      return;
-    }
-    setState({ isErrorShown: false, errorMessage: null, preview: null, text });
+    setState({ errorMessage: null, preview: null, text });
   }
 
   async function onPaste(evt: ClipboardEvent) {
@@ -278,7 +269,7 @@ export function mountCommentForm(
     // guest's form too. The widget can show a guest while the browser still holds a session, and
     // the server would then accept the comment
     if (!props.user) {
-      setState({ isErrorShown: true, errorMessage: intl.formatMessage(errorMessages[401]) });
+      setState({ errorMessage: intl.formatMessage(errorMessages[401]) });
       return;
     }
     // nothing changed: the edit closes and nothing is sent
@@ -289,7 +280,7 @@ export function mountCommentForm(
     }
     // the field keeps the focus while the comment is sent, so no blur closes the emoji list
     completion?.close();
-    setState({ isDisabled: true, isErrorShown: false, text });
+    setState({ isDisabled: true, errorMessage: null });
     // a string only: until iframe.html sets the global, the name resolves to an element of the
     // document with that id, which a comment's markup can carry
     const hostPageTitle = typeof window.remark42HostPageTitle === 'string' ? window.remark42HostPageTitle : '';
@@ -299,7 +290,6 @@ export function mountCommentForm(
     } catch (err) {
       setState({
         isDisabled: false,
-        isErrorShown: true,
         errorMessage: extractErrorMessageFromResponse(err, intl),
       });
       return;
@@ -323,7 +313,7 @@ export function mountCommentForm(
     if (!text || !text.trim()) {
       return;
     }
-    setState({ isErrorShown: false, errorMessage: null, text });
+    setState({ errorMessage: null, text });
     // an answer about a text that was changed or sent meanwhile is of no use
     fetchPreview(text)
       .then((preview) => {
@@ -333,7 +323,7 @@ export function mountCommentForm(
       })
       .catch((err) => {
         if (state.text === text) {
-          setState({ isErrorShown: true, errorMessage: extractErrorMessageFromResponse(err, intl) });
+          setState({ errorMessage: extractErrorMessageFromResponse(err, intl) });
         }
       });
   }
@@ -341,7 +331,6 @@ export function mountCommentForm(
   function appendError(...errors: string[]) {
     setState({
       errorMessage: state.errorMessage ? `${state.errorMessage}\n${errors.join('\n')}` : errors.join('\n'),
-      isErrorShown: true,
     });
   }
 
@@ -376,7 +365,7 @@ export function mountCommentForm(
     const anonymous = props.user && isUserAnonymous(props.user);
     if (!props.user || anonymous) {
       const message = anonymous ? messages.anonymousUploadingDisabled : messages.unauthorizedUploadingDisabled;
-      setState({ isErrorShown: true, errorMessage: intl.formatMessage(message) });
+      setState({ errorMessage: intl.formatMessage(message) });
       evt.preventDefault();
       return;
     }
@@ -419,9 +408,7 @@ export function mountCommentForm(
     // from it would move the text the placeholders are put into
     completion?.close();
     setState({
-      errorLock: true,
       errorMessage: null,
-      isErrorShown: false,
       isDisabled: true,
       buttonText: intl.formatMessage(messages.uploading),
     });
@@ -471,13 +458,11 @@ export function mountCommentForm(
       setSelection([caret, caret]);
     }
 
-    setState({ errorLock: false, isDisabled: false, buttonText: null });
+    setState({ isDisabled: false, buttonText: null });
   }
 
   function renderErrors() {
-    const message = props.errorMessage || state.errorMessage;
-    const shown = state.isErrorShown || Boolean(message);
-    const text = shown ? message || intl.formatMessage(messages.unexpectedError) : '';
+    const text = props.errorMessage || state.errorMessage || '';
     if (text !== errorText) {
       errorText = text;
       errorNodes = text
@@ -610,7 +595,6 @@ export function mountCommentForm(
         state.text = next.value ?? '';
       }
       if (next.user && !previous.value) {
-        state.isErrorShown = false;
         state.errorMessage = null;
       }
       render();

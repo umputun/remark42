@@ -560,23 +560,43 @@ func TestComment_PostFailureKeepsTheText(t *testing.T) {
 	frame := openThread(t, page)
 	signInDev(t, page, frame)
 
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	answerAgain := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(answerAgain)
+	var sent atomic.Int32
 	require.NoError(t, page.Route("**/api/v1/comment?**", func(route playwright.Route) {
-		fulfillJSON(t, route, http.StatusBadRequest, `{"code":19,"details":"comment contains restricted words","error":"rejected"}`)
+		held := sent.Add(1) > 1
+		go func() {
+			if held {
+				<-release
+			}
+			fulfillJSON(t, route, http.StatusBadRequest, `{"code":19,"details":"comment contains restricted words","error":"rejected"}`)
+		}()
 	}))
 
 	text := "rejected " + runID
 	form := frame.Locator(commentFormSel).First()
 	submitForm(t, form, text)
 
-	waitVisible(t, form.Locator(`p[role="alert"]`))
+	alert := form.Locator(`p[role="alert"]`)
+	waitVisible(t, alert)
 
 	got, err := form.Locator("textarea").InputValue()
 	require.NoError(t, err)
 	assert.Equal(t, text, got, "a refused comment has to stay in the form, it is the only copy the reader has")
 
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	waitHidden(t, alert, "the message has to go as the comment is sent again, before the answer comes")
+	answerAgain()
+	waitVisible(t, alert)
+
+	require.NoError(t, form.Locator("textarea").Press("x"))
+	waitHidden(t, alert, "the message has to go once the reader changes the text")
+
 	require.NoError(t, page.Unroute("**/api/v1/comment?**"))
 	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
-	waitVisible(t, comment(frame, text))
+	waitVisible(t, comment(frame, text+"x"))
 }
 
 // zeroEditWindow serves the page the instance's config with a zero edit window, which is what the

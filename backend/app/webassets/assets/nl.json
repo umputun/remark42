@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Je reactie is opgeslagen en wacht op goedkeuring.",
   "commentForm.send": "Versturen",
   "commentForm.unauthorized-uploading-disabled": "Je moet ingelogd zijn om afbeeldingen te kunnen uploaden.",
-  "commentForm.unexpected-error": "Er is iets misgegaan. Probeer het later opnieuw.",
   "commentForm.upload-file-fail": "Uploaden van {fileName} mislukt: \"{errorMessage}\"",
   "commentForm.uploading": "Uploaden...",
   "commentForm.uploading-file": "{fileName} wordt geüpload...",

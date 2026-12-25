@@ -37,7 +37,7 @@ describe('extractErrorMessageFromResponse', () => {
   it('falls back for anything that is not a request error', () => {
     const fallback = 'Something went wrong. Please try again a bit later.';
 
-    for (const error of [null, undefined, 'a text', new SyntaxError('Unexpected token'), { code: 3, error: 'x' }]) {
+    for (const error of [null, undefined, '', 'a text', new SyntaxError('Unexpected token'), { code: 3, error: 'x' }]) {
       assert.equal(extractErrorMessageFromResponse(error, intl), fallback);
     }
   });

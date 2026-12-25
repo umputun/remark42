@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Váš komentář je uložen a čeká na schválení.",
   "commentForm.send": "Odeslat",
   "commentForm.unauthorized-uploading-disabled": "Pro nahrávání obrázků se přihlaste.",
-  "commentForm.unexpected-error": "Něco se pokazilo. Zkuste to prosím později.",
   "commentForm.upload-file-fail": "{fileName} se nepodařilo nahrát z důvodu \"{errorMessage}\"",
   "commentForm.uploading": "Nahrávání...",
   "commentForm.uploading-file": "nahrávání {fileName}...",

@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Ihr Kommentar wurde gespeichert und wartet auf Freigabe.",
   "commentForm.send": "Abschicken",
   "commentForm.unauthorized-uploading-disabled": "Melden Sie sich an, um Bilder hochzuladen.",
-  "commentForm.unexpected-error": "Leider ist etwas schiefgegangen. Bitte versuchen Sie es später erneut.",
   "commentForm.upload-file-fail": "Der Upload der Datei {fileName} ist fehlgeschlagen: \"{errorMessage}\"",
   "commentForm.uploading": "Upload wird durchgeführt...",
   "commentForm.uploading-file": "{fileName} wird hochgeladen...",

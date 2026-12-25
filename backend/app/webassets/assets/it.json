@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Il tuo commento è stato salvato ed è in attesa di approvazione.",
   "commentForm.send": "Invia",
   "commentForm.unauthorized-uploading-disabled": "Accedi per caricare immagini.",
-  "commentForm.unexpected-error": "Qualcosa è andato storto. Riprova tra poco.",
   "commentForm.upload-file-fail": "Caricamento di {fileName} fallito con \"{errorMessage}\"",
   "commentForm.uploading": "Caricamento...",
   "commentForm.uploading-file": "Caricamento {fileName}...",

@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Yorumunuz kaydedildi ve onay bekliyor.",
   "commentForm.send": "Gönder",
   "commentForm.unauthorized-uploading-disabled": "Resim yüklemek için giriş yapın.",
-  "commentForm.unexpected-error": "Bir hata oluştu. Lütfen daha sonra tekrar deneyin.",
   "commentForm.upload-file-fail": "{fileName} yüklemesi başarısız: \"{errorMessage}\"",
   "commentForm.uploading": "Yükleniyor...",
   "commentForm.uploading-file": "{fileName} yükleniyor...",

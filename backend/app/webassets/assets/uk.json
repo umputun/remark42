@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Ваш коментар збережено, він очікує на схвалення.",
   "commentForm.send": "Відправити",
   "commentForm.unauthorized-uploading-disabled": "Увійдіть, щоб завантажувати зображення.",
-  "commentForm.unexpected-error": "Щось пішло не так, спробуйте ще раз пізніше.",
   "commentForm.upload-file-fail": "{fileName} неможливо завантажити через помилку: \"{errorMessage}\"",
   "commentForm.uploading": "Завантаження...",
   "commentForm.uploading-file": "Завантаження {fileName}...",

@@ -100,7 +100,6 @@
   "commentForm.saved-held": "บันทึกความคิดเห็นของคุณแล้วและกำลังรอการอนุมัติ",
   "commentForm.send": "ส่ง",
   "commentForm.unauthorized-uploading-disabled": "โปรดเข้าสู่ระบบเพื่ออัปโหลดรูปภาพ",
-  "commentForm.unexpected-error": "เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ โปรดลองใหม่อีกครั้ง",
   "commentForm.upload-file-fail": "{fileName} อัปโหลดล้มเหลว: \"{errorMessage}\"",
   "commentForm.uploading": "กำลังอัปโหลด...",
   "commentForm.uploading-file": "กำลังอัปโหลดไฟล์ {fileName}...",

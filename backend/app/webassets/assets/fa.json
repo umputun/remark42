@@ -100,7 +100,6 @@
   "commentForm.saved-held": "نظر شما ذخیره شد و در انتظار تأیید است.",
   "commentForm.send": "ارسال",
   "commentForm.unauthorized-uploading-disabled": "برای بارگذاری تصاویر وارد شوید.",
-  "commentForm.unexpected-error": "مشکلی پیش آمده است. لطفاً کمی بعد دوباره تلاش کنید.",
   "commentForm.upload-file-fail": "{fileName} بارگذاری با خطای \"{errorMessage}\" ناموفق بود",
   "commentForm.uploading": "در حال بارگذاری...",
   "commentForm.uploading-file": "در حال بارگذاری {fileName}...",

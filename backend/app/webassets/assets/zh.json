@@ -100,7 +100,6 @@
   "commentForm.saved-held": "您的评论已保存，正在等待审核。",
   "commentForm.send": "发送",
   "commentForm.unauthorized-uploading-disabled": "请登录以上传图片。",
-  "commentForm.unexpected-error": "出了一些问题，请稍后重试。",
   "commentForm.upload-file-fail": "{fileName} 上传失败，错误信息： \"{errorMessage}\"",
   "commentForm.uploading": "正在上传...",
   "commentForm.uploading-file": "正在上传 {fileName}...",

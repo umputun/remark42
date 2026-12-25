@@ -100,7 +100,6 @@
   "commentForm.saved-held": "حُفظ تعليقك وهو بانتظار الموافقة.",
   "commentForm.send": "أرسل",
   "commentForm.unauthorized-uploading-disabled": "سجّل الدخول لرفع الصور.",
-  "commentForm.unexpected-error": "ثمّة عطلٌ ما. فضلاً عاود المحاولة لاحقاً.",
   "commentForm.upload-file-fail": "رفع {fileName} فشل بخطأ: \"{errorMessage}\"",
   "commentForm.uploading": "جارٍ الرفع...",
   "commentForm.uploading-file": "جارٍ رفع {fileName}...",

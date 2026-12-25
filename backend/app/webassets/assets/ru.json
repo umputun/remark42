@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Ваш комментарий сохранён и ожидает одобрения.",
   "commentForm.send": "Отправить",
   "commentForm.unauthorized-uploading-disabled": "Войдите, чтобы загружать изображения.",
-  "commentForm.unexpected-error": "Что-то пошло не так. Попробуйте еще раз позже.",
   "commentForm.upload-file-fail": "Ошибка загрузки {fileName}: \"{errorMessage}\"",
   "commentForm.uploading": "Загрузка...",
   "commentForm.uploading-file": "загрузка {fileName}...",

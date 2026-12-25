@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Comentariul tău a fost salvat și așteaptă aprobarea.",
   "commentForm.send": "Trimite",
   "commentForm.unauthorized-uploading-disabled": "Autentifică-te pentru a încărca imagini.",
-  "commentForm.unexpected-error": "Ceva nu a mers bine. Te rugăm să încerci din nou puțin mai târziu.",
   "commentForm.upload-file-fail": "Încărcarea {fileName} a eșuat cu „{errorMessage}”",
   "commentForm.uploading": "Se încarcă...",
   "commentForm.uploading-file": "se încarcă {fileName}...",

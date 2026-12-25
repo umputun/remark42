@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Athugasemdin þín hefur verið vistuð og bíður samþykkis.",
   "commentForm.send": "Senda",
   "commentForm.unauthorized-uploading-disabled": "Skráðu þig inn til að hlaða upp myndum.",
-  "commentForm.unexpected-error": "Eitthvað fór úrskeiðis. Reyndu aftur síðar.",
   "commentForm.upload-file-fail": "Ekki tókst að hlaða upp {fileName}: „{errorMessage}“",
   "commentForm.uploading": "Hleð upp...",
   "commentForm.uploading-file": "hleð upp {fileName}...",

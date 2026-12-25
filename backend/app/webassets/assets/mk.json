@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Вашиот коментар е зачуван и чека одобрување.",
   "commentForm.send": "Испрати",
   "commentForm.unauthorized-uploading-disabled": "Најавете се за да поставувате слики.",
-  "commentForm.unexpected-error": "Се случи грешка. Ве молиме обидете се повторно подоцна.",
   "commentForm.upload-file-fail": "Поставувањето на {fileName} не успеа: \"{errorMessage}\"",
   "commentForm.uploading": "Се поставува...",
   "commentForm.uploading-file": "Се поставува {fileName}...",

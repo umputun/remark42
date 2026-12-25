@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Twój komentarz został zapisany i oczekuje na zatwierdzenie.",
   "commentForm.send": "Wyślij",
   "commentForm.unauthorized-uploading-disabled": "Zaloguj się, aby dodawać zdjęcia.",
-  "commentForm.unexpected-error": "Coś poszło nie tak. Spróbuj ponownie później.",
   "commentForm.upload-file-fail": "{fileName} dodanie pliku nie powiodło się \"{errorMessage}\"",
   "commentForm.uploading": "Dodawanie pliku...",
   "commentForm.uploading-file": "dodawanie pliku {fileName}...",

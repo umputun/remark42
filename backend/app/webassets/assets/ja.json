@@ -100,7 +100,6 @@
   "commentForm.saved-held": "コメントを保存しました。承認待ちです。",
   "commentForm.send": "送信",
   "commentForm.unauthorized-uploading-disabled": "画像をアップロードするにはサインインしてください。",
-  "commentForm.unexpected-error": "不明なエラーが発生しました。しばらくしてからもう一度お試しください。",
   "commentForm.upload-file-fail": "{fileName} のアップロードが次のエラーで失敗しました: \"{errorMessage}\"",
   "commentForm.uploading": "アップロード中...",
   "commentForm.uploading-file": "{fileName} をアップロード中...",

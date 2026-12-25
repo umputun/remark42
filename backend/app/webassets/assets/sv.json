@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Din kommentar är sparad och väntar på godkännande.",
   "commentForm.send": "Skicka",
   "commentForm.unauthorized-uploading-disabled": "Logga in för att ladda upp bilder.",
-  "commentForm.unexpected-error": "Något gick fel. Försök igen om en liten stund.",
   "commentForm.upload-file-fail": "Uppladdningen av {fileName} misslyckades med ”{errorMessage}”",
   "commentForm.uploading": "Laddar upp...",
   "commentForm.uploading-file": "laddar upp {fileName}...",

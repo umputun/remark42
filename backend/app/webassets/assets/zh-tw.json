@@ -100,7 +100,6 @@
   "commentForm.saved-held": "你的留言已儲存，正在等待審核。",
   "commentForm.send": "送出",
   "commentForm.unauthorized-uploading-disabled": "請登入以上傳圖片。",
-  "commentForm.unexpected-error": "發生錯誤，請稍候再試。",
   "commentForm.upload-file-fail": "{fileName} 上傳失敗，錯誤訊息：「{errorMessage}」",
   "commentForm.uploading": "上傳中...",
   "commentForm.uploading-file": "{fileName} 上傳中...",

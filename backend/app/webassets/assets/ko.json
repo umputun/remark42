@@ -100,7 +100,6 @@
   "commentForm.saved-held": "댓글이 저장되었으며 승인 대기 중입니다.",
   "commentForm.send": "보내기",
   "commentForm.unauthorized-uploading-disabled": "이미지를 업로드하려면 로그인해 주세요.",
-  "commentForm.unexpected-error": "문제가 발생했습니다. 나중에 다시 시도해 주세요.",
   "commentForm.upload-file-fail": "{fileName} 업로드 실패, \"{errorMessage}\"",
   "commentForm.uploading": "업로드 중...",
   "commentForm.uploading-file": "{fileName} 업로드 중...",

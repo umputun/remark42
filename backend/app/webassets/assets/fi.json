@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Kommenttisi on tallennettu ja odottaa hyväksyntää.",
   "commentForm.send": "Lähetä",
   "commentForm.unauthorized-uploading-disabled": "Kirjaudu sisään ladataksesi kuvia.",
-  "commentForm.unexpected-error": "Jotain meni pieleen. Yritä uudelleen myöhemmin.",
   "commentForm.upload-file-fail": "{fileName} tiedoston lähetys epäonnistui: \"{errorMessage}\"",
   "commentForm.uploading": "Ladataan...",
   "commentForm.uploading-file": "ladataan {fileName}...",

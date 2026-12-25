@@ -61,10 +61,6 @@ export const messages = defineMessages({
     id: 'commentForm.saved-held',
     defaultMessage: 'Your comment is saved and waits for approval.',
   },
-  unexpectedError: {
-    id: 'commentForm.unexpected-error',
-    defaultMessage: 'Something went wrong. Please try again a bit later.',
-  },
   unauthorizedUploadingDisabled: {
     id: 'commentForm.unauthorized-uploading-disabled',
     defaultMessage: 'Sign in to upload images.',

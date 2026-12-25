@@ -100,7 +100,6 @@
   "commentForm.saved-held": "התגובה שלך נשמרה וממתינה לאישור.",
   "commentForm.send": "שליחה",
   "commentForm.unauthorized-uploading-disabled": "יש להתחבר כדי להעלות תמונות.",
-  "commentForm.unexpected-error": "משהו השתבש. יש לנסות שוב מאוחר יותר.",
   "commentForm.upload-file-fail": "העלאת {fileName} נכשלה עם \"{errorMessage}\"",
   "commentForm.uploading": "מעלה...",
   "commentForm.uploading-file": "מעלה את {fileName}...",

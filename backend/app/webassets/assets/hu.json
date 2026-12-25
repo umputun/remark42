@@ -100,7 +100,6 @@
   "commentForm.saved-held": "A hozzászólása mentve, és jóváhagyásra vár.",
   "commentForm.send": "Küldés",
   "commentForm.unauthorized-uploading-disabled": "Képek feltöltéséhez jelentkezzen be.",
-  "commentForm.unexpected-error": "Valami hiba történt. Kérjük, próbálja újra később.",
   "commentForm.upload-file-fail": "{fileName} feltöltése sikertelen, hiba: \"{errorMessage}\"",
   "commentForm.uploading": "Feltöltés...",
   "commentForm.uploading-file": "{fileName} feltöltése...",

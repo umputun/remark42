@@ -100,7 +100,6 @@
   "commentForm.saved-held": "Votre commentaire est enregistré et en attente d'approbation.",
   "commentForm.send": "Envoyer",
   "commentForm.unauthorized-uploading-disabled": "Connectez-vous pour charger des images.",
-  "commentForm.unexpected-error": "Une erreur s'est produite. Veuillez réessayer un peu plus tard.",
   "commentForm.upload-file-fail": "Le téléchargement de {fileName} a échoué : \"{errorMessage}\"",
   "commentForm.uploading": "Téléchargement en cours...",
   "commentForm.uploading-file": "téléchargement de {fileName}...",
