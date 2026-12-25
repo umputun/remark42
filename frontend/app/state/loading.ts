@@ -135,16 +135,13 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         change((s) => {
           s.comments.isFetching = false;
           // once a thread has loaded, even an empty one or by a request made later, it stays on screen as it
-          // was, and only a change of sort has a failure to show. A request can be rejected with nothing, as
-          // an error status with the JSON body `null` is, and null here means no failure, so such a rejection
-          // is kept as an error of its own
-          const failure = err ?? new Error('the request failed without a reason');
+          // was, and only a change of sort has a failure to show
           const sortFailed = s.comments.sort !== sortOnScreen;
           if (!threadLoaded) {
-            s.comments.loadError = failure;
-            if (sortFailed) failedSort = failure;
+            s.comments.loadError = err;
+            if (sortFailed) failedSort = err;
           } else if (sortFailed) {
-            s.comments.sortError = failure;
+            s.comments.sortError = err;
           }
           s.comments.sort = sortOnScreen;
         });

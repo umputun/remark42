@@ -35,9 +35,9 @@ const createFetcher = (baseUrl: string = ''): Methods => {
     let res: Response;
     try {
       res = await fetch(url, { method, body: sending.body, headers });
-    } catch (e) {
+    } catch {
       // no answer came, which every browser words in its own way
-      throw new RequestError(e instanceof Error ? e.message : String(e), 'fetch-error');
+      throw new RequestError('fetch-error');
     }
     const skew = clockSkewMs(res.headers.get('date'), new Date().getTime(), MAX_CLOCK_SKEW_MS);
 
@@ -79,38 +79,15 @@ const createFetcher = (baseUrl: string = ''): Methods => {
  * The body is read first, since the backend explains most failures with a code of its own, and a
  * code the catalogue has a message for wins over the HTTP status: a blocked user, a read-only
  * thread and a refused token all arrive as 403, and only the code tells them apart. Without one,
- * a status the catalogue knows picks the message, and any other status rejects with the parsed
- * body, which is how the auth endpoints, which send no code, get their own text shown.
+ * a status the catalogue knows picks the message. For any other status the code is 0, and the text
+ * of the body, which is how the auth endpoints explain a refusal, is there for whoever shows it.
  */
-async function responseError(res: Response): Promise<unknown> {
-  let body: unknown;
-  let isJSON = false;
+async function responseError(res: Response): Promise<RequestError> {
+  // a body that is not JSON, or could not be read, leaves the status as all there is to go on
+  const body: unknown = await res.json().catch(() => undefined);
+  const code = backendErrorCode(body) ?? (errorMessages[res.status] ? res.status : 0);
 
-  try {
-    body = JSON.parse(await res.text());
-    isJSON = true;
-  } catch {
-    // not JSON, or the body could not be read: the status is all there is to go on
-  }
-
-  const code = backendErrorCode(body);
-  const apiError = asApiError(body);
-
-  if (code !== undefined) {
-    return new RequestError(errorMessages[code].defaultMessage as string, code, res.status, apiError);
-  }
-
-  const descriptor = errorMessages[res.status];
-
-  if (descriptor) {
-    return new RequestError(descriptor.defaultMessage as string, res.status, res.status, apiError);
-  }
-
-  if (!isJSON) {
-    return new RequestError(errorMessages[500].defaultMessage as string, 0, res.status);
-  }
-
-  return body;
+  return new RequestError(code, res.status, asApiError(body));
 }
 
 /**

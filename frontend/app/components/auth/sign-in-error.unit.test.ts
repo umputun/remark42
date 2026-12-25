@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { createIntl } from '../../common/intl.ts';
-import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
+import { RequestError } from '../../utils/errorUtils.ts';
 
 import { signInErrorText } from './sign-in-error.ts';
 
@@ -24,20 +24,14 @@ const intl = createIntl('ru', catalogue);
 describe('signInErrorText', () => {
   it("renders a refused request from its status, in the reader's language", () => {
     // as the fetcher rejects on a 429 from the sign-in endpoints
-    const error = new RequestError(errorMessages[429].defaultMessage as string, 429, 429, { code: 0, error: 'x' });
+    const error = new RequestError(429, 429, { code: 0, error: 'x' });
 
     assert.equal(signInErrorText(error, intl), catalogue['errors.to-many-request']);
   });
 
   it('renders the codes the OAuth sign-in rejects with', () => {
-    assert.equal(
-      signInErrorText(new RequestError('The sign-in window was blocked', 'popup-blocked'), intl),
-      catalogue['errors.popup-blocked'],
-    );
-    assert.equal(
-      signInErrorText(new RequestError('Failed to fetch', 'fetch-error'), intl),
-      catalogue['errors.failed-fetch'],
-    );
+    assert.equal(signInErrorText(new RequestError('popup-blocked'), intl), catalogue['errors.popup-blocked']);
+    assert.equal(signInErrorText(new RequestError('fetch-error'), intl), catalogue['errors.failed-fetch']);
   });
 
   it("renders the form's own token messages", () => {
@@ -45,11 +39,14 @@ describe('signInErrorText', () => {
     assert.equal(signInErrorText('invalidToken', intl), catalogue['token.invalid']);
   });
 
-  it('shows the text of an error body the catalogue has no code for as the server wrote it', () => {
-    assert.equal(signInErrorText({ code: 0, error: 'invalid email address' }, intl), 'invalid email address');
+  it('shows a refusal the catalogue has no message for as the server wrote it', () => {
+    const error = new RequestError(0, 400, { code: 0, error: 'invalid email address' });
+
+    assert.equal(signInErrorText(error, intl), 'invalid email address');
   });
 
   it('renders anything else as the general message', () => {
+    assert.equal(signInErrorText(new RequestError(0, 502), intl), catalogue['errors.0']);
     assert.equal(signInErrorText(new TypeError('Load failed'), intl), catalogue['errors.0']);
     assert.equal(signInErrorText(undefined, intl), catalogue['errors.0']);
   });

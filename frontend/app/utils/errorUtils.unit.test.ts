@@ -19,51 +19,33 @@ import {
 const intl = createIntl('en', {});
 
 describe('extractErrorMessageFromResponse', () => {
-  it('passes a plain string through as the message', () => {
-    assert.equal(extractErrorMessageFromResponse('something the caller wrote', intl), 'something the caller wrote');
-  });
-
   it('renders a request error from its own code', () => {
     assert.equal(
-      extractErrorMessageFromResponse(new RequestError('x', 403), intl),
+      extractErrorMessageFromResponse(new RequestError(403), intl),
       "You don't have permission to do this.",
     );
   });
 
   it('renders the connection failure the fetcher raises when the request never left', () => {
     assert.equal(
-      extractErrorMessageFromResponse(new RequestError('x', 'fetch-error'), intl),
+      extractErrorMessageFromResponse(new RequestError('fetch-error'), intl),
       'Failed to fetch. Please check your internet connection or try again a bit later',
     );
   });
 
-  it('falls back for anything it does not recognize', () => {
+  // an answer that came with 200 and could not be read is no request error, for one
+  it('falls back for anything that is not a request error', () => {
     const fallback = 'Something went wrong. Please try again a bit later.';
 
-    assert.equal(extractErrorMessageFromResponse(null, intl), fallback);
-    assert.equal(extractErrorMessageFromResponse(undefined, intl), fallback);
-    assert.equal(extractErrorMessageFromResponse(42, intl), fallback);
-  });
-
-  it('renders an error the backend sent as json from its own code', () => {
-    assert.equal(
-      extractErrorMessageFromResponse({ code: 3, error: 'no permission' }, intl),
-      "You don't have permission for this operation.",
-    );
-  });
-
-  it('falls back for json whose code has no message of its own', () => {
-    const fallback = 'Something went wrong. Please try again a bit later.';
-
-    assert.equal(extractErrorMessageFromResponse({ code: 0, error: 'internal' }, intl), fallback);
-    assert.equal(extractErrorMessageFromResponse({ code: 403, error: 'a status, not a code' }, intl), fallback);
-    assert.equal(extractErrorMessageFromResponse({ error: 'no code at all' }, intl), fallback);
+    for (const error of [null, undefined, 'a text', new SyntaxError('Unexpected token'), { code: 3, error: 'x' }]) {
+      assert.equal(extractErrorMessageFromResponse(error, intl), fallback);
+    }
   });
 
   it('renders in the reader locale when the catalogue carries a translation', () => {
     const ru = createIntl('ru', { 'errors.forbidden': 'Доступ запрещён.' });
 
-    assert.equal(extractErrorMessageFromResponse(new RequestError('x', 403), ru), 'Доступ запрещён.');
+    assert.equal(extractErrorMessageFromResponse(new RequestError(403), ru), 'Доступ запрещён.');
   });
 
   // this is the error path, so a throw here would replace whatever went wrong with nothing at all
@@ -72,8 +54,8 @@ describe('extractErrorMessageFromResponse', () => {
   it('falls back for a code the catalogue does not carry', () => {
     const fallback = 'Something went wrong. Please try again a bit later.';
 
-    assert.equal(extractErrorMessageFromResponse(new RequestError('x', 9999), intl), fallback);
-    assert.equal(extractErrorMessageFromResponse(new RequestError('x', 'made-up'), intl), fallback);
+    assert.equal(extractErrorMessageFromResponse(new RequestError(9999), intl), fallback);
+    assert.equal(extractErrorMessageFromResponse(new RequestError('made-up'), intl), fallback);
   });
 });
 
@@ -121,37 +103,30 @@ describe('asApiError', () => {
 
 describe('RequestError', () => {
   it('is an Error, so it survives a throw and carries a stack', () => {
-    const err = new RequestError('gone wrong', 404);
-
-    assert.ok(err instanceof Error);
-    assert.equal(err.message, 'gone wrong');
+    assert.ok(new RequestError(403) instanceof Error);
   });
 
-  it('keeps the message under `error` as well, which the panels read', () => {
-    assert.equal(new RequestError('gone wrong', 404).error, 'gone wrong');
-  });
-
-  it('keeps a string code as a string instead of coercing it', () => {
-    assert.equal(new RequestError('x', 'fetch-error').code, 'fetch-error');
+  it('says in English what its code means, and the general message for a code with none', () => {
+    assert.equal(new RequestError(403).message, "You don't have permission to do this.");
+    assert.equal(new RequestError(9999).message, 'Something went wrong. Please try again a bit later.');
   });
 
   it('keeps the HTTP status apart from the code the message is looked up by', () => {
-    const err = new RequestError('x', 17, 409);
+    const err = new RequestError(17, 409);
 
     assert.equal(err.code, 17);
     assert.equal(err.status, 409);
-    assert.equal(new RequestError('x', 'fetch-error').status, undefined);
+    assert.equal(new RequestError('fetch-error').status, undefined);
   });
 });
 
 /**
- * The catalogue is indexed by three keys directly in code paths that have no fallback: 0 by the
- * extractor above, 500 by the fetcher when a body will not parse, and fetch-error when the request
- * never left. Losing any of them turns an error into a crash.
+ * A code with no entry shows the message of 0, so losing 0 turns an error into a crash, and losing
+ * fetch-error or popup-blocked leaves the reader without the advice only that message gives.
  */
 describe('errorMessages', () => {
-  it('carries the keys the code indexes without a guard', () => {
-    for (const key of [0, 500, 'fetch-error'] as const) {
+  it('carries the keys the code names itself', () => {
+    for (const key of [0, 401, 'fetch-error', 'popup-blocked'] as const) {
       assert.ok(errorMessages[key], `errorMessages[${String(key)}] is missing`);
     }
   });

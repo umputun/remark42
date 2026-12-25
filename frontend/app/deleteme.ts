@@ -1,8 +1,7 @@
 import { NODE_ID } from './common/constants.ts';
 import { approveDeleteMe, getUser } from './common/api.ts';
 import { siteId, token } from './common/settings.ts';
-import type { ApiError } from './common/types.ts';
-import type { RequestError } from './utils/errorUtils.ts';
+import { RequestError } from './utils/errorUtils.ts';
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);
@@ -30,17 +29,12 @@ async function init(): Promise<void> {
       (data) => {
         render(node, 'User deleted successfully', JSON.stringify(data, null, 4));
       },
-      (err: Error | ApiError | string) => {
-        // the backend's own text says what is wrong with the link, which is what an admin opening
-        // it needs. a request error carries the message picked for a reader, and the body beside it
-        const reason = (err instanceof Error && (err as RequestError).body) || err;
-        const message = reason instanceof Error
-          ? reason.message
-          : typeof reason === 'object' && reason !== null && reason.error
-          ? reason.error
-          : reason;
+      (err: Error) => {
         console.error(err);
-        render(node, 'Something went wrong', String(message));
+        // the backend's own text says what is wrong with the link, which is what an admin opening
+        // it needs. the message of a request error is the one picked for a reader
+        const text = err instanceof RequestError && err.body?.error;
+        render(node, 'Something went wrong', text || err.message);
       },
     );
   });
