@@ -24,8 +24,8 @@ func TestMemData_Engine(t *testing.T) {
 	enginetest.Run(t, func(*testing.T) engine.Interface { return NewMemData() })
 }
 
-// The tests below cover what is particular to this engine: its error texts, and an unknown site, which it
-// serves like any other site id it is given, where bolt returns an error.
+// The tests below cover what is particular to this engine: its error texts, and an unknown site or post, which
+// it serves like any other it is given, where bolt returns an error.
 
 func TestMemData_ErrorTexts(t *testing.T) {
 	b := prepMem(t)
@@ -45,12 +45,16 @@ func TestMemData_ErrorTexts(t *testing.T) {
 	assert.EqualError(t, err, `not found`)
 }
 
-func TestMemData_UnknownSite(t *testing.T) {
+func TestMemData_UnknownSiteOrPost(t *testing.T) {
 	b := prepMem(t)
 	bad := store.Locator{URL: "https://radio-t.com", SiteID: "bad"}
 	badSite := store.Locator{SiteID: "bad"}
 
-	res, err := b.Find(engine.FindRequest{Locator: badSite, Sort: "-time"})
+	res, err := b.Find(engine.FindRequest{Locator: store.Locator{URL: "https://radio-t.com/bad", SiteID: "radio-t"}})
+	assert.NoError(t, err)
+	assert.Empty(t, res, "find for a post without comments")
+
+	res, err = b.Find(engine.FindRequest{Locator: badSite, Sort: "-time"})
 	assert.NoError(t, err)
 	assert.Empty(t, res, "find last")
 

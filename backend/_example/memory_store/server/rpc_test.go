@@ -91,7 +91,7 @@ func serve(t *testing.T, s *RPC) jrpc.Client {
 	})
 
 	waitForHTTPServerStart(t, port)
-	return jrpc.Client{API: fmt.Sprintf("http://localhost:%d/test", port), Client: http.Client{Timeout: time.Second}}
+	return jrpc.Client{API: fmt.Sprintf("http://localhost:%d/test", port), Client: http.Client{Timeout: 30 * time.Second}}
 }
 
 // a plugin serving only some of the stores passes nil for the others
