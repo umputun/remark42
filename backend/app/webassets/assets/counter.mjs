@@ -57,8 +57,11 @@
     /** @type {Record<string, HTMLElement[]>} */
     var byUrl = {};
 
+    // without the fragment, as the comments widget sends it: a page opened by a link to a comment has one
+    var pageUrl = (config.url || window.location.origin + window.location.pathname).split("#")[0];
+
     nodes.forEach(function (node) {
-      var url = node.dataset.url || config.url || window.location.origin + window.location.pathname;
+      var url = node.dataset.url || pageUrl;
       (byUrl[url] = byUrl[url] || []).push(node);
     });
 
