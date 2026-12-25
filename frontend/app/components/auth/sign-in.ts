@@ -6,13 +6,9 @@
 // closes, and the token and Telegram steps each time they are entered; within one of them every
 // node stays, so a field keeps its focus and caret.
 
-import { getSignedInUser, getUser } from '../../common/api.ts';
 import { element, placeChildren, setUnavailable, SVG_NS, svgElement } from '../../common/dom.ts';
-import { readXsrfToken, XSRF_COOKIE } from '../../common/fetcher.ts';
 import { intl } from '../../common/intl.ts';
 import { signin } from '../../state/user.ts';
-import { takeSigninFirst } from '../../state/waiting-signins.ts';
-import { RequestError } from '../../utils/errorUtils.ts';
 import { parseMessage, updateIframeHeight } from '../../utils/post-message.ts';
 import { arrowIcon, crossIcon } from '../icons.ts';
 import { inputElement } from '../input/input-element.ts';
@@ -21,29 +17,24 @@ import { telegramLink } from '../telegram/telegram-link-element.ts';
 import { textareaElement } from '../textarea-element.ts';
 import { buttonClassName, buttonElement, suffixElement } from './components/button-element.ts';
 import { oauthList } from './components/oauth-list.ts';
-import {
-  anonymousSignin,
-  emailSignin,
-  getTelegramSigninParams,
-  verifyEmailSignin,
-  verifyTelegramSignin,
-} from './auth.api.ts';
+import { anonymousSignin, getTelegramSigninParams, verifyTelegramSignin } from './auth.api.ts';
 import { messages } from './auth.messages.ts';
 import { signInErrorText } from './sign-in-error.ts';
 import { prepareHandoff } from './auth.handoff.ts';
-import {
-  getProviders,
-  getTokenInvalidReason,
-  isCompleteToken,
-  persistEmail,
-  tokenStaysSignedIn,
-} from './auth.utils.ts';
+import { getProviders, getTokenInvalidReason, isCompleteToken } from './auth.utils.ts';
+import { createEmailSignin } from './email-signin.ts';
 import { oauthSignin } from './oauth-signin.ts';
-import { sha1Hex } from '../../common/sha1.ts';
-import type { User } from '../../common/types.ts';
 
 const USERNAME_PATTERN = String.raw`\s*[\p{L}\d_.\-][\p{L}\d _.\-]{1,62}[\p{L}\d_.\-]\s*`;
 const EMAIL_USERNAME_PATTERN = String.raw`\s*[\p{L}\d_\-][\p{L}\d _\-]{1,62}[\p{L}\d_\-]\s*`;
+
+/** What the dropdown's form holds. The token and Telegram steps are made each time they are entered. */
+interface Step {
+  /** the form's children as things are now; the footer is the error, if any, and the submit button */
+  nodes: (message: string | null, footer: HTMLElement[]) => Node[];
+  /** called once the nodes are on the page for the first time */
+  entered?: () => void;
+}
 
 /** @param root  an empty element; its class and children are this component's */
 export function mountSignIn(root: HTMLElement) {
@@ -60,14 +51,13 @@ export function mountSignIn(root: HTMLElement) {
   /** why the last attempt failed: a token message's name or what it threw, null for none */
   let reason: unknown = null;
   let shown = false;
-  let telegramParams: { bot: string; token: string } | null = null;
-  let sentTo = '';
+  /** what the Telegram step shows, set before it is entered */
+  let telegramParams = { bot: '', token: '' };
   // whether the reader ticked "Stay signed in" on the form. It starts clear on every tab and every
   // opening, and nothing stores it. The token step reads the choice from the token instead
   let stay = false;
-  let verifying = false;
-  let signedIn = false;
   let destroyed = false;
+  const byEmail = createEmailSignin(signin);
 
   root.className = 'auth';
   const toggle = buttonElement({ className: 'auth-button' });
@@ -79,8 +69,6 @@ export function mountSignIn(root: HTMLElement) {
   root.append(toggle);
 
   let dropdown: ReturnType<typeof openDropdown> | null = null;
-  /** stops watching the cookie on the token step */
-  let stopWatching: (() => void) | null = null;
 
   render();
 
@@ -103,24 +91,39 @@ export function mountSignIn(root: HTMLElement) {
     return reason === null ? null : signInErrorText(reason, intl);
   }
 
-  /** The dropdown with the parts that stay while it is open; the steps come and go inside it. */
-  function openDropdown(cause?: Event) {
-    const box = element('div', { class: 'auth-dropdown' });
-    const noProviders = element('div', { class: 'auth-error' }, [intl.formatMessage(messages.noProviders)]);
-    const form = element('form', { class: 'auth-form' });
-    form.addEventListener('submit', handleSubmit);
-
+  /** The OAuth buttons and the forms, which stay while the dropdown is open: the first step. */
+  function providersStep(): Step {
     const oauthTitle = element('h5', { class: 'auth-form-title' }, [intl.formatMessage(messages.oauthSource)]);
     const oauth = oauthList(oauthProviders, handleOauthClick);
     if (oauthProviders.length > 0) {
       // ready before the click, which has to open the sign-in window at once
       prepareHandoff();
     }
-    const divider = element('div', {
-      class: 'auth-divider',
-      title: intl.formatMessage(messages.or),
-    });
-    const formTitle = element('h5', { class: 'auth-form-title' }, [formProviders[0] ?? '']);
+    const divider = element('div', { class: 'auth-divider', title: intl.formatMessage(messages.or) });
+    const form = formFields();
+
+    return {
+      nodes(message, footer) {
+        const nodes: Node[] = [];
+        if (oauthProviders.length > 0) {
+          oauth.update();
+          nodes.push(oauthTitle, oauth.root);
+        }
+        if (formProviders.length === 0) {
+          // with a form, its footer shows the error
+          return message && nodes.length > 0 ? [...nodes, footer[0]] : nodes;
+        }
+        if (nodes.length > 0) {
+          nodes.push(divider);
+        }
+        return [...nodes, ...form.nodes(), ...footer];
+      },
+    };
+  }
+
+  /** The anonymous and email forms: one set of fields under the tabs, with the address on the email tab. */
+  function formFields() {
+    const title = element('h5', { class: 'auth-form-title' }, [formProviders[0] ?? '']);
     const tabs = element('div', { class: 'auth-tabs' });
     const radios = formProviders.map((provider) => {
       const radio = element('input', {
@@ -175,11 +178,107 @@ export function mountSignIn(root: HTMLElement) {
     });
     const stayRow = element('label', { class: 'auth-stay' }, [stayBox, intl.formatMessage(messages.staySignedIn)]);
 
+    return {
+      nodes(): Node[] {
+        const withEmail = view === 'email';
+        for (const { provider, radio } of radios) {
+          radio.checked = provider === view;
+        }
+        nameField.pattern = withEmail ? EMAIL_USERNAME_PATTERN : USERNAME_PATTERN;
+        nameField.title = intl.formatMessage(
+          withEmail ? messages.emailUsernameRestriction : messages.usernameRestriction,
+        );
+        nameField.disabled = loading;
+        if (nameField.value !== username) {
+          nameField.value = username;
+        }
+        emailField.disabled = loading;
+        if (emailField.value !== email) {
+          emailField.value = email;
+        }
+        stayBox.checked = stay;
+        stayBox.disabled = loading;
+        return [radios.length === 1 ? title : tabs, nameRow, ...(withEmail ? [emailRow] : []), stayRow];
+      },
+    };
+  }
+
+  /** The step after the email is sent: the field for its token. */
+  function tokenStep(): Step {
+    const field = textareaElement(
+      {
+        name: 'token',
+        class: 'auth-token-textarea input',
+        placeholder: intl.formatMessage(messages.token),
+        disabled: false,
+      },
+      { onInput: handleTokenInput },
+    );
+    const back = backRow(() => {
+      // the email step, whichever tab the reader came from
+      formView = 'email';
+      resetView();
+      render();
+    }, leave);
+    const row = element('div', { class: 'auth-row' }, [field.textarea]);
+
+    return {
+      nodes(_message, footer) {
+        field.textarea.readOnly = loading;
+        return [back, row, ...footer];
+      },
+      // its input listener measures it after that, and a redraw for anything else leaves the height
+      // the reader dragged it to
+      entered: () => field.resize(),
+    };
+  }
+
+  /** The step that sends the reader to the Telegram bot, with an error and a button of its own. */
+  function telegramStep(): Step {
+    const back = backRow(() => {
+      resetView();
+      render();
+    }, leave);
+    const props = (message: string | null) => ({
+      ...telegramParams,
+      errorMessage: message,
+      onSubmit: handleTelegramSubmit,
+    });
+    const telegram = telegramLink(props(errorText()));
+
+    return {
+      nodes(message) {
+        telegram.update(props(message));
+        return [back, ...telegram.nodes()];
+      },
+    };
+  }
+
+  /** closes the dropdown from the cross, to open on the form again */
+  function leave() {
+    resetView();
+    setShown(false);
+  }
+
+  /** The dropdown with the parts that stay while it is open; the steps come and go inside it. */
+  function openDropdown(cause?: Event) {
+    const box = element('div', { class: 'auth-dropdown' });
+    if (oauthProviders.length === 0 && formProviders.length === 0) {
+      box.append(element('div', { class: 'auth-error' }, [intl.formatMessage(messages.noProviders)]));
+    }
+    const form = element('form', { class: 'auth-form' });
+    form.addEventListener('submit', handleSubmit);
+    box.append(form);
+
     const error = element('div', { class: 'auth-error' });
     const submit = buttonElement({ className: 'auth-submit' });
     submit.type = 'submit';
     const submitLabel = document.createTextNode(intl.formatMessage(messages.submit));
     const spinner = spinnerElement();
+
+    const providers = providersStep();
+    let step = providers;
+    let drawnView: string | undefined;
 
     // only the embedding page may close the dropdown, and only by reporting a click outside the
     // widget. The parent also posts hash, title and theme messages, and extensions post their
@@ -211,170 +310,24 @@ export function mountSignIn(root: HTMLElement) {
     document.addEventListener('click', onClickOutside);
     window.addEventListener('message', onMessage);
     const observer = new ResizeObserver(() => updateIframeHeight(box));
-
-    let token: { row: HTMLElement; field: ReturnType<typeof textareaElement>; measured: boolean } | null = null;
-    let telegram: ReturnType<typeof telegramLink> | null = null;
     let measured = false;
 
-    function makeBackRow() {
-      const back = buttonElement({ className: 'auth-back-button', size: 'xs', kind: 'transparent' });
-      back.append(
-        svgElement(
-          'svg',
-          {
-            class: 'auth-back-arrow',
-            width: '14',
-            height: '14',
-            viewBox: '0 0 14 14',
-            fill: 'none',
-            xmlns: SVG_NS,
-          },
-          [
-            svgElement('path', {
-              d: 'M8.75 3L5 7.25L9 11',
-              stroke: 'currentColor',
-              'stroke-width': '2',
-              'stroke-linecap': 'round',
-              'stroke-linejoin': 'round',
-            }),
-          ],
-        ),
-        intl.formatMessage(messages.back),
-      );
-      back.addEventListener('click', (evt) => {
-        evt.preventDefault();
-        if (view === 'token') {
-          // the email step, whichever tab the reader came from
-          formView = 'email';
-          view = 'email';
-          reason = null;
-        } else {
-          resetView();
-        }
-        render();
-      });
-      const close = element('button', { class: 'auth-close-button', title: intl.formatMessage(messages.close) }, [
-        crossIcon(),
-      ]);
-      close.addEventListener('click', (evt) => {
-        evt.preventDefault();
-        resetView();
-        setShown(false);
-      });
-      const row = element('div', { class: 'auth-row' }, [element('div', { class: 'auth-back' }, [back]), close]);
-      return { row };
-    }
-
-    /** the back and close row of the token or Telegram step */
-    let backParts: ReturnType<typeof makeBackRow> | null = null;
-
     function draw() {
+      const entered = view !== drawnView;
+      if (entered) {
+        drawnView = view;
+        step = view === 'token' ? tokenStep() : view === 'telegram' ? telegramStep() : providers;
+      }
+
       const message = errorText();
-      const hasOAuth = oauthProviders.length > 0;
-      const hasForm = formProviders.length > 0;
-
-      placeChildren(box, !hasOAuth && !hasForm ? [noProviders, form] : [form]);
-
-      const stepWithBack = (view === 'telegram' && telegramParams !== null) || view === 'token';
-      if (stepWithBack && !backParts) {
-        backParts = makeBackRow();
-      } else if (!stepWithBack) {
-        backParts = null;
-      }
-
-      if (view === 'token' && !token) {
-        const field = textareaElement(
-          {
-            name: 'token',
-            class: 'auth-token-textarea input',
-            placeholder: intl.formatMessage(messages.token),
-            disabled: false,
-          },
-          { onInput: handleTokenInput },
-        );
-        token = {
-          row: element('div', { class: 'auth-row' }, [field.textarea]),
-          field,
-          measured: false,
-        };
-      } else if (view !== 'token') {
-        token = null;
-      }
-
-      if (view === 'telegram' && telegramParams !== null) {
-        const props = { ...telegramParams, errorMessage: message, onSubmit: handleTelegramSubmit };
-        if (telegram) {
-          telegram.update(props);
-        } else {
-          telegram = telegramLink(props);
-        }
-      } else {
-        telegram = null;
-      }
-
       error.textContent = message ?? '';
       // the button keeps the focus while the form is sent, and handleSubmit ignores a second press
       setUnavailable(submit, loading);
       placeChildren(submit, [loading ? spinner : submitLabel]);
-      const footer = message ? [error, submit] : [submit];
+      placeChildren(form, step.nodes(message, message ? [error, submit] : [submit]));
 
-      let children: Node[];
-      if (telegram && backParts) {
-        children = [backParts.row, ...telegram.nodes()];
-      } else if (token && backParts) {
-        token.field.textarea.readOnly = loading;
-        children = [backParts.row, token.row, ...footer];
-      } else {
-        children = [];
-        if (hasOAuth) {
-          oauth.update();
-          children.push(oauthTitle, oauth.root);
-          // with a form below, its footer shows the error
-          if (message && !hasForm) {
-            children.push(error);
-          }
-        }
-        if (hasOAuth && hasForm) {
-          children.push(divider);
-        }
-        if (hasForm) {
-          if (formProviders.length === 1) {
-            children.push(formTitle);
-          } else {
-            for (const { provider, radio } of radios) {
-              radio.checked = provider === view;
-            }
-            children.push(tabs);
-          }
-          const emailStep = view === 'email';
-          nameField.pattern = emailStep ? EMAIL_USERNAME_PATTERN : USERNAME_PATTERN;
-          nameField.title = intl.formatMessage(
-            emailStep ? messages.emailUsernameRestriction : messages.usernameRestriction,
-          );
-          nameField.disabled = loading;
-          if (nameField.value !== username) {
-            nameField.value = username;
-          }
-          children.push(nameRow);
-          if (emailStep) {
-            emailField.disabled = loading;
-            if (emailField.value !== email) {
-              emailField.value = email;
-            }
-            children.push(emailRow);
-          }
-          stayBox.checked = stay;
-          stayBox.disabled = loading;
-          children.push(stayRow, ...footer);
-        }
-      }
-      placeChildren(form, children);
-
-      // once, when the field is new: its input listener measures it after that, and a redraw for
-      // anything else leaves the height the reader dragged it to
-      if (token && !token.measured) {
-        token.measured = true;
-        token.field.resize();
+      if (entered) {
+        step.entered?.();
       }
       if (!measured) {
         measured = true;
@@ -421,87 +374,7 @@ export function mountSignIn(root: HTMLElement) {
     }
     dropdown?.draw();
 
-    watchToken(view === 'token');
-  }
-
-  /**
-   * The link in the email signs the browser in on a page of its own, and this frame shares that
-   * page's cookies wherever the browser lets it. A new XSRF cookie is the sign it happened:
-   * reading the cookie costs no request, so the user is loaded only once it has changed. A browser
-   * keeps a hidden tab's timers slow, so the check also runs when the reader comes back to it. That
-   * page also tells the open tabs, and then the user is loaded whatever the cookie reads: a browser
-   * may show it to this frame a little later.
-   */
-  function watchToken(on: boolean) {
-    if (!on) {
-      stopWatching?.();
-      stopWatching = null;
-      return;
-    }
-    if (stopWatching) {
-      return;
-    }
-
-    let seen = readXsrfToken(XSRF_COOKIE);
-
-    /** says whether it signed the reader in, which a check that finds that done already did not */
-    async function check(told: boolean): Promise<boolean> {
-      const current = readXsrfToken(XSRF_COOKIE);
-
-      if (verifying || signedIn || (!told && (!current || current === seen))) {
-        return false;
-      }
-
-      const previous = seen;
-      // a cookie that does not lead to a user is not looked at again
-      seen = current;
-      verifying = true;
-
-      try {
-        const user = await getSignedInUser();
-        signedIn = true;
-        // the link in the email signed in the account of the address typed here; a session from
-        // another tab is another account, and the address is not kept for it
-        if (sentTo && user.id === `email_${sha1Hex(sentTo)}`) {
-          persistEmail(sentTo);
-        }
-        signin(user);
-        return true;
-      } catch (e) {
-        // a refusal is the answer for this cookie, and the token from the email still works. A
-        // request that did not get through, on the network or at the rate limit, is made again on
-        // the next check
-        if (!(e instanceof RequestError && (e.code === 401 || e.code === 403))) {
-          seen = previous;
-        }
-        return false;
-      } finally {
-        verifying = false;
-      }
-    }
-
-    /** the check under way, which a notice waits for instead of making a second one beside it */
-    let checking: Promise<boolean> | null = null;
-    const run = (told: boolean) => {
-      checking ??= check(told).finally(() => {
-        checking = null;
-      });
-      return checking;
-    };
-    const look = () => {
-      run(false);
-    };
-
-    const timer = setInterval(look, 1000);
-    document.addEventListener('visibilitychange', look);
-    window.addEventListener('focus', look);
-    const stopTaking = takeSigninFirst(() => run(true));
-    stopWatching = () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', look);
-      window.removeEventListener('focus', look);
-      stopTaking();
-    };
+    byEmail.watchLink(view === 'token');
   }
 
   async function handleOauthClick(evt: MouseEvent) {
@@ -544,38 +417,6 @@ export function mountSignIn(root: HTMLElement) {
   }
 
   /**
-   * A confirmation token signs in once, so a second request with the same one is refused, and
-   * the events that can ask twice come before the form is disabled.
-   */
-  async function verifyToken(value: string) {
-    if (verifying || signedIn) {
-      return;
-    }
-    verifying = true;
-
-    try {
-      let user: User | null;
-      try {
-        user = await verifyEmailSignin(value, tokenStaysSignedIn(value));
-        persistEmail(sentTo);
-      } catch (e) {
-        // a token refused as used may be the one that signed this browser in: its first request
-        // went through and the user was not loaded after it. The session is what tells. It can
-        // also belong to another account signed in from another tab, so the address typed here
-        // is not kept for it
-        user = await getUser();
-        if (user === null) {
-          throw e;
-        }
-      }
-      signedIn = true;
-      signin(user);
-    } finally {
-      verifying = false;
-    }
-  }
-
-  /**
    * Signs in as soon as the field holds a whole token, the way the subscription form does. Text
    * that is not one yet is left alone, since it may still be typed, and the submit button
    * reports it.
@@ -583,7 +424,7 @@ export function mountSignIn(root: HTMLElement) {
   async function handleTokenInput(evt: Event) {
     const value = (evt.currentTarget as HTMLTextAreaElement).value.trim();
 
-    if (verifying) {
+    if (byEmail.confirming()) {
       return;
     }
     reason = null;
@@ -603,7 +444,7 @@ export function mountSignIn(root: HTMLElement) {
     loading = true;
     render();
     try {
-      await verifyToken(value);
+      await byEmail.confirm(value);
     } catch (e) {
       reason = e;
     }
@@ -641,8 +482,7 @@ export function mountSignIn(root: HTMLElement) {
         case 'email': {
           const address = data.get('email') as string;
           const name = (data.get('username') as string).trim();
-          sentTo = address;
-          await emailSignin(address, name, stay);
+          await byEmail.send(address, name, stay);
           view = 'token';
           break;
         }
@@ -653,7 +493,7 @@ export function mountSignIn(root: HTMLElement) {
             reason = invalid;
             break;
           }
-          await verifyToken(value);
+          await byEmail.confirm(value);
           break;
         }
         default:
@@ -674,16 +514,6 @@ export function mountSignIn(root: HTMLElement) {
     reason = null;
     render();
 
-    if (telegramParams === null) {
-      try {
-        telegramParams = await getTelegramSigninParams();
-      } catch (e) {
-        reason = e;
-        render();
-        return;
-      }
-    }
-
     try {
       const user = await verifyTelegramSignin(telegramParams.token);
       signin(user);
@@ -703,10 +533,43 @@ export function mountSignIn(root: HTMLElement) {
       if (destroyed) {
         return;
       }
-      watchToken(false);
+      byEmail.watchLink(false);
       dropdown?.close();
       dropdown = null;
       destroyed = true;
     },
   };
+}
+
+/** The row above the token and Telegram steps: back to the form, and the cross that closes the dropdown. */
+function backRow(onBack: () => void, onClose: () => void): HTMLElement {
+  const back = buttonElement({ className: 'auth-back-button', size: 'xs', kind: 'transparent' });
+  back.append(
+    svgElement(
+      'svg',
+      { class: 'auth-back-arrow', width: '14', height: '14', viewBox: '0 0 14 14', fill: 'none', xmlns: SVG_NS },
+      [
+        svgElement('path', {
+          d: 'M8.75 3L5 7.25L9 11',
+          stroke: 'currentColor',
+          'stroke-width': '2',
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        }),
+      ],
+    ),
+    intl.formatMessage(messages.back),
+  );
+  back.addEventListener('click', (evt) => {
+    evt.preventDefault();
+    onBack();
+  });
+  const close = element('button', { class: 'auth-close-button', title: intl.formatMessage(messages.close) }, [
+    crossIcon(),
+  ]);
+  close.addEventListener('click', (evt) => {
+    evt.preventDefault();
+    onClose();
+  });
+  return element('div', { class: 'auth-row' }, [element('div', { class: 'auth-back' }, [back]), close]);
 }
