@@ -1,6 +1,6 @@
 ---
 worth: maybe
-where: backend/app/store/service/service.go:deleteRemovedPictures
+where: backend/app/store/service/pictures.go:deleteRemovedPictures
 added: 2026-10-29
 ---
 
