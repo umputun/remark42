@@ -110,7 +110,8 @@ func TestA11y_VoteKeepsTheFocus(t *testing.T) {
 
 // TestA11y_SendingClosesTheEmojiList covers the field while a comment is sent with the shortcut: it keeps
 // the focus and is read-only, so no blur closes the emoji list that was open. The send closes it, or a
-// Tab after it puts the old choice into the emptied field
+// Tab after it puts the old choice into the emptied field. Undo, which a read-only field reports as input,
+// does not open it again
 func TestA11y_SendingClosesTheEmojiList(t *testing.T) {
 	t.Parallel()
 
@@ -125,12 +126,19 @@ func TestA11y_SendingClosesTheEmojiList(t *testing.T) {
 	require.NoError(t, field.Click())
 	require.NoError(t, field.PressSequentially(marker+" :smi"))
 	waitVisible(t, form.Locator(`[role="option"]`).First())
+	release := holdRequests(t, page, "**/api/v1/comment?**")
 	// the shortcut the list leaves alone: Command on a Mac, where it takes Control for its own moves
 	require.NoError(t, field.Press("ControlOrMeta+Enter"))
+	waitHidden(t, form.Locator(`[role="option"]`).First(), "the emoji list stayed open while the comment was sent")
+	require.NoError(t, field.Press("ControlOrMeta+z"))
+	n, err := form.Locator(`[role="option"]`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "undo opened the emoji list while the comment was sent")
+	release()
 	waitVisible(t, comment(frame, marker))
 
 	waitFocused(t, frame, "textarea:", "sending took the focus off the field")
-	n, err := form.Locator(`[role="option"]`).Count()
+	n, err = form.Locator(`[role="option"]`).Count()
 	require.NoError(t, err)
 	assert.Zero(t, n, "the emoji list stayed open over the sent comment")
 	require.NoError(t, page.Keyboard().Press("Tab"))

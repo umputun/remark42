@@ -854,6 +854,49 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 		assert.Equal(t, during, draft(t), "the draft and the text differ after the second upload failed")
 	})
 
+	t.Run("undo during an upload leaves the draft and the errors as they were", func(t *testing.T) {
+		unblock := refuseUploads(t, 0)
+		tooBig := filepath.Join(t.TempDir(), "big.png")
+		require.NoError(t, os.WriteFile(tooBig, make([]byte, 6*1024*1024), 0o600))
+		written := "undone during the upload " + runID
+		require.NoError(t, textarea.Fill(""))
+		// typed, which gives the browser something to undo
+		require.NoError(t, textarea.PressSequentially(written))
+		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles([]string{tooBig, path}))
+
+		alerts := form.Locator(`p[role="alert"]`)
+		waitVisible(t, alerts.Filter(playwright.LocatorFilterOptions{HasText: "big.png"}))
+		eventually(t, waitTimeout, "the second image never started", func() bool {
+			v, verr := textarea.InputValue()
+			return verr == nil && strings.Contains(v, "]()")
+		})
+		during, err := textarea.InputValue()
+		require.NoError(t, err)
+
+		require.NoError(t, textarea.Press("ControlOrMeta+z"))
+		after, err := textarea.InputValue()
+		require.NoError(t, err)
+		assert.Equal(t, during, after, "undo changed the text the placeholder waits in")
+		assert.Equal(t, written, draft(t), "the draft saved during an upload holds its placeholder")
+		n, err := alerts.Count()
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "the error of the image that was refused went before the reader changed the text")
+
+		unblock()
+		waitVisible(t, alerts.Filter(playwright.LocatorFilterOptions{HasText: "pixel.png"}))
+		// the errors are read once the form is free again, as the end of the upload must not take them away
+		eventually(t, waitTimeout, "the field stayed read-only after the upload", func() bool {
+			editable, eerr := textarea.IsEditable(playwright.LocatorIsEditableOptions{
+				Timeout: new(float64(pollTimeout.Milliseconds())),
+			})
+			return eerr == nil && editable
+		})
+		n, err = alerts.Count()
+		require.NoError(t, err)
+		assert.Equal(t, 2, n, "the errors of both images have to stay until the reader changes the text")
+		waitValue(t, textarea, written, "the text after the second image was refused")
+	})
+
 	t.Run("a reload during an upload brings back what was written", func(t *testing.T) {
 		holdRequests(t, page, "**/api/v1/picture**")
 		written := "left during the upload " + runID
