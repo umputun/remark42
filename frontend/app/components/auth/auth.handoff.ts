@@ -14,7 +14,7 @@ import { BASE_URL } from '../../common/constants.config.ts';
 import { probeSignedInUser } from '../../common/fetcher.ts';
 import { forgetToken, framedHeaders } from '../../common/session.ts';
 import type { User } from '../../common/types.ts';
-import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
+import { RequestError } from '../../utils/errorUtils.ts';
 
 /** What the start page posts to the frame, and what the frame answers it with */
 export const HANDOFF_MESSAGE = 'remark42-handoff';
@@ -134,7 +134,7 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What a sign-in fails with when nothing more is known: the reader sees the general message */
 export function generalError(status?: number): RequestError {
-  return new RequestError(errorMessages[0].defaultMessage as string, 0, status);
+  return new RequestError(0, status);
 }
 
 /** What a newer click makes of the attempt before it; nobody is shown this */

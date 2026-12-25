@@ -4,7 +4,7 @@
 
 import { getUser } from '../../common/api.ts';
 import type { User } from '../../common/types.ts';
-import { errorMessages, RequestError } from '../../utils/errorUtils.ts';
+import { RequestError } from '../../utils/errorUtils.ts';
 import {
   cancelHandoff,
   completeHandoff,
@@ -43,7 +43,7 @@ export function oauthSignin(url: string): Promise<User | null> {
 
   // a browser that blocks the window says so with null, or with a window closed from the start
   if (!popup || popup.closed) {
-    return Promise.reject(new RequestError('The sign-in window was blocked', POPUP_BLOCKED));
+    return Promise.reject(new RequestError(POPUP_BLOCKED));
   }
   attempt = { popup, verifier: start && pair ? pair.verifier : null, txn: null, handedOver: false };
 
@@ -138,8 +138,7 @@ function waitForUser(): Promise<User> {
     // /auth/status, and /api/v1/user once signed in, for the life of the page
     const giveUp = setTimeout(() => {
       stop();
-      // with a code, which the panel shows in the reader's language
-      reject(new RequestError('Timed out waiting for the authorization window', 0));
+      reject(generalError());
     }, GIVE_UP_MS);
 
     document.addEventListener('visibilitychange', lookAtWindow);
@@ -166,7 +165,7 @@ function withCode(e: unknown): RequestError {
     return e;
   }
   if (e instanceof TypeError) {
-    return new RequestError(errorMessages['fetch-error'].defaultMessage as string, 'fetch-error');
+    return new RequestError('fetch-error');
   }
   return generalError();
 }

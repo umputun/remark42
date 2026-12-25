@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
+import { RequestError } from '../utils/errorUtils.ts';
 import { apiFetcher, probeSignedInUser } from './fetcher.ts';
 import { JWT_HEADER, PARTITIONED_COOKIE_HEADER, XSRF_HEADER } from './fetcher-core.ts';
 import { dropSession, EMBEDDED_XSRF_COOKIE, JWT_HEADER_MARGIN_MS, XSRF_COOKIE } from './session.ts';
@@ -322,6 +323,47 @@ describe('a request that gets no answer', () => {
     it(`is a lost connection when the browser says "${wording}"`, async () => {
       globalThis.fetch = () => Promise.reject(new TypeError(wording));
       await assert.rejects(apiFetcher.get('/anything'), { code: 'fetch-error' });
+    });
+  }
+});
+
+describe('a refused request', () => {
+  const html = '<html><body>Bad Gateway</body></html>';
+  const cases: Array<[what: string, status: number, body: string, expected: Record<string, unknown>]> = [
+    [
+      'the code of the body, when it has a message',
+      403,
+      '{"code":7,"error":"rejected","details":"user blocked"}',
+      { code: 7, body: { code: 7, error: 'rejected', details: 'user blocked' } },
+    ],
+    ['the status, when the body is no JSON', 403, html, { code: 403, body: undefined }],
+    [
+      'the status, when the code of the body says nothing',
+      500,
+      '{"code":0,"error":"failed"}',
+      { code: 500, body: { code: 0, error: 'failed' } },
+    ],
+    [
+      'the text of the body and no code, when neither has a message',
+      400,
+      '{"error":"invalid address"}',
+      { code: 0, body: { error: 'invalid address' } },
+    ],
+    ['no code, when a page of a gateway answers', 502, html, { code: 0, body: undefined }],
+    ['no code, when the body is null', 502, 'null', { code: 0, body: undefined }],
+    ['no code, when the body is a JSON string', 502, '"down"', { code: 0, body: undefined }],
+    ['no code, when the body is empty', 404, '', { code: 0, body: undefined }],
+  ];
+
+  for (const [what, status, body, expected] of cases) {
+    it(`rejects with ${what}`, async () => {
+      globalThis.fetch = () => Promise.resolve(new Response(body, { status }));
+
+      await assert.rejects(apiFetcher.get('/anything'), (error: unknown) => {
+        assert.ok(error instanceof RequestError);
+        assert.deepEqual({ code: error.code, status: error.status, body: error.body }, { status, ...expected });
+        return true;
+      });
     });
   }
 });

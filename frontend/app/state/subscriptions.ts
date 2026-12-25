@@ -6,6 +6,7 @@
 
 import { emailVerificationForSubscribe, telegramCurrentSubscribtion, telegramSubscribe } from '../common/api.ts';
 import type { User } from '../common/types.ts';
+import { RequestError } from '../utils/errorUtils.ts';
 import { sameAddress, watchConfirmation } from './confirmation-watch.ts';
 import { state } from './state.ts';
 import { setUserSubscribed } from './user.ts';
@@ -20,7 +21,7 @@ const TELEGRAM_LINK_LIFETIME = 10 * 60 * 1000;
 export type TelegramLink = { token: string; bot: string; expires: number };
 
 /** whether the server refused because the reader is subscribed: the status says so, whatever code picks the message */
-const isSubscribedAlready = (err: unknown) => (err as { status?: number } | null)?.status === 409;
+const isSubscribedAlready = (err: unknown) => err instanceof RequestError && err.status === 409;
 
 /** @returns whether the address is subscribed now, was before, or has to be confirmed by the link sent to it */
 export async function subscribeByEmail(address: string): Promise<'subscribed' | 'already' | 'unconfirmed'> {

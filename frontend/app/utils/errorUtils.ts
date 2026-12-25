@@ -121,7 +121,8 @@ export const errorMessages = defineMessages<string | number>({
   },
 });
 
-export type FetcherError = string | ApiError | RequestError | unknown;
+/** the message of a code, and the general one for a code that has none of its own */
+const messageOf = (code: number | string) => errorMessages[code] ?? errorMessages[0];
 
 /**
  * Returns the backend's error code from a JSON error body, when the catalogue has a message of its
@@ -146,18 +147,9 @@ export function backendErrorCode(body: unknown): number | undefined {
   return code;
 }
 
-export function extractErrorMessageFromResponse(response: FetcherError, intl: IntlShape): string {
-  if (typeof response === 'string') {
-    return response;
-  }
-
-  // a code with no entry falls back instead of indexing to undefined: this is the error path, so
-  // a throw here replaces whatever went wrong with nothing at all for the reader
-  if (response instanceof RequestError) {
-    return intl.formatMessage(errorMessages[response.code] ?? errorMessages[0]);
-  }
-
-  return intl.formatMessage(errorMessages[backendErrorCode(response) ?? 0]);
+/** What went wrong, in the reader's language: by the code of a failed request, and in general words for anything else */
+export function extractErrorMessageFromResponse(error: unknown, intl: IntlShape): string {
+  return intl.formatMessage(messageOf(error instanceof RequestError ? error.code : 0));
 }
 
 /** returns the body if it has the shape of the backend's error response, undefined otherwise */
@@ -169,20 +161,26 @@ export function asApiError(body: unknown): ApiError | undefined {
   return body as ApiError;
 }
 
+/**
+ * What a request rejects with when it gets no answer or an error status, whatever the body. Its
+ * `message` is the English text of the code, for the console and for a page with no catalogue; the
+ * widget shows extractErrorMessageFromResponse
+ */
 export class RequestError extends Error {
-  /** the catalogue key the message is looked up by: a backend error code, an HTTP status or `fetch-error` */
+  /**
+   * the catalogue key the message is looked up by: a backend error code, an HTTP status, `fetch-error`,
+   * or 0 when neither the body nor the status has a message
+   */
   code: number | string;
-  error: string;
   /** the HTTP status of the response, absent when there was no response */
   status?: number;
   /** the error body the backend sent, absent when it sent none */
   body?: ApiError;
 
-  constructor(message: string, code: number | string, status?: number, body?: ApiError) {
-    super(message);
+  constructor(code: number | string, status?: number, body?: ApiError) {
+    super(messageOf(code).defaultMessage);
 
     this.code = code;
-    this.error = message;
     this.status = status;
     this.body = body;
   }

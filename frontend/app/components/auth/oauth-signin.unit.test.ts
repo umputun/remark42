@@ -317,11 +317,12 @@ describe('oauthSignin with the handoff', () => {
     // the provider cut the popup off, so it reads as closed while the reader is still signing in
     popupClosed = true;
     window.dispatchEvent(new Event('focus'));
-    await advance(5 * 60 * 1000);
-    const { error } = await ended(pending);
-    assert.match(String(error), /authorization window/);
+    // it waits for the popup to its deadline, and only that ends it
+    await advance(5 * 60 * 1000 - 1);
+    assert.equal(pending.done, false);
+    await advance(1);
     // the code is what the panel shows a message for
-    assert.equal((error as { code?: unknown }).code, 0);
+    assert.equal(((await ended(pending)).error as { code?: unknown }).code, 0);
 
     assert.equal(calls('/auth/status'), 0);
     assert.equal(calls('/api/v1/user'), 0);
@@ -679,10 +680,7 @@ describe('oauthSignin with the handoff', () => {
     const pending = signin();
     postFromPopup({ type: HANDOFF_MESSAGE, txn });
 
-    assert.equal(
-      ((await ended(pending)).error as { error?: unknown }).error,
-      'Something went wrong. Please try again a bit later.',
-    );
+    assert.equal(((await ended(pending)).error as { code?: unknown }).code, 0);
   });
 
   it('closes the popup only once the frame is signed in', async () => {
