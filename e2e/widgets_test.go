@@ -345,6 +345,33 @@ func TestWidgets_LegacyJSURLLoadsAsAClassicScript(t *testing.T) {
 	waitText(t, counter, want, "the legacy counter.js url never filled the counter")
 }
 
+// TestWidgets_CounterIgnoresTheFragmentOfThePage covers a page opened by a link to a comment that passes its own address
+// as the url: the comments are stored under the address without the fragment, and are counted under it too
+func TestWidgets_CounterIgnoresTheFragmentOfThePage(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	poster := newPage(t)
+	frame := openThread(t, poster)
+	signInAnon(t, poster, frame, "fragmenttester")
+	postComment(t, frame, "fragment "+runID)
+
+	page := newPage(t)
+	_, err := page.Goto(baseURL + "/web/privacy.html")
+	require.NoError(t, err)
+	_, err = page.Evaluate(`([host, url]) => {
+		window.remark_config = { host, site_id: 'remark', url };
+		const node = document.createElement('span');
+		node.className = 'remark42__counter';
+		document.body.appendChild(node);
+	}`, []any{baseURL, thread + "#remark42__comment-1"})
+	require.NoError(t, err)
+	_, err = page.AddScriptTag(playwright.PageAddScriptTagOptions{URL: new(baseURL + "/web/counter.js")})
+	require.NoError(t, err)
+
+	waitText(t, page.Locator(".remark42__counter"), "1", "the counter did not count the comments of the page")
+}
+
 // commentCount asks the API what the counter should be showing
 func commentCount(t *testing.T, page playwright.Page, url string) int {
 	t.Helper()
