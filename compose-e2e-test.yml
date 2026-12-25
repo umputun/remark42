@@ -142,8 +142,8 @@ services:
       - ADMIN_EDIT=true
       # email auth, because its user id is the only one that can be written down ahead of time.
       # the dev provider's port is fixed at 8084 and cannot be published twice, and the anonymous
-      # id is hashed from the name AND the client address (server.go:1220), which differs between
-      # a laptop and a runner, so an id pinned here would make an admin of nobody on CI.
+      # id is hashed from the name AND the client address (anonymousUserID in server_auth.go), which
+      # differs between a laptop and a runner, so an id pinned here would make an admin of nobody on CI.
       # the email id is sha1 of the address alone (go-pkgz/auth provider/verify.go:92), so this is
       # email_$(printf adminedit@example.com | shasum) and the test signs in as that address
       - AUTH_EMAIL_ENABLE=true
