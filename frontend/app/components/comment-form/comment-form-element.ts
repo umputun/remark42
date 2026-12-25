@@ -314,10 +314,17 @@ export function mountCommentForm(
       return;
     }
     setState({ isErrorShown: false, errorMessage: null, text });
+    // an answer about a text that was changed or sent meanwhile is of no use
     fetchPreview(text)
-      .then((preview) => setState({ preview }))
+      .then((preview) => {
+        if (state.text === text) {
+          setState({ preview });
+        }
+      })
       .catch((err) => {
-        setState({ isErrorShown: true, errorMessage: extractErrorMessageFromResponse(err, intl) });
+        if (state.text === text) {
+          setState({ isErrorShown: true, errorMessage: extractErrorMessageFromResponse(err, intl) });
+        }
       });
   }
 
