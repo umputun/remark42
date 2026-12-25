@@ -18,7 +18,7 @@ import { requestEmailSubscription } from '../../../common/subscription-requests.
 import { awaitConfirmation } from '../../../state/email-confirmation.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
-import { getPersistedEmail, isCompleteToken } from '../../auth/auth.utils.ts';
+import { isCompleteToken, signInAddress } from '../../auth/auth.utils.ts';
 import { buttonElement } from '../../button/button-element.ts';
 import { inputElement } from '../../input/input-element.ts';
 import { preloaderElement } from '../../preloader-element.ts';
@@ -54,7 +54,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   let user = initial;
   let step: Step = user?.email_subscription ? 'subscribed' : 'email';
   let token = '';
-  let address = getPersistedEmail();
+  let address = signInAddress(initial);
   let loading = false;
   let error: string | null = null;
   let justSubscribed = false;

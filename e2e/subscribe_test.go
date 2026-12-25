@@ -315,6 +315,37 @@ func TestSubscribe_ConfirmByLink(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status, "could not clear the subscription: %s", body)
 }
 
+// TestSubscribe_PanelGoesWithItsReader covers an account that replaces another with no sign-out between them, by the
+// link of a sign-in email opened in another tab. The open panel was the reader's before: it holds their address, and
+// the server refuses anybody else the token sent there
+func TestSubscribe_PanelGoesWithItsReader(t *testing.T) {
+	t.Parallel()
+
+	address := func(name string) string { return fmt.Sprintf("%s-%s-%d@example.com", name, runID, os.Getpid()) }
+	asking := newPage(t)
+	link := signInLink(t, requestSignInEmail(t, openThread(t, asking), "panelsecond", address("panel-second")), baseURL)
+
+	page := newPageInContextOf(t, asking)
+	frame := openThread(t, page)
+	require.NoError(t, asking.Close())
+	signInEmail(t, page, frame, "panelfirst", address("panel-first"))
+	frame, email := openEmailStep(t, page)
+	held, err := email.InputValue()
+	require.NoError(t, err)
+	require.Equal(t, address("panel-first"), held, "the panel does not start with the address its reader signed in with")
+
+	pressSignIn(t, openAsMailClient(t, page.Context(), link))
+	waitText(t, frame.Locator(`[title="Open your profile"]`), "panelsecond", "the page still shows the reader before")
+	waitHidden(t, email, "the panel of the reader before is still open")
+
+	// opened again on the same page, with nothing loaded anew
+	require.NoError(t, frame.Locator(`[title="Subscribe by email"]`).Click())
+	waitVisible(t, email)
+	held, err = email.InputValue()
+	require.NoError(t, err)
+	assert.Empty(t, held, "the panel offers the address of the reader before")
+}
+
 // openEmailStep clears the dev user's email subscription, reloads, opens the subscription panel and
 // returns the frame with the panel's email field.
 //
