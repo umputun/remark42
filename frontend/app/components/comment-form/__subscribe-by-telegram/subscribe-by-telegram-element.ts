@@ -5,12 +5,12 @@
 // panel, or reloading the page, does not ask for a new link while the server still keeps the old one.
 
 import { readStored, type SessionStore, writeStored } from '../../../hooks/session-storage.ts';
-import { telegramCurrentSubscribtion, telegramUnsubcribe } from '../../../common/api.ts';
+import { telegramUnsubcribe } from '../../../common/api.ts';
 import { deadlineTimer } from '../../../common/deadline-timer.ts';
 import { element, placeChildren } from '../../../common/dom.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
 import { siteId } from '../../../common/settings.ts';
-import { requestTelegramLink, type TelegramLink } from '../../../common/subscription-requests.ts';
+import { checkTelegramLink, requestTelegramLink, type TelegramLink } from '../../../state/subscriptions.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { buttonElement } from '../../button/button-element.ts';
@@ -115,9 +115,6 @@ function telegramForm(slot: HTMLElement, user: User | null) {
   function setStep(next: Step) {
     step = next;
     writeStored(storage, stepKey, step);
-    if (next !== 'initial') {
-      setUserSubscribed(user?.id, 'telegram', next === 'subscribed');
-    }
   }
 
   function setLink(next: TelegramLink | null) {
@@ -168,7 +165,7 @@ function telegramForm(slot: HTMLElement, user: User | null) {
     }
     try {
       const link = await requestTelegramLink();
-      // the line under the form says so even when the panel was closed meanwhile
+      // kept for the next time the panel opens, even when it was closed meanwhile
       if (!link) {
         setStep('subscribed');
         return false;
@@ -199,12 +196,10 @@ function telegramForm(slot: HTMLElement, user: User | null) {
     const { token } = telegram;
     loading = true;
     render();
-    telegramCurrentSubscribtion({ token })
-      .then(({ updated }) => {
+    checkTelegramLink(telegram)
+      .then(() => {
         error = null;
-        if (updated) {
-          setStep('subscribed');
-        }
+        setStep('subscribed');
       })
       .catch((err) => {
         // a refusal of a link that has been replaced meanwhile says nothing about the one on screen
@@ -225,6 +220,7 @@ function telegramForm(slot: HTMLElement, user: User | null) {
       await telegramUnsubcribe();
       error = null;
       setStep('unsubscribed');
+      setUserSubscribed(user?.id, 'telegram', false);
     } catch (err) {
       error = extractErrorMessageFromResponse(err, intl);
     } finally {

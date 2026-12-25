@@ -7,22 +7,21 @@
 // here by the comment's id and survive that. The watch for the link in the email outlives the box:
 // a reader who closes it, or posts again, and then opens the link is still marked subscribed.
 
-import { telegramCurrentSubscribtion } from '../../common/api.ts';
 import { element, placeChildren, setUnavailable, SVG_NS, svgElement } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { replyChannels } from '../../common/reply-channels.ts';
-import {
-  requestEmailSubscription,
-  requestTelegramLink,
-  type TelegramLink,
-} from '../../common/subscription-requests.ts';
 import type { User } from '../../common/types.ts';
-import { awaitConfirmation } from '../../state/email-confirmation.ts';
-import { setUserSubscribed } from '../../state/user.ts';
+import {
+  checkTelegramLink,
+  EMAIL,
+  requestTelegramLink,
+  subscribeByEmail,
+  type TelegramLink,
+} from '../../state/subscriptions.ts';
 import { extractErrorMessageFromResponse } from '../../utils/errorUtils.ts';
 import { signInAddress } from '../auth/auth.utils.ts';
 import { buttonElement } from '../button/button-element.ts';
-import { EMAIL, messages as emailMessages } from '../comment-form/__subscribe-by-email/subscribe-by-email-element.ts';
+import { messages as emailMessages } from '../comment-form/__subscribe-by-email/subscribe-by-email-element.ts';
 import { inputElement } from '../input/input-element.ts';
 import { preloaderElement } from '../preloader-element.ts';
 import { telegramLink } from '../telegram/telegram-link-element.ts';
@@ -74,8 +73,6 @@ export function mountSubscriptionOffer(
   { onClose, onDecline }: SubscriptionOfferHandlers,
 ) {
   let props = initial;
-  // the box goes when another account signs in, and an answer still on its way is about this one
-  const reader = initial.user?.id;
   if (kept?.id !== props.id) {
     kept = { id: props.id, step: 'offer', address: '', typing: false, channel: 'email' };
   }
@@ -137,7 +134,7 @@ export function mountSubscriptionOffer(
   const form = element('form', { class: 'subscription-offer-row' });
   form.addEventListener('submit', (evt) => {
     evt.preventDefault();
-    void subscribeByEmail();
+    void sendAddress();
   });
   const addressField = inputElement(
     { className: 'subscription-offer-address', type: 'email' },
@@ -374,12 +371,10 @@ export function mountSubscriptionOffer(
   function done(channel: 'email' | 'telegram') {
     box.channel = channel;
     box.step = 'done';
-    // the state draws the widget again, the box with it
-    setUserSubscribed(reader, channel, true);
     render();
   }
 
-  async function subscribeByEmail() {
+  async function sendAddress() {
     const known = signInAddress(props.user);
     const oneClick = Boolean(known) && !box.typing;
     const address = oneClick ? known : box.address.trim();
@@ -393,15 +388,11 @@ export function mountSubscriptionOffer(
     error = null;
     render();
     try {
-      const subscribed = await requestEmailSubscription(address) !== 'unconfirmed';
-      if (subscribed) {
-        // the reader is subscribed whether or not the box is still there to say so
-        setUserSubscribed(reader, 'email', true);
-      } else {
+      const subscribed = await subscribeByEmail(address) !== 'unconfirmed';
+      if (!subscribed) {
         // the address needs confirming after all, the one this browser holds included
         box.typing = true;
         box.step = 'sent';
-        awaitConfirmation(address, reader);
       }
       if (destroyed) {
         return;
@@ -431,10 +422,6 @@ export function mountSubscriptionOffer(
     const from = box.step;
     try {
       const answer = await requestTelegramLink();
-      if (!answer) {
-        // the reader is subscribed whether or not the box is still there to say so
-        setUserSubscribed(reader, 'telegram', true);
-      }
       // a box drawn after this one shares its step, so a late answer leaves that alone
       if (destroyed) {
         return;
@@ -466,18 +453,13 @@ export function mountSubscriptionOffer(
       void openTelegram();
       return;
     }
-    const { token } = telegram;
     loading = true;
     render();
-    telegramCurrentSubscribtion({ token })
-      .then(({ updated }) => {
+    checkTelegramLink(telegram)
+      .then(() => {
         loading = false;
         error = null;
-        if (updated) {
-          done('telegram');
-        } else {
-          render();
-        }
+        done('telegram');
       })
       .catch((err) => {
         loading = false;

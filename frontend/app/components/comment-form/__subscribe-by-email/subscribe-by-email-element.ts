@@ -2,9 +2,9 @@
 // the token the email carries, and shows the subscription with a way to end it.
 //
 // The link in the email confirms the subscription from another tab or another device. While the form
-// waits for the token, state/email-confirmation.ts asks whether that has happened and keeps asking
-// after the panel goes, as a reply form does once the reply is sent; the form follows the reader's
-// state. After an unsubscribe the form asks itself, as confirmation-watch.ts does.
+// waits for the token, state/subscriptions.ts asks whether that has happened and keeps asking after
+// the panel goes, as a reply form does once the reply is sent; the form follows the reader's state.
+// After an unsubscribe the form asks itself, with the same watch.
 
 import {
   emailConfirmationForSubscribe,
@@ -14,8 +14,8 @@ import {
 import { element, FOCUSABLE, focusLost, placeChildren, setUnavailable } from '../../../common/dom.ts';
 import { isJwtExpired } from '../../../common/fetcher-core.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
-import { requestEmailSubscription } from '../../../common/subscription-requests.ts';
-import { awaitConfirmation } from '../../../state/email-confirmation.ts';
+import { watchConfirmation } from '../../../state/confirmation-watch.ts';
+import { EMAIL, subscribeByEmail } from '../../../state/subscriptions.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { isCompleteToken, signInAddress } from '../../auth/auth.utils.ts';
@@ -24,11 +24,8 @@ import { inputElement } from '../../input/input-element.ts';
 import { preloaderElement } from '../../preloader-element.ts';
 import { textareaElement } from '../../textarea-element.ts';
 import { subscriptionDropdown } from '../subscription-dropdown.ts';
-import { watchConfirmation } from './confirmation-watch.ts';
 import type { User } from '../../../common/types.ts';
 import type { DropdownControl } from '../../dropdown/dropdown-element.ts';
-
-export const EMAIL = /[^@]+@[^.]+\..+/;
 
 type Step = 'email' | 'token' | 'subscribed' | 'unsubscribed';
 
@@ -193,8 +190,9 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   }
 
   /**
-   * shows the subscription. The step goes first: the change of the reader draws the form through update(), which
-   * takes a subscription that comes while the form still asks for one to be new
+   * shows the subscription. The change of the reader draws the form through update(), which takes a subscription that
+   * comes while the form still asks for one to be new. So the step goes before the change made here, and for an address
+   * just sent, whose answer has changed the reader already, this puts that drawing right before the browser paints it
    *
    * @param isNew  the reader has just made it, and did not have it before
    */
@@ -258,15 +256,12 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     render();
     try {
       if (sending === 'email') {
-        const answer = await requestEmailSubscription(address);
+        const answer = await subscribeByEmail(address);
         if (answer !== 'unconfirmed') {
           showSubscription(answer === 'subscribed');
         } else {
           token = '';
           step = 'token';
-          // started here and not when the step is drawn: a panel closed before the answer came draws
-          // nothing, and the reader may still open the link
-          awaitConfirmation(address, reader);
         }
       } else if (sending === 'token') {
         await emailConfirmationForSubscribe(currentToken);
