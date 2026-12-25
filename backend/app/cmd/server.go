@@ -328,14 +328,13 @@ type serverApp struct {
 	backupGuard   migrator.SiteGuard // keeps automatic backups from running during an import or remap
 	devAuth       *provider.DevAuthServer
 	dataService   *service.DataStore
-	avatarStore   avatar.Store
 	notifyService *notify.Service
 	imageService  *image.Service
 	authenticator *auth.Service
 	terminated    chan struct{}
 
-	authRefreshCache *authRefreshCache // stored only to close it properly on shutdown
-	confirmations    io.Closer         // the redis connection of the email confirmations, nil without one
+	authRefreshCache *authRefreshCache // for the tests, the authenticator has its own reference
+	opened           []openedResource  // closed by run on shutdown, in this order
 }
 
 // clearSecretEnv removes secrets from the environment once the flags are parsed. The webhook headers,
@@ -549,25 +548,32 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	dataService.RestrictSameIPVotes.Enabled = s.RestrictVoteIP
 	dataService.RestrictSameIPVotes.Duration = s.DurationVoteIP
 
-	// from here on a failed setup closes what it has opened
-	opened := []io.Closer{dataService}
-	defer func() { closeIfFailed(err, opened) }()
-
-	loadingCache, err := s.makeCache()
-	if err != nil {
-		return nil, fmt.Errorf("failed to make cache: %w", err)
-	}
-	opened = append(opened, loadingCache) // closes the redis connection of the redis_pub_sub cache
+	// everything opened from here on goes into this list: run closes it on shutdown, a failed setup does so at once
+	opened := []openedResource{{"data store", dataService}}
+	defer func() {
+		if err != nil {
+			closeAll(opened)
+		}
+	}()
 
 	avatarStore, err := s.makeAvatarStore()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make avatar store: %w", err)
 	}
-	opened = append(opened, avatarStore)
+	opened = append(opened, openedResource{"avatar store", avatarStore})
+
+	loadingCache, err := s.makeCache()
+	if err != nil {
+		return nil, fmt.Errorf("failed to make cache: %w", err)
+	}
+	opened = append(opened, openedResource{"rest server cache", loadingCache}) // and the redis connection of redis_pub_sub
+
 	refreshCache := newAuthRefreshCache()
-	opened = append(opened, refreshCache)
+	opened = append(opened, openedResource{"auth authRefreshCache", refreshCache})
 	confirmations, confirmationsCloser := s.makeConfirmations()
-	opened = append(opened, confirmationsCloser)
+	if confirmationsCloser != nil {
+		opened = append(opened, openedResource{"the email confirmations store", confirmationsCloser})
+	}
 	authenticator := s.getAuthenticator(dataService, avatarStore, adminStore, refreshCache, confirmations)
 
 	// telegram auth requires the TelegramAPI listener started below
@@ -690,13 +696,12 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		backupGuard:      migr,
 		devAuth:          devAuth,
 		dataService:      dataService,
-		avatarStore:      avatarStore,
 		notifyService:    notifyService,
 		imageService:     imageService,
 		authenticator:    authenticator,
 		terminated:       make(chan struct{}),
 		authRefreshCache: refreshCache,
-		confirmations:    confirmationsCloser,
+		opened:           opened,
 	}, nil
 }
 
@@ -776,23 +781,7 @@ func (a *serverApp) run(ctx context.Context) error {
 	minuteCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	a.imageService.Close(minuteCtx)
-	if e := a.dataService.Close(); e != nil {
-		log.Printf("[WARN] failed to close data store, %s", e)
-	}
-	if e := a.avatarStore.Close(); e != nil {
-		log.Printf("[WARN] failed to close avatar store, %s", e)
-	}
-	if e := a.restSrv.Cache.Close(); e != nil {
-		log.Printf("[WARN] failed to close rest server cache, %s", e)
-	}
-	if e := a.authRefreshCache.Close(); e != nil {
-		log.Printf("[WARN] failed to close auth authRefreshCache, %s", e)
-	}
-	if a.confirmations != nil {
-		if e := a.confirmations.Close(); e != nil {
-			log.Printf("[WARN] failed to close the email confirmations store, %s", e)
-		}
-	}
+	closeAll(a.opened)
 	a.notifyService.Close()
 
 	close(a.terminated)
@@ -1098,14 +1087,17 @@ func (s *ServerCommand) makeAdminStore() (admin.Store, error) {
 	}
 }
 
-// closeIfFailed closes the opened resources, skipping nil ones, when the setup has failed
-func closeIfFailed(err error, opened []io.Closer) {
-	if err == nil {
-		return
-	}
-	for _, c := range opened {
-		if c != nil {
-			_ = c.Close()
+// openedResource is a store, a cache or a connection the server has opened and has to close
+type openedResource struct {
+	name string // for the log
+	io.Closer
+}
+
+// closeAll closes the resources in the order of the list; one that fails is logged and the rest are still closed
+func closeAll(opened []openedResource) {
+	for _, r := range opened {
+		if err := r.Close(); err != nil {
+			log.Printf("[WARN] failed to close %s, %s", r.name, err)
 		}
 	}
 }

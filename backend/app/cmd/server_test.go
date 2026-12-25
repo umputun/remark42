@@ -38,6 +38,7 @@ import (
 	"github.com/go-pkgz/auth/v2/avatar"
 	"github.com/go-pkgz/auth/v2/token"
 	"github.com/jessevdk/go-flags"
+	bolt "go.etcd.io/bbolt"
 	"go.uber.org/goleak"
 
 	cache "github.com/go-pkgz/lcw/v2"
@@ -263,7 +264,7 @@ func TestServerApp_Failed(t *testing.T) {
 		{name: "wrong store type", args: []string{"--backup=" + tmp}, storeType: "blah",
 			err: "failed to make data store engine: unsupported store type blah"},
 		{name: "wrong redis location", args: []string{"--store.bolt.path=" + tmp, "--backup=" + tmp, "--image.fs.path=" + tmp,
-			"--cache.type=redis_pub_sub", "--cache.redis_addr=wrong_address"},
+			"--avatar.fs.path=" + tmp, "--cache.type=redis_pub_sub", "--cache.redis_addr=wrong_address"},
 			err: "failed to make cache: cache backend initialization, redis PubSub initialisation: " +
 				"problem subscribing to channel remark42-cache on address wrong_address: " +
 				"dial tcp: address wrong_address: missing port in address"},
@@ -1291,6 +1292,58 @@ func TestServerApp_ClearSecretEnv(t *testing.T) {
 	t.Setenv("NOTIFY_WEBHOOK_HEADERS", " ")
 	require.NotPanics(t, blank.clearSecretEnv)
 	assert.Empty(t, blank.Notify.Webhook.Headers)
+}
+
+// closerFunc is a Close
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
+
+// everything opened during the setup is closed on shutdown, once, in this order, also after one fails to close
+func TestServerApp_ShutdownClosesWhatSetupOpened(t *testing.T) {
+	orig := newRedisBus
+	newRedisBus = func(string, string) (redisBus, error) { return &fakeRedisBus{}, nil }
+	t.Cleanup(func() { newRedisBus = orig })
+	app, ctx, cancel := prepServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Cache.Type = "redis_pub_sub" // with it the email confirmations have a redis connection too
+		return o
+	})
+
+	var closed []string
+	for i, r := range app.opened {
+		app.opened[i].Closer = closerFunc(func() error {
+			closed = append(closed, r.name)
+			return errors.Join(r.Close(), errors.New("failed"))
+		})
+	}
+	cancel()
+	require.NoError(t, app.run(ctx), "a resource that fails to close is logged")
+	assert.Equal(t, []string{"data store", "avatar store", "rest server cache", "auth authRefreshCache",
+		"the email confirmations store"}, closed)
+}
+
+// a setup that fails after the stores are open closes them
+func TestServerApp_FailedSetupClosesWhatItOpened(t *testing.T) {
+	bus := &fakeRedisBus{}
+	orig := newRedisBus
+	newRedisBus = func(string, string) (redisBus, error) { return bus, nil }
+	t.Cleanup(func() { newRedisBus = orig })
+
+	tmp := t.TempDir()
+	opts := ServerCommand{}
+	parseCmd(t, &opts, "https://demo.remark42.com", "--store.bolt.path="+tmp, "--backup="+tmp, "--image.fs.path="+tmp,
+		"--avatar.type=bolt", "--avatar.bolt.file="+filepath.Join(tmp, "avatars.db"), "--cache.type=redis_pub_sub",
+		"--auth.apple.cid=123", "--auth.apple.tid=123", "--auth.apple.kid=123",
+		"--auth.apple.private-key-filepath=testdata/apple-bad.p8")
+	_, err := opts.newServerApp(t.Context())
+	require.ErrorContains(t, err, "failed to make authenticator")
+
+	assert.True(t, bus.closed, "the cache is closed, and the redis bus with it")
+	for _, name := range []string{"remark.db", "avatars.db"} { // bolt keeps a file locked while it is open
+		db, err := bolt.Open(filepath.Join(tmp, name), 0o600, &bolt.Options{Timeout: time.Second})
+		require.NoError(t, err, "%s is closed", name)
+		require.NoError(t, db.Close())
+	}
 }
 
 // the redis_pub_sub cache owns its event bus: closing the cache closes the bus, and so does a failed cache setup
