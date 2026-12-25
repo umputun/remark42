@@ -6,3 +6,12 @@ export function parseQuery(search: string = window.location.search): Record<stri
   });
   return params;
 }
+
+/**
+ * the query string parseQuery reads back. An undefined value is left out: it would be serialized as the
+ * string "undefined", which the widget would take for a real value of that option
+ */
+export function toQuery(params: Record<string, unknown>): string {
+  const given = Object.entries(params).filter(([, value]) => value !== undefined);
+  return new URLSearchParams(given as [string, string][]).toString();
+}
