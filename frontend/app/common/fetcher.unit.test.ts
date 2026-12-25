@@ -315,3 +315,13 @@ describe('a page that is not framed', () => {
     assert.deepEqual(cleared(), ['JWT', XSRF_COOKIE]);
   });
 });
+
+describe('a request that gets no answer', () => {
+  // Chrome, Firefox and Safari
+  for (const wording of ['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed']) {
+    it(`is a lost connection when the browser says "${wording}"`, async () => {
+      globalThis.fetch = () => Promise.reject(new TypeError(wording));
+      await assert.rejects(apiFetcher.get('/anything'), { code: 'fetch-error' });
+    });
+  }
+});
