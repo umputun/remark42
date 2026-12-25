@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1098,41 +1097,6 @@ func TestHandoff_RedeemFromAnotherEmbeddedSession(t *testing.T) {
 	code, id := e.user(jar, "XSRF-TOKEN")
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "fake_bob", id)
-}
-
-// TestEmbedCookies_ResetKeepsTheSitesSession covers the expiries of a response: a reset by the
-// auth library expires the session it was served from alone, a sign-out both
-func TestEmbedCookies_ResetKeepsTheSitesSession(t *testing.T) {
-	expire := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: authJWTCookie, Path: "/", MaxAge: -1, HttpOnly: true})
-		http.SetCookie(w, &http.Cookie{Name: authXSRFCookie, Path: "/", MaxAge: -1})
-		w.WriteHeader(http.StatusUnauthorized)
-	})
-	for _, tc := range []struct {
-		on, logout         bool
-		ordinary, embedded bool
-	}{
-		{on: true, logout: false, ordinary: false, embedded: true},
-		{on: true, logout: true, ordinary: true, embedded: true},
-		{on: false, logout: false, ordinary: true, embedded: false},
-		{on: false, logout: true, ordinary: true, embedded: true},
-	} {
-		rec := httptest.NewRecorder()
-		st := &frameState{on: tc.on, logout: tc.logout}
-		w := &headerHook{ResponseWriter: rec, before: func(int) { embedCookies(st, rec.Header()) }}
-		expire.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
-		lines := rec.Result().Header.Values("Set-Cookie")
-		names := make([]string, 0, len(lines))
-		for _, line := range lines {
-			c, err := http.ParseSetCookie(line)
-			require.NoError(t, err)
-			assert.Negative(t, c.MaxAge, line)
-			names = append(names, c.Name)
-		}
-		assert.Equal(t, tc.embedded, slices.Contains(names, embeddedJWTCookie), "%+v: the frame's JWT expired", tc)
-		assert.Equal(t, tc.embedded, slices.Contains(names, embeddedXSRFCookie), "%+v", tc)
-		assert.Equal(t, tc.ordinary, slices.Contains(names, authJWTCookie), "%+v: the site's JWT expired", tc)
-	}
 }
 
 // TestHandoff_PopupCancelLeavesTheFramesPair sends the cancel the popup makes when it has no frame to

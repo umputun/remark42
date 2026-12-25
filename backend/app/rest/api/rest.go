@@ -413,25 +413,13 @@ func (s *Rest) routes() http.Handler {
 		waiters: make(chan struct{}, handoffMaxWaiters)}
 	s.handoffs = ho
 
-	// on the groups where the auth library reads and writes its cookies: sign-in and sign-out under
-	// /auth, renewal and reset by the auth middleware under /api/v1, and the handoff's redeem. The
-	// xsrf token is narrowed to one first, over http as well, see pickXSRFToken
-	pickXSRF := pickXSRFToken(s.Authenticator.TokenService())
-	authCookies := pickXSRF
-	if strings.HasPrefix(s.RemarkURL, "https://") {
-		// a partitioned cookie has to be Secure, so over http a framed widget has no session of its
-		// own. With AUTH_SEND_JWT_HEADER on or off: the header only adds a copy of the token for
-		// script. The names are the auth library's defaults, which the server does not override
-		authCookies = func(next http.Handler) http.Handler {
-			return pickXSRF(partitionedAuthCookies(authJWTCookie, authXSRFCookie)(ho.sessions(next)))
-		}
-	}
+	sessionCookies := authCookies(s.Authenticator.TokenService(), ho.secure())
 
 	// the OAuth popup of a framed widget, see handoff.go. A group of its own: these paths are not the
 	// auth handler's, which answers its endpoints at their own paths only (auth.Opts.AuthRoutePath),
 	// and the status request waits longer than the auth group's timeout
 	router.Mount(strings.TrimSuffix(handoffRoutePrefix, "/")).Route(func(r *routegroup.Bundle) {
-		r.Use(noCORS, authCookies)
+		r.Use(noCORS, sessionCookies)
 		r.Use(s.timeout(handoffStatusWait + 10*time.Second))
 		// without the body, which carries the verifier that redeems a sign-in
 		r.Use(logger.New(reqLog, logger.IPfn(ipFn), logger.Prefix("[INFO]")).Handler, rejectEmbedded, rateLimiter(2), R.NoCache)
@@ -443,7 +431,7 @@ func (s *Rest) routes() http.Handler {
 	})
 
 	router.Route(func(r *routegroup.Bundle) {
-		r.Use(authCookies)
+		r.Use(sessionCookies)
 		// outside the timeout, so it sees the response the popup gets: a callback that runs past the
 		// deadline answers 504 without its session, and must not complete the frame's sign-in either
 		r.Use(ho.recordHandoff)
@@ -470,7 +458,7 @@ func (s *Rest) routes() http.Handler {
 
 	// api routes
 	rapi := router.Mount(apiRoutePath)
-	rapi.Use(apiCSPMiddleware, s.rejectCrossSiteBasicAuth, authCookies)
+	rapi.Use(apiCSPMiddleware, s.rejectCrossSiteBasicAuth, sessionCookies)
 
 	rapi.Group().Route(avatarRoutes)
 
