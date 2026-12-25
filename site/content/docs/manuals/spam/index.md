@@ -37,7 +37,7 @@ In `docker exec -it remark42 remark42 ...`, the first `remark42` is the containe
 | `--admin-passwd` | admin password of the server, needed to remove comments; the server must have `ADMIN_PASSWD` set               |
 | `--timeout`      | time limit of the run, `60m` by default                                                                        |
 
-The dates are days in the local time of the machine that runs the command. A post is checked if its first comment is not earlier than the `--from` day and its last comment is not later than the `--to` day. The command reads at most 10,000 posts of the site.
+The dates are days in the local time of the machine that runs the command. A post is checked if its first comment is not earlier than the `--from` day and its last comment is not later than the `--to` day.
 
 Run the command with `--dry` first. It writes a `[SPAM]` line with the comment and its score for every comment it would remove, and ends with the number of comments checked and the number found to be spam. Run it again without `--dry` to remove them. If the server refuses to remove a comment, for example because the admin password is wrong, the command writes a warning, goes on with the other comments and ends with an error.
 
