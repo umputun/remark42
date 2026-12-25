@@ -1203,11 +1203,7 @@ func TestAdmin_DeleteMeRequestTokenWithoutUser(t *testing.T) {
 }
 
 func TestAdmin_ApproveComments(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, srv := startupT(t, withPremoderation(t, "all"))
 	c1 := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42",
 		URL: "https://radio-t.com/blah"}, User: store.User{Name: "user1 name", ID: "user1"}}
 
@@ -1257,11 +1253,7 @@ func TestAdmin_ApproveCommentsDisabled(t *testing.T) {
 }
 
 func TestAdmin_ApprovePreviousComments(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("first", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, srv := startupT(t, withPremoderation(t, "first"))
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
 
 	// under "first" the comments of a user with none approved yet start held
@@ -1347,10 +1339,7 @@ func TestAdmin_DeleteMeAvatarOfGithubAccount(t *testing.T) {
 // the users who replied to it, without repeating the admin alert. A repeated approval sends nothing.
 func TestAdmin_ApproveCommentsNotifications(t *testing.T) {
 	mockDestination := &fakeDestination{}
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
+	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
 		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
 	})
 	defer srv.NotifyService.Close()
@@ -1403,10 +1392,7 @@ func TestAdmin_ApproveCommentsNotifications(t *testing.T) {
 func TestAdmin_ApproveCommentsNotificationsFirstFailed(t *testing.T) {
 	mockDestination := &fakeDestination{}
 	var eng *failUpdateEngine
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("first", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
+	ts, srv := startupT(t, withPremoderation(t, "first"), func(srv *Rest) {
 		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
 		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
 		srv.DataService.Engine = eng
@@ -1435,10 +1421,7 @@ func TestAdmin_ApproveCommentsFailedReleaseFlushesCache(t *testing.T) {
 	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
 	require.NoError(t, err)
 	var eng *failUpdateEngine
-	ts, _ := startupT(t, func(srv *Rest) {
-		p, e := NewPremoderator("first", srv.DataService)
-		require.NoError(t, e)
-		srv.Premoderator = p
+	ts, _ := startupT(t, withPremoderation(t, "first"), func(srv *Rest) {
 		srv.Cache = cache.NewScache[[]byte](lru)
 		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
 		srv.DataService.Engine = eng
@@ -1497,10 +1480,7 @@ func (e *failUpdateEngine) Update(c store.Comment) error {
 // an approval announces a comment to its readers once: approved again after a rejection, it is not announced again
 func TestAdmin_ApproveCommentsAnnouncedOnce(t *testing.T) {
 	mockDestination := &fakeDestination{}
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
+	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
 		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
 	})
 	defer srv.NotifyService.Close()
@@ -1560,11 +1540,7 @@ func (g *gatedDestination) Send(ctx context.Context, r notify.Request) error {
 // a release under first that is larger than the notification queue announces every released comment: none is
 // dropped for a full queue while the destinations are busy, and the approval answers without waiting for them
 func TestAdmin_ApproveCommentsNotificationsFirstBeyondQueue(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("first", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, srv := startupT(t, withPremoderation(t, "first"))
 
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
 	ids := make([]string, 0, 6)
@@ -1595,10 +1571,7 @@ func TestAdmin_ApproveCommentsNotificationsFirstBeyondQueue(t *testing.T) {
 
 func TestAdmin_ApproveCommentsNotificationsFirst(t *testing.T) {
 	mockDestination := &fakeDestination{}
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("first", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
+	ts, srv := startupT(t, withPremoderation(t, "first"), func(srv *Rest) {
 		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
 	})
 	defer srv.NotifyService.Close()

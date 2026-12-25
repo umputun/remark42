@@ -1554,7 +1554,7 @@ func TestRest_AdminFlagAppliesToOwnSite(t *testing.T) {
 // admin status is per site: an admin of one site of the instance must not see the held comments of another,
 // on any open route, and must not have their own comments approved there
 func TestRest_PremoderationAdminAppliesToOwnSite(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
+	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
 		tmp := t.TempDir()
 		require.NoError(t, srv.DataService.Engine.Close())
 		b, err := engine.NewBoltDB(bolt.Options{NoSync: true},
@@ -1571,9 +1571,6 @@ func TestRest_PremoderationAdminAppliesToOwnSite(t *testing.T) {
 				return map[string][]string{"remark42": {"github_one", "github_both"}, "site2": {"github_two", "github_both"}}[siteID], nil
 			},
 		}
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
 	})
 
 	siteToken := func(site, userID string) string {
@@ -1700,11 +1697,7 @@ func TestPremoderation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 
 			// should hide all comments that are not approved
-			ts, _ := startupT(t, func(srv *Rest) {
-				p, err := NewPremoderator(string(tt.premoderation), srv.DataService)
-				require.NoError(t, err)
-				srv.Premoderator = p
-			})
+			ts, _ := startupT(t, withPremoderation(t, string(tt.premoderation)))
 
 			user := store.User{ID: "user1", Name: "user name 1"}
 			c1 := store.Comment{Text: "[test](https://www.tst.com)", User: user,
@@ -1753,11 +1746,7 @@ func TestPremoderation(t *testing.T) {
 // held comments are left out of /count, /counts and /list, and approving or un-approving one changes the
 // count everywhere
 func TestRest_PremoderationCountsAndList(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, _ := startupT(t, withPremoderation(t, "all"))
 
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
 	// PREMODERATION=all holds both comments as they are posted
@@ -1816,11 +1805,7 @@ func TestRest_PremoderationCountsAndList(t *testing.T) {
 // the user view keeps only the id and the user of each comment, so in the tree format every visible comment is a
 // top-level node, and info.count with since counts the comments the reader may count, as without the view
 func TestRest_FindUserViewWithHeldComments(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("links", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, srv := startupT(t, withPremoderation(t, "links"))
 	post := "https://radio-t.com/user-view"
 	q := "site=remark42&url=" + post
 	now := time.Now().Add(-time.Hour)
@@ -1984,11 +1969,7 @@ func TestRest_UserCommentsCountMatchesList(t *testing.T) {
 // a deleted comment is not held, so with premoderation on a reader still gets it as the parent of its replies: in
 // the plain list of a post, which the widget nests by parent id, and by its id, as a link to it opens
 func TestRest_DeletedParentWithPremoderation(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("links", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, _ := startupT(t, withPremoderation(t, "links"))
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
 	parentID := addComment(t, store.Comment{Text: "parent", Locator: locator}, ts)
 	replyID := addComment(t, store.Comment{Text: "reply", ParentID: parentID, Locator: locator}, ts)

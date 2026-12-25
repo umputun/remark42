@@ -857,82 +857,110 @@ func TestRest_UpdateSanitizesSummary(t *testing.T) {
 	assert.Equal(t, want, found.Comments[0].Edit.Summary, "GET /find")
 }
 
-func TestRest_UpdateSetPendingApproval(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("links", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+// an edit can hold a published comment again and never releases a held one. TestPremoderatorUpdateNeedApproval has
+// more cases of the rule; these go through the request, with the comment as it is formatted and stored
+func TestRest_UpdatePremoderation(t *testing.T) {
+	const link, otherLink = "[this](https://example.com)", "[that](https://other.com)"
+	tbl := []struct {
+		name          string
+		strategy      string
+		text          string // the comment as posted
+		authorIsAdmin bool   // the author is an admin
+		admin         string // what an admin does before the edit: approves or rejects the comment, verifies its author
+		wasHeld       bool   // whether the comment is held before the edit
+		edit          string // the text the edit leaves
+		held          bool   // whether the comment is held after it
+	}{
+		// a link added to a comment without links holds it, unless the author is trusted with links
+		{name: "link added", strategy: "links", text: "check this out", edit: "check " + link + " and " + otherLink, held: true},
+		{name: "link added to an approved comment", strategy: "links", text: "hello", admin: "approves", edit: "hello " + link, held: true},
+		{name: "link added by a verified author", strategy: "links", text: "hello", admin: "verifies", edit: "hello " + link},
+		{name: "link added by an admin", strategy: "links", text: "hello", authorIsAdmin: true, edit: "hello " + link},
+		// an approved comment with a link makes its author trusted
+		{name: "links unchanged", strategy: "links", text: link + otherLink, admin: "approves", edit: link + otherLink},
+		{name: "second link added", strategy: "links", text: link, admin: "approves", edit: link + otherLink},
+		{name: "link removed", strategy: "links", text: link, admin: "approves", edit: "no link"},
+		{name: "link changed", strategy: "links", text: link, admin: "approves", edit: otherLink},
+		// a held comment stays held whatever its new text is
+		{name: "held, link removed", strategy: "links", text: link, wasHeld: true, edit: "no link", held: true},
+		{name: "held, link unchanged", strategy: "links", text: link, wasHeld: true, edit: link + " now", held: true},
+		{name: "rejected, no links", strategy: "links", text: "hello", admin: "rejects", wasHeld: true, edit: "still no link", held: true},
 
+		{name: "text changed", strategy: "all", text: "hello", admin: "approves", edit: "hello, edited", held: true},
+		{name: "case changed", strategy: "all", text: "Hello", admin: "approves", edit: "hello", held: true},
+		// the text as written is compared: a link is stored with rel="nofollow ugc" and formatted with rel="nofollow"
+		{name: "saved unchanged", strategy: "all", text: link, admin: "approves", edit: link},
+		{name: "held, case changed", strategy: "all", text: "Hello", wasHeld: true, edit: "hello", held: true},
+		{name: "held, saved unchanged", strategy: "all", text: "hello", wasHeld: true, edit: "hello", held: true},
+
+		{name: "link added", strategy: "first", text: "hello", admin: "approves", edit: "hello " + link},
+		{name: "held, text changed", strategy: "first", text: "hello", wasHeld: true, edit: "hello, edited", held: true},
+		{name: "link added", strategy: "none", text: "hello", edit: "hello " + link},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.strategy+", "+tt.name, func(t *testing.T) {
+			ts, srv := startupT(t, withPremoderation(t, tt.strategy))
+			const query = "?site=remark42&url=https://radio-t.com/blah1"
+			author := devToken
+			if tt.authorIsAdmin {
+				author = adminUmputunToken
+			}
+
+			body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment"+query,
+				fmt.Sprintf(`{"text":%q,"locator":{"site":"remark42","url":"https://radio-t.com/blah1"}}`, tt.text), author)
+			require.Equal(t, http.StatusCreated, code, body)
+			var posted store.Comment
+			require.NoError(t, json.Unmarshal([]byte(body), &posted))
+
+			if tt.admin != "" {
+				path := map[string]string{
+					"approves": "/comment/" + posted.ID + "/approve" + query + "&approved=1",
+					"rejects":  "/comment/" + posted.ID + "/approve" + query + "&approved=0",
+					"verifies": "/verify/provider1_dev" + query + "&verified=1",
+				}[tt.admin]
+				body, code = call(t, http.MethodPut, ts.URL+"/api/v1/admin"+path, "", adminUmputunToken)
+				require.Equal(t, http.StatusOK, code, body)
+			}
+			stored := func() store.Comment {
+				c, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: posted.Locator, CommentID: posted.ID})
+				require.NoError(t, err)
+				return c
+			}
+			require.Equal(t, tt.wasHeld, stored().PendingApproval, "before the edit")
+
+			edited := callJSON[store.Comment](t, http.MethodPut, ts.URL+"/api/v1/comment/"+posted.ID+query,
+				fmt.Sprintf(`{"text":%q,"summary":"edit"}`, tt.edit), author)
+			assert.Equal(t, tt.edit, edited.Orig)
+			assert.Equal(t, tt.held, edited.PendingApproval, "in the answer")
+			assert.Equal(t, tt.held, stored().PendingApproval, "as stored")
+		})
+	}
+}
+
+// the sanitizer keeps the links of an image map, so they hold a comment as any other link does, on posting and on
+// an edit that adds one
+func TestRest_PremoderationImageMapLink(t *testing.T) {
+	ts, srv := startupT(t, withPremoderation(t, "links"))
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-
-	// a comment without a link is published on arrival, and its author has no published comment with a link yet
-	c1 := store.Comment{Text: "check this out", Locator: locator}
-	id := addComment(t, c1, ts)
-
-	published := callJSON[store.Comment](t, http.MethodGet,
-		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah1", ts.URL, id), "", devToken)
-	assert.False(t, published.PendingApproval, "comment is published before the edit")
-
-	t.Run("edit adding a link sets PendingApproval", func(t *testing.T) {
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err := http.NewRequest(http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			strings.NewReader(`{"text":"check [this](https://example.com) and [that](https://other.com) out", "summary":"added a link"}`))
+	imageMap := func(href string) string {
+		return `<img src="https://radio-t.com/x.png" usemap="#m"><map name="m"><area href="` + href + `" alt="a"></map>`
+	}
+	stored := func(id string) store.Comment {
+		c, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
 		require.NoError(t, err)
-		req.Header.Add("X-JWT", devToken)
-		resp, err := client.Do(req)
-		require.NoError(t, err)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		return c
+	}
 
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.True(t, updated.PendingApproval, "adding a link to a published comment sets PendingApproval")
-	})
+	id := addComment(t, store.Comment{Text: imageMap("https://example.com"), Locator: locator}, ts)
+	require.Contains(t, stored(id).Text, `<area href="https://example.com"`, "the sanitizer keeps the link")
+	assert.True(t, stored(id).PendingApproval, "a comment whose only link is in an image map is held")
 
-	t.Run("edit without link change keeps PendingApproval false", func(t *testing.T) {
-		// first approve the comment again (it was set to pending by the previous edit)
-		approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-		req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-		require.NoError(t, err)
-		resp, err := sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, resp.Body.Close())
-
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err = http.NewRequest(http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			strings.NewReader(`{"text":"check [this](https://example.com) and [that](https://other.com) out", "summary":"no link change"}`))
-		require.NoError(t, err)
-		req.Header.Add("X-JWT", devToken)
-		resp, err = client.Do(req)
-		require.NoError(t, err)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.False(t, updated.PendingApproval, "no link change keeps PendingApproval false")
-	})
-
-	// the approved comment with links trusts its author, so a link added afterwards does not hold the comment
-	t.Run("edit adding a link after an approval keeps the comment published", func(t *testing.T) {
-		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			`{"text":"check [this](https://example.com), [that](https://other.com) and [more](https://more.com)", "summary":"more"}`,
-			devToken)
-		require.Equal(t, http.StatusOK, code, body)
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal([]byte(body), &updated))
-		assert.False(t, updated.PendingApproval, "a link added by an author with an approved comment with links holds it")
-	})
+	plain := addComment(t, store.Comment{Text: "no links here", Locator: locator}, ts)
+	body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+plain+"?site=remark42&url="+locator.URL,
+		fmt.Sprintf(`{"text":%q,"summary":"edit"}`, imageMap("https://other.com")), devToken)
+	require.Equal(t, http.StatusOK, code, body)
+	assert.True(t, stored(plain).PendingApproval, "adding an image map link holds the comment")
 }
 
 // an edit decides whether the comment is held from the comment as stored when the edit is written, so an approval
@@ -950,10 +978,7 @@ func TestRest_UpdateKeepsApprovalMadeDuringEdit(t *testing.T) {
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
 			var eng *afterGetEngine
-			ts, srv := startupT(t, func(srv *Rest) {
-				p, err := NewPremoderator("links", srv.DataService)
-				require.NoError(t, err)
-				srv.Premoderator = p
+			ts, srv := startupT(t, withPremoderation(t, "links"), func(srv *Rest) {
 				eng = &afterGetEngine{Interface: srv.DataService.Engine}
 				srv.DataService.Engine = eng
 			})
@@ -1020,62 +1045,6 @@ func (e *afterGetEngine) Get(req engine.GetRequest) (store.Comment, error) {
 	return c, err
 }
 
-func TestRest_UpdateSetPendingApprovalStrategies(t *testing.T) {
-	for _, tc := range []struct {
-		strategy string
-		text     string
-		want     bool
-	}{
-		{"links", "check [this](https://example.com) out", true},
-		{"all", "check [this](https://example.com) out", true},
-		{"first", "check [this](https://example.com) out", false},
-		{"none", "check [this](https://example.com) out", false},
-	} {
-		t.Run(tc.strategy, func(t *testing.T) {
-			ts, _ := startupT(t, func(srv *Rest) {
-				p, err := NewPremoderator(tc.strategy, srv.DataService)
-				require.NoError(t, err)
-				srv.Premoderator = p
-			})
-
-			locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-			c1 := store.Comment{Text: "hello world", Locator: locator}
-			id := addComment(t, c1, ts)
-
-			// approve it, except with premoderation off, where it is approved from the start and
-			// the approval endpoint rejects the request
-			if tc.strategy != "none" {
-				approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-				req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-				require.NoError(t, err)
-				resp, err := sendReq(req, adminUmputunToken)
-				require.NoError(t, err)
-				require.Equal(t, http.StatusOK, resp.StatusCode)
-				require.NoError(t, resp.Body.Close())
-			}
-
-			// edit to add a link
-			client := http.Client{}
-			defer client.CloseIdleConnections()
-			req, err := http.NewRequest(http.MethodPut,
-				ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-				strings.NewReader(`{"text":"`+tc.text+`", "summary":"edit"}`))
-			require.NoError(t, err)
-			req.Header.Add("X-JWT", devToken)
-			resp, err := client.Do(req)
-			require.NoError(t, err)
-			body, err := io.ReadAll(resp.Body)
-			require.NoError(t, err)
-			require.NoError(t, resp.Body.Close())
-			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-
-			updated := store.Comment{}
-			require.NoError(t, json.Unmarshal(body, &updated))
-			assert.Equal(t, tc.want, updated.PendingApproval, "strategy %q: PendingApproval after adding a link", tc.strategy)
-		})
-	}
-}
-
 // an edit that puts a published comment on hold again is announced to the admins, as a new held comment is, since
 // the comment disappears from the page until one of them approves it, and once only. An edit that keeps the comment
 // published is announced to the admins as an edit; an edit of a comment already held and a delete send nothing
@@ -1089,10 +1058,7 @@ func TestRest_UpdateHoldingAgainNotifiesAdmins(t *testing.T) {
 	} {
 		t.Run(tc.strategy, func(t *testing.T) {
 			mockDestination := &fakeDestination{}
-			ts, srv := startupT(t, func(srv *Rest) {
-				p, err := NewPremoderator(tc.strategy, srv.DataService)
-				require.NoError(t, err)
-				srv.Premoderator = p
+			ts, srv := startupT(t, withPremoderation(t, tc.strategy), func(srv *Rest) {
 				srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
 			})
 			defer srv.NotifyService.Close()
@@ -1157,10 +1123,7 @@ func TestRest_CreateDeletedMeanwhileNotAnnounced(t *testing.T) {
 	for _, strategy := range []string{"all", "none"} {
 		t.Run(strategy, func(t *testing.T) {
 			mockDestination := &fakeDestination{}
-			ts, srv := startupT(t, func(srv *Rest) {
-				p, err := NewPremoderator(strategy, srv.DataService)
-				require.NoError(t, err)
-				srv.Premoderator = p
+			ts, srv := startupT(t, withPremoderation(t, strategy), func(srv *Rest) {
 				srv.DataService.Engine = deleteRepliesOnCreate{Interface: srv.DataService.Engine}
 				srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
 			})
@@ -1190,389 +1153,6 @@ func TestRest_CreateDeletedMeanwhileNotAnnounced(t *testing.T) {
 			assert.Equal(t, []string{parentID, otherID}, announced(), "the deleted reply is not announced")
 		})
 	}
-}
-
-// TestRest_UpdatePremoderationLinks verifies the PremoderationLinks strategy on edit: removing links keeps an
-// approved comment approved, verified users, admins and authors with an approved comment with a link bypass link
-// changes, and unchanged links keep status.
-func TestRest_UpdatePremoderationLinks(t *testing.T) {
-	// a rejection keeps the comment held whatever the author does to the text, and so does an edit of a comment
-	// that waits for its first approval
-	// the sanitizer keeps the links of an image map, so they hold a comment as any other link does, on posting and
-	// on an edit that changes one
-	t.Run("image map link", func(t *testing.T) {
-		ts, srv := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("links", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		imageMap := func(href string) string {
-			return `<img src=\"https://radio-t.com/x.png\" usemap=\"#m\"><map name=\"m\"><area href=\"` + href +
-				`\" alt=\"a\"></map>`
-		}
-		stored := func(id string) store.Comment {
-			c, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
-			require.NoError(t, err)
-			return c
-		}
-
-		id := addComment(t, store.Comment{Text: strings.ReplaceAll(imageMap("https://example.com"), `\`, ""), Locator: locator}, ts)
-		require.Contains(t, stored(id).Text, `<area href="https://example.com"`, "the sanitizer keeps the link")
-		assert.True(t, stored(id).PendingApproval, "a comment whose only link is in an image map is held")
-
-		plain := addComment(t, store.Comment{Text: "no links here", Locator: locator}, ts)
-		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+plain+"?site=remark42&url="+locator.URL,
-			`{"text":"`+imageMap("https://other.com")+`", "summary":"edit"}`, devToken)
-		require.Equal(t, http.StatusOK, code, body)
-		assert.True(t, stored(plain).PendingApproval, "adding an image map link holds the comment")
-	})
-
-	t.Run("held comments stay held after an edit without links", func(t *testing.T) {
-		ts, srv := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("links", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		edit := func(id, text string) store.Comment {
-			body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
-				`{"text":"`+text+`", "summary":"edit"}`, devToken)
-			require.Equal(t, http.StatusOK, code, body)
-			stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
-			require.NoError(t, err)
-			return stored
-		}
-
-		held := addComment(t, store.Comment{Text: "check [this](https://example.com) out", Locator: locator}, ts)
-		assert.True(t, edit(held, "check this out").PendingApproval, "a held comment losing its link stays held")
-
-		rejected := addComment(t, store.Comment{Text: "no links here", Locator: locator}, ts)
-		_, _, err := srv.DataService.ApproveComments(locator, rejected, false, false)
-		require.NoError(t, err)
-		assert.True(t, edit(rejected, "still no links").PendingApproval, "a rejected comment stays held")
-	})
-
-	t.Run("remove links from approved stays approved", func(t *testing.T) {
-		ts, _ := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("links", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		c1 := store.Comment{Text: "check [this](https://example.com) out", Locator: locator}
-		id := addComment(t, c1, ts)
-
-		// approve it
-		approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-		req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-		require.NoError(t, err)
-		resp, err := sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, resp.Body.Close())
-
-		// edit to remove the link
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err = http.NewRequest(http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			strings.NewReader(`{"text":"check this out", "summary":"edit"}`))
-		require.NoError(t, err)
-		req.Header.Add("X-JWT", devToken)
-		resp, err = client.Do(req)
-		require.NoError(t, err)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.False(t, updated.PendingApproval, "removing links from approved comment should stay approved")
-	})
-
-	t.Run("verified user changes links stays approved", func(t *testing.T) {
-		ts, _ := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("links", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-
-		// make devToken user verified
-		verifyURL := fmt.Sprintf("%s/api/v1/admin/verify/provider1_dev?site=remark42&verified=1", ts.URL)
-		req, err := http.NewRequest(http.MethodPut, verifyURL, http.NoBody)
-		require.NoError(t, err)
-		resp, err := sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, resp.Body.Close())
-
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		c1 := store.Comment{Text: "check [this](https://example.com) out", Locator: locator}
-		id := addComment(t, c1, ts)
-
-		// approve it
-		approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-		req, err = http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-		require.NoError(t, err)
-		resp, err = sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, resp.Body.Close())
-
-		// edit to change the link
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err = http.NewRequest(http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			strings.NewReader(`{"text":"check [that](https://other.com) out", "summary":"edit"}`))
-		require.NoError(t, err)
-		req.Header.Add("X-JWT", devToken)
-		resp, err = client.Do(req)
-		require.NoError(t, err)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.False(t, updated.PendingApproval, "verified user changing links should stay approved")
-	})
-
-	t.Run("admin changes links stays approved", func(t *testing.T) {
-		ts, _ := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("links", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-
-		// the admin authors the comment, as the edit route lets a user edit only their own comments
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		c1 := store.Comment{Text: "check [this](https://example.com) out", Locator: locator}
-		b, err := json.Marshal(c1)
-		require.NoError(t, err)
-		respBody, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", string(b), adminUmputunToken)
-		require.Equal(t, http.StatusCreated, code, respBody)
-		created := store.Comment{}
-		require.NoError(t, json.Unmarshal([]byte(respBody), &created))
-		id := created.ID
-
-		// approve it
-		approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-		req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-		require.NoError(t, err)
-		resp, err := sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, resp.Body.Close())
-
-		// admin edits to change the link
-		body, code := call(t, http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			`{"text":"check [that](https://other.com) out", "summary":"edit"}`, adminUmputunToken)
-		require.Equal(t, http.StatusOK, code, body)
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal([]byte(body), &updated))
-		assert.False(t, updated.PendingApproval, "admin changing links should stay approved")
-	})
-
-	// the approval of a comment with a link trusts its author, so changing the link keeps the comment published
-	t.Run("non-verified author of an approved comment changes links stays approved", func(t *testing.T) {
-		ts, _ := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("links", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		c1 := store.Comment{Text: "check [this](https://example.com) out", Locator: locator}
-		id := addComment(t, c1, ts)
-
-		// approve it
-		approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-		req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-		require.NoError(t, err)
-		resp, err := sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, resp.Body.Close())
-
-		// non-verified user edits to change the link
-		body, code := call(t, http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			`{"text":"check [that](https://other.com) out", "summary":"edit"}`, devToken)
-		require.Equal(t, http.StatusOK, code, body)
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal([]byte(body), &updated))
-		assert.False(t, updated.PendingApproval, "the author of an approved comment with a link is held for changing it")
-	})
-
-	t.Run("unchanged links on pending stays pending", func(t *testing.T) {
-		ts, _ := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("links", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-
-		// create a comment with a link — it will be pending under "links" strategy
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		c1 := store.Comment{Text: "check [this](https://example.com) out", Locator: locator}
-		id := addComment(t, c1, ts)
-
-		// verify it's pending
-		pending := callJSON[store.Comment](t, http.MethodGet,
-			fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah1", ts.URL, id), "", devToken)
-		require.True(t, pending.PendingApproval, "comment with link should be pending")
-
-		// edit the text but keep the same link
-		body, code := call(t, http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			`{"text":"check [this](https://example.com) out now", "summary":"edit"}`, devToken)
-		require.Equal(t, http.StatusOK, code, body)
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal([]byte(body), &updated))
-		assert.True(t, updated.PendingApproval, "unchanged links on pending comment should stay pending")
-	})
-}
-
-// TestRest_UpdatePremoderationAll verifies the PremoderationAll strategy on edit:
-// casing-only changes keep status, any actual change puts the comment back to pending.
-func TestRest_UpdatePremoderationAll(t *testing.T) {
-	// a change of case is a change of the text, which "all" holds again
-	t.Run("casing-only change on approved is held again", func(t *testing.T) {
-		ts, _ := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("all", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		c1 := store.Comment{Text: "Hello World", Locator: locator}
-		id := addComment(t, c1, ts)
-
-		// approve it
-		approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-		req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-		require.NoError(t, err)
-		resp, err := sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, resp.Body.Close())
-
-		// edit with only a casing change
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err = http.NewRequest(http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			strings.NewReader(`{"text":"hello world", "summary":"edit"}`))
-		require.NoError(t, err)
-		req.Header.Add("X-JWT", devToken)
-		resp, err = client.Do(req)
-		require.NoError(t, err)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.True(t, updated.PendingApproval, "casing-only change on approved is held again")
-	})
-
-	// the stored text of a link carries rel="nofollow ugc", the text of the edit only rel="nofollow", so the
-	// text as written is what is compared
-	t.Run("unchanged save of an approved comment with a link stays approved", func(t *testing.T) {
-		ts, srv := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("all", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		id := addComment(t, store.Comment{Text: "see [this](https://example.com)", Locator: locator}, ts)
-		_, _, err := srv.DataService.ApproveComments(locator, id, true, false)
-		require.NoError(t, err)
-
-		body, code := call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url="+locator.URL,
-			`{"text":"see [this](https://example.com)", "summary":"edit"}`, devToken)
-		require.Equal(t, http.StatusOK, code, body)
-		stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
-		require.NoError(t, err)
-		assert.False(t, stored.PendingApproval, "an unchanged save stays approved")
-	})
-
-	t.Run("casing-only change on pending stays pending", func(t *testing.T) {
-		ts, _ := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("all", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-
-		// under "all" strategy, new comments are pending
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		c1 := store.Comment{Text: "Hello World", Locator: locator}
-		id := addComment(t, c1, ts)
-
-		// verify it's pending
-		pending := callJSON[store.Comment](t, http.MethodGet,
-			fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah1", ts.URL, id), "", devToken)
-		require.True(t, pending.PendingApproval, "comment under 'all' strategy should be pending")
-
-		// edit with only a casing change
-		body, code := call(t, http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			`{"text":"hello world", "summary":"edit"}`, devToken)
-		require.Equal(t, http.StatusOK, code, body)
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal([]byte(body), &updated))
-		assert.True(t, updated.PendingApproval, "casing-only change on pending should stay pending")
-	})
-
-	t.Run("actual change on approved becomes pending", func(t *testing.T) {
-		ts, _ := startupT(t, func(srv *Rest) {
-			p, err := NewPremoderator("all", srv.DataService)
-			require.NoError(t, err)
-			srv.Premoderator = p
-		})
-
-		locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
-		c1 := store.Comment{Text: "hello world", Locator: locator}
-		id := addComment(t, c1, ts)
-
-		// approve it
-		approveURL := fmt.Sprintf("%s/api/v1/admin/comment/%s/approve?site=remark42&url=https://radio-t.com/blah1&approved=1", ts.URL, id)
-		req, err := http.NewRequest(http.MethodPut, approveURL, http.NoBody)
-		require.NoError(t, err)
-		resp, err := sendReq(req, adminUmputunToken)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.NoError(t, resp.Body.Close())
-
-		// edit with an actual text change
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err = http.NewRequest(http.MethodPut,
-			ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah1",
-			strings.NewReader(`{"text":"hello world, edited", "summary":"edit"}`))
-		require.NoError(t, err)
-		req.Header.Add("X-JWT", devToken)
-		resp, err = client.Do(req)
-		require.NoError(t, err)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-
-		updated := store.Comment{}
-		require.NoError(t, json.Unmarshal(body, &updated))
-		assert.True(t, updated.PendingApproval, "actual text change on approved should become pending")
-	})
 }
 
 func TestRest_ReadSanitizesStoredSummary(t *testing.T) {
@@ -3206,11 +2786,7 @@ func TestExtractIP(t *testing.T) {
 }
 
 func TestRest_HeldParentRefusesReplyAndVote(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, _ := startupT(t, withPremoderation(t, "all"))
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
 	parentID := addComment(t, store.Comment{Text: "held parent", Locator: locator}, ts)
 	reply := fmt.Sprintf(`{"text": "reply", "pid": %q, "locator":{"url": %q, "site": "remark42"}}`, parentID, locator.URL)
@@ -3234,11 +2810,7 @@ func TestRest_HeldParentRefusesReplyAndVote(t *testing.T) {
 }
 
 func TestRest_CreateReleasedWhenPublished(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("links", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
-	})
+	ts, srv := startupT(t, withPremoderation(t, "links"))
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
 	publishedID := addComment(t, store.Comment{Text: "no links", Locator: locator}, ts)
 	heldID := addComment(t, store.Comment{Text: "a [link](https://example.com)", Locator: locator}, ts)
@@ -3263,10 +2835,7 @@ func (e dropHoldOnCreate) Create(c store.Comment) (string, error) {
 
 func TestRest_CreateLostHoldAnnouncedToAdmins(t *testing.T) {
 	mockDestination := &fakeDestination{}
-	ts, srv := startupT(t, func(srv *Rest) {
-		p, err := NewPremoderator("all", srv.DataService)
-		require.NoError(t, err)
-		srv.Premoderator = p
+	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
 		srv.DataService.Engine = dropHoldOnCreate{Interface: srv.DataService.Engine}
 		srv.NotifyService = notify.NewService(srv.DataService, 10, mockDestination)
 	})
