@@ -60,9 +60,6 @@
   margin-top: 8px;
   padding: 6px 8px;
   line-height: 1.2;
-}
-
-.subscribe-by-email .subscribe-by-email-error {
   background: rgb(var(--error-background));
   color: rgb(var(--error-color));
 }

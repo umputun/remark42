@@ -54,11 +54,3 @@
     margin-inline-start: 0;
   }
 }
-
-.dark .markdown-toolbar-item {
-  color: rgb(var(--secondary-text-color));
-
-  &:hover {
-    color: rgb(var(--link-color));
-  }
-}
