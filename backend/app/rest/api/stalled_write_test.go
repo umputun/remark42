@@ -465,6 +465,36 @@ func TestStalledWriteLimit_ReleasesResetHTTP2Stream(t *testing.T) {
 
 type connMarkerKey struct{}
 
+// what a handler leaves buffered is written after it returns, and a client that reads nothing by then loses the
+// connection too
+func TestStalledWriteLimit_CutsStalledTail(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 100 * time.Millisecond
+		inner := stalledWriteLimit(timeout, timeout)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("tail")) // stays in the server's buffer
+		}))
+		returned := make(chan time.Duration, 1)
+		start := time.Now()
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r)
+			returned <- time.Since(start)
+		})
+		client, url := stallServer(t, timeout, false, handler, func(c net.Conn) net.Conn {
+			c.(interface{ SetReadBufferSize(size int) }).SetReadBufferSize(0) // as with a full socket, every write blocks
+			return c
+		})
+		client.Timeout = waitTimeout
+
+		resp, err := client.Get(url)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		require.ErrorIs(t, err, io.EOF, "the server closes the connection")
+		assert.Equal(t, timeout, time.Since(start), "the rest gets the whole timeout and no more")
+		assert.Zero(t, <-returned, "the handler was not held by the client")
+	})
+}
+
 // what a handler leaves buffered is flushed on the stream's clock, so a stream whose window the client never opens is
 // reset even after its handler has returned
 func TestStalledWriteLimit_CutsStalledHTTP2Tail(t *testing.T) {
