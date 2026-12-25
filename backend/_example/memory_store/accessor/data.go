@@ -249,12 +249,12 @@ func (m *MemData) ListFlags(req engine.FlagRequest) (res []any, err error) {
 	return nil, fmt.Errorf("flag %s not listable", req.Flag)
 }
 
-// UserDetail sets or gets single detail value, or gets all details fo§r requested site.
+// UserDetail sets or gets single detail value, or gets all details for requested site.
 // UserDetail returns list even for single entry request is a compromise in order to have both single detail getting and setting
 // and all site's details listing under the same function (and not to extend engine interface by two separate functions).
 func (m *MemData) UserDetail(req engine.UserDetailRequest) ([]engine.UserDetailEntry, error) {
-	switch req.Detail {
-	case engine.UserEmail, engine.UserTelegram, engine.UserGithubAccount, engine.UserWebsite:
+	switch {
+	case new(engine.UserDetailEntry).Field(req.Detail) != nil:
 		if req.UserID == "" {
 			return nil, fmt.Errorf("userid cannot be empty in request for single detail")
 		}
@@ -267,7 +267,7 @@ func (m *MemData) UserDetail(req engine.UserDetailRequest) ([]engine.UserDetailE
 		}
 
 		return m.setUserDetail(req), nil
-	case engine.AllUserDetails:
+	case req.Detail == engine.AllUserDetails:
 		// list of all details returned in case request is a read request
 		// (Update is not set) and does not have UserID or Detail set
 		if req.Update == "" && req.UserID == "" { // read list of all details
@@ -413,20 +413,13 @@ func (m *MemData) userName(siteID, userID string) (name string) {
 // getUserDetail returns UserDetailEntry with requested userDetail (omitting other details)
 // as an only element of the slice, or nil if the user has no details.
 func (m *MemData) getUserDetail(req engine.UserDetailRequest) []engine.UserDetailEntry {
-	if entry, ok := m.details[siteUser{siteID: req.Locator.SiteID, userID: req.UserID}]; ok {
-		switch req.Detail {
-		case engine.UserEmail:
-			return []engine.UserDetailEntry{{UserID: req.UserID, Email: entry.Email}}
-		case engine.UserTelegram:
-			return []engine.UserDetailEntry{{UserID: req.UserID, Telegram: entry.Telegram}}
-		case engine.UserGithubAccount:
-			return []engine.UserDetailEntry{{UserID: req.UserID, GithubAccount: entry.GithubAccount}}
-		case engine.UserWebsite:
-			return []engine.UserDetailEntry{{UserID: req.UserID, Website: entry.Website}}
-		}
+	entry, ok := m.details[siteUser{siteID: req.Locator.SiteID, userID: req.UserID}]
+	if !ok {
+		return nil
 	}
-
-	return nil
+	single := engine.UserDetailEntry{UserID: req.UserID}
+	*single.Field(req.Detail) = *entry.Field(req.Detail)
+	return []engine.UserDetailEntry{single}
 }
 
 // setUserDetail sets requested userDetail, returning complete updated UserDetailEntry as an only
@@ -436,16 +429,7 @@ func (m *MemData) setUserDetail(req engine.UserDetailRequest) []engine.UserDetai
 	entry := m.details[key]
 	entry.UserID = req.UserID
 
-	switch req.Detail {
-	case engine.UserEmail:
-		entry.Email = req.Update
-	case engine.UserTelegram:
-		entry.Telegram = req.Update
-	case engine.UserGithubAccount:
-		entry.GithubAccount = req.Update
-	case engine.UserWebsite:
-		entry.Website = req.Update
-	}
+	*entry.Field(req.Detail) = req.Update
 
 	m.details[key] = entry
 	return []engine.UserDetailEntry{entry}
@@ -473,18 +457,11 @@ func (m *MemData) deleteUserDetail(locator store.Locator, userID string, userDet
 		return
 	}
 
-	switch userDetail {
-	case engine.UserEmail:
-		entry.Email = ""
-	case engine.UserTelegram:
-		entry.Telegram = ""
-	case engine.UserGithubAccount:
-		entry.GithubAccount = ""
-	case engine.UserWebsite:
-		entry.Website = ""
-	case engine.AllUserDetails:
+	if userDetail == engine.AllUserDetails {
 		// the github account stays, as in the bolt engine
 		entry = engine.UserDetailEntry{UserID: userID, GithubAccount: entry.GithubAccount}
+	} else if value := entry.Field(userDetail); value != nil {
+		*value = ""
 	}
 
 	if entry == (engine.UserDetailEntry{UserID: userID}) {

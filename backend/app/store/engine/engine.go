@@ -1,7 +1,6 @@
-package engine
-
 // Package engine defines interfaces each supported storage should implement.
 // Includes default implementation with boltdb
+package engine
 
 import (
 	"errors"
@@ -132,6 +131,22 @@ type UserDetailEntry struct {
 	// GithubAccount is UserGithubAccount
 	GithubAccount string `json:"github_account,omitempty"`
 	Website       string `json:"website,omitempty"` // UserWebsite
+}
+
+// Field returns the place in the entry that holds the given detail, to read or to change it, and nil for a
+// detail that is not a single value of the entry: AllUserDetails or an unknown one
+func (e *UserDetailEntry) Field(detail UserDetail) *string {
+	switch detail {
+	case UserEmail:
+		return &e.Email
+	case UserTelegram:
+		return &e.Telegram
+	case UserGithubAccount:
+		return &e.GithubAccount
+	case UserWebsite:
+		return &e.Website
+	}
+	return nil
 }
 
 // UserDetailRequest is the input for both get/set for details, like email

@@ -446,7 +446,7 @@ func (s *DataStore) SetPin(locator store.Locator, commentID string, status bool)
 	return s.Engine.Update(comment)
 }
 
-// VoteReq is the request ot make a vote
+// VoteReq is the request to make a vote
 type VoteReq struct {
 	Locator   store.Locator
 	CommentID string
@@ -1139,7 +1139,7 @@ func (s *DataStore) AdminForSite(siteID string, user store.User) bool {
 
 }
 
-// SetBlock set/reset verified status for user
+// SetBlock set/reset blocked status for user, for ttl or for good when it is zero
 func (s *DataStore) SetBlock(siteID, userID string, status bool, ttl time.Duration) error {
 	roStatus := engine.FlagFalse
 	if status {
@@ -1428,7 +1428,13 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 	}
 
 	// set users meta, key is userID
-	m := map[string]UserMetaData{}
+	users := map[string]*UserMetaData{}
+	user := func(id string) *UserMetaData {
+		if users[id] == nil {
+			users[id] = &UserMetaData{ID: id}
+		}
+		return users[id]
+	}
 
 	// process blocked users
 	blocked, err := s.BlockedUsers(siteID)
@@ -1436,13 +1442,8 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 		return nil, nil, fmt.Errorf("can't get list of blocked users for %s: %w", siteID, err)
 	}
 	for _, b := range blocked {
-		val, ok := m[b.ID]
-		if !ok {
-			val = UserMetaData{ID: b.ID}
-		}
-		val.Blocked.Status = true
-		val.Blocked.Until = b.Until
-		m[b.ID] = val
+		u := user(b.ID)
+		u.Blocked.Status, u.Blocked.Until = true, b.Until
 	}
 
 	// process verified users
@@ -1455,12 +1456,7 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 		if !isID {
 			return nil, nil, fmt.Errorf("can't get list of verified users for %s: unexpected entry %T", siteID, vi)
 		}
-		val, ok := m[v]
-		if !ok {
-			val = UserMetaData{ID: v}
-		}
-		val.Verified = true
-		m[v] = val
+		user(v).Verified = true
 	}
 
 	// process users details
@@ -1469,16 +1465,11 @@ func (s *DataStore) Metas(siteID string) (umetas []UserMetaData, pmetas []PostMe
 		return nil, nil, fmt.Errorf("can't get user details for %s: %w", siteID, err)
 	}
 	for _, entry := range usersDetails {
-		val, ok := m[entry.UserID]
-		if !ok {
-			val = UserMetaData{ID: entry.UserID}
-		}
-		val.Details = entry
-		m[entry.UserID] = val
+		user(entry.UserID).Details = entry
 	}
 
-	for _, u := range m {
-		umetas = append(umetas, u)
+	for _, u := range users {
+		umetas = append(umetas, *u)
 	}
 	sort.Slice(umetas, func(i, j int) bool { return umetas[i].ID < umetas[j].ID })
 
@@ -1507,21 +1498,11 @@ func (s *DataStore) SetMetas(siteID string, umetas []UserMetaData, pmetas []Post
 			errs = append(errs, s.SetVerified(siteID, um.ID, true))
 		}
 		// this code doesn't delete user details in case they are not set in import but present in DB already
-		if um.Details.Email != "" {
-			req := engine.UserDetailRequest{Locator: store.Locator{SiteID: siteID}, UserID: um.ID, Detail: engine.UserEmail, Update: um.Details.Email}
-			_, err := s.Engine.UserDetail(req)
-			errs = append(errs, err)
-		}
-		if um.Details.Telegram != "" {
-			req := engine.UserDetailRequest{Locator: store.Locator{SiteID: siteID}, UserID: um.ID, Detail: engine.UserTelegram, Update: um.Details.Telegram}
-			_, err := s.Engine.UserDetail(req)
-			errs = append(errs, err)
-		}
-		if um.Details.GithubAccount != "" {
-			req := engine.UserDetailRequest{Locator: store.Locator{SiteID: siteID}, UserID: um.ID, Detail: engine.UserGithubAccount,
-				Update: um.Details.GithubAccount}
-			_, err := s.Engine.UserDetail(req)
-			errs = append(errs, err)
+		for _, detail := range []engine.UserDetail{engine.UserEmail, engine.UserTelegram, engine.UserGithubAccount} {
+			if value := *um.Details.Field(detail); value != "" {
+				_, err := s.userDetail(siteID, um.ID, detail, value)
+				errs = append(errs, err)
+			}
 		}
 		if um.Details.Website != "" {
 			if _, err := s.SetUserWebsite(siteID, um.ID, um.Details.Website); err != nil {
@@ -1704,8 +1685,7 @@ func (f *userFlagCache) flag(flag engine.Flag, siteID, userID string) bool {
 	}
 	v, err := f.s.Engine.Flag(req)
 	if err != nil {
-		// don't cache on error so a repeated user is retried, matching the
-		// pre-refactor per-comment behavior; treat this comment as not flagged
+		// don't cache on error so a repeated user is retried; treat this comment as not flagged
 		return false
 	}
 	f.flags[req] = v

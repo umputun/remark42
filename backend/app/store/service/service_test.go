@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -2362,6 +2363,31 @@ func TestService_SetMetas(t *testing.T) {
 	account, err := b.GetUserGithubAccount("radio-t", "user1")
 	assert.NoError(t, err)
 	assert.Equal(t, "github_account", account, "the github account is restored too")
+}
+
+// TestService_MetasKeepEveryUserDetail restores into another store what Metas returned, as a backup does. The entry is
+// filled by reflection, so a detail added to it and forgotten in UserDetailEntry.Field or SetMetas fails here
+func TestService_MetasKeepEveryUserDetail(t *testing.T) {
+	entry := engine.UserDetailEntry{}
+	fields := reflect.ValueOf(&entry).Elem()
+	for i := range fields.NumField() {
+		require.Equal(t, reflect.String, fields.Field(i).Kind(), "set a value for %s here", fields.Type().Field(i).Name)
+		fields.Field(i).SetString("https://example.com/" + strings.ToLower(fields.Type().Field(i).Name)) // valid as a website too
+	}
+	entry.UserID = "user1"
+	want := []UserMetaData{{ID: "user1", Details: entry}}
+
+	first := DataStore{Engine: prepStoreEngine(t), AdminStore: admin.NewStaticKeyStore("secret 123")}
+	require.NoError(t, first.SetMetas("radio-t", want, nil))
+	saved, _, err := first.Metas("radio-t")
+	require.NoError(t, err)
+	assert.Equal(t, want, saved)
+
+	second := DataStore{Engine: prepStoreEngine(t), AdminStore: admin.NewStaticKeyStore("secret 123")}
+	require.NoError(t, second.SetMetas("radio-t", saved, nil))
+	restored, _, err := second.Metas("radio-t")
+	require.NoError(t, err)
+	assert.Equal(t, want, restored)
 }
 
 func TestService_SetMetasExpiredBlock(t *testing.T) {
