@@ -1096,12 +1096,45 @@ func TestRest_UpdateHoldingAgainNotifiesAdmins(t *testing.T) {
 			assert.Equal(t, notify.AudienceAdmins, r.Audience, "to the admins only")
 			assert.True(t, r.Comment.PendingApproval, "as a held comment")
 			assert.Contains(t, r.Comment.Orig, tc.held, "with the new text")
+			assert.Empty(t, r.Comment.User.IP, "as other users read it, without the author's IP hash")
 
 			edit(tc.held+" more", false)
 			edit("", true)
 			nextIsOther(4, "an edit of a held comment and a delete send nothing")
 		})
 	}
+}
+
+// what the admins are told about an edit, also when the comment changed between the edit and the read of it back
+func TestRest_AnnounceEdited(t *testing.T) {
+	for _, tt := range []struct {
+		name                        string
+		pending, deleted, heldAgain bool // the comment as read back, and whether the edit put it on hold
+		sent, sentHeld              bool // whether the edit is announced, and whether as held
+	}{
+		{name: "published before and after", sent: true},
+		{name: "held again", pending: true, heldAgain: true, sent: true, sentHeld: true},
+		{name: "held again, approved meanwhile", heldAgain: true, sent: true, sentHeld: true},
+		{name: "held again, deleted meanwhile", pending: true, deleted: true, heldAgain: true},
+		{name: "held before", pending: true},
+		{name: "deleted", deleted: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dest := &fakeDestination{}
+			svc := notify.NewService(nil, 1, dest)
+			(&private{notifyService: svc}).announceEdited(
+				store.Comment{ID: "c1", PendingApproval: tt.pending, Deleted: tt.deleted}, tt.heldAgain)
+			svc.Close() // delivers what was sent
+			if !tt.sent {
+				assert.Empty(t, dest.Get())
+				return
+			}
+			require.Len(t, dest.Get(), 1)
+			assert.Equal(t, notify.AudienceAdmins, dest.Get()[0].Audience)
+			assert.Equal(t, tt.sentHeld, dest.Get()[0].Comment.PendingApproval)
+		})
+	}
+	assert.NotPanics(t, func() { (&private{}).announceEdited(store.Comment{ID: "c1"}, false) }, "without a notify service")
 }
 
 // deleteRepliesOnCreate stores a reply and deletes it at once, as a permanent block of its author does when it lands
@@ -1794,6 +1827,19 @@ func TestRest_UpdateValidation(t *testing.T) {
 			assert.Equal(t, "my edit", c.Edit.Summary)
 		})
 	}
+
+	// the store sanitizes the name of the author, and nothing is left of one made of markup alone
+	t.Run("accepted, stored name of the author is empty", func(t *testing.T) {
+		tkn, err := srv.Authenticator.TokenService().Token(token.Claims{Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42",
+			User: &token.User{ID: "provider1_markup", Name: "<b></b>"}})
+		require.NoError(t, err)
+		id := newComment(tkn, "original text")
+		c, err := srv.DataService.Get(locator, id, store.User{})
+		require.NoError(t, err)
+		require.Empty(t, c.User.Name)
+		code, body := edit(tkn, id, map[string]any{"text": "updated text"})
+		assert.Equal(t, http.StatusOK, code, body)
+	})
 
 	// a delete goes through the edit request with no text and is not validated as an empty one
 	deletes := []struct {
@@ -2557,6 +2603,20 @@ func TestRest_CommentsImagesDisabled(t *testing.T) {
 		code, b := update(t, newComment(t), `{"text":"![](https://example.com/a.png)"}`)
 		assert.Equal(t, http.StatusBadRequest, code, string(b))
 		assert.InDelta(t, 4.0, errCode(t, b), 0, "rest.ErrCommentValidation")
+	})
+
+	t.Run("text breaking two rules is refused in the same words everywhere", func(t *testing.T) {
+		text := "![](https://example.com/" + strings.Repeat("a", 4000) + ".png)" // nothing but an image, and too long
+		want := fmt.Sprintf(`{"code":%d,"details":"invalid comment","error":"comment text exceeded max allowed size 4000 (4029)"}`,
+			rest.ErrCommentValidation)
+		for _, path := range []string{"/api/v1/comment?site=remark42", "/api/v1/preview"} {
+			body, code := call(t, http.MethodPost, ts.URL+path, fmt.Sprintf(`{"text": %q, %s}`, text, locator), "basic:password")
+			assert.Equal(t, http.StatusBadRequest, code, path)
+			assert.JSONEq(t, want, body, path)
+		}
+		code, b := update(t, newComment(t), fmt.Sprintf(`{"text":%q}`, text))
+		assert.Equal(t, http.StatusBadRequest, code, "edit")
+		assert.JSONEq(t, want, string(b), "edit")
 	})
 
 	t.Run("delete without text is still allowed", func(t *testing.T) {
