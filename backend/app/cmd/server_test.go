@@ -1353,6 +1353,37 @@ func TestServerApp_MakeCacheKeepsLargeValuesByDefault(t *testing.T) {
 	assert.Equal(t, 1, loads, "a 300 KB value must be served from cache with default limits")
 }
 
+func TestServerApp_MakeCacheLimitsKeySize(t *testing.T) {
+	orig := newRedisBus
+	newRedisBus = func(string, string) (redisBus, error) { return &fakeRedisBus{}, nil }
+	t.Cleanup(func() { newRedisBus = orig })
+
+	for _, cacheType := range []string{"mem", "redis_pub_sub"} {
+		t.Run(cacheType, func(t *testing.T) {
+			opts := ServerCommand{}
+			parseCmd(t, &opts, "https://demo.remark42.com", "--cache.type="+cacheType)
+			c, err := opts.makeCache()
+			require.NoError(t, err)
+			defer c.Close()
+
+			// the number of times the answer is made for two requests with a key of the given size
+			loads := func(size int) (res int) {
+				key := cache.NewKey("remark").Scopes("remark")
+				key = key.ID(strings.Repeat("x", size-len(key.String())))
+				require.Len(t, key.String(), size)
+				for range 2 {
+					data, err := c.Get(key, func() ([]byte, error) { res++; return []byte("answer"), nil })
+					require.NoError(t, err)
+					assert.Equal(t, "answer", string(data))
+				}
+				return res
+			}
+			assert.Equal(t, 1, loads(maxCacheKey), "the longest key is cached")
+			assert.Equal(t, 2, loads(maxCacheKey+1), "an answer with a longer key is served, not cached")
+		})
+	}
+}
+
 func TestServerApp_ExpireCache(t *testing.T) {
 	orig := newRedisBus
 	newRedisBus = func(string, string) (redisBus, error) { return &fakeRedisBus{}, nil }

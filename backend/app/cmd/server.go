@@ -1150,6 +1150,9 @@ func (s *ServerCommand) expireCache(ctx context.Context, c api.LoadingCache) {
 	}
 }
 
+// maxCacheKey is the size of the longest key the cache takes, in bytes. An answer with a longer one is served, not cached
+const maxCacheKey = 16 * 1024
+
 func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 	log.Printf("[INFO] make cache, type=%s", s.Cache.Type)
 	o := cache.NewOpts[[]byte]()
@@ -1160,7 +1163,7 @@ func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 			return nil, fmt.Errorf("cache backend initialization, redis PubSub initialisation: %w", err)
 		}
 		backend, err := cache.NewLruCache(o.MaxCacheSize(s.Cache.Max.Size), o.MaxValSize(s.Cache.Max.Value),
-			o.MaxKeys(s.Cache.Max.Items), o.EventBus(redisPubSub))
+			o.MaxKeys(s.Cache.Max.Items), o.MaxKeySize(maxCacheKey), o.EventBus(redisPubSub))
 		if err != nil {
 			_ = redisPubSub.Close()
 			return nil, fmt.Errorf("cache backend initialization: %w", err)
@@ -1168,7 +1171,7 @@ func (s *ServerCommand) makeCache() (api.LoadingCache, error) {
 		return busCache{Scache: cache.NewScache[[]byte](backend), bus: redisPubSub}, nil
 	case "mem":
 		backend, err := cache.NewLruCache(o.MaxCacheSize(s.Cache.Max.Size), o.MaxValSize(s.Cache.Max.Value),
-			o.MaxKeys(s.Cache.Max.Items))
+			o.MaxKeys(s.Cache.Max.Items), o.MaxKeySize(maxCacheKey))
 		if err != nil {
 			return nil, fmt.Errorf("cache backend initialization: %w", err)
 		}
