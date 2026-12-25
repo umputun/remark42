@@ -2693,6 +2693,23 @@ func TestRest_CreateReleasedWhenPublished(t *testing.T) {
 	assert.False(t, held.Released)
 }
 
+// a request can carry every field of a comment; of those beyond its text and place only the post title is stored
+func TestRest_CreateStoresOnlyWhatCommenterMaySupply(t *testing.T) {
+	ts, srv := startupT(t)
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	id := addComment(t, store.Comment{Text: "test 123", Locator: locator, PostTitle: "my title", Vote: 1, Score: 5, Pin: true,
+		Edit: &store.Edit{Summary: "edited"}}, ts)
+
+	stored, err := srv.DataService.Engine.Get(engine.GetRequest{Locator: locator, CommentID: id})
+	require.NoError(t, err)
+	assert.Equal(t, "my title", stored.PostTitle)
+	assert.Equal(t, "test 123", stored.Orig)
+	assert.Zero(t, stored.Vote)
+	assert.Zero(t, stored.Score)
+	assert.False(t, stored.Pin)
+	assert.Nil(t, stored.Edit)
+}
+
 type dropHoldOnCreate struct {
 	engine.Interface
 }

@@ -225,37 +225,42 @@ func TestComment_SanitizeEditSummary(t *testing.T) {
 	assert.Nil(t, c.Edit, "a comment without an edit keeps none")
 }
 
+// what a commenter may supply stays, everything else a request can carry is reset
 func TestComment_PrepareUntrusted(t *testing.T) {
+	ts := time.Date(2018, 1, 1, 9, 30, 0, 0, time.UTC)
 	comment := Comment{
-		Text:        `blah`,
-		User:        User{ID: "username"},
-		ParentID:    "p123",
 		ID:          "123",
+		ParentID:    "p123",
+		Text:        "blah",
+		Orig:        "orig blah",
+		User:        User{ID: "username"},
 		Locator:     Locator{SiteID: "site", URL: "url"},
 		Score:       10,
+		Votes:       map[string]bool{"uu": true},
+		VotedIPs:    map[string]VotedIPInfo{"ip": {Timestamp: ts, Value: true}},
+		Vote:        1,
+		Controversy: 123,
+		Timestamp:   ts,
+		Edit:        &Edit{Timestamp: ts, Summary: "edited"},
 		Pin:         true,
 		Deleted:     true,
-		Timestamp:   time.Date(2018, 1, 1, 9, 30, 0, 0, time.UTC),
-		Votes:       map[string]bool{"uu": true},
-		Controversy: 123,
 		Imported:    true,
+		PostTitle:   "post title",
 		Released:    true,
 	}
 
 	comment.PrepareUntrusted()
-	assert.Equal(t, "", comment.ID)
-	assert.Equal(t, "p123", comment.ParentID)
-	assert.Equal(t, "blah", comment.Text)
-	assert.Equal(t, 0, comment.Score)
-	assert.Equal(t, false, comment.Pin)
-	assert.Equal(t, time.Time{}, comment.Timestamp)
-	assert.Equal(t, false, comment.Deleted)
-	assert.Equal(t, make(map[string]bool), comment.Votes)
-	assert.Equal(t, make(map[string]VotedIPInfo), comment.VotedIPs)
-	assert.Equal(t, User{ID: "username"}, comment.User)
-	assert.Equal(t, 0., comment.Controversy)
-	assert.Equal(t, false, comment.Imported)
-	assert.False(t, comment.Released, "a new comment has not been released, whatever the client sends")
+	assert.Equal(t, Comment{
+		ParentID:        "p123",
+		Text:            "blah",
+		Orig:            "orig blah",
+		User:            User{ID: "username"},
+		Locator:         Locator{SiteID: "site", URL: "url"},
+		PostTitle:       "post title",
+		Votes:           map[string]bool{},
+		VotedIPs:        map[string]VotedIPInfo{},
+		PendingApproval: true,
+	}, comment)
 }
 
 func TestComment_SetDeleted(t *testing.T) {
