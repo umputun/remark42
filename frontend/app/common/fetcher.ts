@@ -32,39 +32,37 @@ const createFetcher = (baseUrl: string = ''): Methods => {
     const headers = { ...sessionHeaders(session), ...sending.headers };
     const sentAt = Date.now();
 
+    let res: Response;
     try {
-      const res = await fetch(url, { method, body: sending.body, headers });
-      const skew = clockSkewMs(res.headers.get('date'), new Date().getTime(), MAX_CLOCK_SKEW_MS);
-
-      if (skew !== null) {
-        StaticStore.serverClientTimeDiffMs = skew;
-      }
-
-      keepToken(res, sentAt);
-
-      // only 401 says the session itself is gone. A 403 comes with a valid session that may not do
-      // this, such as one belonging to another site served from the same remark42 host, and
-      // clearing on it signs the reader out of every site sharing these cookies
-      if (res.status === 401) {
-        dropSession(false, session);
-      }
-
-      if (res.status >= 400) {
-        throw await responseError(res);
-      }
-
-      if (res.headers.get('Content-Type')?.indexOf('application/json') === 0) {
-        return res.json();
-      }
-
-      return res.text();
+      res = await fetch(url, { method, body: sending.body, headers });
     } catch (e) {
-      if (e instanceof Error && e.message === 'Failed to fetch') {
-        throw new RequestError(e.message, 'fetch-error');
-      }
-
-      throw e;
+      // no answer came, which every browser words in its own way
+      throw new RequestError(e instanceof Error ? e.message : String(e), 'fetch-error');
     }
+    const skew = clockSkewMs(res.headers.get('date'), new Date().getTime(), MAX_CLOCK_SKEW_MS);
+
+    if (skew !== null) {
+      StaticStore.serverClientTimeDiffMs = skew;
+    }
+
+    keepToken(res, sentAt);
+
+    // only 401 says the session itself is gone. A 403 comes with a valid session that may not do
+    // this, such as one belonging to another site served from the same remark42 host, and
+    // clearing on it signs the reader out of every site sharing these cookies
+    if (res.status === 401) {
+      dropSession(false, session);
+    }
+
+    if (res.status >= 400) {
+      throw await responseError(res);
+    }
+
+    if (res.headers.get('Content-Type')?.indexOf('application/json') === 0) {
+      return res.json();
+    }
+
+    return res.text();
   };
 
   return {
