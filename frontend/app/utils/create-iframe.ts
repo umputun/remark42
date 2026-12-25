@@ -1,5 +1,6 @@
 import { BASE_URL } from '../common/constants.config.ts';
 import { frameTitle } from './frame-title.ts';
+import { toQuery } from './parse-query.ts';
 import { parseMessage } from './post-message.ts';
 import type { StylesDeclaration } from './set-dom-props.ts';
 import { setAttributes, setStyles } from './set-dom-props.ts';
@@ -42,10 +43,9 @@ export function createIframe({
   ...params
 }: Params) {
   const iframe = document.createElement('iframe');
-  const query = new URLSearchParams(params as Record<string, string>).toString();
 
   setAttributes(iframe, {
-    src: `${BASE_URL}/web/iframe.html?${query}`,
+    src: `${BASE_URL}/web/iframe.html?${toQuery(params)}`,
     // wire format stays __colors__ - only iframe.html reads this, and it never sees the
     // public config names above. custom_properties wins on a key both set. The dark theme's
     // own values go apart, as __dark_colors__, only when a site sets them

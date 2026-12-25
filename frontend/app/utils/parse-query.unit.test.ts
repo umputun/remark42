@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { parseQuery } from './parse-query.ts';
+import { parseQuery, toQuery } from './parse-query.ts';
 
 /**
  * parseQuery reads the query string the widget was embedded with, and every option the host page
@@ -36,5 +36,13 @@ describe('parseQuery', () => {
 
   it('decodes a plus as a space', () => {
     assert.deepEqual(parseQuery('?a=one+two'), { a: 'one two' });
+  });
+});
+
+describe('toQuery', () => {
+  it('leaves out an option without a value and keeps the falsy ones', () => {
+    const params = { site_id: 'remark', page_title: undefined, simple_view: false, max_shown_comments: 0, locale: '' };
+
+    assert.equal(toQuery(params), 'site_id=remark&simple_view=false&max_shown_comments=0&locale=');
   });
 });
