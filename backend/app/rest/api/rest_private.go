@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -398,6 +399,18 @@ func (s *private) checkEdit(w http.ResponseWriter, r *http.Request, locator stor
 	}
 	if err := s.dataService.ValidateComment(&edited); err != nil {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
+		return store.Comment{}, false
+	}
+	// only the pictures the edit adds, as a comment whose picture is lost can still be edited
+	shown := s.imageService.ExtractNonProxiedPictures(curr.Text)
+	load := func(id string) error {
+		if slices.Contains(shown, id) {
+			return nil
+		}
+		_, err := s.imageService.Load(id)
+		return err
+	}
+	if !s.picturesFound(w, r, edited.Text, load) {
 		return store.Comment{}, false
 	}
 	return edited, true

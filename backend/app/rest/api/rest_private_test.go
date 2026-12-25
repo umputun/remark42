@@ -1763,6 +1763,42 @@ func TestRest_UpdatePictures(t *testing.T) {
 	}
 }
 
+// an edit is refused for a missing picture it adds, as a new comment is, and not for one the comment had already
+func TestRest_UpdateMissingPicture(t *testing.T) {
+	ts, srv := startupT(t)
+
+	fs := &image.FileSystem{Location: t.TempDir(), Staging: t.TempDir()}
+	imgSvc := image.NewService(fs, image.ServiceParams{ImageAPI: srv.RemarkURL + "/api/v1/picture/"})
+	defer imgSvc.Close(context.Background())
+	srv.privRest.imageService, srv.DataService.ImageService = imgSvc, imgSvc
+	require.NoError(t, fs.Save("provider1_dev/added.png", []byte("image data")))
+
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
+	_, err := srv.DataService.Engine.Create(store.Comment{ID: "c1", Locator: locator, Timestamp: time.Now(),
+		Text: `<img src="` + srv.RemarkURL + `/api/v1/picture/provider1_dev/lost.png"/>`,
+		User: store.User{ID: "provider1_dev", Name: "developer one"}})
+	require.NoError(t, err)
+
+	edit := func(pictures ...string) (body string, code int) {
+		text := "edited"
+		for _, id := range pictures {
+			text += fmt.Sprintf(" ![](%s/api/v1/picture/provider1_dev/%s)", srv.RemarkURL, id)
+		}
+		return call(t, http.MethodPut, ts.URL+"/api/v1/comment/c1?site=remark42&url=https://radio-t.com/blah",
+			fmt.Sprintf(`{"text": %q}`, text), devToken)
+	}
+
+	body, code := edit("lost.png", "missing.png")
+	require.Equal(t, http.StatusBadRequest, code, body)
+	assert.Contains(t, body, fmt.Sprintf(`"code":%d`, rest.ErrImgNotFound))
+	stored, err := srv.DataService.Get(locator, "c1", store.User{})
+	require.NoError(t, err)
+	assert.NotContains(t, stored.Text, "missing.png")
+
+	body, code = edit("lost.png", "added.png")
+	assert.Equal(t, http.StatusOK, code, body)
+}
+
 func TestRest_UpdateDeletedByAdmin(t *testing.T) {
 	ts, _ := startupT(t)
 
