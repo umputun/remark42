@@ -16,7 +16,10 @@ export function parseHiddenUsers(raw: string | null): Record<string, User> {
     // a list, a string or a null would all survive JSON.parse, and only a plain object can be
     // indexed by user id the way the caller does
     if (typeof hiddenUsers === 'object' && hiddenUsers !== null && !Array.isArray(hiddenUsers)) {
-      return hiddenUsers;
+      // an entry that is no user would throw where the users are listed
+      return Object.fromEntries(
+        Object.entries(hiddenUsers).filter(([, user]) => typeof user === 'object' && user !== null),
+      );
     }
   } catch (e) {
     console.error('incorrect hidden user data in local storage', e);
