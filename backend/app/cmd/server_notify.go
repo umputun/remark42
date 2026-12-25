@@ -78,68 +78,80 @@ func (s *ServerCommand) makeNotifyDestinations(authenticator *auth.Service) ([]n
 	// are not enabled explicitly, however they won't be visible to the users in the frontend
 	// because api.Rest.EmailNotifications would be set to false.
 	if s.emailNotifications() {
-		var adminEmails []string
-		if contains("email", s.Notify.Admins) {
-			// the admin@ default of makeAdminStore is not used here: it is a guess, and notifications
-			// carry comment text, so they go only to addresses the operator has set
-			for _, email := range s.Admin.Shared.Email {
-				if strings.TrimSpace(email) != "" {
-					adminEmails = append(adminEmails, email)
-				}
+		adminEmails, err := s.notifyAdminEmails()
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if s.hasNotifyEmailSender() { // without a sender every mail fails, checkEmailSenders reports it
+			if email, err := s.makeEmailDestination(authenticator, adminEmails); err != nil {
+				errs = append(errs, fmt.Errorf("failed to create email notification destination: %w", err))
+			} else {
+				destinations = append(destinations, email)
 			}
-			if len(adminEmails) == 0 {
-				errs = append(errs, errors.New("admin email notifications are on, but --admin.shared.email (ADMIN_SHARED_EMAIL) "+
-					"has no address, so no admin is notified by email"))
-			}
-		}
-		if !s.hasNotifyEmailSender() {
-			// without a sender every mail fails, so email notifications are left off; checkEmailSenders reports it
-			return destinations, errors.Join(errs...)
-		}
-		emailParams := notify.EmailParams{
-			From:                s.Notify.Email.From,
-			AdminEmails:         adminEmails,
-			VerificationSubject: s.Notify.Email.VerificationSubject,
-			UnsubscribeURL:      s.RemarkURL + "/email/unsubscribe.html",
-			AvatarURLs:          s.avatarURLs(),
-			SubscribeURL:        s.RemarkURL + "/email/subscribe.html?tkn=",
-			TokenGenFn: func(userID, email, site string) (string, error) {
-				claims := token.Claims{
-					Handshake: &token.Handshake{ID: userID + "::" + email},
-					Audience:  jwt.ClaimStrings{site},
-					ExpiresAt: jwt.NewNumericDate(time.Now().Add(100 * 365 * 24 * time.Hour)),
-					NotBefore: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-					Issuer:    "remark42",
-				}
-				tkn, err := authenticator.TokenService().Token(claims)
-				if err != nil {
-					return "", fmt.Errorf("failed to make unsubscription token: %w", err)
-				}
-				return tkn, nil
-			},
-		}
-		smtpParams := ntf.SMTPParams{
-			Host:               s.SMTP.Host,
-			Port:               s.SMTP.Port,
-			HELOHost:           s.SMTP.HELOHost,
-			TLS:                s.SMTP.TLS,
-			StartTLS:           s.SMTP.StartTLS,
-			InsecureSkipVerify: s.SMTP.InsecureSkipVerify,
-			LoginAuth:          s.SMTP.LoginAuth,
-			Username:           s.SMTP.Username,
-			Password:           s.SMTP.Password,
-			TimeOut:            s.SMTP.TimeOut,
-			ContentType:        "text/html",
-			Charset:            "UTF-8",
-		}
-		if emailService, err := notify.NewEmail(emailParams, smtpParams); err != nil {
-			errs = append(errs, fmt.Errorf("failed to create email notification destination: %w", err))
-		} else {
-			destinations = append(destinations, emailService)
 		}
 	}
 
 	return destinations, errors.Join(errs...)
+}
+
+// notifyAdminEmails returns the addresses the admins are notified at, none when email is not on for them. The admin@
+// default of makeAdminStore is not used here: it is a guess, and notifications carry comment text, so they go only to
+// addresses the operator has set
+func (s *ServerCommand) notifyAdminEmails() (emails []string, err error) {
+	if !contains("email", s.Notify.Admins) {
+		return nil, nil
+	}
+	for _, email := range s.Admin.Shared.Email {
+		if strings.TrimSpace(email) != "" {
+			emails = append(emails, email)
+		}
+	}
+	if len(emails) == 0 {
+		return nil, errors.New("admin email notifications are on, but --admin.shared.email (ADMIN_SHARED_EMAIL) " +
+			"has no address, so no admin is notified by email")
+	}
+	return emails, nil
+}
+
+// makeEmailDestination makes the destination that mails the subscribed users and adminEmails
+func (s *ServerCommand) makeEmailDestination(authenticator *auth.Service, adminEmails []string) (*notify.Email, error) {
+	emailParams := notify.EmailParams{
+		From:                s.Notify.Email.From,
+		AdminEmails:         adminEmails,
+		VerificationSubject: s.Notify.Email.VerificationSubject,
+		UnsubscribeURL:      s.RemarkURL + "/email/unsubscribe.html",
+		AvatarURLs:          s.avatarURLs(),
+		SubscribeURL:        s.RemarkURL + "/email/subscribe.html?tkn=",
+		TokenGenFn: func(userID, email, site string) (string, error) {
+			claims := token.Claims{
+				Handshake: &token.Handshake{ID: userID + "::" + email},
+				Audience:  jwt.ClaimStrings{site},
+				ExpiresAt: jwt.NewNumericDate(time.Now().Add(100 * 365 * 24 * time.Hour)),
+				NotBefore: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
+				Issuer:    "remark42",
+			}
+			tkn, err := authenticator.TokenService().Token(claims)
+			if err != nil {
+				return "", fmt.Errorf("failed to make unsubscription token: %w", err)
+			}
+			return tkn, nil
+		},
+	}
+	smtpParams := ntf.SMTPParams{
+		Host:               s.SMTP.Host,
+		Port:               s.SMTP.Port,
+		HELOHost:           s.SMTP.HELOHost,
+		TLS:                s.SMTP.TLS,
+		StartTLS:           s.SMTP.StartTLS,
+		InsecureSkipVerify: s.SMTP.InsecureSkipVerify,
+		LoginAuth:          s.SMTP.LoginAuth,
+		Username:           s.SMTP.Username,
+		Password:           s.SMTP.Password,
+		TimeOut:            s.SMTP.TimeOut,
+		ContentType:        "text/html",
+		Charset:            "UTF-8",
+	}
+	return notify.NewEmail(emailParams, smtpParams)
 }
 
 // avatarURLs returns the URL prefixes of this instance's avatars at both routes, on the base URL the avatar
