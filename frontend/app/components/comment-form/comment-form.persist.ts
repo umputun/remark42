@@ -14,11 +14,19 @@ export function getPersistedComment(id: string | undefined): string | undefined 
   return comments[id];
 }
 
-export function updatePersistedComments(id: string, value: string) {
+export function updatePersistedComments(id: string | undefined, value: string) {
+  if (!id) {
+    return;
+  }
+
   setJsonItem(LS_SAVED_COMMENT_VALUE, { ...getPersistedComments(), [id]: value });
 }
 
-export function removePersistedComment(id: string) {
+export function removePersistedComment(id: string | undefined) {
+  if (!id) {
+    return;
+  }
+
   const comments = getPersistedComments() || null;
   if (comments) {
     delete comments[id];

@@ -1373,8 +1373,7 @@ func TestComment_UnchangedEditSendsNothing(t *testing.T) {
 
 	require.NoError(t, actions(frame, text).Locator(`button:has-text("Edit")`).Click())
 	form := replyForm(t, frame)
-	// a key typed and taken back leaves the text as it was, and puts it into the draft the reply
-	// form under the same comment starts from
+	// a key typed and taken back leaves the text as it was
 	field := form.Locator("textarea")
 	require.NoError(t, field.Press("End"))
 	require.NoError(t, field.PressSequentially("x"))
@@ -1395,6 +1394,44 @@ func TestComment_UnchangedEditSendsNothing(t *testing.T) {
 	frame = reload(t, page)
 	assert.Zero(t, edits.Load(), "saving an unchanged edit sent it to the server")
 	waitVisible(t, comment(frame, text))
+}
+
+// TestComment_EditLeavesAReplyDraftAlone covers a reply drafted to one's own comment, which an edit of that comment, given up
+// or saved, must neither replace nor clear
+func TestComment_EditLeavesAReplyDraftAlone(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	text := "draft beside an edit " + runID
+	postComment(t, frame, text)
+
+	press := func(button string) {
+		t.Helper()
+		require.NoError(t, actions(frame, text).Locator(`button:has-text("`+button+`")`).Click())
+	}
+	draftKept := func(when string) {
+		t.Helper()
+		press("Reply")
+		got, err := replyForm(t, frame).Locator("textarea").InputValue()
+		require.NoError(t, err)
+		assert.Equal(t, "a reply half written", got, "the reply draft is not the one left there, after %s", when)
+		press("Cancel")
+	}
+	press("Reply")
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill("a reply half written"))
+	press("Cancel")
+
+	press("Edit")
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(text+" given up"))
+	press("Cancel")
+	draftKept("an edit given up")
+
+	press("Edit")
+	submitForm(t, replyForm(t, frame), text+" saved")
+	waitVisible(t, comment(frame, text+" saved"))
+	draftKept("a saved edit")
 }
 
 // TestComment_AnonymousAuthorIsMarked checks the class a site's custom.css finds the comments of
