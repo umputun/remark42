@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -44,17 +44,21 @@ describe('gzippedSize', () => {
   // a body on which the levels give different sizes, as they do on the real bundles, so a measurement
   // at any level but the highest is told apart
   it('measures the gzipped bytes at the highest level', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'check-size-'));
     let body = '';
     for (let i = 0; i < 3000; i++) {
       const colour = (((i * 2654435761) >>> 8) & 0xffffff).toString(16).padStart(6, '0');
       body += `.c${(i * 37) % 211}{margin:${i % 13}px ${(i * 7) % 11}px;color:#${colour}}`;
     }
-    writeFileSync(join(dir, 'f.css'), body);
-
     const best = gzipSync(body, { level: 9 }).length;
     assert.notEqual(best, gzipSync(body).length, 'the body does not tell the levels apart');
-    assert.equal(gzippedSize(join(dir, 'f.css')), best);
+
+    const dir = mkdtempSync(join(tmpdir(), 'check-size-'));
+    try {
+      writeFileSync(join(dir, 'f.css'), body);
+      assert.equal(gzippedSize(join(dir, 'f.css')), best);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 
   it('reports a missing file as null', () => {

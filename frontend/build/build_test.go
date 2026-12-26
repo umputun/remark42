@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/evanw/esbuild/pkg/api"
@@ -465,6 +466,39 @@ func devBuild(t *testing.T, app, watched string) error {
 	return errors.New(strings.Join(texts, "; "))
 }
 
+// readyBuild is the state of the development server once its first build has finished
+func readyBuild() *built {
+	b := newBuilt()
+	b.take(map[string][]byte{"remark.mjs": []byte("built bundle"), "both.html": []byte("from the build")}, false)
+	return b
+}
+
+func TestDevHandlerWaitsForTheFirstBuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		latest := newBuilt()
+		handler := devHandler(latest, t.TempDir(), &url.URL{Scheme: "http", Host: "127.0.0.1:1"})
+		rec := httptest.NewRecorder()
+		answered := make(chan struct{})
+		go func() {
+			defer close(answered)
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/web/remark.mjs", http.NoBody))
+		}()
+
+		synctest.Wait()
+		select {
+		case <-answered:
+			t.Fatalf("answered %d %q before any build had finished", rec.Code, rec.Body)
+		default:
+		}
+
+		latest.take(map[string][]byte{"remark.mjs": []byte("built bundle")}, false)
+		<-answered
+		if rec.Code != http.StatusOK || rec.Body.String() != "built bundle" {
+			t.Errorf("answered %d %q once the build was there", rec.Code, rec.Body)
+		}
+	})
+}
+
 func TestDevHandler(t *testing.T) {
 	var seenHost, seenPath string
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -484,8 +518,7 @@ func TestDevHandler(t *testing.T) {
 		}
 	}
 
-	latest := newBuilt()
-	srv := httptest.NewServer(devHandler(latest, assets, backendURL))
+	srv := httptest.NewServer(devHandler(readyBuild(), assets, backendURL))
 	defer srv.Close()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
@@ -503,31 +536,6 @@ func TestDevHandler(t *testing.T) {
 		}
 		return resp.StatusCode, string(body), resp.Header
 	}
-
-	t.Run("a request for the widget waits for the first build", func(t *testing.T) {
-		answered := make(chan string, 1)
-		go func() {
-			resp, err := client.Get(srv.URL + "/web/remark.mjs")
-			if err != nil {
-				answered <- err.Error()
-				return
-			}
-			defer resp.Body.Close() //nolint:errcheck // test
-			body, _ := io.ReadAll(resp.Body)
-			answered <- string(body)
-		}()
-
-		select {
-		case body := <-answered:
-			t.Fatalf("answered %q before any build had finished", body)
-		case <-time.After(100 * time.Millisecond):
-		}
-
-		latest.take(map[string][]byte{"remark.mjs": []byte("built bundle"), "both.html": []byte("from the build")}, false)
-		if body := <-answered; body != "built bundle" {
-			t.Errorf("answered %q once the build was there", body)
-		}
-	})
 
 	tests := []struct {
 		name, path string
@@ -591,8 +599,7 @@ func TestDevHandlerRebuilds(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(assets, "both.html"), []byte("from the assets"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	latest := newBuilt()
-	latest.take(map[string][]byte{"remark.mjs": []byte("built bundle"), "both.html": []byte("from the build")}, false)
+	latest := readyBuild()
 	srv := httptest.NewServer(devHandler(latest, assets, &url.URL{Scheme: "http", Host: "127.0.0.1:1"}))
 	defer srv.Close()
 	client := &http.Client{}
