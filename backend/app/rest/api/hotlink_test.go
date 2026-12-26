@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -84,31 +83,13 @@ func TestRest_PictureHotlinks(t *testing.T) {
 		require.NoError(t, resp.Body.Close())
 		return resp.StatusCode, resp.Header
 	}
-	upload := func(t *testing.T, ts *httptest.Server) string {
-		t.Helper()
-		bodyBuf, contentType := multipartFile(t, "picture.png", gopherPNG())
-		req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/picture?site=remark42", bodyBuf)
-		require.NoError(t, err)
-		req.Header.Set("Content-Type", contentType)
-		req.Header.Set("X-JWT", devToken)
-		client := http.Client{Timeout: 5 * time.Second}
-		defer client.CloseIdleConnections()
-		resp, err := client.Do(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		m := map[string]string{}
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&m))
-		require.NotEmpty(t, m["id"])
-		return m["id"]
-	}
 
 	t.Run("protected", func(t *testing.T) {
 		ts, _ := startupT(t, func(srv *Rest) { // REMARK_URL is https://demo.remark42.com
 			srv.HotlinkProtection = true
 			srv.AllowedAncestors = []string{"'self'", "https://blog.example.net"}
 		})
-		id := upload(t, ts)
+		id := uploadGopher(t, ts.URL, "picture.png")
 		for _, referer := range []string{"", "https://demo.remark42.com/web/iframe.html", "android-app://com.google.android.gm/",
 			"https://blog.example.net/post"} {
 			status, hdr := load(t, ts, id, referer)
@@ -125,7 +106,7 @@ func TestRest_PictureHotlinks(t *testing.T) {
 
 	t.Run("off by default", func(t *testing.T) {
 		ts, _ := startupT(t)
-		id := upload(t, ts)
+		id := uploadGopher(t, ts.URL, "picture.png")
 		status, hdr := load(t, ts, id, "https://forum.example.net/thread")
 		assert.Equal(t, http.StatusOK, status)
 		assert.NotContains(t, hdr.Values("Vary"), "Referer")

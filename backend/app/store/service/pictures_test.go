@@ -100,25 +100,14 @@ func TestService_deleteImagesOnCommentDelete(t *testing.T) {
 func TestService_DeleteCommentPictures(t *testing.T) {
 	proxied := `<img src="/non_existent?src=` + base64.URLEncoding.EncodeToString([]byte("https://example.com/cat.png")) + `"/>`
 	prep := func(t *testing.T) (*DataStore, *image.StoreMock) {
-		mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-			ResetCleanupTimerFunc: func(string) error { return nil }}
-		imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-		t.Cleanup(func() { imgSvc.Close(context.TODO()) })
-		eng := prepStoreEngine(t)
-		b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
-		for _, c := range []store.Comment{
+		return pictureStore(t, prepStoreEngine(t), time.Hour,
 			// user1 shows their own upload, user2's upload and a cached external image
-			{ID: "u1-a", Text: `<img src="/images/user1/own.png"/> <img src="/images/user2/up.png"/> ` + proxied,
+			store.Comment{ID: "u1-a", Text: `<img src="/images/user1/own.png"/> <img src="/images/user2/up.png"/> ` + proxied,
 				Locator: store.Locator{URL: "https://radio-t.com/a", SiteID: "radio-t"}, User: store.User{ID: "user1"},
 				Timestamp: time.Now()},
-			{ID: "u2-b", Text: `<img src="/images/user2/up.png"/>`,
+			store.Comment{ID: "u2-b", Text: `<img src="/images/user2/up.png"/>`,
 				Locator: store.Locator{URL: "https://radio-t.com/b", SiteID: "radio-t"}, User: store.User{ID: "user2"},
-				Timestamp: time.Now().Add(time.Second)},
-		} {
-			_, err := b.Engine.Create(c) // create directly with engine, doesn't call submitImages
-			require.NoError(t, err)
-		}
-		return b, mockStore
+				Timestamp: time.Now().Add(time.Second)})
 	}
 
 	for _, mode := range []store.DeleteMode{store.HardDelete, store.SoftDelete} {
@@ -149,24 +138,15 @@ func TestService_EditCommentPictures(t *testing.T) {
 	allPics := pic("user1/own.png") + pic("user1/kept.png") + pic("user1/reused.png") + pic("user2/up.png") + proxied
 	locator := store.Locator{URL: "https://radio-t.com/a", SiteID: "radio-t"}
 	prep := func(t *testing.T) (*DataStore, *image.StoreMock) {
-		mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-			ResetCleanupTimerFunc: func(string) error { return nil }}
-		imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-		t.Cleanup(func() { imgSvc.Close(context.TODO()) })
-		eng := prepStoreEngine(t)
-		b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 		now := time.Now()
-		for _, c := range []store.Comment{
-			{ID: "u1-a", Text: allPics, Locator: locator, User: store.User{ID: "user1"}, Timestamp: now},
+		return pictureStore(t, prepStoreEngine(t), time.Hour,
+			store.Comment{ID: "u1-a", Text: allPics, Locator: locator, User: store.User{ID: "user1"}, Timestamp: now},
 			// user2 shows user1's upload on the same page
-			{ID: "u2-a", Text: pic("user1/reused.png"), Locator: locator, User: store.User{ID: "user2"}, Timestamp: now.Add(time.Second)},
+			store.Comment{ID: "u2-a", Text: pic("user1/reused.png"), Locator: locator, User: store.User{ID: "user2"},
+				Timestamp: now.Add(time.Second)},
 			// past the edit window
-			{ID: "u1-old", Text: pic("user1/old.png"), Locator: locator, User: store.User{ID: "user1"}, Timestamp: now.Add(-2 * time.Hour)},
-		} {
-			_, err := b.Engine.Create(c) // create directly with engine, doesn't call submitImages
-			require.NoError(t, err)
-		}
-		return b, mockStore
+			store.Comment{ID: "u1-old", Text: pic("user1/old.png"), Locator: locator, User: store.User{ID: "user1"},
+				Timestamp: now.Add(-2 * time.Hour)})
 	}
 
 	t.Run("pictures edited out", func(t *testing.T) {
@@ -195,29 +175,18 @@ func TestService_EditCommentPictures(t *testing.T) {
 }
 
 // the address of an upload can be pasted into another comment: a picture any other comment of its author shows,
-// on whatever page, stays when one of the comments showing it is deleted or edited
-func TestService_EditCommentPicturesUsedOnAnotherPage(t *testing.T) {
+// on whatever page, stays when one of the comments showing it is deleted, by the author or an admin, or edited
+func TestService_PicturesUsedOnAnotherPage(t *testing.T) {
 	pic := func(id string) string { return `<img src="/images/` + id + `"/>` }
 	pageA := store.Locator{URL: "https://radio-t.com/a", SiteID: "radio-t"}
 	pageB := store.Locator{URL: "https://radio-t.com/b", SiteID: "radio-t"}
 	prep := func(t *testing.T) (*DataStore, *image.StoreMock) {
-		mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-			ResetCleanupTimerFunc: func(string) error { return nil }}
-		imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-		t.Cleanup(func() { imgSvc.Close(context.TODO()) })
-		eng := prepStoreEngine(t)
-		b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
 		now := time.Now()
-		for _, c := range []store.Comment{
-			{ID: "u1-a", Text: pic("user1/first.png"), Locator: pageA, User: store.User{ID: "user1"}, Timestamp: now},
+		return pictureStore(t, prepStoreEngine(t), time.Hour,
+			store.Comment{ID: "u1-a", Text: pic("user1/first.png"), Locator: pageA, User: store.User{ID: "user1"}, Timestamp: now},
 			// the same upload shown again in a new comment on another page, next to an upload of its own
-			{ID: "u1-b", Text: pic("user1/first.png") + pic("user1/second.png"), Locator: pageB, User: store.User{ID: "user1"},
-				Timestamp: now.Add(time.Second)},
-		} {
-			_, err := b.Engine.Create(c) // create directly with engine, doesn't call submitImages
-			require.NoError(t, err)
-		}
-		return b, mockStore
+			store.Comment{ID: "u1-b", Text: pic("user1/first.png") + pic("user1/second.png"), Locator: pageB,
+				User: store.User{ID: "user1"}, Timestamp: now.Add(time.Second)})
 	}
 
 	t.Run("second comment deleted", func(t *testing.T) {
@@ -243,33 +212,11 @@ func TestService_EditCommentPicturesUsedOnAnotherPage(t *testing.T) {
 		assert.ElementsMatch(t, []string{"user1/second.png", "user1/first.png"}, deletedImages(mockStore),
 			"a deleted comment keeps no picture")
 	})
-}
-
-// an admin's delete keeps a picture the author's comment on another page shows, as the author's own delete does
-func TestService_DeletePicturesUsedOnAnotherPage(t *testing.T) {
-	pic := func(id string) string { return `<img src="/images/` + id + `"/>` }
-	pageA := store.Locator{URL: "https://radio-t.com/a", SiteID: "radio-t"}
-	pageB := store.Locator{URL: "https://radio-t.com/b", SiteID: "radio-t"}
 
 	for _, mode := range []store.DeleteMode{store.SoftDelete, store.HardDelete} {
-		t.Run(fmt.Sprintf("mode %d", mode), func(t *testing.T) {
-			mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-				ResetCleanupTimerFunc: func(string) error { return nil }}
-			imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-			defer imgSvc.Close(context.TODO())
-			eng := prepStoreEngine(t)
-			b := &DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
-			now := time.Now()
-			for _, c := range []store.Comment{
-				{ID: "u1-a", Text: pic("user1/first.png"), Locator: pageA, User: store.User{ID: "user1"}, Timestamp: now},
-				// the same upload shown again in a new comment on another page, next to an upload of its own
-				{ID: "u1-b", Text: pic("user1/first.png") + pic("user1/second.png"), Locator: pageB, User: store.User{ID: "user1"},
-					Timestamp: now.Add(time.Second)},
-			} {
-				_, err := b.Engine.Create(c) // create directly with engine, doesn't call submitImages
-				require.NoError(t, err)
-			}
-
+		t.Run(fmt.Sprintf("admin delete, mode %d", mode), func(t *testing.T) {
+			b, mockStore := prep(t)
+			b.EditDuration = 0 // an admin deletes comments with editing switched off too
 			require.NoError(t, b.Delete(pageB, "u1-b", mode))
 			assert.Equal(t, []string{"user1/second.png"}, deletedImages(mockStore), "the first comment still shows first.png")
 
@@ -310,25 +257,14 @@ func TestService_PicturesOfHeldComments(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			mockStore := &image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-				ResetCleanupTimerFunc: func(string) error { return nil }}
-			imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-			defer imgSvc.Close(context.TODO())
-			eng := prepStoreEngine(t)
-			b := &DataStore{Engine: eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"),
-				ImageService: imgSvc}
 			now := time.Now()
-			for _, c := range []store.Comment{
+			b, mockStore := pictureStore(t, prepStoreEngine(t), time.Hour,
 				// held for approval, the only comment showing first.png once the second one lets it go, and the
 				// only one ever showing held.png
-				{ID: "u1-a", Text: pic("user1/first.png") + pic("user1/held.png"), Locator: pageA, User: store.User{ID: "user1"},
-					Timestamp: now, PendingApproval: true},
-				{ID: "u1-b", Text: pic("user1/first.png") + pic("user1/second.png"), Locator: pageB, User: store.User{ID: "user1"},
-					Timestamp: now.Add(time.Second)},
-			} {
-				_, err := b.Engine.Create(c) // create directly with engine, doesn't call submitImages
-				require.NoError(t, err)
-			}
+				store.Comment{ID: "u1-a", Text: pic("user1/first.png") + pic("user1/held.png"), Locator: pageA,
+					User: store.User{ID: "user1"}, Timestamp: now, PendingApproval: true},
+				store.Comment{ID: "u1-b", Text: pic("user1/first.png") + pic("user1/second.png"), Locator: pageB,
+					User: store.User{ID: "user1"}, Timestamp: now.Add(time.Second)})
 
 			require.NoError(t, tt.act(b))
 			assert.ElementsMatch(t, tt.deleted, deletedImages(mockStore),
@@ -351,10 +287,6 @@ func TestService_DeletePicturesEngineError(t *testing.T) {
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			mockStore := image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-				ResetCleanupTimerFunc: func(string) error { return nil }}
-			imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-			defer imgSvc.Close(context.TODO())
 			locator := store.Locator{URL: "https://radio-t.com/a", SiteID: "radio-t"}
 			eng := engine.InterfaceMock{
 				GetFunc: func(engine.GetRequest) (store.Comment, error) {
@@ -369,7 +301,7 @@ func TestService_DeletePicturesEngineError(t *testing.T) {
 				},
 				DeleteFunc: func(engine.DeleteRequest) error { return tt.deleteErr },
 			}
-			b := DataStore{Engine: &eng, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
+			b, mockStore := pictureStore(t, &eng, 0)
 
 			err := b.Delete(locator, "c1", store.SoftDelete)
 			if tt.wantErr {
@@ -377,7 +309,7 @@ func TestService_DeletePicturesEngineError(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			assert.ElementsMatch(t, tt.deleted, deletedImages(&mockStore))
+			assert.ElementsMatch(t, tt.deleted, deletedImages(mockStore))
 		})
 	}
 }
@@ -404,10 +336,6 @@ func TestService_EditCommentPicturesEngineError(t *testing.T) {
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			mockStore := image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-				ResetCleanupTimerFunc: func(string) error { return nil }}
-			imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-			defer imgSvc.Close(context.TODO())
 			locator := store.Locator{URL: "https://radio-t.com/a", SiteID: "radio-t"}
 			eng := engine.InterfaceMock{
 				GetFunc: func(engine.GetRequest) (store.Comment, error) {
@@ -423,7 +351,7 @@ func TestService_EditCommentPicturesEngineError(t *testing.T) {
 				UpdateFunc: func(store.Comment) error { return tt.updateErr },
 				DeleteFunc: func(engine.DeleteRequest) error { return tt.deleteErr },
 			}
-			b := DataStore{Engine: &eng, EditDuration: time.Hour, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
+			b, mockStore := pictureStore(t, &eng, time.Hour)
 
 			_, err := b.EditComment(locator, "c1", tt.req)
 			if tt.wantErr {
@@ -431,7 +359,7 @@ func TestService_EditCommentPicturesEngineError(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			assert.ElementsMatch(t, tt.deleted, deletedImages(&mockStore))
+			assert.ElementsMatch(t, tt.deleted, deletedImages(mockStore))
 		})
 	}
 }
@@ -524,13 +452,7 @@ func TestService_CommentExternalPictures(t *testing.T) {
 func TestService_DeleteUserPictures(t *testing.T) {
 	for _, mode := range []store.DeleteMode{store.HardDelete, store.SoftDelete} {
 		t.Run(fmt.Sprintf("mode %d", mode), func(t *testing.T) {
-			mockStore := image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-				ResetCleanupTimerFunc: func(string) error { return nil }}
-			imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-			defer imgSvc.Close(context.TODO())
-
-			eng := prepStoreEngine(t)
-			b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
+			b, mockStore := pictureStore(t, prepStoreEngine(t), 0)
 
 			ts := time.Date(2018, 12, 20, 15, 18, 22, 0, time.UTC)
 			for _, c := range []store.Comment{
@@ -555,7 +477,7 @@ func TestService_DeleteUserPictures(t *testing.T) {
 
 			require.NoError(t, b.DeleteUser("radio-t", "user1", mode))
 
-			deleted := deletedImages(&mockStore)
+			deleted := deletedImages(mockStore)
 			// only user1's own uploads go: user1/shared.png stays as user2 reuses it on the same page,
 			// user2's upload and the cached external image stay although only user1 shows them on page d
 			assert.ElementsMatch(t, []string{"user1/own1.png", "user1/own2.png"}, deleted)
@@ -571,14 +493,7 @@ func TestService_DeleteUserPictures(t *testing.T) {
 }
 
 func TestService_DeleteUserPicturesNoComments(t *testing.T) {
-	mockStore := image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-		ResetCleanupTimerFunc: func(string) error { return nil }}
-	imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-	defer imgSvc.Close(context.TODO())
-
-	eng := prepStoreEngine(t)
-	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), ImageService: imgSvc}
-
+	b, mockStore := pictureStore(t, prepStoreEngine(t), 0)
 	require.NoError(t, b.DeleteUser("radio-t", "no-such-user", store.HardDelete))
 	assert.Empty(t, mockStore.DeleteCalls())
 }
@@ -617,10 +532,6 @@ func TestService_DeleteUserPicturesEngine(t *testing.T) {
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			mockStore := image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-				ResetCleanupTimerFunc: func(string) error { return nil }}
-			imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-			defer imgSvc.Close(context.TODO())
 			eng := engine.InterfaceMock{
 				FindFunc: func(req engine.FindRequest) ([]store.Comment, error) {
 					if tt.findErr != nil {
@@ -630,7 +541,7 @@ func TestService_DeleteUserPicturesEngine(t *testing.T) {
 				},
 				DeleteFunc: func(engine.DeleteRequest) error { return tt.deleteErr },
 			}
-			b := DataStore{Engine: &eng, ImageService: imgSvc}
+			b, mockStore := pictureStore(t, &eng, 0)
 
 			err := b.DeleteUser("s", "user1", store.HardDelete)
 			if tt.wantErr {
@@ -639,16 +550,12 @@ func TestService_DeleteUserPicturesEngine(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.Len(t, eng.DeleteCalls(), 1, "comments deleted even when the picture lookup fails")
-			deleted := deletedImages(&mockStore)
+			deleted := deletedImages(mockStore)
 			assert.ElementsMatch(t, tt.deleted, deleted)
 		})
 	}
 
 	t.Run("engine ignores skip", func(t *testing.T) {
-		mockStore := image.StoreMock{DeleteFunc: func(string) error { return nil }, CommitFunc: func(string) error { return nil },
-			ResetCleanupTimerFunc: func(string) error { return nil }}
-		imgSvc := image.NewService(&mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
-		defer imgSvc.Close(context.TODO())
 		userFinds := 0
 		eng := engine.InterfaceMock{
 			FindFunc: func(req engine.FindRequest) ([]store.Comment, error) {
@@ -663,11 +570,11 @@ func TestService_DeleteUserPicturesEngine(t *testing.T) {
 			},
 			DeleteFunc: func(engine.DeleteRequest) error { return nil },
 		}
-		b := DataStore{Engine: &eng, ImageService: imgSvc}
+		b, mockStore := pictureStore(t, &eng, 0)
 
 		require.NoError(t, b.DeleteUser("s", "user1", store.HardDelete))
 		assert.Equal(t, 2, userFinds, "second page brings nothing new and ends the paging")
-		deleted := deletedImages(&mockStore)
+		deleted := deletedImages(mockStore)
 		assert.ElementsMatch(t, []string{"user1/p1.png", "user1/p2.png"}, deleted)
 	})
 }
@@ -905,34 +812,28 @@ func TestService_ResubmitStagingImages_CommitFails(t *testing.T) {
 // although their staging time is later than the comment's own, as it always is once the comment's
 // submit has reset their cleanup timers
 func TestService_ResubmitStagingImages_StagedAfterComment(t *testing.T) {
-	const editDuration = 5 * time.Minute
-	const imageAPI = "http://127.0.0.1:8080/api/v1/picture/"
+	const editDuration = pictureEditDuration
 
 	// prep returns a data store with a comment posted age ago, holding one staged picture whose staging
 	// time is stagedAfter after the comment's, and a check whether that picture is committed
 	prep := func(t *testing.T, age, stagedAfter time.Duration) (b *DataStore, committed func() bool) {
 		t.Helper()
-		eng := prepStoreEngine(t)
-		dir := t.TempDir()
-		fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
-		imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: imageAPI})
-		t.Cleanup(func() { imgSvc.Close(context.Background()) })
+		b, fsStore := pictureFiles(t, prepStoreEngine(t))
 
 		const picID = "dev_user/pic1"
 		require.NoError(t, fsStore.Save(picID, []byte("picture")))
 		ts := time.Now().Add(-age)
 		stagedTS := ts.Add(stagedAfter)
 		require.NoError(t, os.Chtimes(filepath.Join(fsStore.Staging, picID), stagedTS, stagedTS))
-		_, err := eng.Create(store.Comment{
+		_, err := b.Engine.Create(store.Comment{
 			ID:        "id-pic",
-			Text:      `<img src="` + imageAPI + picID + `">`,
+			Text:      `<img src="` + pictureAPI + picID + `">`,
 			Timestamp: ts,
 			Locator:   store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"},
 			User:      store.User{ID: "dev_user", Name: "dev user"},
 		})
 		require.NoError(t, err)
 
-		b = &DataStore{Engine: eng, EditDuration: editDuration, ImageService: imgSvc}
 		committed = func() bool {
 			_, err := os.Stat(filepath.Join(fsStore.Location, picID))
 			return err == nil
@@ -1126,20 +1027,15 @@ func TestService_ResubmitStagingImages_WindowEndsMeanwhile(t *testing.T) {
 // TestService_ResubmitStagingImages_EditAfterRestart checks a picture added by editing a comment after a
 // restart is committed, although nothing was staged when the server started, as after a graceful stop
 func TestService_ResubmitStagingImages_EditAfterRestart(t *testing.T) {
-	const imageAPI = "http://127.0.0.1:8080/api/v1/picture/"
 	eng := prepStoreEngine(t)
-	dir := t.TempDir()
-	fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
-	imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: 5 * time.Minute, ImageAPI: imageAPI})
-	defer imgSvc.Close(context.Background())
-	b := DataStore{Engine: eng, EditDuration: 5 * time.Minute, ImageService: imgSvc}
+	b, fsStore := pictureFiles(t, eng)
 
 	// a comment posted a minute before the restart, whose first picture was committed at the stop
 	require.NoError(t, fsStore.Save("dev_user/pic1", []byte("picture 1")))
 	require.NoError(t, fsStore.Commit("dev_user/pic1"))
 	comment := store.Comment{
 		ID:        "id-pic",
-		Text:      `<img src="` + imageAPI + `dev_user/pic1">`,
+		Text:      `<img src="` + pictureAPI + `dev_user/pic1">`,
 		Timestamp: time.Now().Add(-time.Minute),
 		Locator:   store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"},
 		User:      store.User{ID: "dev_user", Name: "dev user"},
@@ -1147,14 +1043,14 @@ func TestService_ResubmitStagingImages_EditAfterRestart(t *testing.T) {
 	_, err := eng.Create(comment)
 	require.NoError(t, err)
 
-	require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+	require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
 
 	// the comment is edited after the restart to add a second picture
 	require.NoError(t, fsStore.Save("dev_user/pic2", []byte("picture 2")))
-	comment.Text += `<img src="` + imageAPI + `dev_user/pic2">`
+	comment.Text += `<img src="` + pictureAPI + `dev_user/pic2">`
 	require.NoError(t, eng.Update(comment))
 
-	imgSvc.Close(context.Background()) // commits submitted images without waiting
+	b.ImageService.Close(context.Background()) // commits submitted images without waiting
 	for _, id := range []string{"dev_user/pic1", "dev_user/pic2"} {
 		_, err = os.Stat(filepath.Join(fsStore.Location, id))
 		assert.NoError(t, err, "%s committed", id)
@@ -1201,20 +1097,15 @@ func TestService_ResubmitStagingImages_EngineError(t *testing.T) {
 // the site's last comments are capped at 1000, and the recovery after a restart has to see every comment
 // posted in the window, or the cleanup deletes the pictures of the comments it missed
 func TestService_ResubmitStagingImagesManyNewerComments(t *testing.T) {
-	const imageAPI = "http://127.0.0.1:8080/api/v1/picture/"
 	for _, newer := range []int{999, 1000, 1500} {
 		t.Run(fmt.Sprintf("%d newer comments", newer), func(t *testing.T) {
 			eng := prepStoreEngine(t)
-			dir := t.TempDir()
-			fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
-			imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: 5 * time.Minute, ImageAPI: imageAPI})
-			defer imgSvc.Close(context.Background())
-			b := DataStore{Engine: eng, EditDuration: 5 * time.Minute, ImageService: imgSvc}
+			b, fsStore := pictureFiles(t, eng)
 
 			// a comment posted before the stop, past its edit window, whose picture is still in staging
 			require.NoError(t, fsStore.Save("dev_user/pic1", []byte("picture 1")))
 			posted := time.Now().Add(-8 * time.Minute)
-			_, err := eng.Create(store.Comment{ID: "with-picture", Text: `<img src="` + imageAPI + `dev_user/pic1">`, Timestamp: posted,
+			_, err := eng.Create(store.Comment{ID: "with-picture", Text: `<img src="` + pictureAPI + `dev_user/pic1">`, Timestamp: posted,
 				Locator: store.Locator{URL: "https://radio-t.com/pictures", SiteID: "radio-t"}, User: store.User{ID: "dev_user"}})
 			require.NoError(t, err)
 			for i := range newer {
@@ -1224,7 +1115,7 @@ func TestService_ResubmitStagingImagesManyNewerComments(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+			require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
 			_, err = os.Stat(filepath.Join(fsStore.Location, "dev_user", "pic1"))
 			assert.NoError(t, err, "the picture of the older comment is committed")
 		})
@@ -1233,14 +1124,9 @@ func TestService_ResubmitStagingImagesManyNewerComments(t *testing.T) {
 
 // an administrator can edit a comment after its edit window, when its delayed commit has run long ago
 func TestService_EditCommentCommitsUploadAfterEditWindow(t *testing.T) {
-	const imageAPI = "http://127.0.0.1:8080/api/v1/picture/"
 	eng := prepStoreEngine(t)
-	dir := t.TempDir()
-	fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
-	imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: 5 * time.Minute, ImageAPI: imageAPI})
-	defer imgSvc.Close(context.Background())
-	b := DataStore{Engine: eng, EditDuration: 5 * time.Minute, AdminEdits: true, ImageService: imgSvc,
-		AdminStore: admin.NewStaticKeyStore("secret 123")}
+	b, fsStore := pictureFiles(t, eng)
+	b.AdminEdits, b.AdminStore = true, admin.NewStaticKeyStore("secret 123")
 
 	_, err := eng.Create(store.Comment{ID: "old", Text: "old text", Timestamp: time.Now().Add(-time.Hour),
 		Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "dev_user"}})
@@ -1248,7 +1134,7 @@ func TestService_EditCommentCommitsUploadAfterEditWindow(t *testing.T) {
 	require.NoError(t, fsStore.Save("dev_user/pic2", []byte("picture 2")))
 
 	_, err = b.EditComment(store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, "old",
-		EditRequest{Text: `old text <img src="` + imageAPI + `dev_user/pic2">`, Admin: true})
+		EditRequest{Text: `old text <img src="` + pictureAPI + `dev_user/pic2">`, Admin: true})
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(fsStore.Location, "dev_user", "pic2"))
 	assert.NoError(t, err, "the picture the edit added is committed")
@@ -1257,21 +1143,16 @@ func TestService_EditCommentCommitsUploadAfterEditWindow(t *testing.T) {
 // an administrator can edit a comment long after it was posted; the recovery after a restart finds it by the
 // time of the edit, as the commit at the end of the edit can be cut off by the stop
 func TestService_ResubmitStagingImagesLateEdit(t *testing.T) {
-	const imageAPI = "http://127.0.0.1:8080/api/v1/picture/"
 	eng := prepStoreEngine(t)
-	dir := t.TempDir()
-	fsStore := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
-	imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: 5 * time.Minute, ImageAPI: imageAPI})
-	defer imgSvc.Close(context.Background())
-	b := DataStore{Engine: eng, EditDuration: 5 * time.Minute, ImageService: imgSvc}
+	b, fsStore := pictureFiles(t, eng)
 
 	require.NoError(t, fsStore.Save("dev_user/pic3", []byte("picture 3")))
-	_, err := eng.Create(store.Comment{ID: "old-edited", Text: `<img src="` + imageAPI + `dev_user/pic3">`,
+	_, err := eng.Create(store.Comment{ID: "old-edited", Text: `<img src="` + pictureAPI + `dev_user/pic3">`,
 		Timestamp: time.Now().Add(-time.Hour), Edit: &store.Edit{Timestamp: time.Now().Add(-time.Minute)},
 		Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "dev_user"}})
 	require.NoError(t, err)
 
-	require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+	require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
 	_, err = os.Stat(filepath.Join(fsStore.Location, "dev_user", "pic3"))
 	assert.NoError(t, err, "the picture of the comment edited before the stop is committed")
 }
@@ -1298,6 +1179,43 @@ func TestService_EditCommentResetsCleanupTimerOfUploads(t *testing.T) {
 		EditRequest{Text: `old text <img src="/images/dev_user/pic4"/>`, Admin: true})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"reset dev_user/pic4", "commit dev_user/pic4", "delete dev_user/pic3"}, events)
+}
+
+// pictureStore is a data store over eng with the given edit window, zero for editing switched off, and comments,
+// created by the engine alone so that none of their pictures is submitted. A picture is shown as /images/<id>, and the
+// mock takes its commit, its deletion and the reset of its cleanup timer
+func pictureStore(t *testing.T, eng engine.Interface, editDuration time.Duration,
+	comments ...store.Comment) (*DataStore, *image.StoreMock) {
+	t.Helper()
+	mockStore := &image.StoreMock{
+		DeleteFunc:            func(string) error { return nil },
+		CommitFunc:            func(string) error { return nil },
+		ResetCleanupTimerFunc: func(string) error { return nil },
+	}
+	imgSvc := image.NewService(mockStore, image.ServiceParams{ImageAPI: "/images/", ProxyAPI: "/non_existent"})
+	t.Cleanup(func() { imgSvc.Close(context.Background()) })
+	for _, c := range comments {
+		_, err := eng.Create(c)
+		require.NoError(t, err)
+	}
+	return &DataStore{Engine: eng, EditDuration: editDuration, AdminStore: admin.NewStaticKeyStore("secret 123"),
+		ImageService: imgSvc}, mockStore
+}
+
+// what the data stores of pictureFiles are set to: where the pictures are shown, and how long a comment can be edited
+const (
+	pictureAPI          = "http://127.0.0.1:8080/api/v1/picture/"
+	pictureEditDuration = 5 * time.Minute
+)
+
+// pictureFiles is a data store over eng that keeps its pictures in files
+func pictureFiles(t *testing.T, eng engine.Interface) (*DataStore, *image.FileSystem) {
+	t.Helper()
+	dir := t.TempDir()
+	files := &image.FileSystem{Location: filepath.Join(dir, "images"), Staging: filepath.Join(dir, "staging")}
+	imgSvc := image.NewService(files, image.ServiceParams{EditDuration: pictureEditDuration, ImageAPI: pictureAPI})
+	t.Cleanup(func() { imgSvc.Close(context.Background()) })
+	return &DataStore{Engine: eng, EditDuration: pictureEditDuration, ImageService: imgSvc}, files
 }
 
 // deletedImages lists the IDs of the pictures removed from the image store

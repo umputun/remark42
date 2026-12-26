@@ -1696,7 +1696,7 @@ func TestRest_SavePictureSubscribersOnly(t *testing.T) {
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(30 * time.Minute)), User: &subscriber})
 		require.NoError(t, err)
 
-		resp := uploadPictureAs(t, ts.URL, tkn, gopherPNG())
+		resp := uploadPictureAs(t, ts.URL, tkn, "picture.png", gopherPNG())
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
@@ -2548,34 +2548,17 @@ func TestRest_UserAllData(t *testing.T) {
 	_, err = srv.DataService.Create(c3)
 	require.NoError(t, err)
 
-	client := &http.Client{Timeout: waitTimeout}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequest("GET", ts.URL+"/api/v1/userdata?site=remark42", http.NoBody)
-	require.NoError(t, err)
-	req.Header.Add("X-JWT", devToken)
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Equal(t, "application/gzip", resp.Header.Get("Content-Type"))
-
-	ungzReader, err := gzip.NewReader(resp.Body)
-	require.NoError(t, err)
-	defer ungzReader.Close()
-	require.NoError(t, resp.Body.Close())
-	ungzBody, err := io.ReadAll(ungzReader)
-	require.NoError(t, err)
-	strUungzBody := string(ungzBody)
-	assert.True(t, strings.HasPrefix(strUungzBody,
+	body := userDataExport(t, ts.URL)
+	assert.True(t, strings.HasPrefix(string(body),
 		`{"info": {"name":"developer one","id":"provider1_dev","picture":"http://example.com/pic.png","ip":"127.0.0.1","admin":false,"site_id":"remark42"}, "comments":[{`))
-	assert.Equal(t, 3, strings.Count(strUungzBody, `"text":`), "3 comments inside")
+	assert.Equal(t, 3, strings.Count(string(body), `"text":`), "3 comments inside")
 
 	parsed := struct {
 		Info     store.User      `json:"info"`
 		Comments []store.Comment `json:"comments"`
 	}{}
 
-	err = json.Unmarshal(ungzBody, &parsed)
-	assert.NoError(t, err)
+	require.NoError(t, json.Unmarshal(body, &parsed))
 	assert.Equal(t, store.User{Name: "developer one", ID: "provider1_dev",
 		Picture: "http://example.com/pic.png", IP: "127.0.0.1", SiteID: "remark42"}, parsed.Info)
 	assert.Equal(t, 3, len(parsed.Comments))
@@ -2597,26 +2580,10 @@ func TestRest_UserAllDataManyComments(t *testing.T) {
 		_, err := srv.DataService.Create(c)
 		require.NoError(t, err)
 	}
-	client := &http.Client{Timeout: waitTimeout}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequest("GET", ts.URL+"/api/v1/userdata?site=remark42", http.NoBody)
-	require.NoError(t, err)
-	req.Header.Add("X-JWT", devToken)
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Equal(t, "application/gzip", resp.Header.Get("Content-Type"))
-
-	ungzReader, err := gzip.NewReader(resp.Body)
-	assert.NoError(t, err)
-	defer ungzReader.Close()
-	assert.NoError(t, resp.Body.Close())
-	ungzBody, err := io.ReadAll(ungzReader)
-	assert.NoError(t, err)
-	strUngzBody := string(ungzBody)
-	assert.True(t, strings.HasPrefix(strUngzBody,
+	body := string(userDataExport(t, ts.URL))
+	assert.True(t, strings.HasPrefix(body,
 		`{"info": {"name":"developer one","id":"provider1_dev","picture":"http://example.com/pic.png","ip":"127.0.0.1","admin":false,"site_id":"remark42"}, "comments":[{`))
-	assert.Equal(t, 51, strings.Count(strUngzBody, `"text":`), "51 comments inside")
+	assert.Equal(t, 51, strings.Count(body, `"text":`), "51 comments inside")
 }
 
 func TestRest_UserAllDataPageBoundaries(t *testing.T) {
@@ -2648,11 +2615,8 @@ func TestRest_UserAllDataNoComments(t *testing.T) {
 	assert.Empty(t, parsed.Comments)
 }
 
-// getUserAllData requests /userdata as the dev user and decodes the gzipped JSON export
-func getUserAllData(t *testing.T, url string) (res struct {
-	Info     store.User      `json:"info"`
-	Comments []store.Comment `json:"comments"`
-}) {
+// userDataExport requests /userdata as the dev user and returns the export, unpacked
+func userDataExport(t *testing.T, url string) []byte {
 	t.Helper()
 	client := &http.Client{Timeout: waitTimeout}
 	defer client.CloseIdleConnections()
@@ -2670,7 +2634,16 @@ func getUserAllData(t *testing.T, url string) (res struct {
 	defer ungzReader.Close()
 	body, err := io.ReadAll(ungzReader)
 	require.NoError(t, err, "gzip body decodes")
-	require.NoError(t, json.Unmarshal(body, &res), "export is valid JSON")
+	return body
+}
+
+// getUserAllData is userDataExport with the JSON decoded
+func getUserAllData(t *testing.T, url string) (res struct {
+	Info     store.User      `json:"info"`
+	Comments []store.Comment `json:"comments"`
+}) {
+	t.Helper()
+	require.NoError(t, json.Unmarshal(userDataExport(t, url), &res), "export is valid JSON")
 	return res
 }
 
@@ -2730,8 +2703,7 @@ func TestRest_UserAllDataDetails(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			code, body := getUserAllDataBody(t, ts.URL)
-			require.Equal(t, http.StatusOK, code)
+			body := userDataExport(t, ts.URL)
 			if tt.body != "" {
 				assert.Equal(t, tt.body, string(body))
 			}
@@ -2754,9 +2726,9 @@ func TestRest_UserAllDataDetailsError(t *testing.T) {
 	ts, srv := startupT(t)
 	srv.privRest.dataService = failingDetailsStore{privStore: srv.privRest.dataService}
 
-	code, body := getUserAllDataBody(t, ts.URL)
+	body, code := call(t, http.MethodGet, ts.URL+"/api/v1/userdata?site=remark42", "", devToken)
 	assert.Equal(t, http.StatusInternalServerError, code)
-	assert.JSONEq(t, `{"code":0,"details":"can't get user details","error":"can't read telegram: no telegram today"}`, string(body),
+	assert.JSONEq(t, `{"code":0,"details":"can't get user details","error":"can't read telegram: no telegram today"}`, body,
 		"a failed read of the details is a JSON error, not an export without them")
 }
 
@@ -2765,30 +2737,6 @@ type failingDetailsStore struct{ privStore }
 
 func (failingDetailsStore) GetUserTelegram(string, string) (string, error) {
 	return "", fmt.Errorf("no telegram today")
-}
-
-// getUserAllDataBody requests /userdata as the dev user and returns the status with the body, ungzipped for an export
-func getUserAllDataBody(t *testing.T, url string) (code int, body []byte) {
-	t.Helper()
-	client := &http.Client{Timeout: waitTimeout}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequest("GET", url+"/api/v1/userdata?site=remark42", http.NoBody)
-	require.NoError(t, err)
-	req.Header.Add("X-JWT", devToken)
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	var reader io.Reader = resp.Body
-	if resp.Header.Get("Content-Type") == "application/gzip" {
-		ungzReader, e := gzip.NewReader(resp.Body)
-		require.NoError(t, e)
-		defer ungzReader.Close()
-		reader = ungzReader
-	}
-	body, err = io.ReadAll(reader)
-	require.NoError(t, err, "body is readable to the end")
-	return resp.StatusCode, body
 }
 
 func TestRest_DeleteMe(t *testing.T) {
@@ -2813,61 +2761,21 @@ func TestRest_DeleteMe(t *testing.T) {
 func TestRest_SavePictureCtrl(t *testing.T) {
 	ts, srv := startupT(t)
 
-	// save picture
-	savePic := func(name string) (id string) {
-		bodyBuf, contentType := multipartFile(t, name, gopherPNG())
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/v1/picture?site=remark42", ts.URL), bodyBuf)
+	// a picture is served with the type of its content, whatever its file name says
+	for _, name := range []string{"picture.png", "picture.gif", "picture.jpg", "picture.blah"} {
+		id := uploadGopher(t, ts.URL, name)
+		assert.Regexp(t, `^provider1_dev/[0-9a-f]{32}$`, id, "the uploader's id and 128 random bits")
+		resp, err := http.Get(fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, id))
 		require.NoError(t, err)
-		req.Header.Add("Content-Type", contentType)
-		req.Header.Add("X-JWT", devToken)
-		resp, err := client.Do(req)
-		assert.NoError(t, err)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
-
-		m := map[string]string{}
-		err = json.Unmarshal(body, &m)
-		assert.NoError(t, err)
-		assert.Regexp(t, `^provider1_dev/[0-9a-f]{32}$`, m["id"], "the uploader's id and 128 random bits")
-		return m["id"]
+		assert.Equal(t, http.StatusOK, resp.StatusCode, name)
+		assert.Len(t, body, 1462, name)
+		assert.Equal(t, "image/png", resp.Header.Get("Content-Type"), name)
 	}
 
-	id := savePic("picture.png")
-	resp, err := http.Get(fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, id))
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, 1462, len(body))
-	assert.Equal(t, "image/png", resp.Header.Get("Content-Type"))
-
-	id = savePic("picture.gif")
-	resp, err = http.Get(fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, id))
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, "image/png", resp.Header.Get("Content-Type"))
-
-	id = savePic("picture.jpg")
-	resp, err = http.Get(fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, id))
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, "image/png", resp.Header.Get("Content-Type"))
-
-	id = savePic("picture.blah")
-	resp, err = http.Get(fmt.Sprintf("%s/api/v1/picture/%s", ts.URL, id))
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, "image/png", resp.Header.Get("Content-Type"))
-
-	resp, err = http.Get(fmt.Sprintf("%s/api/v1/picture/blah/pic.blah", ts.URL))
+	resp, err := http.Get(fmt.Sprintf("%s/api/v1/picture/blah/pic.blah", ts.URL))
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -2945,28 +2853,10 @@ func disableImagesHook(srv *Rest) {
 func TestRest_SavePictureCtrlImagesDisabled(t *testing.T) {
 	ts, _ := startupT(t, disableImagesHook)
 
-	bodyBuf := &bytes.Buffer{}
-	bodyWriter := multipart.NewWriter(bodyBuf)
-	fileWriter, err := bodyWriter.CreateFormFile("file", "picture.png")
-	require.NoError(t, err)
-	_, err = io.Copy(fileWriter, gopherPNG())
-	require.NoError(t, err)
-	contentType := bodyWriter.FormDataContentType()
-	require.NoError(t, bodyWriter.Close())
-
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/picture?site=remark42", bodyBuf)
-	require.NoError(t, err)
-	req.Header.Add("Content-Type", contentType)
-	resp, err := sendReq(req, devToken)
-	require.NoError(t, err)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
-	errResp := R.JSON{}
-	require.NoError(t, json.Unmarshal(body, &errResp), string(body))
-	assert.InDelta(t, 17.0, errResp["code"], 0, "rest.ErrActionRejected")
+	resp := uploadPicture(t, ts.URL, gopherPNG())
+	body, e := readErrorResponse(t, resp)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, body)
+	assert.Equal(t, 17, e.Code, "rest.ErrActionRejected")
 }
 
 func TestRest_CommentsImagesDisabled(t *testing.T) {
@@ -3118,31 +3008,10 @@ func TestRest_CreateWithPictures(t *testing.T) {
 	dataService.ImageService = svc.ImageService
 	svc.privRest.dataService = dataService
 
-	uploadPicture := func(file string) (id string) {
-		bodyBuf, contentType := multipartFile(t, file, gopherPNG())
-		client := http.Client{}
-		defer client.CloseIdleConnections()
-		req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/v1/picture?site=remark42", ts.URL), bodyBuf)
-		require.NoError(t, err)
-		req.Header.Add("Content-Type", contentType)
-		req.Header.Add("X-JWT", devToken)
-		resp, err := client.Do(req)
-		assert.NoError(t, err)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		assert.NoError(t, resp.Body.Close())
-		m := map[string]string{}
-		err = json.Unmarshal(body, &m)
-		assert.NoError(t, err)
-		return m["id"]
-	}
-
 	var ids [3]string
 
 	for i := range ids {
-		ids[i] = uploadPicture(fmt.Sprintf("pic%d.png", i))
+		ids[i] = uploadGopher(t, ts.URL, fmt.Sprintf("pic%d.png", i))
 	}
 	for i := range ids { // an upload alone commits nothing
 		require.FileExists(t, filepath.Join(images+".staging", ids[i]), "picture %d in staging after upload", i)

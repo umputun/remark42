@@ -121,9 +121,7 @@ func TestRest_UserWithoutComments(t *testing.T) {
 			assert.Equal(t, http.StatusOK, code, "the user's comments")
 			assert.Equal(t, `{"comments":[],"count":0}`+"\n", body, "the user's comments")
 
-			code, exported := getUserAllDataBody(t, ts.URL)
-			assert.Equal(t, http.StatusOK, code, "the user's data export")
-			assert.Equal(t, export, string(exported), "the user's data export")
+			assert.Equal(t, export, string(userDataExport(t, ts.URL)), "the user's data export")
 
 			body, code = call(t, http.MethodGet, ts.URL+"/api/v1/admin/user/nobody?site=remark42", "", adminPasswd)
 			assert.Equal(t, http.StatusBadRequest, code, "the user's info for an admin needs a comment")
