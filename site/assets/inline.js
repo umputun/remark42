@@ -1,5 +1,10 @@
 const mq = window.matchMedia("(prefers-color-scheme: dark)");
-const theme = localStorage.getItem("theme");
+let theme = null;
+try {
+  theme = localStorage.getItem("theme");
+} catch (e) {
+  // the browser blocks storage for the site: the page follows the system
+}
 
 if ((theme && theme === "dark") || (!theme && mq.matches)) {
   document.documentElement.classList.add("dark");
