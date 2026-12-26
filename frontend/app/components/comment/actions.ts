@@ -135,10 +135,7 @@ export function mountActions(root: HTMLElement, initial: ActionsProps, handlers:
 
   function deleteComment() {
     const { id } = props.data;
-    handlers.ask(say('deleteMessage'), () => {
-      comments.setCommentMode({ id, state: CommentMode.None });
-      return comments.removeComment(id);
-    });
+    handlers.ask(say('deleteMessage'), () => comments.removeComment(id));
   }
 
   function toggleApprove() {

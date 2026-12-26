@@ -22,6 +22,7 @@ import { getPersistedComment, removePersistedComment, updatePersistedComments } 
 import { emojiCompletion } from './emoji-completion.ts';
 import { markdownToolbar } from './markdown-toolbar-element.ts';
 import { subscriptionLines } from './subscription-lines.ts';
+import { countCharacters, cutToLimit } from './text-limit.ts';
 import type { Image, User } from '../../common/types.ts';
 
 const IMAGE_MIME = /image\//i;
@@ -218,8 +219,8 @@ export function mountCommentForm(
 
   function onInput() {
     const { value } = field;
-    const text = value.substring(0, StaticStore.config.max_comment_size);
-    updatePersistedComments(draftId, value);
+    const text = cutToLimit(value, StaticStore.config.max_comment_size);
+    updatePersistedComments(draftId, text);
     if (text !== value) {
       // text cut at the limit goes back into the field once the event is over: an insert that fired
       // the event checks the field's text when the
@@ -298,7 +299,10 @@ export function mountCommentForm(
       });
       return;
     }
-    removePersistedComment(draftId);
+    // a reply form cancelled meanwhile and opened again keeps another text under the same id by now
+    if (getPersistedComment(draftId) === text) {
+      removePersistedComment(draftId);
+    }
     setState({ isDisabled: false, preview: null, text: '' });
     // the comment appears where the reader is not looking, and a reply's form goes with the reply
     const held = Boolean(sent && sent.pendingApproval);
@@ -514,7 +518,7 @@ export function mountCommentForm(
     // whichever of them has the focus keeps it
     field.readOnly = state.isDisabled;
     setUnavailable(field, state.isDisabled);
-    const charactersLeft = StaticStore.config.max_comment_size - state.text.length;
+    const charactersLeft = StaticStore.config.max_comment_size - countCharacters(state.text);
     counter.textContent = String(charactersLeft);
     const emojiList = completion?.openList();
     placeChildren(fieldWrapper, [
@@ -591,14 +595,14 @@ export function mountCommentForm(
 
   return {
     /**
-     * The props of a new render of the form's parent: a new starting text replaces what is typed,
-     * and a signed-in reader's error goes unless the form edits a comment.
+     * The props of a new render of the form's parent: a new starting text replaces the old one while the reader has
+     * not changed it, and a signed-in reader's error goes unless the form edits a comment.
      */
     update(next: CommentFormProps) {
       const previous = props;
       props = next;
-      if (next.value !== previous.value) {
-        state.text = next.value || '';
+      if (next.value !== previous.value && state.text === (previous.value ?? '')) {
+        state.text = next.value ?? '';
       }
       if (next.user && !previous.value) {
         state.isErrorShown = false;
