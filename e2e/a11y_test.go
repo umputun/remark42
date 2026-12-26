@@ -647,21 +647,33 @@ func TestA11y_ProfileClosesAtOnceUnderReducedMotion(t *testing.T) {
 	})
 }
 
-// TestA11y_KeyboardFocusShowsOnEveryControl walks through the sign-in form and the comment form with Tab, in the
-// widget's own colors and in forced colors, which take every box-shadow away. Each control that takes the focus shows
-// it, by an outline or a shadow. The sort picker, the choices of the sign-in form and the toolbar's file input are
-// hidden, so there the element drawn in their place does
+// TestA11y_KeyboardFocusShowsOnEveryControl walks through the sign-in form and the comment form with Tab, in both themes
+// and in forced colors, which take every box-shadow away. Each control that takes the focus shows it, by an outline or a
+// shadow in another color than what is next to it: the control's own fill, unless the outline stands clear of it, and
+// what the control stands on. The sort picker, the choices of the sign-in form and the toolbar's file input are hidden,
+// so there the element drawn in their place does
 func TestA11y_KeyboardFocusShowsOnEveryControl(t *testing.T) {
 	t.Parallel()
 
-	for name, colors := range map[string]*playwright.ForcedColors{
-		"own colors":    playwright.ForcedColorsNone,
-		"forced colors": playwright.ForcedColorsActive,
+	for _, tc := range []struct {
+		name, theme string
+		colors      *playwright.ForcedColors
+	}{
+		{"light theme", "light", playwright.ForcedColorsNone},
+		{"dark theme", "dark", playwright.ForcedColorsNone},
+		{"forced colors", "", playwright.ForcedColorsActive}, // the colors of the reader's system replace the theme's
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			page := newPage(t)
-			require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ForcedColors: colors}))
+			require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ForcedColors: tc.colors}))
 			frame := openThread(t, page)
+			if tc.theme != "" {
+				_, err := page.Evaluate(`(theme) => window.REMARK42.changeTheme(theme)`, tc.theme)
+				require.NoError(t, err)
+				eventually(t, waitTimeout, "the widget did not take the theme", func() bool {
+					return widgetColorScheme(t, page) == tc.theme
+				})
+			}
 
 			// walk presses Tab from the control given until the focus reaches the last one, and hands back the
 			// controls on the way that do not show the focus
@@ -675,8 +687,22 @@ func TestA11y_KeyboardFocusShowsOnEveryControl(t *testing.T) {
 						const shown = el.matches('.auth-tabs-radio')
 							? el.nextElementSibling
 							: el.closest('.select, label.markdown-toolbar-item') ?? el;
-						const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(shown);
-						const shows = (outlineStyle !== 'none' && parseFloat(outlineWidth) > 0) || boxShadow !== 'none';
+						const clear = (color) => color === 'transparent' || /^rgba\(.*, 0\)$/.test(color);
+						const behind = (at) => {
+							while (at.parentElement && clear(getComputedStyle(at).backgroundColor)) at = at.parentElement;
+							return getComputedStyle(at).backgroundColor;
+						};
+						// the widget is transparent there, and what it stands on is the host page's
+						body.style.backgroundColor = 'rgb(var(--primary-background-color))';
+						const own = behind(shown);
+						const around = behind(shown.parentElement);
+						const seen = (color, ...next) => !clear(color) && !next.includes(color);
+						const style = getComputedStyle(shown);
+						const outlined = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 &&
+							seen(style.outlineColor, around, ...(parseFloat(style.outlineOffset) > 0 ? [] : [own]));
+						const shadows = style.boxShadow === 'none' ? [] : style.boxShadow.split(/,(?![^(]*\))/);
+						const shows = outlined ||
+							shadows.some((shadow) => seen(shadow.trim().replace(/ -?[\d.]+px .*/, ''), around, own));
 						window.e2eWalked = [...(window.e2eWalked ?? []), el.className];
 						return { control: shows ? '' : el.className, last: el.matches(last) };
 					}`, last)
