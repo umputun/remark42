@@ -30,6 +30,20 @@ func (s suite) createAndFind(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, res[0], stored, "the stored comment is unchanged")
 
+	// ids are unique within a post only
+	samePostID := dup
+	samePostID.Locator = loc("https://radio-t.com/other")
+	_, err = e.Create(samePostID)
+	require.NoError(t, err, "another post of the site can have a comment with the same id")
+	stored, err = e.Get(getReq(samePostID.Locator, dup.ID))
+	require.NoError(t, err)
+	assert.Equal(t, "another text", stored.Text)
+	stored, err = e.Get(getReq(loc(postURL), dup.ID))
+	require.NoError(t, err)
+	assert.Equal(t, res[0], stored, "the comment of the first post is unchanged")
+	_, err = e.Create(samePostID)
+	assert.Error(t, err, "the id is stored once on the other post too")
+
 	other := store.Locator{URL: "https://radio-t2.com", SiteID: OtherSiteID}
 	id, err := e.Create(store.Comment{ID: "id-3", Locator: other, Timestamp: ts(24), User: store.User{ID: "user1", Name: "user name"}})
 	require.NoError(t, err)

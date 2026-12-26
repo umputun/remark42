@@ -8,6 +8,7 @@ package accessor
 
 import (
 	"fmt"
+	"sync"
 
 	log "github.com/go-pkgz/lgr"
 
@@ -18,6 +19,7 @@ import (
 type MemAdmin struct {
 	data map[string]AdminRec // admin info per site
 	key  string
+	mu   sync.RWMutex // protects data
 }
 
 // AdminRec is a records per site with all admin info in
@@ -43,6 +45,8 @@ func (m *MemAdmin) Key(_ string) (key string, err error) {
 
 // Admins executes find by siteID and returns admins ids
 func (m *MemAdmin) Admins(siteID string) (ids []string, err error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	resp, ok := m.data[siteID]
 	if !ok {
 		return nil, fmt.Errorf("site %s not found", siteID)
@@ -53,6 +57,8 @@ func (m *MemAdmin) Admins(siteID string) (ids []string, err error) {
 
 // Email executes find by siteID and returns admin's email
 func (m *MemAdmin) Email(siteID string) (email string, err error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	resp, ok := m.data[siteID]
 	if !ok {
 		return "", fmt.Errorf("site %s not found", siteID)
@@ -63,6 +69,8 @@ func (m *MemAdmin) Email(siteID string) (email string, err error) {
 
 // Enabled return
 func (m *MemAdmin) Enabled(siteID string) (ok bool, err error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	resp, ok := m.data[siteID]
 	if !ok {
 		return false, fmt.Errorf("site %s not found", siteID)
@@ -72,6 +80,8 @@ func (m *MemAdmin) Enabled(siteID string) (ok bool, err error) {
 
 // OnEvent reacts on events from updates, created, delete and vote
 func (m *MemAdmin) OnEvent(siteID string, ev admin.EventType) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	resp, ok := m.data[siteID]
 	if !ok {
 		return fmt.Errorf("site %s not found", siteID)
@@ -85,5 +95,7 @@ func (m *MemAdmin) OnEvent(siteID string, ev admin.EventType) error {
 
 // Set admin data for siteID
 func (m *MemAdmin) Set(siteID string, arec AdminRec) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.data[siteID] = arec
 }

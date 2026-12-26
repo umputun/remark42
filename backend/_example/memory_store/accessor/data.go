@@ -59,8 +59,8 @@ func (m *MemData) Create(comment store.Comment) (commentID string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	comments := m.posts[comment.Locator.SiteID]
-	for _, c := range comments { // don't allow duplicated IDs
-		if c.ID == comment.ID {
+	for _, c := range comments { // don't allow duplicated IDs within a post
+		if c.Locator == comment.Locator && c.ID == comment.ID {
 			return "", fmt.Errorf("dup key")
 		}
 	}

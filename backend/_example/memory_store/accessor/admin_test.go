@@ -7,6 +7,7 @@
 package accessor
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,4 +71,29 @@ func TestMemAdmin_Get(t *testing.T) {
 
 	err = ms.OnEvent("no-site-in-db", admin.EvCreate)
 	assert.Error(t, err)
+}
+
+// requests come at the same time, and a restore creates several comments at once
+func TestMemAdmin_Concurrent(t *testing.T) {
+	const workers, events = 8, 200
+	adm := NewMemAdminStore("secret")
+	adm.Set("site1", AdminRec{SiteID: "site1", IDs: []string{"i11"}, Email: "e1", Enabled: true})
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range events {
+				assert.NoError(t, adm.OnEvent("site1", admin.EvCreate))
+				adm.Set("site2", AdminRec{SiteID: "site2"})
+				_, err := adm.Admins("site1")
+				assert.NoError(t, err)
+				_, err = adm.Email("site1")
+				assert.NoError(t, err)
+				_, err = adm.Enabled("site1")
+				assert.NoError(t, err)
+			}
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, int64(workers*events), adm.data["site1"].CountCreated, "every created comment is counted")
 }
