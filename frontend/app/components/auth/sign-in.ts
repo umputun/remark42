@@ -131,7 +131,9 @@ export function mountSignIn(root: HTMLElement) {
 
   /** The anonymous and email forms: one set of fields under the tabs, with the address on the email tab. */
   function formFields() {
-    const title = element('h5', { class: 'auth-form-title' }, [formProviders[0] ?? '']);
+    const formName = (provider: FormProvider) =>
+      intl.formatMessage(provider === 'email' ? messages.email : messages.nameOnly);
+    const title = element('h5', { class: 'auth-form-title' }, formProviders.slice(0, 1).map(formName));
     const tabs = element('div', { class: 'auth-tabs' });
     const radios = formProviders.map((provider) => {
       const radio = element('input', {
@@ -146,7 +148,7 @@ export function mountSignIn(root: HTMLElement) {
         class: 'auth-tabs-item',
         for: `form-provider-${provider}`,
       });
-      label.textContent = provider.slice(0, 6);
+      label.textContent = formName(provider);
       tabs.append(radio, label);
       return { provider, radio };
     });

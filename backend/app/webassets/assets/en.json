@@ -3,6 +3,7 @@
   "auth.email-address": "Email address",
   "auth.email-symbols-restriction": "Name must be 3 to 64 characters long and may only contain letters, numbers, underscores, hyphens and spaces",
   "auth.loading": "Loading...",
+  "auth.name-only": "Name only",
   "auth.no-providers": "No sign-in method available. Perhaps the site owner forgot to enable it?",
   "auth.oauth-button": "Sign in with {provider}",
   "auth.oauth-source": "Sign in with a social network",
