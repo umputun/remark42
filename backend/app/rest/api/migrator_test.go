@@ -69,7 +69,7 @@ func TestMigrator_ImportClaimsSiteWhileReadingBody(t *testing.T) {
 		t.Fatal("the first import did not return after its body failed")
 	}
 	require.Equal(t, http.StatusConflict, competing.Code, "a concurrent import acquired the same site")
-	require.False(t, m.isBusy("remark42"), "a failed upload kept the migration slot")
+	require.False(t, isBusy(&m, "remark42"), "a failed upload kept the migration slot")
 	entries, err := os.ReadDir(tempDir)
 	require.NoError(t, err)
 	require.Empty(t, entries, "a failed upload left its temporary file behind")
@@ -103,7 +103,7 @@ func TestMigrator_ImportFormClaimsSiteWhileReadingBody(t *testing.T) {
 		t.Fatal("the first form import did not return after its body failed")
 	}
 	require.Equal(t, http.StatusConflict, competing.Code, "a concurrent import acquired the same site")
-	require.False(t, m.isBusy("remark42"), "a rejected form upload kept the migration slot")
+	require.False(t, isBusy(&m, "remark42"), "a rejected form upload kept the migration slot")
 }
 
 func TestMigrator_Import(t *testing.T) {
@@ -118,11 +118,16 @@ func TestMigrator_Import(t *testing.T) {
 "ip":"ae12fe3b5f129b5cc4cdd2b136b7b7947c4d2741"},"locator":{"site":"remark42","url":"https://radio-t.com/blah2"},"score":0,
 "votes":{},"time":"2018-04-30T01:37:00.861387771-05:00"}`
 
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir) // os.CreateTemp, which writes the upload, reads it on each call
 	b, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42&provider=native", r, adminPasswd)
 	assert.Equal(t, http.StatusAccepted, code)
 	assert.Equal(t, "{\"status\":\"import request accepted\"}\n", b)
 
 	waitForMigrationCompletion(t, ts)
+	entries, err := os.ReadDir(tempDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the upload's temporary file is removed")
 
 	comments := callJSON[commentsWithInfo](t, http.MethodGet,
 		ts.URL+"/api/v1/find?site=remark42&url=https://radio-t.com/blah1", "", "")
@@ -377,7 +382,7 @@ func TestMigrator_ImportRefusesBackupOfAnotherSite(t *testing.T) {
 	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42&provider=native", backup, adminPasswd)
 	assert.Equal(t, http.StatusBadRequest, code)
 	assert.Contains(t, body, refused)
-	assert.False(t, srv.Migrator.isBusy("remark42"), "a refused import frees the site")
+	assert.False(t, isBusy(srv.Migrator, "remark42"), "a refused import frees the site")
 
 	bodyBuf, contentType := multipartFile(t, "import.json", strings.NewReader(backup))
 	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/import/form?site=remark42", bodyBuf)
@@ -901,6 +906,13 @@ func TestMigrator_RemapReject(t *testing.T) {
 	require.Equal(t, http.StatusConflict, code)
 }
 
+// isBusy reports whether an import or a remap of the site runs, without waiting for its end
+func isBusy(m *Migrator, siteID string) bool {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	return m.busy[siteID] != nil
+}
+
 func waitForMigrationCompletion(t *testing.T, ts *httptest.Server) {
 	b, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/wait?site=remark42", "", adminPasswd)
 	assert.Equal(t, http.StatusOK, code)
@@ -1077,10 +1089,10 @@ func TestMigrator_WaitStopsWhenClientGoes(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(context.Background())
 		req := httptest.NewRequest(http.MethodGet, "/wait?site=remark42", http.NoBody).WithContext(ctx)
-		done := make(chan struct{})
+		done, answer := make(chan struct{}), httptest.NewRecorder()
 		start := time.Now()
 		go func() {
-			m.waitCtrl(httptest.NewRecorder(), req)
+			m.waitCtrl(answer, req)
 			close(done)
 		}()
 
@@ -1088,6 +1100,7 @@ func TestMigrator_WaitStopsWhenClientGoes(t *testing.T) {
 		cancel()
 		<-done
 		assert.Equal(t, time.Second, time.Since(start), "waiting ends when the client disconnects, not at the 15 minute timeout")
+		assert.Empty(t, answer.Body.String(), "there is nobody to answer")
 	})
 }
 
@@ -1111,7 +1124,7 @@ func TestMigrator_ImportRefusesWhatWouldClearTheSite(t *testing.T) {
 			body, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42", tt.body, adminPasswd)
 			assert.Equal(t, http.StatusBadRequest, code, "refused before the import starts")
 			assert.Contains(t, body, tt.want)
-			assert.False(t, srv.Migrator.isBusy("remark42"), "a refused import frees the site")
+			assert.False(t, isBusy(srv.Migrator, "remark42"), "a refused import frees the site")
 			res, code := get(t, ts.URL+"/api/v1/find?site=remark42&url="+postURL)
 			require.Equal(t, http.StatusOK, code)
 			assert.Contains(t, res, "existing comment", "the site keeps its comments")
@@ -1172,4 +1185,82 @@ func TestMigrator_StartExport(t *testing.T) {
 		_, err = m.StartExport(ctx, "site1")
 		require.ErrorIs(t, err, context.Canceled, "a backup stopped while it waits returns")
 	})
+}
+
+// an automatic backup and a request to /wait both wait for the import of the site, also for one that takes the site
+// the moment the first ends, and go on as soon as the site is free
+func TestMigrator_WaitersOfABusySite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &Migrator{}
+		require.True(t, m.setBusyIfFree("site1"), "an import of site1 starts")
+		start := time.Now()
+
+		var backupAfter, waitAfter time.Duration
+		answer := httptest.NewRecorder()
+		var waiters sync.WaitGroup
+		waiters.Go(func() {
+			done, err := m.StartExport(t.Context(), "site1")
+			backupAfter = time.Since(start)
+			if assert.NoError(t, err) {
+				done()
+			}
+		})
+		waiters.Go(func() {
+			m.waitCtrl(answer, httptest.NewRequest(http.MethodGet, "/wait?site=site1", http.NoBody))
+			waitAfter = time.Since(start)
+		})
+		time.Sleep(1010 * time.Millisecond)
+		assert.False(t, m.setBusyIfFree("site1"), "a second import is refused while the first runs")
+
+		m.lock.Lock() // another import takes the site before anyone who waits for it can look
+		close(m.busy["site1"])
+		m.busy["site1"] = make(chan struct{})
+		m.lock.Unlock()
+		time.Sleep(1010 * time.Millisecond)
+		assert.Zero(t, backupAfter, "the backup waits for the second import too")
+		assert.Zero(t, waitAfter, "the request waits for the second import too")
+
+		m.clearBusy("site1")
+		waiters.Wait()
+		assert.Equal(t, 2020*time.Millisecond, backupAfter, "the backup starts as the site gets free")
+		assert.Equal(t, 2020*time.Millisecond, waitAfter, "the request is answered as the site gets free")
+		assert.Equal(t, http.StatusOK, answer.Code)
+		assert.JSONEq(t, `{"status":"completed","site_id":"site1"}`, answer.Body.String())
+	})
+}
+
+// flushWatcher calls onFlush in place of dropping cached answers
+type flushWatcher struct {
+	LoadingCache
+	onFlush func(cache.FlusherRequest)
+}
+
+func (f flushWatcher) Flush(req cache.FlusherRequest) { f.onFlush(req) }
+
+// the cached answers of the site go once, before the log says how the import ended and before the site is free: who
+// waits for either then reads what the import left
+func TestMigrator_FlushesBeforeTheSiteIsFree(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		work func() (int, error)
+	}{
+		{name: "completed", work: func() (int, error) { return 1, nil }},
+		{name: "failed", work: func() (int, error) { return 0, errors.New("import broke off") }},
+		{name: "panicked", work: func() (int, error) { panic("importer bug") }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, flushed, logs := &Migrator{}, 0, captureLog(t)
+			m.Cache = flushWatcher{onFlush: func(req cache.FlusherRequest) {
+				flushed++
+				assert.Equal(t, cache.Flusher("site1").Scopes("site1"), req)
+				assert.True(t, isBusy(m, "site1"), "the site is still taken while its cached answers are dropped")
+				assert.NotContains(t, logs.String(), "import "+tt.name, "the end is logged after that")
+			}}
+			require.True(t, m.setBusyIfFree("site1"))
+			m.runInBackground("import", "site1", tt.work)
+			assert.Contains(t, logs.String(), "import "+tt.name)
+			assert.Equal(t, 1, flushed)
+			assert.False(t, isBusy(m, "site1"))
+		})
+	}
 }

@@ -33,10 +33,9 @@ type Migrator struct {
 	NativeExporter    migrator.Exporter
 	URLMapperMaker    migrator.MapperMaker
 
-	busy     map[string]bool // sites an import or a remap is replacing
-	exports  map[string]int  // exports in progress per site
-	released chan struct{}   // closed and replaced whenever an import or a remap ends
-	lock     sync.Mutex
+	busy    map[string]chan struct{} // sites an import or a remap is replacing, each with the channel closed when it ends
+	exports map[string]int           // exports in progress per site
+	lock    sync.Mutex
 }
 
 // POST /import?site=siteID&provider=native|disqus|wordpress|commento - saves the request body, starts the
@@ -98,20 +97,25 @@ func (m *Migrator) importFormCtrl(w http.ResponseWriter, r *http.Request) {
 // then runs the import in the background. save stores the upload in a temp file and returns its name,
 // or answers the request with an error and returns "".
 func (m *Migrator) startImport(w http.ResponseWriter, r *http.Request, save func() string) {
-	siteID := r.URL.Query().Get("site")
-	if !m.knownProvider(w, r) || !m.claim(w, r, siteID, "import rejected") {
+	siteID, provider := r.URL.Query().Get("site"), r.URL.Query().Get("provider")
+	importer, ok := m.importer(provider)
+	if !ok {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("unknown import provider %q", provider),
+			"import rejected", rest.ErrActionRejected)
+		return
+	}
+	if !m.claim(w, r, siteID, "import rejected") {
 		return
 	}
 	tmpfile := ""
 	defer func() {
-		if tmpfile == "" { // not handed off to runImport, which frees the site when done
+		if tmpfile == "" { // not handed off to runInBackground, which frees the site when done
 			m.clearBusy(siteID)
 		}
 	}()
 	if tmpfile = save(); tmpfile == "" {
 		return
 	}
-	provider := r.URL.Query().Get("provider")
 	if err := checkBackupSite(provider, siteID, tmpfile); err != nil {
 		if e := os.Remove(tmpfile); e != nil {
 			log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, e)
@@ -120,7 +124,9 @@ func (m *Migrator) startImport(w http.ResponseWriter, r *http.Request, save func
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "import rejected", rest.ErrActionRejected)
 		return
 	}
-	go m.runImport(siteID, provider, tmpfile)
+	go m.runInBackground(fmt.Sprintf("import for site=%s, provider=%s", siteID, provider), siteID, func() (int, error) {
+		return importFile(importer, tmpfile, siteID)
+	})
 
 	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "import request accepted"})
 }
@@ -138,16 +144,12 @@ func (m *Migrator) waitCtrl(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), timeOut)
 	defer cancel()
-	for m.isBusy(siteID) {
-		select {
-		case <-ctx.Done():
-			if r.Context().Err() != nil {
-				return // the client has gone, nobody to answer
-			}
-			_ = R.EncodeJSON(w, http.StatusGatewayTimeout, R.JSON{"status": "timeout expired", "site_id": siteID})
-			return
-		case <-time.After(100 * time.Millisecond):
+	if err := m.waitFree(ctx, siteID); err != nil {
+		if r.Context().Err() != nil {
+			return // the client has gone, nobody to answer
 		}
+		_ = R.EncodeJSON(w, http.StatusGatewayTimeout, R.JSON{"status": "timeout expired", "site_id": siteID})
+		return
 	}
 	R.RenderJSON(w, R.JSON{"status": "completed", "site_id": siteID})
 }
@@ -262,9 +264,7 @@ func (m *Migrator) remapCtrl(w http.ResponseWriter, r *http.Request) {
 				_ = c.Close()
 			}
 		}()
-		size, err := m.NativeImporter.Import(mapped, siteID)
-		flushSite(m.Cache, siteID) // a failed import may have changed the site's comments too
-		return size, err
+		return m.NativeImporter.Import(mapped, siteID)
 	})
 
 	_ = R.EncodeJSON(w, http.StatusAccepted, R.JSON{"status": "convert request accepted"})
@@ -311,39 +311,24 @@ func (m *Migrator) importer(provider string) (migrator.Importer, bool) {
 	return nil, false
 }
 
-// knownProvider rejects a request for an import provider the server does not have
-func (m *Migrator) knownProvider(w http.ResponseWriter, r *http.Request) bool {
-	provider := r.URL.Query().Get("provider")
-	if _, ok := m.importer(provider); ok {
-		return true
-	}
-	rest.SendErrorJSONFromHelper(w, r, http.StatusBadRequest, fmt.Errorf("unknown import provider %q", provider),
-		"import rejected", rest.ErrActionRejected)
-	return false
-}
-
-// runImport imports tmpfile into the site with the provider's importer and removes the file
-func (m *Migrator) runImport(siteID, provider, tmpfile string) {
-	m.runInBackground(fmt.Sprintf("import for site=%s, provider=%s", siteID, provider), siteID, func() (int, error) {
-		defer func() {
-			if err := os.Remove(tmpfile); err != nil {
-				log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, err)
-			}
-		}()
-		importer, _ := m.importer(provider) // the handlers accept known providers only
-		fh, err := os.Open(tmpfile)         // nolint
-		if err != nil {
-			return 0, err
+// importFile imports tmpfile into the site and removes the file
+func importFile(importer migrator.Importer, tmpfile, siteID string) (int, error) {
+	defer func() {
+		if err := os.Remove(tmpfile); err != nil {
+			log.Printf("[WARN] failed to remove tmp file %s, %v", tmpfile, err)
 		}
-		defer fh.Close()
-		size, err := importer.Import(fh, siteID)
-		flushSite(m.Cache, siteID) // a failed import may have changed the site's comments too
-		return size, err
-	})
+	}()
+	fh, err := os.Open(tmpfile) // nolint
+	if err != nil {
+		return 0, err
+	}
+	defer fh.Close()
+	return importer.Import(fh, siteID)
 }
 
-// runInBackground runs an import or a remap that holds the site's migration slot, releases the slot when it ends and logs
-// how it went. A panic is logged and flushes the site's cache, so an importer bug does not stop the server.
+// runInBackground runs an import or a remap that holds the site's migration slot. However it ends, the site's cached
+// answers are dropped, as a failed one may have changed the comments too, then the log says how it went, which
+// operators wait for, and the slot is released. A panic is logged, so an importer bug does not stop the server.
 // Known limitation, left on purpose: shutdown does not wait for this work, so an import or remap stopped after clearing
 // the site leaves only the comments written so far and can lose the users' email, Telegram and GitHub details.
 func (m *Migrator) runInBackground(what, siteID string, work func() (int, error)) {
@@ -351,11 +336,13 @@ func (m *Migrator) runInBackground(what, siteID string, work func() (int, error)
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("[ERROR] %s panicked, %v\n%s", what, rec, debug.Stack())
-			flushSite(m.Cache, siteID)
 		}
 	}()
 	log.Printf("[DEBUG] %s started", what)
-	size, err := work()
+	size, err := func() (int, error) {
+		defer flushSite(m.Cache, siteID)
+		return work()
+	}()
 	if err != nil {
 		log.Printf("[WARN] %s failed, %v", what, err)
 		return
@@ -405,13 +392,13 @@ func (m *Migrator) claim(w http.ResponseWriter, r *http.Request, siteID, details
 func (m *Migrator) setBusyIfFree(siteID string) bool {
 	m.lock.Lock()
 	defer m.lock.Unlock()
-	if m.busy == nil {
-		m.busy = map[string]bool{}
-	}
-	if m.busy[siteID] || m.exports[siteID] > 0 {
+	if m.busy[siteID] != nil || m.exports[siteID] > 0 {
 		return false
 	}
-	m.busy[siteID] = true
+	if m.busy == nil {
+		m.busy = map[string]chan struct{}{}
+	}
+	m.busy[siteID] = make(chan struct{})
 	return true
 }
 
@@ -420,21 +407,11 @@ func (m *Migrator) setBusyIfFree(siteID string) bool {
 // The automatic backup uses it, so it never saves a site an import has cleared and not yet filled.
 func (m *Migrator) StartExport(ctx context.Context, siteID string) (done func(), err error) {
 	for {
-		done, ok := m.tryStartExport(siteID)
-		if ok {
+		if done, ok := m.tryStartExport(siteID); ok {
 			return done, nil
 		}
-		m.lock.Lock()
-		released := m.releasedLocked()
-		busy := m.busy[siteID]
-		m.lock.Unlock()
-		if !busy {
-			continue // released between the two locks
-		}
-		select {
-		case <-released:
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if err := m.waitFree(ctx, siteID); err != nil {
+			return nil, err
 		}
 	}
 }
@@ -444,7 +421,7 @@ func (m *Migrator) StartExport(ctx context.Context, siteID string) (done func(),
 func (m *Migrator) tryStartExport(siteID string) (done func(), ok bool) {
 	m.lock.Lock()
 	defer m.lock.Unlock()
-	if m.busy[siteID] {
+	if m.busy[siteID] != nil {
 		return nil, false
 	}
 	if m.exports == nil {
@@ -464,28 +441,27 @@ func (m *Migrator) tryStartExport(siteID string) (done func(), ok bool) {
 	}, true
 }
 
-// releasedLocked returns the channel closed when the next import or remap ends; m.lock must be held
-func (m *Migrator) releasedLocked() chan struct{} {
-	if m.released == nil {
-		m.released = make(chan struct{})
+// waitFree waits until no import or remap of the site runs, or returns ctx's error if ctx ends first
+func (m *Migrator) waitFree(ctx context.Context, siteID string) error {
+	for {
+		m.lock.Lock()
+		ended := m.busy[siteID]
+		m.lock.Unlock()
+		if ended == nil {
+			return nil
+		}
+		select {
+		case <-ended: // another one can have started since
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	return m.released
 }
 
-// isBusy checks busy flag from the map by siteID as key
-func (m *Migrator) isBusy(siteID string) bool {
-	m.lock.Lock()
-	defer m.lock.Unlock()
-	return m.busy[siteID] // reading a nil map, before the first claim, gives false
-}
-
-// clearBusy releases a site's migration slot
+// clearBusy releases the migration slot setBusyIfFree gave
 func (m *Migrator) clearBusy(siteID string) {
 	m.lock.Lock()
 	defer m.lock.Unlock()
+	close(m.busy[siteID])
 	delete(m.busy, siteID)
-	if m.released != nil {
-		close(m.released)
-		m.released = nil
-	}
 }
