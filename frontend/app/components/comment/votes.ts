@@ -64,8 +64,8 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
     loading = { vote: was + increment, votes: votes + increment };
     render();
     try {
-      const result = await putCommentVote({ id, vote: increment });
-      patchComment({ ...result, vote: (was + increment) as 0 | -1 | 1 });
+      // the answer says what the reader's vote is now: another tab can have voted since this one loaded
+      patchComment(await putCommentVote({ id, vote: increment }));
       if (destroyed) {
         return;
       }

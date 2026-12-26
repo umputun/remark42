@@ -176,6 +176,18 @@ describe('what an administrator does with a user', () => {
     assert.deepEqual(sent, ['PUT /admin/user/troll 1', 'PUT /admin/user/troll 0']);
   });
 
+  it('reads the comments again after a permanent block, which deletes those of the user', async () => {
+    await blockUser('troll', 'permanently');
+    assert.deepEqual(sent, ['PUT /admin/user/troll 1', 'GET /find']);
+    assert.deepEqual(state.comments.topComments, ['new']);
+  });
+
+  it('keeps the block when the comments cannot be read again', async () => {
+    answers['/find'] = 500;
+    await blockUser('troll', 'permanently');
+    assert.deepEqual(loaded((c) => c.user.block), ['c1', 'c3']);
+  });
+
   it('verifies a user and takes it back, on every comment of theirs', async () => {
     await setVerifiedStatus('troll', true);
     assert.deepEqual(loaded((c) => c.user.verified), ['c1', 'c3']);

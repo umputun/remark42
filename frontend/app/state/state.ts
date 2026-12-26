@@ -27,8 +27,6 @@ export interface CommentsPage {
   lastComment: string;
   /** comments the server returned so far, replies and the comments of hidden users included */
   loaded: number;
-  /** of those, the ones not deleted, which the server's count of the thread counts too */
-  undeleted: number;
 }
 
 export interface CommentsState {
@@ -87,7 +85,7 @@ export function createState(): State {
       isFetching: false,
       loadError: null,
       sortError: null,
-      page: { countLeft: 0, lastComment: '', loaded: 0, undeleted: 0 },
+      page: { countLeft: 0, lastComment: '', loaded: 0 },
       topComments: [],
       childComments: {},
       allComments: {},

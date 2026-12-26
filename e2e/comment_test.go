@@ -1477,6 +1477,18 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, marks, "a guest sees the pending label")
 
+	// nor can a signed-in reader answer or vote on what they may not see: the server refuses both
+	reader := newPage(t)
+	configWith(t, reader, baseURL, probeURL, off)
+	readerFrame := openThread(t, reader)
+	signInEmail(t, reader, readerFrame, anonName("heldreader"), "heldreader"+strings.ToLower(runID)+"@example.com")
+	waitVisible(t, actions(readerFrame, approved).Locator(`button:has-text("Reply")`))
+	masked := readerFrame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment is pending approval"})
+	waitVisible(t, masked.Locator(".comment-votes_disabled"))
+	n, err := masked.Locator(`button:has-text("Reply")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "Reply is offered on a comment the reader may not see")
+
 	require.NoError(t, approve.Click())
 	waitHidden(t, approve, "Approve stayed on the comment it approved")
 	waitHidden(t, comment(adminFrame, held).GetByText("Comment pending approval"),
@@ -1484,6 +1496,61 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 
 	guestFrame = openThread(t, guest)
 	waitVisible(t, comment(guestFrame, held))
+}
+
+// TestComment_HeldWhileItsReplyFormIsOpen covers a comment an admin holds while another reader writes a reply to it.
+// Once the thread is loaded again the reader may not see the comment, and the server takes no reply to it: the open
+// form keeps its text and its Cancel, and Reply is gone once it is closed. Deleting the comment does not bring it back,
+// since a held comment stays held then
+func TestComment_HeldWhileItsReplyFormIsOpen(t *testing.T) {
+	t.Parallel()
+
+	text, answer := "held later "+runID, "the answer that keeps it "+runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("heldlater"))
+	postComment(t, authorFrame, text)
+
+	admin := newPage(t)
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	adminFrame := openThread(t, admin)
+	signInDev(t, admin, adminFrame)
+	require.NoError(t, actions(adminFrame, text).Locator(`button:text-is("Reply")`).Click())
+	submitForm(t, replyForm(t, adminFrame), answer)
+	waitVisible(t, comment(adminFrame, answer))
+
+	reader := newPage(t)
+	frame := openThread(t, reader)
+	signInEmail(t, reader, frame, anonName("replying"), "replying"+strings.ToLower(runID)+"@example.com")
+	require.NoError(t, actions(frame, text).Locator(`button:text-is("Reply")`).Click())
+	draft := "not sent yet " + runID
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(draft))
+
+	require.NoError(t, comment(adminFrame, text).Locator(`button:text-is("Disapprove")`).Click())
+	waitVisible(t, comment(adminFrame, text).Locator(`button:text-is("Approve")`))
+
+	setSort(t, frame, "+time")
+	masked := frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment is pending approval"})
+	waitVisible(t, masked)
+	got, err := replyForm(t, frame).Locator("textarea").InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, draft, got, "the open form lost its text")
+	require.NoError(t, masked.Locator(".comment-actions").First().Locator(`button:text-is("Cancel")`).Press("Enter"))
+	waitHidden(t, masked.Locator("textarea"), "Cancel did not close the form")
+	assert.Equal(t, "button:Hide user in This comment is pending approval", focused(t, frame), "the keyboard lost its place")
+	n, err := masked.Locator(`button:text-is("Reply")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "Reply is offered on a held comment")
+
+	require.NoError(t, comment(adminFrame, text).Locator(`button:text-is("Delete")`).Click())
+	waitVisible(t, adminFrame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"}))
+	frame = reload(t, reader)
+	waitVisible(t, actions(frame, answer).Locator(`button:text-is("Reply")`))
+	deleted := frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"})
+	waitVisible(t, deleted)
+	n, err = deleted.Locator(`button:text-is("Reply")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "Reply is offered on a held comment that was deleted")
 }
 
 // assertPendingLabel checks that the label of a held comment stands on a line of its own, under the author and

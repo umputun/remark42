@@ -179,15 +179,6 @@ describe('countComments', () => {
     assert.equal(countComments([]), 0);
   });
 
-  it('counts only the comments the predicate accepts, at every depth', () => {
-    const tree = [node('a', [node('b', [node('c', undefined, true)]), node('d')]), node('e', undefined, true)];
-
-    assert.equal(
-      countComments(tree, (comment) => !comment.pin),
-      3,
-    );
-  });
-
   it('counts a chain of replies longer than the stack is deep', () => {
     assert.equal(countComments([chain(DEEP)]), DEEP + 1);
   });

@@ -132,8 +132,8 @@ export async function removeComment(id: Comment['id']): Promise<void> {
   const loaded = state.comments.page !== page;
   change((s) => {
     const before = s.comments.allComments[id];
-    // the server clears the pin of a deleted comment
-    replaceComment(s.comments, { ...before, delete: true, pin: false });
+    // the server clears the pin and the votes of a deleted comment
+    replaceComment(s.comments, { ...before, delete: true, pin: false, score: 0, controversy: 0 });
     // a form open under it goes with it, and stays with its text when the server refuses
     if (s.comments.activeComment?.id === id) {
       s.comments.activeComment = null;

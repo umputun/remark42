@@ -57,6 +57,8 @@ export interface CommentProps {
 export function mountComment(root: HTMLElement, initial: CommentProps) {
   let props = initial;
   let destroyed = false;
+  /** the comment waits for approval, and the reader may not see it yet */
+  let masked = false;
 
   // the reader is taken from the props the deadline is computed for: a comment stays mounted while
   // the reader signs in or out, and that is exactly when the two differ
@@ -137,19 +139,22 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     comments.setCommentMode({ id: props.data.id, state: mode });
   }
 
-  function toggleReplying() {
-    formRequested = props.editMode !== CommentMode.Reply;
-    setReplyEditState(props.editMode === CommentMode.Reply ? CommentMode.None : CommentMode.Reply);
-  }
-
-  function toggleEditing() {
+  function toggleForm(mode: CommentMode) {
     const focused = actions.root()?.contains(root.ownerDocument.activeElement);
-    formRequested = props.editMode !== CommentMode.Edit;
-    setReplyEditState(props.editMode === CommentMode.Edit ? CommentMode.None : CommentMode.Edit);
-    // Cancel goes with the form when the comment can't be edited any more
+    formRequested = props.editMode !== mode;
+    setReplyEditState(props.editMode === mode ? CommentMode.None : mode);
+    // Cancel goes with the form when the comment can't be edited or answered any more
     if (focused) {
       restoreFocus(null);
     }
+  }
+
+  function toggleReplying() {
+    toggleForm(CommentMode.Reply);
+  }
+
+  function toggleEditing() {
+    toggleForm(CommentMode.Edit);
   }
 
   function restoreFocus(opener: HTMLElement | null) {
@@ -254,7 +259,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     }
   }
 
-  const actionsProps = () => ({ ...props, editDeadline });
+  const actionsProps = () => ({ ...props, editDeadline, masked });
 
   function render() {
     if (!destroyed) {
@@ -310,9 +315,9 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
     // a comment held before premoderation was turned off stays held, so this does not depend on the config
     const held = Boolean(o.pendingApproval) && !o.delete;
-    // the author and the admins read a held comment. A profile does not know its reader, and the server leaves
-    // the held comments out of it for everyone else
-    const readable = isAdmin() || isCurrentUser() || props.view === 'user';
+    // the author and the admins read a held comment, which stays held once it is deleted. A profile does not know
+    // its reader, and the server leaves the held comments out of it for everyone else
+    masked = Boolean(o.pendingApproval) && !isAdmin() && !isCurrentUser() && props.view !== 'user';
     // the copies in the pinned block and in a profile are not described: the thread holds the
     // comment itself
     const described = props.view === 'main' && !props.disabled && isSchemaItem(o);
@@ -323,8 +328,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
       titleLink.textContent = o.title;
       top.push(title);
     }
-    header.update(props, { held: held && readable, described });
-    drawBody(held && !readable);
+    header.update(props, { held: held && !masked, masked, described });
+    drawBody();
     top.push(header.root, body);
     const formRoot = formElement();
     if (formRoot) {
@@ -345,10 +350,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
   /**
    * the text, or what stands in for it, with the actions, a question and the offer under it
-   *
-   * @param masked  the comment waits for approval, and the reader may not see it yet
    */
-  function drawBody(masked: boolean) {
+  function drawBody() {
     const o = props.data;
     const parts: Node[] = [];
     if (!props.collapsed || props.view === 'pinned') {

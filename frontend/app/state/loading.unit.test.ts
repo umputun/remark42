@@ -284,7 +284,7 @@ describe('a thread loaded in pages', () => {
     await loading.fetchComments();
 
     assert.deepEqual(request.calls, [['-active', { limit: 100 }]]);
-    assert.deepEqual(comments().page, { countLeft: 5, lastComment: 'c2', loaded: 3, undeleted: 3 });
+    assert.deepEqual(comments().page, { countLeft: 5, lastComment: 'c2', loaded: 3 });
   });
 
   it('appends the next page after the last loaded thread, leaving out the threads already loaded', async () => {
@@ -303,7 +303,7 @@ describe('a thread loaded in pages', () => {
     assert.deepEqual(comments().childComments.c3, ['r3']);
     assert.equal(comments().allComments.r3.id, 'r3');
     // the repeated c2 is not counted twice
-    assert.deepEqual(comments().page, { countLeft: 0, lastComment: 'c3', loaded: 4, undeleted: 4 });
+    assert.deepEqual(comments().page, { countLeft: 0, lastComment: 'c3', loaded: 4 });
   });
 
   // the last thread was deleted after the first page came, and the page after it comes back empty
@@ -347,7 +347,7 @@ describe('a thread loaded in pages', () => {
     assert.equal(await more, false, 'the call says it added nothing, which the widget announces');
 
     assert.deepEqual(comments().topComments, ['c9']);
-    assert.deepEqual(comments().page, { countLeft: 1, lastComment: 'c9', loaded: 1, undeleted: 1 });
+    assert.deepEqual(comments().page, { countLeft: 1, lastComment: 'c9', loaded: 1 });
   });
 
   it('settles once every request of the thread from its start has answered, one made while waiting too', async () => {
@@ -412,7 +412,7 @@ describe('a thread loaded in pages', () => {
     const { request, loading, comments } = setup();
     // the loaded part comes back whole, up to c7 where it ended
     request.resolveAlways(tree([node('c1'), node('c7')], { count_left: 4, last_comment: 'c7' }));
-    const deepInTheThread = () => (comments().page = { countLeft: 4, lastComment: 'c7', loaded: 250, undeleted: 250 });
+    const deepInTheThread = () => (comments().page = { countLeft: 4, lastComment: 'c7', loaded: 250 });
 
     deepInTheThread();
     await loading.reloadComments();
@@ -631,7 +631,7 @@ describe('a thread loaded in pages', () => {
 
   it('reloads a thread loaded to its end whole', async () => {
     const { request, loading, comments } = setup();
-    comments().page = { countLeft: 0, lastComment: 'c7', loaded: 250, undeleted: 250 };
+    comments().page = { countLeft: 0, lastComment: 'c7', loaded: 250 };
     request.resolveAlways(tree([node('c1')]));
 
     await loading.reloadComments();
@@ -692,6 +692,63 @@ describe('a thread loaded in pages', () => {
       [false, true, true],
     );
     assert.equal(comments().page.countLeft, 1);
+  });
+
+  it('counts neither a held nor a deleted comment when it looks for a thread that moved ahead', async () => {
+    for (const fields of [{ pendingApproval: true }, { delete: true }]) {
+      const { request, loading, comments } = setup();
+      const left = { comment: comment('c1', fields), replies: [] };
+      request.resolveOnce(tree([left, node('c2')], { count_left: 2, last_comment: 'c2', count: 3 }));
+      await loading.fetchComments();
+      // a vote moved c3 ahead of c2, so the last page holds c4 alone. The server counts c2, c3 and c4
+      request.resolveOnce(tree([node('c4')], { count_left: 0, last_comment: 'c4', count: 3 }));
+      request.resolveOnce(tree([node('c3'), left, node('c2'), node('c4')], { count: 3 }));
+
+      await loading.loadMoreComments();
+
+      assert.deepEqual(request.last(), ['-active', { limit: 0 }], JSON.stringify(fields));
+      assert.deepEqual(comments().topComments, ['c3', 'c1', 'c2', 'c4']);
+    }
+  });
+
+  it('looks at the loaded comments as they are at the end of the thread, not as they came', async () => {
+    const loadToTheEnd = async (patch: Partial<Comment>, came: Partial<Comment>, count: number) => {
+      const { request, loading, state } = setup();
+      request.resolveOnce(tree([node('c1', came), node('c2')], { count_left: 1, last_comment: 'c2', count: 3 }));
+      await loading.fetchComments();
+      patchComment(state.comments, { id: 'c1', ...patch });
+      request.resolveOnce(tree([node('c4')], { count_left: 0, last_comment: 'c4', count }));
+      request.resolveAlways(tree([node('c3'), node('c1', patch), node('c2'), node('c4')], { count }));
+      await loading.loadMoreComments();
+      return { whole: request.last()[1].limit === 0, shown: state.comments.topComments };
+    };
+
+    // approved since: the server counts one more, and nothing is missing
+    const approved = await loadToTheEnd({ pendingApproval: false }, { pendingApproval: true }, 3);
+    assert.deepEqual(approved, { whole: false, shown: ['c1', 'c2', 'c4'] });
+
+    // deleted by the reader since, while c3 moved ahead: the server counts one less, and c3 is missing
+    const removed = await loadToTheEnd({ delete: true }, {}, 3);
+    assert.deepEqual(removed, { whole: true, shown: ['c3', 'c1', 'c2', 'c4'] });
+  });
+
+  it('finds the thread of a reply posted here when it moved ahead of the loaded ones', async () => {
+    const { request, loading, state } = setup();
+    request.resolveOnce(tree([node('c1'), node('c2')], { count_left: 2, last_comment: 'c2', count: 3 }));
+    await loading.fetchComments();
+    // an admin's reply to c9, which is held and on no loaded page, moves that thread ahead of c2
+    insertComment(state.comments, comment('r9', { pid: 'c9' }));
+    state.info = { ...state.info, count: 4 };
+    // so the last page holds c4 alone. The server counts c1, c2, c4 and r9
+    request.resolveOnce(tree([node('c4')], { count_left: 0, last_comment: 'c4', count: 4 }));
+    const held = { ...node('c9', { pendingApproval: true }), replies: [node('r9', { pid: 'c9' })] };
+    request.resolveOnce(tree([held, node('c1'), node('c2'), node('c4')], { count: 4 }));
+
+    await loading.loadMoreComments();
+
+    assert.deepEqual(request.last(), ['-active', { limit: 0 }]);
+    assert.deepEqual(state.comments.topComments, ['c9', 'c1', 'c2', 'c4']);
+    assert.deepEqual(state.comments.childComments.c9, ['r9']);
   });
 
   it('runs one load after another, so two never ask for the same page', async () => {

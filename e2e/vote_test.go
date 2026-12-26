@@ -276,6 +276,38 @@ func TestVote_DownvoteAndCorrection(t *testing.T) {
 	waitText(t, score(voterFrame, text), "0", "the correction did not survive a reload")
 }
 
+// TestVote_AnOldPageShowsTheVoteTheServerHas votes in one tab and then the opposite way in another that was loaded
+// before: the server takes the vote back, and the second tab, which knew of none, marks no vote either
+func TestVote_AnOldPageShowsTheVoteTheServerHas(t *testing.T) {
+	t.Parallel()
+
+	text := "voted in two tabs " + runID
+	voter, voterFrame, target := voteScenario(t, "twotabsauthor", text)
+	old, err := voter.Context().NewPage()
+	require.NoError(t, err)
+	oldFrame := openThread(t, old)
+	waitVisible(t, comment(oldFrame, text))
+
+	// the widget draws a vote before the server has it, so the answers order the two votes
+	vote := func(page playwright.Page, button playwright.Locator) {
+		resp, voteErr := page.ExpectResponse("**/api/v1/vote/**", func() error { return button.Click() },
+			playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+		require.NoError(t, voteErr, "the vote was never sent")
+		require.Equal(t, http.StatusOK, resp.Status(), "the server refused the vote")
+	}
+	vote(voter, target.Locator(`button[title="Vote up"]`))
+	waitText(t, score(voterFrame, text), "1", "the upvote did not register")
+	vote(old, comment(oldFrame, text).Locator(`button[title="Vote down"]`))
+	waitText(t, score(oldFrame, text), "0", "the opposite vote did not take the upvote back")
+	// the arrows work again once the vote has settled, and both do when there is none
+	for _, title := range []string{"Vote up", "Vote down"} {
+		waitVisible(t, comment(oldFrame, text).Locator(`button[title="`+title+`"]:not([aria-disabled="true"])`))
+	}
+	marked, err := comment(oldFrame, text).Locator(".comment-votes-up_active, .comment-votes-down_active").Count()
+	require.NoError(t, err)
+	assert.Zero(t, marked, "a vote is marked that the server does not have")
+}
+
 // TestVote_WithoutTheXSRFHeaderIsRefused pins the mechanism that decides how the widget can be
 // rendered at all. go-pkgz/auth rejects a cookie-borne token whose X-XSRF-TOKEN header does not
 // match the jti in it, with no exemption by method, which is why a document navigation, an iframe

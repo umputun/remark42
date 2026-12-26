@@ -80,15 +80,12 @@ export function getPinnedComments(threads: Node[]): Comment[] {
   return threads.reduce((acc: Comment[], thread: Node) => acc.concat(findPinnedComments(thread)), []);
 }
 
-/**
- * Counts the comments of a tree, replies included, the way the server counts them for a page, or
- * only those `fn` accepts
- */
-export function countComments(tree: Node[], fn: (comment: Comment) => boolean = () => true): number {
+/** Counts the comments of a tree, replies included, the way the server counts them for a page */
+export function countComments(tree: Node[]): number {
   let count = 0;
 
-  walkTree(tree, ({ comment }) => {
-    if (fn(comment)) count++;
+  walkTree(tree, () => {
+    count++;
   });
 
   return count;

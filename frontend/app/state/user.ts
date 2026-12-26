@@ -136,9 +136,14 @@ export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
   return blocked;
 }
 
+/** a permanent block deletes the user's comments on the server, so the loaded ones are read again */
 export async function blockUser(id: User['id'], ttl: BlockDuration): Promise<void> {
   await sendBlock(api.blockUser(id, ttl));
   change((s) => patchAuthor(s.comments, id, { block: true }));
+  if (ttl === 'permanently') {
+    // the block stands either way: a failed request leaves the comments on screen until the next load
+    await reloadComments().catch(() => undefined);
+  }
 }
 
 export async function unblockUser(id: User['id']): Promise<void> {

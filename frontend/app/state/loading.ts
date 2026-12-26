@@ -60,7 +60,23 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     return Math.max(pageSize, page.loaded);
   };
 
-  const isUndeleted = (comment: Comment) => !comment.delete;
+  /** whether the server's count of the thread has the comment: an admin and its author receive a held one as well */
+  const isPublished = (comment: Comment) => !comment.delete && !comment.pendingApproval;
+
+  /**
+   * how many of the comments in the thread the server's count of it has, as they are now. A reply posted before the
+   * page of its parent came is in the state but not in the thread, so the replies are counted from the top
+   */
+  const countPublished = () => {
+    let count = 0;
+    const pending = [...comments.topComments];
+    while (pending.length > 0) {
+      const id = pending.pop() as Comment['id'];
+      if (isPublished(comments.allComments[id])) count++;
+      for (const reply of comments.childComments[id] || []) pending.push(reply);
+    }
+    return count;
+  };
 
   /** the requests of the thread from its start still on their way, which threadSettled waits for */
   const fromStart = new Set<Promise<unknown>>();
@@ -123,7 +139,6 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         countLeft,
         lastComment: data.info.last_comment || '',
         loaded: countComments(data.comments),
-        undeleted: countComments(data.comments, isUndeleted),
       };
       data.comments = hideInTree(data.comments, state);
     } catch (err) {
@@ -239,10 +254,10 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
    *   which carries on where it ended
    * - at the end of the thread, a thread that moved ahead of the loaded ones while they were paged
    *   through, as a reply or a vote moves one under the sorts by activity, score or controversy, was
-   *   in none of the pages. The server's count then exceeds the undeleted comments received, and the
-   *   thread is requested again whole. Comments deleted from the loaded part meanwhile lower that
-   *   count but not the comments received, so a skipped thread no bigger than the deletions goes
-   *   unnoticed until a reload
+   *   in none of the pages. The server's count then exceeds the published comments loaded, and the
+   *   thread is requested again whole. Comments that others deleted from the loaded part meanwhile
+   *   lower that count alone, so a skipped thread no bigger than the deletions goes unnoticed until
+   *   a reload
    *
    * A reload whose answer lands while a call waits for its page moves the end of the loaded part,
    * and the call then asks again from where the reload ended.
@@ -290,7 +305,6 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         countLeft,
         lastComment: data.info.last_comment || page.lastComment,
         loaded: page.loaded + countComments(added),
-        undeleted: page.undeleted + countComments(added, isUndeleted),
       };
       change((s) => {
         appendPage(s.comments, marked);
@@ -300,7 +314,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         s.info = cmpRef(s.info, info);
       });
 
-      if (countLeft === 0 && data.info.count > next.undeleted) {
+      if (countLeft === 0 && state.info.count > countPublished()) {
         await requestComments(false, () => 0);
       }
       return true;

@@ -25,6 +25,8 @@ const BLOCK_WAIT_MS = 100;
 interface ActionsProps extends CommentProps {
   /** when the reader's edits stop being taken, in milliseconds: Infinity for never, undefined when they are not taken now */
   editDeadline: number | undefined;
+  /** the comment waits for approval, and the reader may not see it yet: the server takes no reply to it from them */
+  masked: boolean;
 }
 
 interface ActionsHandlers {
@@ -203,7 +205,8 @@ export function mountActions(root: HTMLElement, initial: ActionsProps, handlers:
     }
 
     const top: Node[] = [];
-    if (!readOnly) {
+    // a reply form that was open when an admin held the comment keeps its Cancel
+    if (!readOnly && (!props.masked || editMode === CommentMode.Reply)) {
       top.push(reply);
     }
     if (editable) {

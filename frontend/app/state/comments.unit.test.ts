@@ -248,9 +248,9 @@ describe('a form under a comment that is deleted', () => {
 });
 
 describe('deleting a pinned comment', () => {
-  it('takes it out of the pinned block', async () => {
+  it('takes it out of the pinned block, and clears its score as the server does', async () => {
     change((s) => {
-      insertComment(s.comments, { id: 'p1', pin: true, user: { id: 'u1' } } as Comment);
+      insertComment(s.comments, { id: 'p1', pin: true, score: 3, controversy: 1.5, user: { id: 'u1' } } as Comment);
       s.comments.pinnedComments = ['p1'];
       s.user = { id: 'admin', admin: true } as typeof s.user;
     });
@@ -259,6 +259,8 @@ describe('deleting a pinned comment', () => {
     await removeComment('p1');
 
     assert.deepEqual(state.comments.pinnedComments, []);
+    const { score, controversy } = state.comments.allComments.p1;
+    assert.deepEqual({ score, controversy }, { score: 0, controversy: 0 });
   });
 });
 
