@@ -126,13 +126,21 @@ export async function approveComment(id: Comment['id'], text: string, approved: 
 
 export async function removeComment(id: Comment['id']): Promise<void> {
   if (!state.user) return;
+  const { page } = state.comments;
   await (state.user.admin ? api.removeComment(id) : api.removeMyComment(id));
+  // the count a load brought meanwhile can be from before the removal or from after it, so it is asked for again
+  const loaded = state.comments.page !== page;
   change((s) => {
     const before = s.comments.allComments[id];
     // the server clears the pin of a deleted comment
     replaceComment(s.comments, { ...before, delete: true, pin: false });
-    recount(s, before, s.comments.allComments[id]);
+    if (!loaded) {
+      recount(s, before, s.comments.allComments[id]);
+    }
   });
+  if (loaded) {
+    await reloadComments().catch(() => undefined);
+  }
 }
 
 /** some fields of one comment, as a vote changes its score */

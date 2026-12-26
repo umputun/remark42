@@ -96,13 +96,16 @@ export function mountCommentForm(
     });
   }
 
+  /** what the text is kept under while it is a draft; an edit starts from the comment's text and keeps none */
+  const draftId = props.mode === 'edit' ? undefined : props.id;
+
   const state: FormState = {
     preview: null,
     isErrorShown: false,
     errorMessage: null,
     errorLock: false,
     isDisabled: false,
-    text: props.value ?? getPersistedComment(props.id) ?? '',
+    text: props.value ?? getPersistedComment(draftId) ?? '',
     buttonText: null,
   };
 
@@ -216,7 +219,7 @@ export function mountCommentForm(
   function onInput() {
     const { value } = field;
     const text = value.substring(0, StaticStore.config.max_comment_size);
-    updatePersistedComments(props.id, value);
+    updatePersistedComments(draftId, value);
     if (text !== value) {
       // text cut at the limit goes back into the field once the event is over: an insert that fired
       // the event checks the field's text when the
@@ -272,10 +275,8 @@ export function mountCommentForm(
       setState({ isErrorShown: true, errorMessage: intl.formatMessage(errorMessages[401]) });
       return;
     }
-    // nothing changed: the edit closes and nothing is sent. The draft goes as it does after a
-    // save, since a reply under the same comment starts from it
+    // nothing changed: the edit closes and nothing is sent
     if (text === props.value) {
-      removePersistedComment(props.id);
       onCancel?.();
       setState({ preview: null });
       return;
@@ -297,7 +298,7 @@ export function mountCommentForm(
       });
       return;
     }
-    removePersistedComment(props.id);
+    removePersistedComment(draftId);
     setState({ isDisabled: false, preview: null, text: '' });
     // the comment appears where the reader is not looking, and a reply's form goes with the reply
     const held = Boolean(sent && sent.pendingApproval);
@@ -455,7 +456,7 @@ export function mountCommentForm(
         text: state.text.substring(0, selection[0]) + markdown +
           state.text.substring(selection[0] + placeholder.length),
       });
-      updatePersistedComments(props.id, state.text);
+      updatePersistedComments(draftId, state.text);
       await wait(SETTLE_DELAY);
       const caret = selection[0] + markdown.length;
       setSelection([caret, caret]);

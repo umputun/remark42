@@ -57,12 +57,10 @@ export function appendPage(c: CommentsState, nodes: Node[]): void {
   c.topComments = [...c.topComments, ...nodes.map((x) => x.comment.id)];
   c.childComments = { ...c.childComments };
   addToTree(c, nodes, c.childComments);
-  const added = getPinnedComments(nodes)
-    .map((x) => x.id)
-    .filter((id) => c.pinnedComments.indexOf(id) === -1);
-  if (added.length > 0) {
-    c.pinnedComments = [...c.pinnedComments, ...added];
-  }
+  // a pin the server listed before its page came can have been taken off by then
+  const pins = c.pinnedComments.filter((id) => c.allComments[id].pin);
+  const added = getPinnedComments(nodes).map((x) => x.id).filter((id) => pins.indexOf(id) === -1);
+  c.pinnedComments = cmpRef(c.pinnedComments, [...pins, ...added]);
   c.revision++;
 }
 

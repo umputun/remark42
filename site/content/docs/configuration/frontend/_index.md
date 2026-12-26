@@ -213,7 +213,7 @@ The widget uses the browser's `localStorage` to save the sort order, collapsed t
 
 It also keeps, for each of the last 500 pages with the widget that the reader opened, the time of the newest comment the page had then, and marks the comments posted after it with the `comment_new` class the next time the reader opens the page. Nothing is marked on a reader's first visit to a page, on the comments of the reader who is signed in, on comments awaiting approval, or in a browser that keeps the widget from storing anything. The time stays in that browser: another device has its own, and the server is not told.
 
-Unsent text is saved per page for a new comment and per comment for a reply or an edit. The draft of a new comment returns after a reload, and the draft of a reply returns when the reply form is opened again; an edit form shows the published text. Drafts are not tied to an account: signing out clears the saved email address and leaves the drafts, so whoever opens the same page in the same browser profile finds them. A reader on a shared computer should empty the comment forms they used before leaving.
+Unsent text is saved per page for a new comment and per comment for a reply. The draft of a new comment returns after a reload, and the draft of a reply returns when the reply form is opened again; an edit form shows the published text. Drafts are not tied to an account: signing out clears the saved email address and leaves the drafts, so whoever opens the same page in the same browser profile finds them. A reader on a shared computer should empty the comment forms they used before leaving.
 
 ## Widgets
 

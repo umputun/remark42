@@ -752,6 +752,37 @@ func TestComment_BlockedAuthorCannotPost(t *testing.T) {
 	waitVisible(t, authorFrame.Locator("text=blocked").First())
 }
 
+// TestComment_BlockedAuthorIsOfferedNoEdit covers a commenter blocked while the edit window is open: the server takes no
+// edit from them and still lets them delete the comment, so Edit goes with the next load and Delete stays
+func TestComment_BlockedAuthorIsOfferedNoEdit(t *testing.T) {
+	t.Parallel()
+
+	text := "no edit once blocked " + runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("noedit"))
+	postComment(t, authorFrame, text)
+	waitVisible(t, actions(authorFrame, text).Locator(`button:has-text("Edit")`))
+
+	admin := newPage(t)
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	adminFrame := openURL(t, admin, threadURL(t))
+	signInDev(t, admin, adminFrame)
+	moderation := actions(adminFrame, text)
+	_, err := moderation.Locator("select").SelectOption(playwright.SelectOptionValues{Values: &[]string{"1440m"}})
+	require.NoError(t, err)
+	waitVisible(t, moderation.Locator(`button:has-text("Unblock")`))
+
+	setSort(t, authorFrame, sortOldestFirst)
+	// the badge of a blocked author, which only the thread as loaded again shows
+	waitVisible(t, comment(authorFrame, text).Locator(".comment-status"))
+	own := actions(authorFrame, text)
+	waitVisible(t, own.Locator(`button:has-text("Delete")`))
+	edits, err := own.Locator(`button:has-text("Edit")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, edits, "a blocked commenter is offered an edit the server refuses")
+}
+
 // TestComment_BlockAfterUnblockReachesTheSameUser covers changing the length of a block, which a
 // moderator does by taking the block back and blocking again from the same comment. Unblock
 // rewrites the author on that user's comments in the page, and the next block is sent for
@@ -1373,8 +1404,7 @@ func TestComment_UnchangedEditSendsNothing(t *testing.T) {
 
 	require.NoError(t, actions(frame, text).Locator(`button:has-text("Edit")`).Click())
 	form := replyForm(t, frame)
-	// a key typed and taken back leaves the text as it was, and puts it into the draft the reply
-	// form under the same comment starts from
+	// a key typed and taken back leaves the text as it was
 	field := form.Locator("textarea")
 	require.NoError(t, field.Press("End"))
 	require.NoError(t, field.PressSequentially("x"))
@@ -1395,6 +1425,44 @@ func TestComment_UnchangedEditSendsNothing(t *testing.T) {
 	frame = reload(t, page)
 	assert.Zero(t, edits.Load(), "saving an unchanged edit sent it to the server")
 	waitVisible(t, comment(frame, text))
+}
+
+// TestComment_EditLeavesAReplyDraftAlone covers a reply drafted to one's own comment, which an edit of that comment, given up
+// or saved, must neither replace nor clear
+func TestComment_EditLeavesAReplyDraftAlone(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	text := "draft beside an edit " + runID
+	postComment(t, frame, text)
+
+	press := func(button string) {
+		t.Helper()
+		require.NoError(t, actions(frame, text).Locator(`button:has-text("`+button+`")`).Click())
+	}
+	draftKept := func(when string) {
+		t.Helper()
+		press("Reply")
+		got, err := replyForm(t, frame).Locator("textarea").InputValue()
+		require.NoError(t, err)
+		assert.Equal(t, "a reply half written", got, "the reply draft is not the one left there, after %s", when)
+		press("Cancel")
+	}
+	press("Reply")
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill("a reply half written"))
+	press("Cancel")
+
+	press("Edit")
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(text+" given up"))
+	press("Cancel")
+	draftKept("an edit given up")
+
+	press("Edit")
+	submitForm(t, replyForm(t, frame), text+" saved")
+	waitVisible(t, comment(frame, text+" saved"))
+	draftKept("a saved edit")
 }
 
 // TestComment_AnonymousAuthorIsMarked checks the class a site's custom.css finds the comments of

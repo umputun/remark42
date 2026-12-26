@@ -293,6 +293,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     for (;;) {
       const { page } = comments;
       if (page.countLeft === 0) return false;
+      const { count } = state.info;
       const request = threadRequests;
       // the order of the thread the page continues: a change of sort on its way can still fail
       const data = await getPostComments(sortOnScreen, {
@@ -319,7 +320,9 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
       change((s) => {
         appendPage(s.comments, marked);
         s.comments.page = next;
-        s.info = cmpRef(s.info, data.info);
+        // once the reader's own change has moved the count, the page can bring one from before it
+        const info = s.info.count === count ? data.info : { ...data.info, count: s.info.count };
+        s.info = cmpRef(s.info, info);
       });
 
       if (countLeft === 0 && data.info.count > next.undeleted) {
