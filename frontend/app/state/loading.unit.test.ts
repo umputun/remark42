@@ -1109,6 +1109,25 @@ describe('a change of sort order', () => {
     assert.equal(comments().loadError, null, 'a Retry has nothing to bring: the thread is there');
   });
 
+  it('continues the thread on screen with a page asked for while a change is on its way', async () => {
+    const { request, loading, comments, sortBy, response, first, firstAnswer, order, settle } = await opened(false);
+    firstAnswer.resolve(tree('old', { count_left: 1, last_comment: 'old' }));
+    await first;
+    const sorted = response();
+    const page = response();
+
+    const sort = assert.rejects(sortBy('+time'), /no answer/);
+    const more = loading.loadMoreComments();
+    await settle();
+    sorted.reject(failure);
+    await sort;
+    page.resolve(tree('next'));
+    await more;
+
+    assert.deepEqual(request.last(), [order, { limit: 100, offsetId: 'old' }]);
+    assert.deepEqual(comments().topComments, ['old', 'next']);
+  });
+
   it('goes back to the order on screen when the last of two changes fails, not to the one before it', async () => {
     const { request, comments, sortBy, response, order } = await opened();
     const [earlier, last] = [response(), response()];

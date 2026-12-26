@@ -279,10 +279,11 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
 
   const requestMoreComments = async (rest: boolean): Promise<boolean> => {
     for (;;) {
-      const { page, sort } = comments;
+      const { page } = comments;
       if (page.countLeft === 0) return false;
       const request = threadRequests;
-      const data = await getPostComments(sort, {
+      // the order of the thread the page continues: a change of sort on its way can still fail
+      const data = await getPostComments(sortOnScreen, {
         limit: rest ? 0 : pageSize,
         offsetId: page.lastComment,
       });
