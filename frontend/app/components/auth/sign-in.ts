@@ -6,10 +6,12 @@
 // closes, and the token and Telegram steps each time they are entered; within one of them every
 // node stays, so a field keeps its focus and caret.
 
+import { watchClicksOutside } from '../../common/click-outside.ts';
 import { element, placeChildren, setUnavailable, SVG_NS, svgElement } from '../../common/dom.ts';
 import { intl } from '../../common/intl.ts';
+import type { FormProvider } from '../../common/types.ts';
 import { signin } from '../../state/user.ts';
-import { parseMessage, updateIframeHeight } from '../../utils/post-message.ts';
+import { updateIframeHeight } from '../../utils/post-message.ts';
 import { arrowIcon, crossIcon } from '../icons.ts';
 import { inputElement } from '../input/input-element.ts';
 import { spinnerElement } from '../spinner/spinner-element.ts';
@@ -28,12 +30,18 @@ import { oauthSignin } from './oauth-signin.ts';
 const USERNAME_PATTERN = String.raw`\s*[\p{L}\d_.\-][\p{L}\d _.\-]{1,62}[\p{L}\d_.\-]\s*`;
 const EMAIL_USERNAME_PATTERN = String.raw`\s*[\p{L}\d_\-][\p{L}\d _\-]{1,62}[\p{L}\d_\-]\s*`;
 
+type View = FormProvider | 'token' | 'telegram';
+
 /** What the dropdown's form holds. The token and Telegram steps are made each time they are entered. */
 interface Step {
   /** the form's children as things are now; the footer is the error, if any, and the submit button */
   nodes: (message: string | null, footer: HTMLElement[]) => Node[];
   /** called once the nodes are on the page for the first time */
   entered?: () => void;
+  /** sends the form; left out by a step that has a button of its own */
+  send?: () => void;
+  /** a click outside leaves the dropdown open: the step waits for what the reader brings from elsewhere */
+  staysOpen?: boolean;
 }
 
 /** @param root  an empty element; its class and children are this component's */
@@ -41,11 +49,11 @@ export function mountSignIn(root: HTMLElement) {
   const [oauthProviders, formProviders] = getProviders();
 
   let loading = false;
-  /** the step shown: a form provider, 'token' or 'telegram' */
-  let view: string | undefined = formProviders[0];
+  /** the step shown, which is undefined with no form provider to start from */
+  let view: View | undefined = formProviders[0];
   // what the reader has typed and the tab it is on stay while the dropdown is closed and opened
   // again, and the address while the email field is away on another tab or step
-  let formView: string | undefined = formProviders[0];
+  let formView: FormProvider | undefined = formProviders[0];
   let username = '';
   let email = '';
   /** why the last attempt failed: a token message's name or what it threw, null for none */
@@ -64,7 +72,7 @@ export function mountSignIn(root: HTMLElement) {
   toggle.append(intl.formatMessage(messages.signin), suffixElement(arrowIcon()));
   toggle.addEventListener('click', (evt) => {
     evt.preventDefault();
-    setShown(!shown, evt);
+    setShown(!shown);
   });
   root.append(toggle);
 
@@ -72,28 +80,17 @@ export function mountSignIn(root: HTMLElement) {
 
   render();
 
-  /** @param cause  the click that opened it, which must not also count as a click outside */
-  function setShown(next: boolean, cause?: Event) {
+  function setShown(next: boolean) {
     if (!next) {
       stay = false;
     }
     shown = next;
-    render(cause);
+    render();
   }
 
   function resetView() {
     view = formView;
     reason = null;
-  }
-
-  /**
-   * Keeps why an attempt failed, for the step it was made on. The reader can leave that step while the
-   * request is on its way, and the step they are on then has nothing to do with the refusal
-   */
-  function refuse(from: string | undefined, e: unknown) {
-    if (view === from) {
-      reason = e;
-    }
   }
 
   /** the text of the error to show, if any, in the language of the widget as it is now */
@@ -128,6 +125,7 @@ export function mountSignIn(root: HTMLElement) {
         }
         return [...nodes, ...form.nodes(), ...footer];
       },
+      send: form.send,
     };
   }
 
@@ -210,6 +208,22 @@ export function mountSignIn(root: HTMLElement) {
         stayBox.disabled = loading;
         return [radios.length === 1 ? title : tabs, nameRow, ...(withEmail ? [emailRow] : []), stayRow];
       },
+      send() {
+        // read before the form is drawn busy, which writes both fields again. The server refuses a
+        // name with a space at either end
+        const name = nameField.value.trim();
+        const address = emailField.value;
+        attempt(async () => {
+          if (view === 'email') {
+            await byEmail.send(address, name, stay);
+            view = 'token';
+            // of a provider's button pressed meanwhile
+            reason = null;
+          } else {
+            signin(await anonymousSignin(name, stay));
+          }
+        });
+      },
     };
   }
 
@@ -222,7 +236,7 @@ export function mountSignIn(root: HTMLElement) {
         placeholder: intl.formatMessage(messages.token),
         disabled: false,
       },
-      { onInput: handleTokenInput },
+      { onInput: handleInput },
     );
     const back = backRow(() => {
       // the email step, whichever tab the reader came from
@@ -232,6 +246,33 @@ export function mountSignIn(root: HTMLElement) {
     }, leave);
     const row = element('div', { class: 'auth-row' }, [field.textarea]);
 
+    /**
+     * Signs in as soon as the field holds a whole token, the way the subscription form does. Text
+     * that is not one yet is left alone, since it may still be typed, and the submit button
+     * reports it.
+     */
+    function handleInput() {
+      if (byEmail.confirming()) {
+        return;
+      }
+      if (isCompleteToken(field.textarea.value.trim())) {
+        send();
+        return;
+      }
+      reason = null;
+      render();
+    }
+
+    function send() {
+      const token = field.textarea.value.trim();
+      reason = getTokenInvalidReason(token);
+      if (reason !== null) {
+        render();
+        return;
+      }
+      attempt(() => byEmail.confirm(token));
+    }
+
     return {
       nodes(_message, footer) {
         field.textarea.readOnly = loading;
@@ -240,6 +281,8 @@ export function mountSignIn(root: HTMLElement) {
       // its input listener measures it after that, and a redraw for anything else leaves the height
       // the reader dragged it to
       entered: () => field.resize(),
+      send,
+      staysOpen: true,
     };
   }
 
@@ -252,7 +295,10 @@ export function mountSignIn(root: HTMLElement) {
     const props = (message: string | null) => ({
       ...telegramParams,
       errorMessage: message,
-      onSubmit: handleTelegramSubmit,
+      onSubmit: (evt: Event) => {
+        evt.preventDefault();
+        attempt(async () => signin(await verifyTelegramSignin(telegramParams.token)));
+      },
     });
     const telegram = telegramLink(props(errorText()));
 
@@ -261,6 +307,7 @@ export function mountSignIn(root: HTMLElement) {
         telegram.update(props(message));
         return [back, ...telegram.nodes()];
       },
+      staysOpen: true,
     };
   }
 
@@ -271,13 +318,12 @@ export function mountSignIn(root: HTMLElement) {
   }
 
   /** The dropdown with the parts that stay while it is open; the steps come and go inside it. */
-  function openDropdown(cause?: Event) {
+  function openDropdown() {
     const box = element('div', { class: 'auth-dropdown' });
     if (oauthProviders.length === 0 && formProviders.length === 0) {
       box.append(element('div', { class: 'auth-error' }, [intl.formatMessage(messages.noProviders)]));
     }
     const form = element('form', { class: 'auth-form' });
-    form.addEventListener('submit', handleSubmit);
     box.append(form);
 
     const error = element('div', { class: 'auth-error' });
@@ -288,37 +334,26 @@ export function mountSignIn(root: HTMLElement) {
 
     const providers = providersStep();
     let step = providers;
-    let drawnView: string | undefined;
+    let drawnView: View | undefined;
 
-    // only the embedding page may close the dropdown, and only by reporting a click outside the
-    // widget. The parent also posts hash, title and theme messages, and extensions post their
-    // own, none of which should interrupt an active sign-in
-    function onMessage(evt: MessageEvent) {
-      if (evt.source !== window.parent) {
+    form.addEventListener('submit', (evt) => {
+      evt.preventDefault();
+      if (loading) {
         return;
       }
-      if (!parseMessage(evt).clickOutside || closingDisabled()) {
-        return;
+      // the fields are disabled while the form is sent, and a disabled field drops the focus: the
+      // button takes it, so the reader is still in the form when it answers
+      if (form.contains(form.ownerDocument.activeElement)) {
+        submit.focus();
       }
-      setShown(false);
-    }
+      step.send?.();
+    });
 
-    let clickInside = false;
-    function onClickInside() {
-      clickInside = true;
-    }
-    function onClickOutside(evt: Event) {
-      const inside = clickInside;
-      clickInside = false;
-      if (evt === cause || closingDisabled() || inside) {
-        return;
+    const stopWatchingClicks = watchClicksOutside(root, () => {
+      if (!step.staysOpen) {
+        setShown(false);
       }
-      setShown(false);
-    }
-
-    box.addEventListener('click', onClickInside, { capture: true });
-    document.addEventListener('click', onClickOutside);
-    window.addEventListener('message', onMessage);
+    });
     const observer = new ResizeObserver(() => updateIframeHeight(box));
     let measured = false;
 
@@ -331,7 +366,7 @@ export function mountSignIn(root: HTMLElement) {
 
       const message = errorText();
       error.textContent = message ?? '';
-      // the button keeps the focus while the form is sent, and handleSubmit ignores a second press
+      // the button keeps the focus while the form is sent, and a second press is ignored
       setUnavailable(submit, loading);
       placeChildren(submit, [loading ? spinner : submitLabel]);
       placeChildren(form, step.nodes(message, message ? [error, submit] : [submit]));
@@ -350,11 +385,8 @@ export function mountSignIn(root: HTMLElement) {
       box,
       draw,
       close() {
-        box.removeEventListener('click', onClickInside, { capture: true });
-        document.removeEventListener('click', onClickOutside);
-        window.removeEventListener('message', onMessage);
+        stopWatchingClicks();
         observer.disconnect();
-        document.body.style.removeProperty('min-height');
         box.remove();
         // the panel is positioned absolutely, so closing it resizes no box an observer watches:
         // without a report of its own the parent keeps the open panel's height, a hole under the
@@ -364,19 +396,14 @@ export function mountSignIn(root: HTMLElement) {
     };
   }
 
-  /** the token and Telegram steps stay open whatever is clicked outside them */
-  function closingDisabled() {
-    return view === 'token' || view === 'telegram';
-  }
-
-  function render(cause?: Event) {
+  function render() {
     if (destroyed) {
       return;
     }
     toggle.className = buttonClassName({ className: 'auth-button', selected: shown });
 
     if (shown && !dropdown) {
-      dropdown = openDropdown(cause);
+      dropdown = openDropdown();
       root.append(dropdown.box);
     } else if (!shown && dropdown) {
       dropdown.close();
@@ -417,14 +444,14 @@ export function mountSignIn(root: HTMLElement) {
 
   /** shows why a provider's button failed: the buttons are on every tab of the form, but not on the token and Telegram steps */
   function refuseProvider(e: unknown) {
-    if (!closingDisabled()) {
+    if (view !== 'token' && view !== 'telegram') {
       reason = e;
       render();
     }
   }
 
   function handleProviderChange(evt: Event) {
-    const value = (evt.currentTarget as HTMLInputElement).value;
+    const value = (evt.currentTarget as HTMLInputElement).value as FormProvider;
     formView = value;
     view = value;
     stay = false;
@@ -433,111 +460,21 @@ export function mountSignIn(root: HTMLElement) {
   }
 
   /**
-   * Signs in as soon as the field holds a whole token, the way the subscription form does. Text
-   * that is not one yet is left alone, since it may still be typed, and the submit button
-   * reports it.
+   * Sends a request with the form busy until it is answered, and then shows why it failed, if it did, on the step it
+   * was made on. The reader can leave that step while the request is on its way, and the step they are on then has
+   * nothing to do with the refusal
    */
-  async function handleTokenInput(evt: Event) {
-    const value = (evt.currentTarget as HTMLTextAreaElement).value.trim();
-
-    if (byEmail.confirming()) {
-      return;
-    }
-    reason = null;
-
-    if (!isCompleteToken(value)) {
-      render();
-      return;
-    }
-
-    const invalid = getTokenInvalidReason(value);
-    if (invalid) {
-      reason = invalid;
-      render();
-      return;
-    }
-
-    loading = true;
-    render();
-    try {
-      await byEmail.confirm(value);
-    } catch (e) {
-      refuse('token', e);
-    }
-    loading = false;
-    render();
-  }
-
-  async function handleSubmit(evt: SubmitEvent) {
-    const data = new FormData(evt.target as HTMLFormElement);
-
-    evt.preventDefault();
-    if (loading) {
-      return;
-    }
-    // the fields are disabled while the form is sent, and a disabled field drops the focus: the
-    // button takes it, so the reader is still in the form when it answers
-    const sent = evt.target as HTMLFormElement;
-    if (sent.contains(sent.ownerDocument.activeElement)) {
-      sent.querySelector<HTMLElement>('.auth-submit')?.focus();
-    }
-    loading = true;
-    reason = null;
-    render();
-
+  async function attempt(request: () => Promise<void>) {
     const from = view;
-    try {
-      switch (from) {
-        case 'anonymous': {
-          // the field is trimmed on blur, which pressing Enter skips, and the server refuses a
-          // space at either end
-          const name = (data.get('username') as string).trim();
-          const user = await anonymousSignin(name, stay);
-          signin(user);
-          break;
-        }
-        case 'email': {
-          const address = data.get('email') as string;
-          const name = (data.get('username') as string).trim();
-          await byEmail.send(address, name, stay);
-          view = 'token';
-          // of a provider's button pressed meanwhile
-          reason = null;
-          break;
-        }
-        case 'token': {
-          const value = (data.get('token') as string).trim();
-          const invalid = getTokenInvalidReason(value);
-          if (invalid) {
-            reason = invalid;
-            break;
-          }
-          await byEmail.confirm(value);
-          break;
-        }
-        default:
-          // the Telegram step submits through its own button, which keeps the form from sending
-          break;
-      }
-    } catch (e) {
-      refuse(from, e);
-    }
-
-    loading = false;
-    render();
-  }
-
-  async function handleTelegramSubmit(evt: Event) {
-    evt.preventDefault();
     loading = true;
     reason = null;
     render();
-
     try {
-      const user = await verifyTelegramSignin(telegramParams.token);
-      signin(user);
+      await request();
     } catch (e) {
-      refuse('telegram', e);
+      if (view === from) {
+        reason = e;
+      }
     }
     loading = false;
     render();

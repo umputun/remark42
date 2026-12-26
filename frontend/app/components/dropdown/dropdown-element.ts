@@ -6,8 +6,8 @@
 // the content keeps it open (a step that waits for something from outside the widget). Opening a
 // dropdown closes the others. While one is open, the page is kept tall enough to show it.
 
+import { watchClicksOutside } from '../../common/click-outside.ts';
 import { classes, element } from '../../common/dom.ts';
-import { isFromParent, parseMessage } from '../../utils/post-message.ts';
 import { buttonClassName, buttonElement } from '../button/button-element.ts';
 
 /** the dropdowns that are open or opening */
@@ -67,10 +67,11 @@ export function dropdownElement(
   };
 
   title.addEventListener('click', toggle);
-  // the verdict is reached in the capture phase, before the click reaches the content: a handler
-  // there that redraws and detaches the clicked node would otherwise make it look outside
-  document.addEventListener('click', onOutsideClick, { capture: true });
-  window.addEventListener('message', onMessage);
+  const stopWatchingClicks = watchClicksOutside(root, () => {
+    if (!keptOpen) {
+      close();
+    }
+  });
   render();
 
   function render() {
@@ -158,11 +159,11 @@ export function dropdownElement(
     content = null;
     items.replaceChildren();
     panel.remove();
-    stopWatching();
+    stopWatchingHeight();
     render();
   }
 
-  function stopWatching() {
+  function stopWatchingHeight() {
     openDropdowns.delete(self);
     clearInterval(heightTimer);
     heightTimer = undefined;
@@ -170,20 +171,6 @@ export function dropdownElement(
       document.body.style.minHeight = storedHeight ?? '';
       heightStored = false;
     }
-  }
-
-  function onOutsideClick(evt: MouseEvent) {
-    if (!active || keptOpen || root.contains(evt.target as Node)) {
-      return;
-    }
-    close();
-  }
-
-  function onMessage(evt: MessageEvent) {
-    if (!isFromParent(evt) || !parseMessage(evt).clickOutside || !active || keptOpen) {
-      return;
-    }
-    close();
   }
 
   return {
@@ -200,9 +187,8 @@ export function dropdownElement(
         content?.destroy();
         content = null;
       }
-      stopWatching();
-      document.removeEventListener('click', onOutsideClick, { capture: true });
-      window.removeEventListener('message', onMessage);
+      stopWatchingHeight();
+      stopWatchingClicks();
     },
   };
 }

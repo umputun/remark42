@@ -638,7 +638,8 @@ func TestAuth_SessionSurvivesATransientStatusFailure(t *testing.T) {
 // TestAuth_TokenStepGoesBackAndCloses covers the two ways out of the token step, which no other
 // case takes. Back returns to the email form with what the reader typed still in it, and the step
 // it leads to again starts with an empty token field; the cross closes the dropdown, and the next
-// opening offers the email form as the reader left it. Each Confirm mails one code
+// opening offers the email form as the reader left it. Each Confirm mails one code. A click outside
+// is no way out: the code comes by mail, and the reader goes to fetch it
 func TestAuth_TokenStepGoesBackAndCloses(t *testing.T) {
 	t.Parallel()
 
@@ -663,6 +664,15 @@ func TestAuth_TokenStepGoesBackAndCloses(t *testing.T) {
 	address := fmt.Sprintf("token-steps-%s@example.com", runID)
 	requestSignInEmail(t, frame, "token-steps", address)
 	require.NoError(t, frame.Locator(".auth-token-textarea").Fill("not a token yet"))
+
+	// the edge of the footer's line, which has nothing to press. The widget hears a click in its own
+	// document before Click returns, so a step that closes on it is gone by now
+	require.NoError(t, frame.Locator(".root-copyright").Click(playwright.LocatorClickOptions{
+		Position: &playwright.Position{X: 1, Y: 1},
+	}))
+	kept, err := frame.Locator(".auth-token-textarea").InputValue()
+	require.NoError(t, err, "a click outside closed the token step")
+	assert.Equal(t, "not a token yet", kept)
 
 	require.NoError(t, frame.Locator(".auth-back-button").Click())
 	waitVisible(t, frame.Locator(".auth-input-email"))
