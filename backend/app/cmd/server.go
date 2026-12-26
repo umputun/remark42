@@ -518,15 +518,24 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		return nil, fmt.Errorf("failed to make data store engine: %w", err)
 	}
 
+	// everything opened from here on goes into this list: run closes it on shutdown, a failed setup does so at once
+	opened := []openedResource{{"data store", storeEngine}}
+	defer func() {
+		if err != nil {
+			closeAll(opened)
+		}
+	}()
+
 	adminStore, err := s.makeAdminStore()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make admin store: %w", err)
 	}
 
-	imageService, err := s.makePicturesStore()
+	imageService, picturesCloser, err := s.makePicturesStore()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make pictures store: %w", err)
 	}
+	opened = append(opened, openedResource{"pictures store", picturesCloser})
 	log.Printf("[DEBUG] image service for url=%s, EditDuration=%v", imageService.ImageAPI, imageService.EditDuration)
 
 	imgProxy, commentFormatter := s.makeCommentFormatter(imageService)
@@ -548,13 +557,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	dataService.RestrictSameIPVotes.Enabled = s.RestrictVoteIP
 	dataService.RestrictSameIPVotes.Duration = s.DurationVoteIP
 
-	// everything opened from here on goes into this list: run closes it on shutdown, a failed setup does so at once
-	opened := []openedResource{{"data store", dataService}}
-	defer func() {
-		if err != nil {
-			closeAll(opened)
-		}
-	}()
+	opened[0].Closer = dataService // closes the engine and the title extractor
 
 	avatarStore, err := s.makeAvatarStore()
 	if err != nil {
@@ -571,9 +574,7 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	refreshCache := newAuthRefreshCache()
 	opened = append(opened, openedResource{"auth authRefreshCache", refreshCache})
 	confirmations, confirmationsCloser := s.makeConfirmations()
-	if confirmationsCloser != nil {
-		opened = append(opened, openedResource{"the email confirmations store", confirmationsCloser})
-	}
+	opened = append(opened, openedResource{"the email confirmations store", confirmationsCloser})
 	authenticator := s.getAuthenticator(dataService, avatarStore, adminStore, refreshCache, confirmations)
 
 	// telegram auth requires the TelegramAPI listener started below
@@ -615,15 +616,6 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 		URLMapperMaker:    migrator.NewURLMapper,
 	}
 
-	notifyDestinations, err := s.makeNotifyDestinations(authenticator)
-	if err != nil {
-		// each error leaves out one destination or the admin part of one; the rest are set up and work.
-		// errors.Join puts each error on its own line, kept on this one so every part carries the level
-		log.Printf("[ERROR] notifications are not fully set up, %s", strings.ReplaceAll(err.Error(), "\n", "; "))
-	}
-
-	notifyService := s.makeNotifyService(dataService, notifyDestinations, telegramService)
-
 	sslConfig, err := s.makeSSLConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to make config of ssl server params: %w", err)
@@ -633,6 +625,23 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	if err != nil {
 		return nil, err
 	}
+
+	var devAuth *provider.DevAuthServer
+	if s.Auth.Dev {
+		if devAuth, err = authenticator.DevAuth(); err != nil {
+			return nil, fmt.Errorf("can't make dev oauth2 server: %w", err)
+		}
+	}
+
+	notifyDestinations, destinationsErr := s.makeNotifyDestinations(authenticator)
+	if destinationsErr != nil {
+		// each error leaves out one destination or the admin part of one; the rest are set up and work.
+		// errors.Join puts each error on its own line, kept on this one so every part carries the level
+		log.Printf("[ERROR] notifications are not fully set up, %s", strings.ReplaceAll(destinationsErr.Error(), "\n", "; "))
+	}
+
+	// it starts a goroutine that only run stops, so nothing after it may fail
+	notifyService := s.makeNotifyService(dataService, notifyDestinations, telegramService)
 
 	srv := &api.Rest{
 		Version:                    s.Revision,
@@ -679,15 +688,6 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	}
 
 	srv.ScoreThresholds.Low, srv.ScoreThresholds.Critical = s.LowScore, s.CriticalScore
-
-	var devAuth *provider.DevAuthServer
-	if s.Auth.Dev {
-		da, errDevAuth := authenticator.DevAuth()
-		if errDevAuth != nil {
-			return nil, fmt.Errorf("can't make dev oauth2 server: %w", errDevAuth)
-		}
-		devAuth = da
-	}
 
 	return &serverApp{
 		ServerCommand:    s,
@@ -991,7 +991,8 @@ func (s *ServerCommand) sanitizedRemarkURL() string {
 	return u.String()
 }
 
-func (s *ServerCommand) makePicturesStore() (*image.Service, error) {
+// makePicturesStore makes the image service. The closer is nil when its store has nothing to close
+func (s *ServerCommand) makePicturesStore() (*image.Service, io.Closer, error) {
 	remarkURL := s.sanitizedRemarkURL()
 	imageServiceParams := image.ServiceParams{
 		ImageAPI:     remarkURL + "/api/v1/picture/",
@@ -1005,27 +1006,27 @@ func (s *ServerCommand) makePicturesStore() (*image.Service, error) {
 	case "bolt":
 		boltImageStore, err := image.NewBoltStorage(s.Image.Bolt.File, bolt.Options{})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return image.NewService(boltImageStore, imageServiceParams), nil
+		return image.NewService(boltImageStore, imageServiceParams), boltImageStore, nil
 	case "fs":
 		if err := makeDirs(s.Image.FS.Path); err != nil {
-			return nil, fmt.Errorf("failed to create pictures store: %w", err)
+			return nil, nil, fmt.Errorf("failed to create pictures store: %w", err)
 		}
 		if s.EditDuration > 0 { // a zero edit time turns the cleanup of staging off
 			if err := checkPicturesDirs(s.Image.FS.Path, s.Image.FS.Staging); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		return image.NewService(&image.FileSystem{
 			Location:   s.Image.FS.Path,
 			Staging:    s.Image.FS.Staging,
 			Partitions: s.Image.FS.Partitions,
-		}, imageServiceParams), nil
+		}, imageServiceParams), nil, nil
 	case "rpc":
-		return image.NewService(&image.RPC{Client: s.Image.RPC.client()}, imageServiceParams), nil
+		return image.NewService(&image.RPC{Client: s.Image.RPC.client()}, imageServiceParams), nil, nil
 	}
-	return nil, fmt.Errorf("unsupported pictures store type %s", s.Image.Type)
+	return nil, nil, fmt.Errorf("unsupported pictures store type %s", s.Image.Type)
 }
 
 // checkPicturesDirs refuses a permanent pictures location that is the staging location or inside it: the cleanup
@@ -1090,12 +1091,16 @@ func (s *ServerCommand) makeAdminStore() (admin.Store, error) {
 // openedResource is a store, a cache or a connection the server has opened and has to close
 type openedResource struct {
 	name string // for the log
+	// nil for a store that has nothing to close
 	io.Closer
 }
 
 // closeAll closes the resources in the order of the list; one that fails is logged and the rest are still closed
 func closeAll(opened []openedResource) {
 	for _, r := range opened {
+		if r.Closer == nil {
+			continue
+		}
 		if err := r.Close(); err != nil {
 			log.Printf("[WARN] failed to close %s, %s", r.name, err)
 		}

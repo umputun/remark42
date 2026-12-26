@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/go-pkgz/auth/v2/avatar"
 	"github.com/go-pkgz/auth/v2/token"
@@ -127,6 +129,38 @@ func TestCustomAvatarSaver_PutLogsMissingGravatarQuietly(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, avatarURL, "http://remark42.example.com/avatar/", "signed in with an identicon")
 			assert.Equal(t, tt.warn, strings.Contains(logs.String(), " WARN "), logs.String())
+		})
+	}
+}
+
+// a picture host that does not answer must not take the time the sign-in needs to finish with an identicon
+func TestCustomAvatarSaver_PutKeepsToTheTimeLeft(t *testing.T) {
+	tbl := []struct {
+		name   string
+		client *http.Client
+		want   time.Duration
+	}{
+		{name: "less time left than a picture may take", client: &http.Client{Timeout: time.Second}, want: time.Second},
+		{name: "more time left", client: &http.Client{Timeout: time.Minute}, want: customAvatarTimeout},
+		{name: "a client without a timeout", client: &http.Client{}, want: customAvatarTimeout},
+		{name: "no client", want: customAvatarTimeout},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				silent := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				})
+				proxy := &avatar.Proxy{L: log.Default(), Store: avatar.NewLocalFS(t.TempDir()), RoutePath: "/avatar", URL: "http://remark42.example.com"}
+				saver := customAvatarSaver{proxy: proxy, transport: silent}
+
+				started := time.Now()
+				avatarURL, err := saver.Put(token.User{ID: "oidc_user1", Name: "user", Picture: "https://example.com/a.png"}, tt.client)
+				require.NoError(t, err)
+				assert.Contains(t, avatarURL, "http://remark42.example.com/avatar/", "signed in with an identicon")
+				assert.Equal(t, tt.want, time.Since(started))
+			})
 		})
 	}
 }

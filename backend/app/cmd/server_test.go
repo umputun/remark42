@@ -42,6 +42,7 @@ import (
 	"go.uber.org/goleak"
 
 	cache "github.com/go-pkgz/lcw/v2"
+	log "github.com/go-pkgz/lgr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1316,6 +1317,7 @@ func TestServerApp_ShutdownClosesWhatSetupOpened(t *testing.T) {
 	t.Cleanup(func() { newRedisBus = orig })
 	app, ctx, cancel := prepServerApp(t, func(o ServerCommand) ServerCommand {
 		o.Cache.Type = "redis_pub_sub" // with it the email confirmations have a redis connection too
+		o.Image.Type, o.Image.Bolt.File = "bolt", filepath.Join(t.TempDir(), "pictures.db")
 		return o
 	})
 
@@ -1328,7 +1330,7 @@ func TestServerApp_ShutdownClosesWhatSetupOpened(t *testing.T) {
 	}
 	cancel()
 	require.NoError(t, app.run(ctx), "a resource that fails to close is logged")
-	assert.Equal(t, []string{"data store", "avatar store", "rest server cache", "auth authRefreshCache",
+	assert.Equal(t, []string{"data store", "pictures store", "avatar store", "rest server cache", "auth authRefreshCache",
 		"the email confirmations store"}, closed)
 }
 
@@ -1341,7 +1343,8 @@ func TestServerApp_FailedSetupClosesWhatItOpened(t *testing.T) {
 
 	tmp := t.TempDir()
 	opts := ServerCommand{}
-	parseCmd(t, &opts, "https://demo.remark42.com", "--store.bolt.path="+tmp, "--backup="+tmp, "--image.fs.path="+tmp,
+	parseCmd(t, &opts, "https://demo.remark42.com", "--store.bolt.path="+tmp, "--backup="+tmp,
+		"--image.type=bolt", "--image.bolt.file="+filepath.Join(tmp, "pictures.db"),
 		"--avatar.type=bolt", "--avatar.bolt.file="+filepath.Join(tmp, "avatars.db"), "--cache.type=redis_pub_sub",
 		"--auth.apple.cid=123", "--auth.apple.tid=123", "--auth.apple.kid=123",
 		"--auth.apple.private-key-filepath=testdata/apple-bad.p8")
@@ -1349,11 +1352,53 @@ func TestServerApp_FailedSetupClosesWhatItOpened(t *testing.T) {
 	require.ErrorContains(t, err, "failed to make authenticator")
 
 	assert.True(t, bus.closed, "the cache is closed, and the redis bus with it")
-	for _, name := range []string{"remark.db", "avatars.db"} { // bolt keeps a file locked while it is open
+	for _, name := range []string{"remark.db", "pictures.db", "avatars.db"} { // bolt keeps a file locked while it is open
 		db, err := bolt.Open(filepath.Join(tmp, name), 0o600, &bolt.Options{Timeout: time.Second})
 		require.NoError(t, err, "%s is closed", name)
 		require.NoError(t, db.Close())
 	}
+}
+
+// the data store is opened first, so whatever fails after it has to close it, the other stores included
+func TestServerApp_FailedStoreClosesTheDataStore(t *testing.T) {
+	tbl := []struct {
+		name, err string
+		breakOpts func(opts *ServerCommand)
+	}{
+		{"admin store", "failed to make admin store", func(opts *ServerCommand) { opts.Admin.Type = "unknown" }},
+		{"pictures store", "failed to make pictures store", func(opts *ServerCommand) { opts.Image.Type = "unknown" }},
+		{"avatar store", "failed to make avatar store", func(opts *ServerCommand) { opts.Avatar.Type = "unknown" }},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			opts := ServerCommand{}
+			parseCmd(t, &opts, "https://demo.remark42.com", "--store.bolt.path="+tmp, "--backup="+tmp, "--image.fs.path="+tmp)
+			tt.breakOpts(&opts)
+			_, err := opts.newServerApp(t.Context())
+			require.ErrorContains(t, err, tt.err)
+
+			db, err := bolt.Open(filepath.Join(tmp, "remark.db"), 0o600, &bolt.Options{Timeout: time.Second})
+			require.NoError(t, err, "the data store is closed")
+			require.NoError(t, db.Close())
+		})
+	}
+}
+
+// the notifier runs until the server stops it, and a setup that failed has no server to do that
+func TestServerApp_FailedSetupLeavesNoNotifier(t *testing.T) {
+	tmp := t.TempDir()
+	opts := ServerCommand{}
+	parseCmd(t, &opts, "https://demo.remark42.com", "--store.bolt.path="+tmp, "--backup="+tmp, "--image.fs.path="+tmp,
+		"--avatar.fs.path="+tmp, "--notify.users=email", "--smtp.host=127.0.0.1", "--notify.email.from_address=from@example.org",
+		"--ssl.type=static")
+	logs := &bytes.Buffer{}
+	log.Setup(log.Out(logs), log.Err(logs))
+	t.Cleanup(func() { log.Setup() })
+
+	_, err := opts.newServerApp(t.Context())
+	require.ErrorContains(t, err, "failed to make config of ssl server params")
+	assert.NotContains(t, logs.String(), "create notifier service", "a notifier nobody stops was started")
 }
 
 // the redis_pub_sub cache owns its event bus: closing the cache closes the bus, and so does a failed cache setup
@@ -1571,7 +1616,7 @@ func TestServerCommand_RPCClients(t *testing.T) {
 	err = dataStore.Close()
 	assert.ErrorContains(t, err, "rpc called", "data store")
 
-	pictures, err := cmd.makePicturesStore()
+	pictures, _, err := cmd.makePicturesStore()
 	require.NoError(t, err)
 	_, err = pictures.Info()
 	assert.ErrorContains(t, err, "rpc called", "pictures store")
@@ -1753,7 +1798,7 @@ func TestCheckPicturesDirs(t *testing.T) {
 	t.Run("one directory is fine with no edit time, which turns the cleanup off", func(t *testing.T) {
 		opts := ServerCommand{}
 		parseCmd(t, &opts, "https://demo.remark42.com", "--edit-time=0", "--image.fs.path="+staging, "--image.fs.staging="+staging)
-		_, err := opts.makePicturesStore()
+		_, _, err := opts.makePicturesStore()
 		require.NoError(t, err)
 	})
 }

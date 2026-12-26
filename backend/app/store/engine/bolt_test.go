@@ -316,6 +316,25 @@ func TestBoltDB_NewFailed(t *testing.T) {
 	assert.EqualError(t, err, fmt.Sprintf("failed to make boltdb for %s: open %s: no such file or directory", file, file))
 }
 
+// bolt keeps a file locked while it is open, so one left open could not be opened again
+func TestBoltDB_NewFailedClosesTheFiles(t *testing.T) {
+	first := filepath.Join(t.TempDir(), "first.db")
+	opens := func(msg string) {
+		db, err := bolt.Open(first, 0o600, &bolt.Options{Timeout: time.Second})
+		require.NoError(t, err, msg)
+		require.NoError(t, db.Close())
+	}
+
+	_, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: first, SiteID: "first"},
+		BoltSite{FileName: filepath.Join(t.TempDir(), "no-such-place", "tmp.db"), SiteID: "second"})
+	require.ErrorContains(t, err, "failed to make boltdb")
+	opens("the file of the site before the failed one is closed")
+
+	_, err = NewBoltDB(bolt.Options{ReadOnly: true}, BoltSite{FileName: first, SiteID: "first"})
+	require.ErrorContains(t, err, "failed to create top level bucket")
+	opens("the file whose buckets could not be made is closed")
+}
+
 // makes new boltdb, put two records
 func prep(t *testing.T) (b *BoltDB) {
 	boltStore, err := NewBoltDB(bolt.Options{NoSync: true}, BoltSite{FileName: filepath.Join(t.TempDir(), "test-remark.db"), SiteID: "radio-t"})

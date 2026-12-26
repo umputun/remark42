@@ -20,7 +20,7 @@ func TestServerCommand_makeCommentFormatterNonASCIIHost(t *testing.T) {
 	cmd.Image.FS.Path, cmd.Image.FS.Staging, cmd.Image.FS.Partitions = t.TempDir(), t.TempDir(), 100
 	cmd.Image.MaxSize, cmd.Image.ResizeWidth, cmd.Image.ResizeHeight = 5000000, 2400, 900
 	cmd.ImageProxy.CacheExternal = true
-	imageService, err := cmd.makePicturesStore()
+	imageService, _, err := cmd.makePicturesStore()
 	require.NoError(t, err)
 
 	var buf bytes.Buffer
@@ -50,7 +50,7 @@ func TestServerCommand_makeCommentFormatterFetchExternal(t *testing.T) {
 			cmd.Image.Type = "fs"
 			cmd.Image.FS.Path, cmd.Image.FS.Staging, cmd.Image.FS.Partitions = t.TempDir(), t.TempDir(), 100
 			cmd.ImageProxy.CacheExternal, cmd.ImageProxy.HTTP2HTTPS = tt.cache, tt.http2https
-			imageService, err := cmd.makePicturesStore()
+			imageService, _, err := cmd.makePicturesStore()
 			require.NoError(t, err)
 
 			imgProxy, formatter := cmd.makeCommentFormatter(imageService)

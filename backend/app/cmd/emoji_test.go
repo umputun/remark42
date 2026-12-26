@@ -56,7 +56,7 @@ func emojiFormatter(t *testing.T, enabled bool, webRoot string) *store.CommentFo
 	cmd := ServerCommand{RemarkURL: "https://remark42.example.com", EnableEmoji: enabled, WebRoot: webRoot}
 	cmd.Image.Type = "fs"
 	cmd.Image.FS.Path, cmd.Image.FS.Staging, cmd.Image.FS.Partitions = t.TempDir(), t.TempDir(), 100
-	imageService, err := cmd.makePicturesStore()
+	imageService, _, err := cmd.makePicturesStore()
 	require.NoError(t, err)
 	_, formatter := cmd.makeCommentFormatter(imageService)
 	return formatter

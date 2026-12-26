@@ -192,6 +192,25 @@ func assertBoltImgNotNil(t *testing.T, db *bolt.DB, bucket, id string) {
 	})
 }
 
+// bolt keeps a file locked while it is open, so one left open could not be opened again
+func TestBoltStore_ClosesTheFile(t *testing.T) {
+	file := path.Join(t.TempDir(), "picture.db")
+	opens := func(msg string) {
+		db, err := bolt.Open(file, 0o600, &bolt.Options{Timeout: time.Second})
+		require.NoError(t, err, msg)
+		require.NoError(t, db.Close())
+	}
+
+	svc, err := NewBoltStorage(file, bolt.Options{NoSync: true})
+	require.NoError(t, err)
+	require.NoError(t, svc.Close())
+	opens("closed with the store")
+
+	_, err = NewBoltStorage(file, bolt.Options{ReadOnly: true})
+	require.ErrorContains(t, err, "failed to initialize boltdb")
+	opens("closed when its buckets could not be made")
+}
+
 func checkBoltImgData(t *testing.T, db *bolt.DB, bucket, id string, callback func([]byte) error) {
 	err := db.View(func(tx *bolt.Tx) error {
 		bkt := tx.Bucket([]byte(bucket))

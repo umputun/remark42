@@ -466,7 +466,7 @@ func (e *Email) unsubscribeLink(req Request, email string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("error creating token for unsubscribe link: %w", err)
 	}
-	return e.UnsubscribeURL + "?site=" + req.Comment.Locator.SiteID + "&tkn=" + token, nil
+	return e.UnsubscribeURL + "?site=" + url.QueryEscape(req.Comment.Locator.SiteID) + "&tkn=" + token, nil
 }
 
 // storedAvatar returns the user picture when it is an avatar stored by this instance, and an empty string
