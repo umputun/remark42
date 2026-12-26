@@ -1195,9 +1195,7 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 			"the moderation actions are out of order, wanted %v, got %v", want, labels)
 	}
 
-	// the label switches, which is the render branch under test. It says nothing about the clipboard,
-	// since it appears whether the write succeeded or threw: what is written is for
-	// TestComment_CopyWritesTheNameTheTimeAndTheShownText
+	// what is copied is for TestComment_CopyWritesTheNameTheTimeAndTheShownText
 	require.NoError(t, additional.Locator(`button:has-text("Copy")`).Click())
 	waitVisible(t, additional.Locator(`button:has-text("Copied!")`))
 }
@@ -1249,6 +1247,52 @@ func TestComment_CopyWritesTheNameTheTimeAndTheShownText(t *testing.T) {
 	// Copied! turns back to Copy after three seconds
 	waitVisible(t, article.Locator(`.comment-actions-additional button:text-is("Copy")`))
 	copied(article, name+" "+when, "the copy of a folded comment")
+}
+
+// TestComment_CopySaysCopiedOnlyWhenItWas covers a browser that refuses the clipboard to the widget's frame, as Chromium
+// does on every https site: Copied! was shown with nothing copied. The text now goes through a selection, as over plain
+// http, and Copied! waits for it
+func TestComment_CopySaysCopiedOnlyWhenItWas(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		window.ClipboardItem = class {};
+		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+			write: async () => { throw new DOMException('blocked by a permissions policy', 'NotAllowedError'); },
+		} });
+		document.addEventListener('copy', () => { window.copied = getSelection().toString(); });
+	`)}))
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	text := "copied without the clipboard API " + runID
+	postComment(t, frame, text)
+	article := comment(frame, text)
+	button := article.Locator(`.comment-actions-additional button:has-text("Copy")`)
+
+	allow := func(allowed bool) {
+		t.Helper()
+		_, err := article.Evaluate(`(el, allowed) => {
+			const doc = el.ownerDocument;
+			delete doc.execCommand;
+			if (!allowed) doc.execCommand = () => false;
+			doc.defaultView.copied = '';
+		}`, allowed)
+		require.NoError(t, err)
+	}
+
+	allow(false)
+	require.NoError(t, button.Click())
+	n, err := article.Locator(`button:has-text("Copied!")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "the widget says Copied! with nothing copied")
+
+	allow(true)
+	require.NoError(t, button.Click())
+	waitVisible(t, article.Locator(`button:has-text("Copied!")`))
+	got, err := article.Evaluate(`(el) => el.ownerDocument.defaultView.copied`, nil)
+	require.NoError(t, err)
+	assert.Contains(t, fmt.Sprint(got), text, "the comment was not copied")
 }
 
 // TestComment_AdminViewWrapsCleanlyOnAPhone covers #746: on a 320px phone the moderation actions do not

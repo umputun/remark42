@@ -153,7 +153,8 @@ export function mountActions(root: HTMLElement, initial: ActionsProps, handlers:
     try {
       await copyText(`${author.name} ${localDatetime(new Date(time))}\n${handlers.shownText()}`);
     } catch (e) {
-      console.log(e);
+      console.error('Remark42: failed to copy the comment', e);
+      return;
     }
     if (destroyed) {
       return;
