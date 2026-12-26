@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -285,4 +286,39 @@ func TestTelegram_UnknownTokenIsRefused(t *testing.T) {
 	for _, c := range resp.Cookies() {
 		assert.NotEqual(t, "JWT", c.Name, "an unverified request was given a token cookie")
 	}
+}
+
+// TestTelegram_CheckWhileSigningInSendsOneRequest covers a second press of Check before the first one is answered. It
+// used to send the token again, and the first answer ended the wait while the second request was still on its way.
+func TestTelegram_CheckWhileSigningInSendsOneRequest(t *testing.T) {
+	page := newPage(t)
+	frame := openURL(t, page, threadURLOn(t, telegramURL))
+	tgStartSignIn(t, frame)
+
+	verifies := func(address string) bool { return strings.Contains(address, "token=") }
+	var sent atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/auth/telegram/login") && verifies(r.URL()) {
+			sent.Add(1)
+		}
+	})
+	release := holdRequests(t, page, "**/auth/telegram/login**", verifies)
+
+	// from the keyboard, which the button keeps while it waits
+	check := frame.Locator(".auth-submit")
+	require.NoError(t, check.Focus())
+	require.NoError(t, check.Press("Enter"))
+	waitVisible(t, frame.Locator(`.auth-submit[aria-disabled="true"]`))
+	assert.Equal(t, "in", focusIn(t, check), "Check dropped the keyboard while its request ran")
+	require.NoError(t, check.Press("Enter"))
+	release()
+
+	// nobody wrote to the bot, so the answer is a refusal, and the button works again
+	refusal := frame.Locator(".auth-dropdown .auth-error")
+	waitVisible(t, refusal)
+	assert.EqualValues(t, 1, sent.Load(), "a second press of Check sent the token again")
+	waitVisible(t, frame.Locator(".auth-submit:not([aria-disabled])"))
+	pauseForAuthLimit()
+	require.NoError(t, check.Press("Enter"))
+	eventually(t, waitTimeout, "Check did not work again after a refusal", func() bool { return sent.Load() == 2 })
 }

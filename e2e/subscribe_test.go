@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -438,6 +439,97 @@ func submitEmail(t *testing.T, page playwright.Page, frame playwright.FrameLocat
 	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
 	require.NoError(t, err, "the panel asked the server for nothing")
 	require.Equal(t, http.StatusOK, resp.Status(), "the server refused to send a verification")
+}
+
+// TestSubscribe_AFailedUnsubscribeSaysSo covers the server refusing to end the email subscription. The panel used to
+// stay as it was, with nothing to tell the reader that they are still subscribed. A second press while the first is on
+// its way sends nothing, and the message goes with the unsubscribe that works.
+func TestSubscribe_AFailedUnsubscribeSaysSo(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	address := offerAddress("unsubscribe")
+	signInEmail(t, page, frame, anonName("unsubscribe"), address)
+	status, body := pageFetch(t, page, http.MethodPost,
+		baseURL+"/api/v1/email/subscribe?site=remark", map[string]string{"site": "remark", "address": address})
+	require.Equal(t, http.StatusOK, status, "could not subscribe the reader: %s", body)
+	frame = reload(t, page)
+
+	require.NoError(t, frame.Locator(`[title="Subscribe by email"]`).Click())
+	unsubscribe := frame.Locator(`button:text-is("Unsubscribe")`)
+	waitVisible(t, unsubscribe)
+	message := frame.Locator(".subscribe-by-email-error")
+	assert.Zero(t, countIn(t, message), "the panel shows an error before anything failed")
+
+	held := make(chan struct{})
+	var asked atomic.Int32
+	require.NoError(t, page.Route("**/api/v1/email?**", func(route playwright.Route) {
+		if route.Request().Method() != http.MethodDelete || asked.Add(1) > 1 {
+			if err := route.Continue(); err != nil {
+				t.Errorf("continue the email request: %v", err)
+			}
+			return
+		}
+		go func() {
+			<-held
+			fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
+		}()
+	}))
+	require.NoError(t, unsubscribe.Press("Enter"))
+	waitVisible(t, frame.Locator(`button:text-is("Unsubscribe")[aria-disabled="true"]`))
+	assert.Equal(t, "in", focusIn(t, unsubscribe), "Unsubscribe dropped the keyboard while its request ran")
+	require.NoError(t, unsubscribe.Press("Enter"))
+	close(held)
+	waitText(t, message, "Something went wrong.", "the panel does not say that the unsubscribe failed")
+	assert.EqualValues(t, 1, asked.Load(), "a second press of Unsubscribe sent the request again")
+	waitVisible(t, unsubscribe)
+
+	require.NoError(t, unsubscribe.Click())
+	waitVisible(t, frame.Locator(`text=You have unsubscribed from email updates`))
+	waitHidden(t, message)
+}
+
+// TestSubscribe_ALateRefusalStaysOffTheSubscribedPanel covers a pasted token the server refuses after the panel has
+// learned that the link in the email confirmed the address. The reader is subscribed, so nothing says otherwise
+func TestSubscribe_ALateRefusalStaysOffTheSubscribedPanel(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInEmail(t, page, frame, anonName("laterefusal"), offerAddress("laterefusal"))
+	address := offerAddress("laterefusal-other")
+	frame, email := openEmailStep(t, page)
+	require.NoError(t, email.Fill(address))
+	submitEmail(t, page, frame)
+	token := verificationToken(t, mailpitMessage(t, address))
+
+	held := make(chan struct{})
+	var asked atomic.Int32
+	require.NoError(t, page.Route("**/api/v1/email/confirm**", func(route playwright.Route) {
+		if asked.Add(1) > 1 {
+			if err := route.Continue(); err != nil {
+				t.Errorf("continue the confirmation: %v", err)
+			}
+			return
+		}
+		go func() {
+			<-held
+			fulfillJSON(t, route, http.StatusInternalServerError, `{"error":"failed"}`)
+		}()
+	}))
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(`{"exp":4102444800}`)) + "." + strings.Repeat("A", 43)
+	require.NoError(t, frame.Locator(`textarea[placeholder="Paste the token from the email, or click the link in it"]`).Fill(forged))
+	eventually(t, waitTimeout, "the pasted token was never sent", func() bool { return asked.Load() == 1 })
+
+	status, body := pageFetch(t, page, http.MethodPost, baseURL+"/api/v1/email/confirm?site=remark&tkn="+token, nil)
+	require.Equal(t, http.StatusOK, status, "could not confirm the address: %s", body)
+	waitVisible(t, frame.Locator(`text=You have subscribed to email updates`))
+	close(held)
+	// the button waits for the request on its way, so it is available once the refusal has come
+	waitVisible(t, frame.Locator(`button:text-is("Unsubscribe"):not([aria-disabled="true"])`))
+	assert.Zero(t, countIn(t, frame.Locator(".subscribe-by-email-error")), "a subscribed reader is told of a refused token")
 }
 
 // TestSubscribe_RSSPanelOffersTheFeedsAndClosesOnAClickOutside covers the RSS panel, which no other

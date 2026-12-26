@@ -2,7 +2,7 @@
 // screen, the error and the Check button. The nodes sit side by side in the caller's element,
 // without a wrapper of their own; nodes() lists them in order after each update.
 
-import { element } from '../../common/dom.ts';
+import { element, isUnavailable, setUnavailable } from '../../common/dom.ts';
 import { API_BASE, BASE_URL } from '../../common/constants.config.ts';
 import { intl } from '../../common/intl.ts';
 import { buttonElement } from '../button/button-element.ts';
@@ -15,9 +15,11 @@ const SPACELESS_LOCALES = new Set(['ja', 'zh', 'zh-tw']);
 interface TelegramLinkProps {
   bot: string;
   token: string;
-  /** the Check button was pressed */
+  /** the Check button was pressed, while not busy */
   onSubmit: (evt: Event) => void;
   errorMessage?: string | null;
+  /** a check is on its way: the button keeps the focus and ignores a press */
+  busy?: boolean;
 }
 
 export function telegramLink(initial: TelegramLinkProps) {
@@ -54,7 +56,11 @@ export function telegramLink(initial: TelegramLinkProps) {
     className: 'auth-submit telegram-submit',
   });
   check.textContent = say('telegramCheck');
-  check.addEventListener('click', (evt) => props.onSubmit(evt));
+  check.addEventListener('click', (evt) => {
+    if (!isUnavailable(check)) {
+      props.onSubmit(evt);
+    }
+  });
 
   let nodes: Node[] = [];
   render();
@@ -72,6 +78,7 @@ export function telegramLink(initial: TelegramLinkProps) {
       qr.src = source;
     }
     error.textContent = props.errorMessage ?? '';
+    setUnavailable(check, props.busy ?? false);
 
     nodes = [paragraph];
     if (wide) {

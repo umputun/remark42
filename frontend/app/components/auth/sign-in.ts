@@ -297,6 +297,7 @@ export function mountSignIn(root: HTMLElement) {
     const props = (message: string | null) => ({
       ...telegramParams,
       errorMessage: message,
+      busy: loading,
       onSubmit: (evt: Event) => {
         evt.preventDefault();
         attempt(async () => signin(await verifyTelegramSignin(telegramParams.token)));

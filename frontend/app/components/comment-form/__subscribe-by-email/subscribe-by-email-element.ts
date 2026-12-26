@@ -104,7 +104,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   const unsubscribe = buttonElement({ kind: 'primary', size: 'middle', className: 'subscribe-by-email-button' });
   unsubscribe.textContent = say('unsubscribe');
   unsubscribe.addEventListener('click', () => void leave());
-  const subscribedBox = element('div', { class: 'subscribe-by-email-subscribed' }, [subscribedText, unsubscribe]);
+  const subscribedBox = element('div', { class: 'subscribe-by-email-subscribed' });
 
   const close = buttonElement({ kind: 'primary', size: 'middle', className: 'subscribe-by-email-button' });
   close.textContent = say('close');
@@ -132,6 +132,12 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     }
   }
 
+  /** the box with what went wrong last, if anything did */
+  function errorShown(): Node[] {
+    errorBox.textContent = error ?? '';
+    return error === null ? [] : [errorBox];
+  }
+
   function draw() {
     if (destroyed) {
       return;
@@ -146,6 +152,8 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
 
     if (step === 'subscribed') {
       subscribedText.data = say(justSubscribed ? 'haveSubscribed' : 'subscribed');
+      setUnavailable(unsubscribe, loading);
+      placeChildren(subscribedBox, [subscribedText, ...errorShown(), unsubscribe]);
       placeChildren(slot, [subscribedBox]);
       drawnToken = null;
       return;
@@ -167,10 +175,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
       tokenField.textarea.readOnly = loading;
       children.push(back, tokenField.textarea);
     }
-    if (error !== null) {
-      errorBox.textContent = error;
-      children.push(errorBox);
-    }
+    children.push(...errorShown());
     submitLabel.data = say(step === 'email' ? 'submit' : 'subscribe');
     placeChildren(submit, [loading ? preloader : submitLabel]);
     // an address that is not one leaves nothing to press; while it is sent the button keeps the focus
@@ -199,6 +204,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   function showSubscription(isNew: boolean) {
     justSubscribed = isNew;
     step = 'subscribed';
+    error = null;
     setUserSubscribed(reader, 'email', true);
   }
 
@@ -268,7 +274,10 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
         showSubscription(true);
       }
     } catch (err) {
-      error = extractErrorMessageFromResponse(err, intl);
+      // the link in the email can have confirmed the subscription meanwhile, and the refusal is then of no use
+      if (step === sending) {
+        error = extractErrorMessageFromResponse(err, intl);
+      }
     } finally {
       loading = false;
       render();
@@ -301,7 +310,11 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   }
 
   async function leave() {
+    if (loading) {
+      return;
+    }
     loading = true;
+    error = null;
     render();
     try {
       await unsubscribeFromEmailUpdates();
@@ -323,6 +336,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
       if ((step === 'token' || step === 'email') && user?.email_subscription) {
         justSubscribed = true;
         step = 'subscribed';
+        error = null;
       }
       render();
     },
