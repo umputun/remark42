@@ -179,6 +179,28 @@ describe('a call that changes nothing', () => {
   }
 });
 
+describe('a pinned comment of a page not loaded yet', () => {
+  /** the thread with the pins c9, a reply, and c10 in the server's list */
+  function pinned() {
+    const c = createState().comments;
+    data.setThread(c, [node('c1')], [comment('c9', { pid: 'c8', pin: true }), comment('c10', { pin: true })]);
+    return c;
+  }
+
+  it('leaves the pins when its page comes and says it was unpinned meanwhile', () => {
+    const c = pinned();
+    data.appendPage(c, [node('c8', [node('c9')])]);
+    assert.deepEqual(c.pinnedComments, ['c10']);
+  });
+
+  it('stays in its place when its page comes with the pin', () => {
+    const c = pinned();
+    const before = c.pinnedComments;
+    data.appendPage(c, [{ comment: comment('c10', { pin: true }) }, node('c11')]);
+    assert.equal(c.pinnedComments, before);
+  });
+});
+
 describe('a reply posted before the page of its parent came', () => {
   /** the thread with the reply r9 to c9, which is on no loaded page, and the list it is in frozen */
   function posted() {
