@@ -1023,14 +1023,24 @@ func TestServerCommand_TitlesFromAllowedHosts(t *testing.T) {
 // collision between concurrently running package test binaries very unlikely
 func chooseUnusedPort(t *testing.T) int {
 	t.Helper()
-	// probe on the loopback address the tests dial: on macOS a wildcard bind succeeds on a port
-	// another process holds on 127.0.0.1 only, and requests to that address then reach the other
-	// process instead of the server under test
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err, "no free port available")
-	port := ln.Addr().(*net.TCPAddr).Port
-	require.NoError(t, ln.Close())
-	return port
+	var err error
+	for range 10 {
+		// probe on the loopback address the tests dial: on macOS a wildcard bind succeeds on a port
+		// another process holds on 127.0.0.1 only, and requests to that address then reach the other
+		// process instead of the server under test
+		ln, loopbackErr := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, loopbackErr, "no free port available")
+		port := ln.Addr().(*net.TCPAddr).Port
+		require.NoError(t, ln.Close())
+		// also check the wildcard bind: on macOS, an outgoing connection from another local
+		// address can prevent it even when the port is free on 127.0.0.1
+		if ln, err = net.Listen("tcp", fmt.Sprintf(":%d", port)); err == nil {
+			require.NoError(t, ln.Close())
+			return port
+		}
+	}
+	require.NoError(t, err, "no port free on all addresses")
+	return 0
 }
 
 // waitForHTTPServerStart blocks until the server on port answers, failing the test naming the
