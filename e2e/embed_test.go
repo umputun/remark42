@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -221,6 +222,111 @@ func TestEmbed_AutoThemeFollowsTheSystemPreference(t *testing.T) {
 	setting, err := page.Evaluate(`() => window.remark_config.theme`)
 	require.NoError(t, err)
 	assert.Equal(t, "auto", setting, "the host page's config lost the 'auto' setting")
+}
+
+// TestEmbed_DemoPageFollowsTheSystemTheme covers the demo page while the system changes its theme: the widget used to
+// follow alone, so the page stayed in the old theme and the next press of the button asked for the one already shown
+func TestEmbed_DemoPageFollowsTheSystemTheme(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ColorScheme: playwright.ColorSchemeLight}))
+	stubSignedOut(t, page)
+	openThread(t, page)
+	dark := func() bool {
+		v, err := page.Locator("body").First().Evaluate(`(el) => el.classList.contains('document_theme_dark')`, nil)
+		require.NoError(t, err)
+		return v == true
+	}
+	require.Equal(t, "light", widgetColorScheme(t, page), "the widget did not start in the scheme the system prefers")
+	require.False(t, dark(), "the page did not start in the scheme the system prefers")
+
+	require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ColorScheme: playwright.ColorSchemeDark}))
+	eventually(t, waitTimeout, "the widget never followed the system theme", func() bool {
+		return widgetColorScheme(t, page) == "dark"
+	})
+	assert.True(t, dark(), "the page stayed light around a dark widget")
+
+	require.NoError(t, page.Locator("#toggle-theme").Click())
+	eventually(t, waitTimeout, "the first press of the button did not change the widget", func() bool {
+		return widgetColorScheme(t, page) == "light"
+	})
+	assert.False(t, dark(), "the page stayed dark around a light widget")
+}
+
+// TestEmbed_DemoPageThemeBeforeTheWidgetLoads presses the demo page's button while the widget's script is on its way:
+// there is no widget to tell yet, so it has to start in the theme the page shows by then
+func TestEmbed_DemoPageThemeBeforeTheWidgetLoads(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ColorScheme: playwright.ColorSchemeLight}))
+	stubSignedOut(t, page)
+	release := holdRequests(t, page, "**/web/embed.mjs")
+	_, err := page.Goto(threadURL(t), playwright.PageGotoOptions{WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+	require.NoError(t, err)
+	require.NoError(t, page.Locator("#toggle-theme").Click())
+	waitVisible(t, page.Locator("body.document_theme_dark"))
+	release()
+
+	widget(t, page)
+	eventually(t, waitTimeout, "the widget started light in a page that had turned dark", func() bool {
+		return widgetColorScheme(t, page) == "dark"
+	})
+}
+
+// TestEmbed_SiteIDReachesEveryRequest covers a site id with characters that mean something in an address. The sign-in
+// link carried it as written, so the server read another site, and the page that shows the comments alone read a space as
+// a plus. The stack has one site, so the requests to it are given that site after their own has been noted
+func TestEmbed_SiteIDReachesEveryRequest(t *testing.T) {
+	t.Parallel()
+
+	const siteID = "news + desk & co#1"
+	page := newPage(t)
+	stubSignedOut(t, page)
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	require.NoError(t, page.Route("**/api/v1/**", func(route playwright.Route) {
+		u, err := url.Parse(route.Request().URL())
+		if err != nil || !u.Query().Has("site") {
+			_ = route.Fallback()
+			return
+		}
+		q := u.Query()
+		mu.Lock()
+		asked[q.Get("site")] = true
+		mu.Unlock()
+		q.Set("site", "remark")
+		u.RawQuery = q.Encode()
+		_ = route.Fallback(playwright.RouteFallbackOptions{URL: new(u.String())})
+	}))
+	onlySite := func() {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(t, map[string]bool{siteID: true}, asked, "the widget asked for another site")
+		clear(asked)
+	}
+
+	embedConfig(t, page, map[string]any{"site_id": siteID})
+	frame := widget(t, page)
+	onlySite()
+
+	require.NoError(t, frame.Locator(".auth-button").Click())
+	href, err := frame.Locator(".oauth-button").First().GetAttribute("href")
+	require.NoError(t, err)
+	signIn, err := url.Parse(href)
+	require.NoError(t, err, "parse the sign-in link %q", href)
+	assert.Equal(t, siteID, signIn.Query().Get("site"), "the sign-in link names another site: %s", href)
+
+	// the link to the page with the comments alone has the query of the widget's frame
+	src, err := page.Locator("#remark42 iframe").GetAttribute("src")
+	require.NoError(t, err)
+	_, query, _ := strings.Cut(src, "?")
+	_, err = page.Goto(baseURL + "/web/comments.html?" + query)
+	require.NoError(t, err)
+	widget(t, page)
+	onlySite()
 }
 
 // TestEmbed_ThemeChangedWhileLoadingReachesTheWidget covers a changeTheme made before the widget
