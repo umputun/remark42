@@ -9,6 +9,16 @@ export const messages = defineMessages<string>({
     id: 'auth.or',
     defaultMessage: 'or',
   },
+  // the names of the two forms: a tab each, or the heading of the only one
+  nameOnly: {
+    id: 'auth.name-only',
+    defaultMessage: 'Name only',
+  },
+  // the email subscription's own word
+  email: {
+    id: 'subscribeByEmail.email',
+    defaultMessage: 'Email',
+  },
   username: {
     id: 'auth.username',
     defaultMessage: 'Name',

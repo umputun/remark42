@@ -3,6 +3,7 @@
   "auth.email-address": "E-mail-cím",
   "auth.email-symbols-restriction": "A névnek 3–64 karakter hosszúnak kell lennie, és csak betűket, számokat, aláhúzásjeleket, kötőjeleket és szóközöket tartalmazhat",
   "auth.loading": "Betöltés...",
+  "auth.name-only": "Csak név",
   "auth.no-providers": "Nincs elérhető bejelentkezési mód. Lehet, hogy a webhely tulajdonosa elfelejtette engedélyezni?",
   "auth.oauth-button": "Bejelentkezés ezzel: {provider}",
   "auth.oauth-source": "Bejelentkezés közösségi hálózattal",

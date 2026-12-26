@@ -55,7 +55,7 @@ func signInAnon(t *testing.T, page playwright.Page, frame playwright.FrameLocato
 	waitVisible(t, frame.Locator(".auth-dropdown"))
 
 	// the tabs only render when more than one form provider is enabled; with anonymous alone
-	// the form shows it directly. the labels are abbreviated ("anonym"), so match the radio
+	// the form shows it directly. the labels are translated, so match the radio
 	tab := frame.Locator(`label[for="form-provider-anonymous"]`)
 	if n, err := tab.Count(); err == nil && n > 0 {
 		require.NoError(t, tab.Click())
@@ -519,15 +519,49 @@ func TestAuth_HostPageMessageDoesNotCloseTheDropdown(t *testing.T) {
 	waitHidden(t, frame.Locator(".auth-dropdown"), "a genuine click outside the widget no longer closes the dropdown")
 }
 
-// TestAuth_OAuthIconsFollowTheTheme switches the theme while a guest's sign-in dropdown is open,
-// in the reply form under a comment and in the form for a new comment. GitHub has an icon for
-// each theme, and the open dropdown has to swap it: the reply form is drawn again only when the
-// comment above it is, and the comment leaves itself alone unless something it draws changed
-func TestAuth_OAuthIconsFollowTheTheme(t *testing.T) {
+// TestAuth_FormsAreNamedInTheReadersLanguage opens the sign-in form in Spanish, whose names for the two forms do not
+// fit on one line. Each is a tab when both forms are offered, and the heading of a form offered alone
+func TestAuth_FormsAreNamedInTheReadersLanguage(t *testing.T) {
 	t.Parallel()
 
-	page := newPage(t)
-	stubSignedOut(t, page)
+	const nameOnly, email = "Solo nombre", "Correo electrónico"
+	for name, tc := range map[string]struct {
+		providers []string
+		names     string
+		want      []string
+	}{
+		"both forms":     {[]string{"anonymous", "email"}, ".auth-tabs-item", []string{nameOnly, email}},
+		"anonymous form": {[]string{"anonymous"}, ".auth-form-title", []string{nameOnly}},
+		"email form":     {[]string{"email"}, ".auth-form-title", []string{email}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			page := newPage(t)
+			stubSignedOut(t, page)
+			stubAuthProviders(t, page, tc.providers...)
+			embedConfig(t, page, map[string]any{"locale": "es"})
+			frame := page.FrameLocator("#remark42 iframe")
+			waitText(t, frame.Locator(".auth-button"), "Iniciar sesión", "the widget never showed its sign-in button in Spanish")
+			require.NoError(t, frame.Locator(".auth-button").Click())
+			waitVisible(t, frame.Locator(tc.names).First())
+
+			got, err := frame.Locator(tc.names).AllTextContents()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			cut, err := frame.Locator(tc.names).EvaluateAll(`(els) => els
+				.filter((el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight)
+				.map((el) => el.textContent)`)
+			require.NoError(t, err)
+			assert.Empty(t, cut, "names that do not fit in their place")
+		})
+	}
+}
+
+// stubAuthProviders offers the reader these sign-in providers, in place of the ones the stack has. Only
+// their buttons and forms are drawn; the stack still refuses a provider it does not have
+func stubAuthProviders(t *testing.T, page playwright.Page, providers ...string) {
+	t.Helper()
 	require.NoError(t, page.Route("**/api/v1/config?**", func(route playwright.Route) {
 		// the fetch is made outside the browser, which is the only place the stack's name resolves
 		resp, err := route.Fetch(playwright.RouteFetchOptions{
@@ -543,7 +577,7 @@ func TestAuth_OAuthIconsFollowTheTheme(t *testing.T) {
 			_ = route.Abort()
 			return
 		}
-		cfg["auth_providers"] = []string{"dev", "github", "anonymous"}
+		cfg["auth_providers"] = providers
 		patched, err := json.Marshal(cfg)
 		if err != nil {
 			_ = route.Abort()
@@ -551,6 +585,18 @@ func TestAuth_OAuthIconsFollowTheTheme(t *testing.T) {
 		}
 		fulfillJSON(t, route, http.StatusOK, string(patched))
 	}))
+}
+
+// TestAuth_OAuthIconsFollowTheTheme switches the theme while a guest's sign-in dropdown is open,
+// in the reply form under a comment and in the form for a new comment. GitHub has an icon for
+// each theme, and the open dropdown has to swap it: the reply form is drawn again only when the
+// comment above it is, and the comment leaves itself alone unless something it draws changed
+func TestAuth_OAuthIconsFollowTheTheme(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	stubAuthProviders(t, page, "dev", "github", "anonymous")
 	thread := threadURL(t)
 	tree, err := json.Marshal(map[string]any{
 		"comments": []any{map[string]any{"comment": map[string]any{

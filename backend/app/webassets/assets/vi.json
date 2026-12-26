@@ -3,6 +3,7 @@
   "auth.email-address": "Địa chỉ email",
   "auth.email-symbols-restriction": "Tên phải dài từ 3 đến 64 ký tự và chỉ được chứa chữ cái, số, dấu gạch dưới, dấu gạch nối và dấu cách",
   "auth.loading": "Đang tải...",
+  "auth.name-only": "Chỉ cần tên",
   "auth.no-providers": "Không có phương thức đăng nhập nào khả dụng. Có thể chủ trang web đã quên bật tính năng này?",
   "auth.oauth-button": "Đăng nhập với {provider}",
   "auth.oauth-source": "Đăng nhập qua mạng xã hội",
