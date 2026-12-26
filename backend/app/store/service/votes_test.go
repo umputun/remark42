@@ -122,6 +122,42 @@ func TestService_Vote(t *testing.T) {
 	assert.Equal(t, map[string]store.VotedIPInfo(nil), res[0].VotedIPs, "vote reset ok")
 }
 
+func TestService_VoteNegative(t *testing.T) {
+	const secret = "secret 123"
+	eng := prepStoreEngine(t)
+	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore(secret), MaxVotes: -1}
+	b.RestrictSameIPVotes.Enabled = true
+	locator := store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}
+
+	c, err := b.Vote(VoteReq{Locator: locator, CommentID: "id-1", UserID: "user2", Val: false})
+	require.NoError(t, err)
+	assert.Equal(t, -1, c.Score)
+	assert.Equal(t, -1, c.Vote)
+	assert.Equal(t, map[string]bool{"user2": false}, c.Votes)
+
+	stored, err := eng.Get(getReq(locator, "id-1"))
+	require.NoError(t, err)
+	assert.Equal(t, -1, stored.Score)
+	assert.Equal(t, -1, stored.Vote)
+	assert.Equal(t, map[string]bool{"user2": false}, stored.Votes)
+	ipVote, ok := stored.VotedIPs[store.HashValue("", secret)]
+	require.True(t, ok)
+	assert.Equal(t, "user2", ipVote.UserID)
+	assert.False(t, ipVote.Value)
+
+	// another vote changes the stored vote and the score, while user2 still sees their own vote
+	c, err = b.Vote(VoteReq{Locator: locator, CommentID: "id-1", UserID: "user3", Val: true})
+	require.NoError(t, err, "two missing addresses do not count as the same address")
+	assert.Equal(t, 1, c.Vote)
+
+	c, err = b.Get(locator, "id-1", store.User{ID: "user2"})
+	require.NoError(t, err)
+	assert.Zero(t, c.Score)
+	assert.Equal(t, -1, c.Vote)
+	assert.Nil(t, c.Votes)
+	assert.Nil(t, c.VotedIPs)
+}
+
 func TestService_VoteLimit(t *testing.T) {
 	eng := prepStoreEngine(t)
 	b := DataStore{Engine: eng, AdminStore: admin.NewStaticKeyStore("secret 123"), MaxVotes: 2}

@@ -60,7 +60,8 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 		return store.Comment{}, fmt.Errorf("can't get secret for site %s: %w", comment.Locator.SiteID, err)
 	}
 	userIPHash := store.HashValue(voterNetwork(req.UserIP), secret)
-	if s.isSameIPVote(req, userIPHash, comment) {
+	// a user taking their own vote back adds no vote from the address
+	if !voted && s.isSameIPVote(req, userIPHash, comment) {
 		return comment, fmt.Errorf("the same ip already voted for %s", req.CommentID)
 	}
 
@@ -91,7 +92,7 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 	if comment.VotedIPs == nil {
 		comment.VotedIPs = map[string]store.VotedIPInfo{}
 	}
-	if voted && v != req.Val {
+	if voted {
 		// reset vote if user changed to opposite. Effectively it is "forget about prev votes" to allow "+ - -" or "- + +" corrections
 		delete(comment.Votes, req.UserID)
 		forgetVoteAddress(comment.VotedIPs, req.UserID, userIPHash, v)
@@ -103,10 +104,6 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 			rec.UserID = req.UserID
 		}
 		comment.VotedIPs[userIPHash] = rec
-	}
-
-	// add to voted map if first vote
-	if !voted {
 		comment.Votes[req.UserID] = req.Val
 	}
 
@@ -117,14 +114,7 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 		comment.Score--
 	}
 
-	comment.Vote = 0
-	if vv, ok := comment.Votes[req.UserID]; ok {
-		if vv {
-			comment.Vote = 1
-		} else {
-			comment.Vote = -1
-		}
-	}
+	comment.Vote = voteFor(comment.Votes, req.UserID)
 
 	if e := s.AdminStore.OnEvent(comment.Locator.SiteID, admin.EvVote); e != nil {
 		log.Printf("[WARN] failed to send vote event, %s", e)
@@ -133,6 +123,18 @@ func (s *DataStore) Vote(req VoteReq) (comment store.Comment, err error) {
 	comment.Controversy = s.controversy(s.upsAndDowns(comment))
 	comment.Locator = req.Locator
 	return comment, s.Engine.Update(comment)
+}
+
+// voteFor returns the user's vote, or zero if they have not voted
+func voteFor(votes map[string]bool, userID string) int {
+	up, voted := votes[userID]
+	if !voted {
+		return 0
+	}
+	if up {
+		return 1
+	}
+	return -1
 }
 
 // voterNetwork is what a vote's address counts as for the same-ip check: an IPv4 address as it is, an IPv6 address
@@ -174,11 +176,6 @@ func forgetVoteAddress(votedIPs map[string]store.VotedIPInfo, userID, ipHash str
 
 func (s *DataStore) isSameIPVote(req VoteReq, userIPHash string, comment store.Comment) bool {
 	if req.UserIP == "" || !s.RestrictSameIPVotes.Enabled {
-		return false
-	}
-
-	// a user taking their own vote back adds no vote from the address
-	if _, voted := comment.Votes[req.UserID]; voted {
 		return false
 	}
 
