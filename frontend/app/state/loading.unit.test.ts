@@ -5,11 +5,10 @@ import type { Comment, Node, Sorting, Tree, User } from '../common/types.ts';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
-import { insertComment, patchComment, patchComments, replaceComment, setThread } from './comments-data.ts';
+import { insertComment, patchComment, replaceComment, setThread } from './comments-data.ts';
 import { createThreadLoading } from './loading.ts';
 import { createState } from './state.ts';
 import type { CommentsState } from './state.ts';
-import { addHidden } from './user-data.ts';
 
 type Params = { limit?: number; offsetId?: string };
 
@@ -104,21 +103,13 @@ function setup() {
     return since;
   };
 
-  /** what hiding a user does: the user in the hidden list, and their comments marked hidden */
-  const hide = (user: User) => {
-    const ids = Object.values(comments().allComments)
-      .filter((c) => c.user.id === user.id)
-      .map((c) => c.id);
-    addHidden(state, user);
-    patchComments(comments(), ids, { hidden: true });
-  };
   /** what a change of sort does: the sort in the state, then the first page in it */
   const sortBy = (sort: Sorting) => {
     comments().sort = sort;
     return loading.fetchComments();
   };
 
-  return { state, request, loading, comments, hide, sortBy, draws, shown };
+  return { state, request, loading, comments, sortBy, draws, shown };
 }
 
 describe('a load the reader got ahead of', () => {
@@ -207,22 +198,6 @@ describe('a load the reader got ahead of', () => {
     assert.deepEqual(request.last(), ['+controversy', { limit: 100 }]);
   });
 
-  it('marks the comments of a user hidden meanwhile and keeps them', async () => {
-    const { request, loading, nextResponse, comments, hide } = started();
-    const older = nextResponse();
-    const newer = nextResponse();
-
-    const reload = loading.reloadComments();
-    hide(author);
-    older.resolve(tree(node('c1')));
-    await until(() => request.calls.length === 2, 'the reload sent again');
-    newer.resolve(tree(node('c1')));
-    await reload;
-
-    assert.deepEqual(comments().topComments, ['c1']);
-    assert.equal(comments().allComments.c1.hidden, true);
-  });
-
   it('does not put the order of an earlier sort change back', async () => {
     const { request, nextResponse, comments, sortBy } = started();
     const first = nextResponse();
@@ -273,7 +248,6 @@ describe('a thread loaded in pages', () => {
     page: { count_left?: number; last_comment?: string; count?: number; read_only?: boolean } = {},
     pinned?: Comment[],
   ) => ({ comments: nodes, info: { url: 'https://example.com/post', count: 0, ...page }, pinned }) as Tree;
-  const offsets = (calls: Array<[Sorting, Params]>) => calls.filter(([, p]) => p?.offsetId);
 
   it('asks for a page and keeps where it ends', async () => {
     const { request, loading, comments } = setup();
@@ -547,62 +521,6 @@ describe('a thread loaded in pages', () => {
     assert.deepEqual(comments().topComments, ['a', 'b', 'c']);
   });
 
-  it('keeps the thread of a user hidden since on a reload, and looks for nothing', async () => {
-    const { request, loading, comments, hide } = setup();
-    const troll = { ...author, id: 'troll' };
-    request.resolveOnce(tree([node('a', { user: troll }), node('b')], { count_left: 5, last_comment: 'b' }));
-    await loading.fetchComments();
-    hide(troll);
-    request.resolveAlways(tree([node('a', { user: troll }), node('b')], { count_left: 5, last_comment: 'b' }));
-
-    await loading.reloadComments();
-
-    assert.equal(request.calls.length, 2);
-    assert.deepEqual(comments().topComments, ['a', 'b']);
-    assert.equal(comments().allComments.a.hidden, true);
-    assert.equal(comments().allComments.b.hidden, undefined);
-  });
-
-  it('looks for the thread of a hidden user that a reload left out, as for any thread on screen', async () => {
-    const { request, loading, comments, hide } = setup();
-    const troll = { ...author, id: 'troll' };
-    request.resolveOnce(tree([node('a', { user: troll }), node('b')], { count_left: 5, last_comment: 'b' }));
-    await loading.fetchComments();
-    hide(troll);
-    // the reload ends before the hidden user's thread, which the next page then brings
-    request.resolveOnce(tree([node('b')], { count_left: 6, last_comment: 'b' }));
-    request.resolveOnce(tree([node('a', { user: troll })], { count_left: 5, last_comment: 'a' }));
-
-    await loading.reloadComments();
-
-    assert.equal(request.calls.length, 3);
-    assert.deepEqual(request.last(), ['-active', { limit: 100, offsetId: 'b' }]);
-    assert.deepEqual(comments().topComments, ['b', 'a']);
-    assert.equal(comments().allComments.a.hidden, true);
-  });
-
-  it('keeps a thread hidden while the reload was on its way, and looks for nothing', async () => {
-    const { request, loading, comments, hide } = setup();
-    const troll = { ...author, id: 'troll' };
-    const page = tree([node('a', { user: troll }), node('b')], { count_left: 5, last_comment: 'b' });
-    request.resolveOnce(page);
-    await loading.fetchComments();
-    const reloaded = deferred<Tree>();
-    request.returnOnce(reloaded.promise);
-    request.resolveAlways(page);
-
-    const reload = loading.reloadComments();
-    hide(troll);
-    reloaded.resolve(page);
-    await reload;
-
-    // the hide changed the comments, so the reload is sent again, and no page follows it
-    assert.equal(request.calls.length, 3);
-    assert.deepEqual(offsets(request.calls), []);
-    assert.deepEqual(comments().topComments, ['a', 'b']);
-    assert.equal(comments().allComments.a.hidden, true);
-  });
-
   it('keeps looking for a thread that an earlier reload answering meanwhile left out', async () => {
     const { request, loading, comments } = setup();
     request.resolveOnce(tree([node('a'), node('b')], { count_left: 2, last_comment: 'b' }));
@@ -673,25 +591,6 @@ describe('a thread loaded in pages', () => {
 
     assert.deepEqual(request.last(), ['-active', { limit: 0 }]);
     assert.deepEqual(comments().topComments, ['c3', 'c1', 'c2', 'c4']);
-  });
-
-  it('adds a page that holds only threads of hidden users, each comment marked', async () => {
-    const { request, loading, comments, hide } = setup();
-    hide(author);
-    const other = { ...author, id: 'other' };
-    request.resolveOnce(tree([node('c1', { user: other })], { count_left: 3, last_comment: 'c1' }));
-    await loading.fetchComments();
-    request.resolveOnce(tree([node('c2'), node('c3')], { count_left: 1, last_comment: 'c3' }));
-
-    await loading.loadMoreComments();
-
-    assert.equal(request.calls.length, 2);
-    assert.deepEqual(comments().topComments, ['c1', 'c2', 'c3']);
-    assert.deepEqual(
-      ['c1', 'c2', 'c3'].map((id) => comments().allComments[id].hidden === true),
-      [false, true, true],
-    );
-    assert.equal(comments().page.countLeft, 1);
   });
 
   it('runs one load after another, so two never ask for the same page', async () => {
@@ -770,6 +669,18 @@ describe('a thread loaded in pages', () => {
     assert.deepEqual(comments().topComments, ['c1']);
   });
 
+  // the pinned block leaves them out while their author is hidden, and has them once the author is shown again
+  it('keeps the pins of a hidden user in that list', async () => {
+    const { state, request, loading, comments } = setup();
+    state.hiddenUsers = { [author.id]: author };
+    const pinned = comment('r8', { pid: 'c8', pin: true });
+    request.resolveOnce(tree([node('c1')], { count_left: 3, last_comment: 'c1' }, [pinned]));
+
+    await loading.fetchComments();
+
+    assert.deepEqual(comments().pinnedComments, ['r8']);
+  });
+
   it('keeps the pins of a thread that came whole in the order of the thread', async () => {
     const { request, loading, comments } = setup();
     const newer = node('c2', { pin: true });
@@ -780,39 +691,6 @@ describe('a thread loaded in pages', () => {
     await loading.fetchComments();
 
     assert.deepEqual(comments().pinnedComments, ['c2', 'c1']);
-  });
-
-  it("marks the comments of hidden users on every page, and drops their pins from the server's list", async () => {
-    const { request, loading, comments, hide } = setup();
-    hide(author);
-    const other = { ...author, id: 'other' };
-    request.resolveOnce(
-      tree([node('c1', { user: other }), node('c2')], { count_left: 2, last_comment: 'c2' }, [
-        comment('c9', { pin: true }),
-      ]),
-    );
-    await loading.fetchComments();
-    request.resolveOnce(
-      tree([{ ...node('c3', { pin: true }), replies: [node('c5', { user: other })] }, node('c4', { user: other })], {
-        count_left: 0,
-      }),
-    );
-
-    await loading.loadMoreComments();
-
-    assert.deepEqual(comments().topComments, ['c1', 'c2', 'c3', 'c4']);
-    assert.deepEqual(comments().childComments.c3, ['c5']);
-    assert.deepEqual(
-      Object.values(comments().allComments)
-        .filter((c) => c.hidden)
-        .map((c) => c.id),
-      ['c2', 'c3'],
-    );
-    // c9, their pin in the server's list, is dropped as the list is taken. Their pin that comes in
-    // a page, c3, is kept and marked like any comment of theirs, and the pinned block is what
-    // leaves it out
-    assert.deepEqual(comments().pinnedComments, ['c3']);
-    assert.equal(comments().page.loaded, 5);
   });
 });
 

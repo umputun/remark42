@@ -1,6 +1,6 @@
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { getJsonItem } from '../common/local-storage.ts';
-import type { User } from '../common/types.ts';
+import type { Comment, User } from '../common/types.ts';
 
 /**
  * Reading the hidden-users record out of whatever storage holds.
@@ -23,4 +23,12 @@ export function parseHiddenUsers(stored: unknown): Record<string, User> {
 /** The users this reader has hidden, as stored in the browser. */
 export function getHiddenUsers() {
   return parseHiddenUsers(getJsonItem(LS_HIDDEN_USERS_KEY));
+}
+
+/**
+ * Whether the reader hid the comment's author. Own keys only: a user id is whatever an auth provider
+ * hands over, `toString` included
+ */
+export function isHidden(hiddenUsers: Readonly<Record<User['id'], User>>, comment: Pick<Comment, 'user'>): boolean {
+  return Object.prototype.hasOwnProperty.call(hiddenUsers, comment.user.id);
 }

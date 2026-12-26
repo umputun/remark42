@@ -78,7 +78,7 @@ export function compareTimes(a: string, b: string): number {
  * comment until it is approved, so it would stay new on every visit
  */
 export function isNewSince(comment: Comment, since: string | null, readers: ReadonlySet<User['id']>): boolean {
-  if (since === null || comment.delete || comment.hidden || comment.pendingApproval) return false;
+  if (since === null || comment.delete || comment.pendingApproval) return false;
   if (readers.has(comment.user.id)) return false;
   return compareTimes(comment.time, since) > 0;
 }

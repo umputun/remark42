@@ -20,6 +20,7 @@ import { maxShownComments, noFooter, siteId, url } from '../../common/settings.t
 import type { BlockedUser } from '../../common/types.ts';
 import { setRedraw, state } from '../../state/state.ts';
 import { fetchBlockedUsers, fetchUser, signout } from '../../state/user.ts';
+import { isHidden } from '../../utils/hidden-users.ts';
 import { showNewSince, startVisit } from '../../state/visits.ts';
 import { addComment, fetchComments, loadMoreComments } from '../../state/comments.ts';
 import { onPageMessage, updateIframeHeight } from '../../utils/post-message.ts';
@@ -68,14 +69,6 @@ interface OpenedSettings {
   blockedUsers: BlockedUser[] | null;
   /** someone was unblocked, so the thread is loaded again once the settings close */
   unblocked: boolean;
-}
-
-/**
- * The ids of the threads, each once. A thread the state holds twice, as an answer racing a reload
- * can leave it, is one thread: it takes one place in the page and in the count of threads shown.
- */
-function threadIds(): string[] {
-  return Array.from(new Set(state.comments.topComments));
 }
 
 /**
@@ -236,7 +229,7 @@ export function mountRoot(node: HTMLElement) {
   function pinnedShown() {
     return state.comments.pinnedComments
       .map((id) => state.comments.allComments[id])
-      .filter((comment) => !comment.hidden);
+      .filter((comment) => !isHidden(state.hiddenUsers, comment));
   }
 
   function pinnedProps(id: string): OwnProps {
@@ -254,7 +247,7 @@ export function mountRoot(node: HTMLElement) {
    * which is on the page, and draws the threads into it.
    */
   function renderThreads() {
-    const topComments = threadIds();
+    const { topComments } = state.comments;
     const countLeft = state.comments.page.countLeft;
     const hasHiddenComments = commentsShown < topComments.length;
     const renderComments = hasHiddenComments ? topComments.slice(0, commentsShown) : topComments;
@@ -354,8 +347,7 @@ export function mountRoot(node: HTMLElement) {
     form.draw();
     sortPicker.draw();
     if (mainShown) {
-      // a comment the state lists twice is drawn once
-      pinned.update(Array.from(new Set(pinnedComments.map((comment) => comment.id))));
+      pinned.update(pinnedComments.map((comment) => comment.id));
       renderThreads();
     }
   }
@@ -439,7 +431,7 @@ export function mountRoot(node: HTMLElement) {
     if (isUnavailable(showMoreButton)) {
       return;
     }
-    const loaded = threadIds().length;
+    const loaded = state.comments.topComments.length;
     const shown = commentsShown;
     const held = showMoreButton.ownerDocument.activeElement === showMoreButton;
     const before = new Set(Array.from(threadList.children));
@@ -479,7 +471,7 @@ export function mountRoot(node: HTMLElement) {
   }
 
   const links = commentLinks({
-    ids: threadIds,
+    ids: () => state.comments.topComments,
     showUpTo(index) {
       commentsShown += MAX_SHOWN_ROOT_COMMENTS * Math.ceil(index / MAX_SHOWN_ROOT_COMMENTS);
       render();

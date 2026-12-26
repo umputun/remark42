@@ -34,6 +34,8 @@ export interface CommentProps {
   post_info?: PostInfo;
   /** the author is blocked */
   isUserBanned?: boolean;
+  /** the reader hid the author */
+  isHidden?: boolean;
   /** whether the reply or the edit form is open */
   editMode?: CommentMode;
   /** the thread, the pinned block, or a profile */
@@ -264,7 +266,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
   function rootClass() {
     const o = props.data;
-    if (o.hidden) {
+    if (props.isHidden) {
       return classes('comment', props.collapsed && 'comment_collapsed');
     }
     const inThread = props.view === 'main';
@@ -301,7 +303,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     // the comment of an author the reader hid is one line that keeps its place and its id, so
     // the replies under it still have a parent to point at. Nothing of the comment itself is on
     // the page: no name, no picture, no text and no actions
-    if (o.hidden) {
+    if (props.isHidden) {
       destroyParts();
       placeChildren(root, [hiddenNote]);
       describe(false);

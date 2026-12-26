@@ -375,14 +375,14 @@ func TestThread_LinkOpensTheLinkedReply(t *testing.T) {
 // TestThread_HideUserLeavesALineAndTheReplies covers hiding an author, which is a reader-side
 // setting and not a moderator action. Each comment of theirs becomes one line saying so, with
 // nothing of the comment in it, and a reply someone else wrote under it stays where it was. That
-// has to hold twice: right after the click, which patches the comments already on screen, and
-// after a reload, where the comments are marked as they load. It persists in the browser and not
-// on the server, and has to be undone from the settings panel, which brings the comments back as
-// it closes. One of the hidden author's comments is pinned, since a hidden comment now stays in
-// the loaded thread and the pinned block must still leave it out. Another sits seven comments
-// deep with a reply under it: below the sixth indent a thread draws its replies as one flat list,
-// by code of its own. The second author is what makes it a test of hiding one person and not of
-// emptying the thread
+// has to hold twice: right after the click, for the comments already on screen, and after a reload,
+// for those that load with the list already in the browser. The list persists there and not on the
+// server, and has to be undone from the settings panel, which shows the comments again once it
+// closes. One of the hidden author's comments is pinned, since a hidden comment stays in the loaded
+// thread and the pinned block must still leave it out. Another sits seven comments deep with a
+// reply under it: below the sixth indent a thread draws its replies as one flat list, by code of
+// its own. The second author is what makes it a test of hiding one person and not of emptying the
+// thread
 func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 	t.Parallel()
 
@@ -502,6 +502,12 @@ func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 	// toggle as well, so match it exactly and only inside the hidden users region
 	hiddenUsers := frame.Locator(`[role="region"][aria-label="Hidden users"]`)
 	waitVisible(t, hiddenUsers)
+	var loads atomic.Int32
+	reader.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/api/v1/find?") {
+			loads.Add(1)
+		}
+	})
 	require.NoError(t, hiddenUsers.GetByText("show", playwright.LocatorGetByTextOptions{
 		Exact: new(true),
 	}).Click())
@@ -523,6 +529,7 @@ func TestThread_HideUserLeavesALineAndTheReplies(t *testing.T) {
 	}
 	require.NoError(t, frame.Locator(`button:has-text("Hide settings")`).Click())
 	authorIsBack(frame, "after the settings closed")
+	assert.Zero(t, loads.Load(), "the thread was loaded again to show the comments of the author restored")
 
 	frame = reload(t, reader)
 	authorIsBack(frame, "after a reload")

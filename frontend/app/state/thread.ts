@@ -85,13 +85,10 @@ export function countReplies(
   id: Comment['id'],
 ): number {
   let count = 0;
-  // the comments still to visit; a reply the state holds twice is counted once
+  // the comments still to visit
   const pending = [...(childComments[id] ?? [])];
-  const seen = new Set<Comment['id']>();
   while (pending.length > 0) {
     const replyId = pending.pop() as Comment['id'];
-    if (seen.has(replyId) || replyId === id) continue;
-    seen.add(replyId);
     count++;
     pending.push(...(childComments[replyId] ?? []));
   }

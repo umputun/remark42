@@ -3,6 +3,7 @@ import { CommentMode } from '../../common/types.ts';
 import { shallowEqual } from '../../state/shallow-equal.ts';
 import { state } from '../../state/state.ts';
 import { countReplies, isThreadCollapsed } from '../../state/thread.ts';
+import { isHidden } from '../../utils/hidden-users.ts';
 import { isNewComment } from '../../state/visits.ts';
 
 import { mountComment } from './comment-element.ts';
@@ -23,6 +24,7 @@ function provided(data: Comment) {
     editMode: active !== null && active.id === data.id ? active.state : CommentMode.None,
     user: state.user,
     isUserBanned: data.user.block,
+    isHidden: isHidden(state.hiddenUsers, data),
     post_info: state.info,
     collapsed,
     collapsedReplies: collapsed ? countReplies(state.comments.childComments, data.id) : 0,

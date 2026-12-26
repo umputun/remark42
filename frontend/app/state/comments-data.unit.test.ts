@@ -94,13 +94,6 @@ const cases: Record<keyof typeof data, Case[]> = {
       replaced: [(c) => c.page],
     },
   ],
-  patchComments: [
-    {
-      what: 'comments hidden',
-      change: (c) => data.patchComments(c, ['c1', 'c2'], { hidden: true }),
-      replaced: [(c) => c.allComments.c1, (c) => c.allComments.c2],
-    },
-  ],
 };
 
 describe('every change of the comments', () => {
@@ -166,21 +159,15 @@ describe('a change to an author', () => {
 });
 
 describe('a call that changes nothing', () => {
-  const nothing: Array<[string, (c: CommentsState) => void]> = [
-    ['a page with no threads', (c) => data.appendPage(c, [])],
-    ['a change to comments that are not loaded', (c) => data.patchComments(c, ['c9'], { hidden: true })],
-  ];
-  for (const [what, call] of nothing) {
-    // a revision counted for nothing would make a load on its way ask again for no reason
-    it(`leaves the revision alone: ${what}`, () => {
-      const c = loaded();
-      const before = c.revision;
+  // a revision counted for nothing would make a load on its way ask again for no reason
+  it('leaves the revision alone: a page with no threads', () => {
+    const c = loaded();
+    const before = c.revision;
 
-      call(c);
+    data.appendPage(c, []);
 
-      assert.equal(c.revision, before);
-    });
-  }
+    assert.equal(c.revision, before);
+  });
 });
 
 describe('a pinned comment of a page not loaded yet', () => {

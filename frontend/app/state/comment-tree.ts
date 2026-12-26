@@ -25,45 +25,6 @@ export function walkTree(tree: Node[], fn: (node: Node) => void): void {
   }
 }
 
-/**
- * Marks every comment of the given authors as hidden, at any depth, and leaves the replies to it
- * in their place. A tree with no comment of theirs is returned as it is; otherwise the tree is
- * copied, and the comments marked are copies too.
- */
-export function markHidden(tree: Node[], authors: ReadonlySet<Comment['user']['id']>): Node[] {
-  if (authors.size === 0) return tree;
-
-  let found = false;
-
-  walkTree(tree, ({ comment }) => {
-    found ||= authors.has(comment.user.id);
-  });
-  if (!found) return tree;
-
-  const marked: Node[] = [];
-  // the lists of replies still to copy, each with the list its copies go to
-  const pending: [nodes: Node[], copies: Node[]][] = [[tree, marked]];
-
-  while (pending.length > 0) {
-    const [nodes, copies] = pending.pop() as [Node[], Node[]];
-
-    for (const node of nodes) {
-      const copy: Node = {
-        ...node,
-        comment: authors.has(node.comment.user.id) ? { ...node.comment, hidden: true } : node.comment,
-      };
-
-      if (node.replies) {
-        copy.replies = [];
-        pending.push([node.replies, copy.replies]);
-      }
-      copies.push(copy);
-    }
-  }
-
-  return marked;
-}
-
 export function findPinnedComments(thread: Node): Comment[] {
   const result: Comment[] = [];
 

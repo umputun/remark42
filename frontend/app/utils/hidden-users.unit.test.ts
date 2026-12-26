@@ -6,7 +6,7 @@ import '../tests/browser-globals.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import type { User } from '../common/types.ts';
 import { hideUser, unhideUser } from '../state/user.ts';
-import { getHiddenUsers, parseHiddenUsers } from './hidden-users.ts';
+import { getHiddenUsers, isHidden, parseHiddenUsers } from './hidden-users.ts';
 
 /**
  * The record is keyed by user id and the caller indexes it directly, so anything of another shape
@@ -69,4 +69,13 @@ describe('getHiddenUsers', () => {
     assert.deepEqual(getHiddenUsers(), {});
     assert.equal(errors.mock.callCount(), 1);
   });
+});
+
+it('hides the comments of the users in the record, own keys only', () => {
+  const by = (id: string) => ({ user: { id, name: id } as User });
+  const hidden = { a: by('a').user };
+
+  assert.equal(isHidden(hidden, by('a')), true);
+  assert.equal(isHidden(hidden, by('b')), false);
+  assert.equal(isHidden(hidden, by('toString')), false);
 });

@@ -89,9 +89,8 @@ describe('isNewSince', () => {
     assert.equal(isNewSince(comment('2026-12-13T11:00:00Z', { pendingApproval: true }), since, readers), false);
   });
 
-  it('leaves a deleted comment and the line of a hidden author', () => {
+  it('leaves a deleted comment', () => {
     assert.equal(isNewSince(comment('2026-12-13T11:00:00Z', { delete: true }), since, readers), false);
-    assert.equal(isNewSince(comment('2026-12-13T11:00:00Z', { hidden: true }), since, readers), false);
   });
 
   it('marks every comment after a visit to a post that had none', () => {

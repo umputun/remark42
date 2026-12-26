@@ -3,14 +3,7 @@ import { describe, it } from 'node:test';
 
 import type { Comment, Node } from '../common/types.ts';
 
-import {
-  countComments,
-  dropLoadedThreads,
-  findPinnedComments,
-  getPinnedComments,
-  markHidden,
-  walkTree,
-} from './comment-tree.ts';
+import { countComments, dropLoadedThreads, findPinnedComments, getPinnedComments } from './comment-tree.ts';
 
 function node(id: string, replies?: Node[], pin?: boolean): Node {
   return { comment: { id, pin } as Comment, replies };
@@ -18,21 +11,6 @@ function node(id: string, replies?: Node[], pin?: boolean): Node {
 
 function ids(nodes: Node[]): string[] {
   return nodes.map((n) => n.comment.id);
-}
-
-function by(author: string, id: string, replies?: Node[]): Node {
-  return { comment: { id, user: { id: author } } as Comment, replies };
-}
-
-/** ids of the comments marked hidden, in the order of the thread */
-function hiddenIds(tree: Node[]): string[] {
-  const hidden: string[] = [];
-
-  walkTree(tree, ({ comment }) => {
-    if (comment.hidden) hidden.push(comment.id);
-  });
-
-  return hidden;
 }
 
 /** a comment `c0` and `length` replies, each answering the one before it; the last one can be pinned */
@@ -48,60 +26,6 @@ function chain(length: number, pinLast = false): Node {
 
 /** far more replies, one under another, than a function calling itself for each has stack for */
 const DEEP = 20000;
-
-/**
- * markHidden is what the comments of the users a reader hid go through as they load. It marks them
- * and drops nothing: every reply to a hidden comment stays where it was, and is marked itself only
- * when a hidden user wrote it.
- */
-describe('markHidden', () => {
-  const troll = new Set(['troll']);
-
-  it('marks the comments of the given authors at any depth and keeps every reply', () => {
-    const tree = [by('troll', 'a', [by('other', 'a1', [by('troll', 'a1x'), by('other', 'a1y')])]), by('other', 'b')];
-    const marked = markHidden(tree, troll);
-
-    assert.deepEqual(ids(marked), ['a', 'b']);
-    assert.deepEqual(ids(marked[0].replies ?? []), ['a1']);
-    assert.deepEqual(ids(marked[0].replies?.[0].replies ?? []), ['a1x', 'a1y']);
-    assert.deepEqual(hiddenIds(marked), ['a', 'a1x']);
-  });
-
-  it('copies what it marks and leaves the tree it was given as it was', () => {
-    const tree = [by('troll', 'a', [by('other', 'a1')])];
-    const marked = markHidden(tree, troll);
-
-    assert.deepEqual(hiddenIds(tree), []);
-    assert.notEqual(marked[0].comment, tree[0].comment);
-    // a comment of anyone else is the same object, so the store sees no change in it
-    assert.equal(marked[0].replies?.[0].comment, tree[0].replies?.[0].comment);
-  });
-
-  it('returns the very same tree when it holds no comment of the given authors', () => {
-    const tree = [by('other', 'a', [by('other', 'a1')])];
-
-    assert.equal(markHidden(tree, troll), tree);
-    assert.equal(markHidden(tree, new Set()), tree);
-  });
-
-  it('leaves a node without replies without them', () => {
-    const marked = markHidden([by('troll', 'a')], troll);
-
-    assert.equal(marked[0].replies, undefined);
-  });
-
-  it('marks a chain of replies longer than the stack is deep', () => {
-    let thread = by('troll', `c${DEEP}`);
-    for (let i = DEEP - 1; i >= 0; i--) {
-      thread = by(i % 2 ? 'troll' : 'other', `c${i}`, [thread]);
-    }
-
-    const marked = markHidden([thread], troll);
-
-    assert.equal(countComments(marked), DEEP + 1);
-    assert.equal(hiddenIds(marked).length, DEEP / 2 + 1);
-  });
-});
 
 /**
  * Pinned comments are lifted out of the thread and shown above it, so they are collected from

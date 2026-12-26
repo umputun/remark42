@@ -732,3 +732,35 @@ func TestProfile_ListsTheUsersTheReaderHid(t *testing.T) {
 	// the widget is open beside the profile and follows it, with no reload
 	waitVisible(t, comment(frame, text))
 }
+
+// TestProfile_ShowsTheCommentsOfAUserTheReaderHid covers opening the profile of a user the reader has hidden, which
+// shows their comments in full: the thread is what hides them. The line of a hidden comment has no name to click, so
+// the record is written from inside the widget's frame, which gets no storage event for a write of its own
+func TestProfile_ShowsTheCommentsOfAUserTheReaderHid(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	text := "shown in the profile " + runID
+	author := newPage(t)
+	authorFrame := openURL(t, author, thread)
+	signInAnon(t, author, authorFrame, anonName("hiddenprofile"))
+	postComment(t, authorFrame, text)
+	status, user := pageFetch(t, author, http.MethodGet, baseURL+"/api/v1/user?site=remark", nil)
+	require.Equal(t, http.StatusOK, status)
+
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	waitVisible(t, comment(frame, text))
+	_, err := frame.Locator("body").Evaluate(`(_, answer) => {
+		const user = JSON.parse(answer);
+		localStorage.setItem('__remarkHiddenUsers', JSON.stringify({ [user.id]: user }));
+	}`, user)
+	require.NoError(t, err)
+
+	require.NoError(t, comment(frame, text).Locator(".comment-username").Click())
+	profile := page.FrameLocator(`iframe[src*="page=profile"]`)
+	waitVisible(t, profile.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: text}))
+
+	// the record was the right one: the thread hides them once it is loaded with it
+	waitHidden(t, comment(reload(t, page), text), "the user in the record is not the author of the comment")
+}

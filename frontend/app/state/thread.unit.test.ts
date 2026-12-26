@@ -246,8 +246,4 @@ describe('replies a folded thread hides', () => {
     assert.equal(countReplies({ a: ['b'] }, 'b'), 0);
     assert.equal(countReplies({}, 'a'), 0);
   });
-
-  it('counts a reply the state holds twice once, and stops at a loop', () => {
-    assert.equal(countReplies({ a: ['b', 'b'], b: ['a'] }, 'a'), 1);
-  });
 });

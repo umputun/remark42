@@ -70,7 +70,6 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
     } else {
       unhidden.add(user.id);
       unhideUser(user.id);
-      props.onUnblockSomeone();
     }
     render();
   }

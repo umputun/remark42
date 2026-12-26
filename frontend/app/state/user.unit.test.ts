@@ -4,7 +4,8 @@ import { beforeEach, describe, it } from 'node:test';
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
 import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
-import { type Comment, CommentMode, type User } from '../common/types.ts';
+import { type Comment, CommentMode, type Tree, type User } from '../common/types.ts';
+import { loadMoreComments, reloadComments } from './comments.ts';
 import { setThread } from './comments-data.ts';
 import { change, createState, state } from './state.ts';
 import {
@@ -21,6 +22,7 @@ import {
   unblockUser,
   unhideUser,
 } from './user.ts';
+import { isHidden } from '../utils/hidden-users.ts';
 
 Object.assign(globalThis, { document: { cookie: '' } });
 
@@ -194,36 +196,78 @@ describe('what an administrator does with a user', () => {
 });
 
 describe('the users a reader hides', () => {
-  it('are kept in this browser, with their loaded comments hidden', () => {
+  /** the loaded comments the reader sees as a line */
+  const lines = () => loaded((c) => isHidden(state.hiddenUsers, c));
+
+  it('are kept in this browser, with their comments hidden and shown again without a request', () => {
+    // a load on its way is sent again when the comments change, and hiding a user changes none
+    const { revision } = state.comments;
     hideUser(person('troll'));
-    assert.deepEqual(loaded((c) => c.hidden), ['c1', 'c3']);
+    assert.deepEqual(lines(), ['c1', 'c3']);
 
     change((s) => {
       s.hiddenUsers = {};
     });
     fetchHiddenUsers();
-    assert.deepEqual(Object.keys(state.hiddenUsers), ['troll']);
+    assert.deepEqual(lines(), ['c1', 'c3']);
 
     unhideUser('troll');
-    assert.deepEqual(state.hiddenUsers, {});
+    assert.deepEqual(lines(), []);
     fetchHiddenUsers();
     assert.deepEqual(state.hiddenUsers, {});
+    assert.equal(state.comments.revision, revision);
+    assert.deepEqual(sent, []);
   });
 
-  it('follow what another frame hides, and no other change of the storage', () => {
+  // the answer holds comments of the troll, and is drawn by the list as it is when it comes
+  const loads = [['a load of the thread', reloadComments], ['a further page', loadMoreComments]] as const;
+  for (const [name, load] of loads) {
+    for (const hidden of [true, false]) {
+      it(`are right on ${name} that was on its way as one was ${hidden ? 'hidden' : 'shown again'}`, async () => {
+        change((s) => {
+          s.comments.page = { countLeft: 2, lastComment: 'c1', loaded: 3, undeleted: 3 };
+        });
+        if (!hidden) hideUser(person('troll'));
+        let release!: (tree: Tree) => void;
+        answers['/find'] = new Promise<Tree>((resolve) => (release = resolve));
+        const done = load();
+        await settled();
+        assert.equal(sent.length, 1, 'the request is on its way');
+
+        if (hidden) hideUser(person('troll'));
+        else unhideUser('troll');
+        // with the thread on screen, which a reload would look for and a page drops
+        release({
+          comments: [
+            { comment: comment('c1', person('troll')), replies: [{ comment: comment('c3', person('troll')) }] },
+            { comment: comment('c4', person('troll')) },
+          ],
+          info: { url: '', count: 5, count_left: 1 },
+        } as Tree);
+        await done;
+
+        assert.ok(state.comments.topComments.includes('c4'), 'the answer was taken');
+        assert.deepEqual(lines(), hidden ? ['c1', 'c3', 'c4'] : []);
+        assert.equal(sent.length, 1, 'the comments are not asked for again');
+      });
+    }
+  }
+
+  it('follow what another frame hides and shows again, and no other change of the storage', () => {
     let changed: (event: { key: string | null }) => void = () => assert.fail('nobody listens');
     Object.assign(window, { addEventListener: (_: string, listener: typeof changed) => (changed = listener) });
     followHiddenUsersAcrossFrames();
     localStorage.setItem(LS_HIDDEN_USERS_KEY, JSON.stringify({ troll: person('troll') }));
 
     changed({ key: 'something else' });
-    assert.deepEqual(state.hiddenUsers, {});
+    assert.deepEqual(lines(), []);
     changed({ key: LS_HIDDEN_USERS_KEY });
-    assert.deepEqual(Object.keys(state.hiddenUsers), ['troll']);
+    assert.deepEqual(lines(), ['c1', 'c3']);
 
     localStorage.removeItem(LS_HIDDEN_USERS_KEY);
     // the whole storage cleared
     changed({ key: null });
-    assert.deepEqual(state.hiddenUsers, {});
+    assert.deepEqual(lines(), []);
+    assert.deepEqual(sent, []);
   });
 });

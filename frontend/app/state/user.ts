@@ -10,7 +10,7 @@ import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
 import { reloadComments } from './comments.ts';
-import { patchAuthor, patchComments } from './comments-data.ts';
+import { patchAuthor } from './comments-data.ts';
 import { noteReader } from './visits.ts';
 import { createReaderSync } from './reader-sync.ts';
 import { change, state } from './state.ts';
@@ -162,7 +162,7 @@ export function fetchHiddenUsers(): void {
 /**
  * Makes this frame follow the hidden users another one changes: the reader's profile, a document of
  * its own, or the widget in another tab. The browser tells every other frame of the origin when the
- * record changes, and the comments are loaded again, since loading is what marks the hidden ones
+ * record changes, and the comments on screen are drawn by the new list, with no request
  */
 export function followHiddenUsersAcrossFrames(): void {
   window.addEventListener('storage', (event) => {
@@ -171,26 +171,16 @@ export function followHiddenUsersAcrossFrames(): void {
       return;
     }
     fetchHiddenUsers();
-    reloadComments().catch((e: unknown) => {
-      console.error('Remark42: failed to reload comments', e);
-    });
   });
 }
 
+/** the comments of the user become a line each, those on screen and those a load brings later */
 export function hideUser(user: User): void {
   setJsonItem(LS_HIDDEN_USERS_KEY, { ...getHiddenUsers(), [user.id]: user });
-  change((s) => {
-    addHidden(s, user);
-    const theirs = Object.values(s.comments.allComments).filter((comment) => comment.user.id === user.id);
-    patchComments(
-      s.comments,
-      theirs.map((comment) => comment.id),
-      { hidden: true },
-    );
-  });
+  change((s) => addHidden(s, user));
 }
 
-/** their comments come back when the thread is loaded again, as closing the settings does */
+/** their comments are drawn in full again */
 export function unhideUser(id: User['id']): void {
   const hidden = getHiddenUsers();
   if (Object.prototype.hasOwnProperty.call(hidden, id)) {

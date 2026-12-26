@@ -3,9 +3,9 @@
 // passed in, so this runs with no API, settings or browser behind it, and the paging rules can be
 // tested outside a browser.
 
-import type { Comment, Node, Sorting, Tree } from '../common/types.ts';
+import type { Comment, Sorting, Tree } from '../common/types.ts';
 import { cmpRef } from '../utils/cmpRef.ts';
-import { countComments, dropLoadedThreads, markHidden } from './comment-tree.ts';
+import { countComments, dropLoadedThreads } from './comment-tree.ts';
 import { appendPage, setThread } from './comments-data.ts';
 import type { Change, CommentsPage, ReadState } from './state.ts';
 
@@ -21,11 +21,6 @@ export interface ThreadLoadingDeps {
   change: Change;
   /** told the order of the thread on screen each time it becomes another one */
   onSortShown: (sort: Sorting) => void;
-}
-
-/** marks the comments of the users the reader hid and drops none, so the replies to them stay in the thread */
-function hideInTree(tree: Node[], state: ReadState): Node[] {
-  return markHidden(tree, new Set(Object.keys(state.hiddenUsers)));
 }
 
 /** the functions that load the thread, over the request, the page size and the state given */
@@ -115,17 +110,15 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         }
       } while (comments.revision !== requestedFor || comments.sort !== sort);
       const countLeft = data.info.count_left || 0;
-      const hidden = Object.keys(state.hiddenUsers);
       // the server's list stands in for the pins found in the tree only while part of the thread is
       // still to come, so a thread that came whole shows its pins in its own order, as it always did
-      pinned = countLeft > 0 ? data.pinned?.filter((comment) => hidden.indexOf(comment.user.id) === -1) : undefined;
+      pinned = countLeft > 0 ? data.pinned : undefined;
       page = {
         countLeft,
         lastComment: data.info.last_comment || '',
         loaded: countComments(data.comments),
         undeleted: countComments(data.comments, isUndeleted),
       };
-      data.comments = hideInTree(data.comments, state);
     } catch (err) {
       // the preloader stands in for the list only while the request is on its way: a failed one
       // gives the place back, to what was loaded before or to the error the root shows. A request
@@ -285,7 +278,6 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         return true;
       }
 
-      const marked = hideInTree(added, state);
       const next = {
         countLeft,
         lastComment: data.info.last_comment || page.lastComment,
@@ -293,7 +285,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         undeleted: page.undeleted + countComments(added, isUndeleted),
       };
       change((s) => {
-        appendPage(s.comments, marked);
+        appendPage(s.comments, added);
         s.comments.page = next;
         // once the reader's own change has moved the count, the page can bring one from before it
         const info = s.info.count === count ? data.info : { ...data.info, count: s.info.count };

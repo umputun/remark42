@@ -11,7 +11,7 @@ import { postMessageToParent, updateIframeHeight } from '../../utils/post-messag
 /** what following a link needs of the widget that shows the threads */
 interface Threads {
   /** the top comments of the threads loaded, shown or not */
-  ids: () => string[];
+  ids: () => readonly string[];
   /** draws the threads as far as the one at this place in the list */
   showUpTo: (index: number) => void;
 }

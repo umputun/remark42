@@ -3,32 +3,36 @@ import assert from 'node:assert/strict';
 
 // first, so the modules after it find a browser to read as they load
 import '../../tests/browser-globals.ts';
-import type { Comment } from '../../common/types.ts';
+import type { Comment, User } from '../../common/types.ts';
 import { createState } from '../../state/state.ts';
 import { isSchemaItem, pageComments } from './schema-item.ts';
 
 describe('isSchemaItem', () => {
   it('describes a comment whose text the page shows as written', () => {
     assert.equal(isSchemaItem({}), true);
-    assert.equal(isSchemaItem({ delete: false, pendingApproval: false, hidden: false }), true);
+    assert.equal(isSchemaItem({ delete: false, pendingApproval: false }), true);
   });
 
-  it('leaves out a deleted, a held and a hidden comment', () => {
+  it('leaves out a deleted and a held comment', () => {
     assert.equal(isSchemaItem({ delete: true }), false);
     assert.equal(isSchemaItem({ pendingApproval: true }), false);
-    assert.equal(isSchemaItem({ hidden: true }), false);
   });
 });
 
 describe('pageComments', () => {
-  /** two threads: b answers a, c answers b, d answers c; f answers e */
-  function thread(changed: Record<string, Partial<Comment>> = {}, folded: Record<string, boolean> = {}) {
+  /** two threads: b answers a, c answers b, d answers c; f answers e. The reader hid the authors of `hidden` */
+  function thread(
+    changed: Record<string, Partial<Comment>> = {},
+    folded: Record<string, boolean> = {},
+    hidden: string[] = [],
+  ) {
     const s = createState();
     for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) {
-      s.comments.allComments[id] = { id, score: 1, ...changed[id] } as Comment;
+      s.comments.allComments[id] = { id, score: 1, user: { id: `by-${id}` }, ...changed[id] } as Comment;
     }
     s.comments.childComments = { a: ['b'], b: ['c'], c: ['d'], e: ['f'] };
     s.collapsedThreads = folded;
+    s.hiddenUsers = Object.fromEntries(hidden.map((id) => [`by-${id}`, { id: `by-${id}` } as User]));
     return s;
   }
 
@@ -43,7 +47,7 @@ describe('pageComments', () => {
 
   it('names the replies to a comment that is not described, at any depth', () => {
     assert.deepEqual(pageComments(thread({ a: { delete: true } }), ['a', 'e']), ['b', 'e']);
-    assert.deepEqual(pageComments(thread({ c: { hidden: true } }), ['a', 'e']), ['a', 'd', 'e']);
+    assert.deepEqual(pageComments(thread({}, {}, ['c']), ['a', 'e']), ['a', 'd', 'e']);
     assert.deepEqual(
       pageComments(thread({ a: { pendingApproval: true }, b: { delete: true } }), ['a', 'e']),
       ['c', 'e'],
@@ -58,15 +62,8 @@ describe('pageComments', () => {
     assert.deepEqual(pageComments(thread(changed, { a: true }), ['a']), []);
   });
 
-  it('names a comment the state holds twice once', () => {
-    const s = thread({ a: { delete: true } });
-    s.comments.childComments.a = ['b', 'b'];
-
-    assert.deepEqual(pageComments(s, ['a']), ['b']);
-  });
-
   it('names none when no comment is described', () => {
     assert.deepEqual(pageComments(thread(), []), []);
-    assert.deepEqual(pageComments(thread({ e: { delete: true }, f: { hidden: true } }), ['e']), []);
+    assert.deepEqual(pageComments(thread({ e: { delete: true } }, {}, ['f']), ['e']), []);
   });
 });

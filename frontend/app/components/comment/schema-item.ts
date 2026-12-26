@@ -4,6 +4,7 @@
 import type { Comment } from '../../common/types.ts';
 import type { ReadState } from '../../state/state.ts';
 import { isThreadCollapsed } from '../../state/thread.ts';
+import { isHidden } from '../../utils/hidden-users.ts';
 
 export const SCHEMA_WEB_PAGE = 'https://schema.org/WebPage';
 export const SCHEMA_COMMENT = 'https://schema.org/Comment';
@@ -12,10 +13,10 @@ export const SCHEMA_PERSON = 'https://schema.org/Person';
 /**
  * Whether a comment is described as a schema.org Comment: one whose text the page shows as the
  * author wrote it. A deleted comment shows a sentence of the widget's own, a held one waits for a
- * moderator, and the comment of an author the reader hid shows nothing of itself
+ * moderator
  */
-export function isSchemaItem(comment: Pick<Comment, 'delete' | 'pendingApproval' | 'hidden'>): boolean {
-  return !comment.delete && !comment.pendingApproval && !comment.hidden;
+export function isSchemaItem(comment: Pick<Comment, 'delete' | 'pendingApproval'>): boolean {
+  return !comment.delete && !comment.pendingApproval;
 }
 
 /**
@@ -24,12 +25,11 @@ export function isSchemaItem(comment: Pick<Comment, 'delete' | 'pendingApproval'
  * on the page is named once
  */
 export function pageComments(
-  s: Pick<ReadState, 'comments' | 'collapsedThreads'>,
+  s: Pick<ReadState, 'comments' | 'collapsedThreads' | 'hiddenUsers'>,
   threads: readonly string[],
 ): string[] {
   const { allComments, childComments } = s.comments;
-  // a comment the state holds twice is drawn once
-  const named = new Set<string>();
+  const named: string[] = [];
   // the comments still to visit, the next one last
   const pending = threads.map((id) => ({ id, answersItem: false })).reverse();
 
@@ -37,8 +37,9 @@ export function pageComments(
     const { id, answersItem } = pending.pop() as (typeof pending)[number];
     const comment = allComments[id];
     if (!comment) continue;
-    const item = isSchemaItem(comment);
-    if (item && !answersItem) named.add(id);
+    // the comment of an author the reader hid shows nothing of itself
+    const item = isSchemaItem(comment) && !isHidden(s.hiddenUsers, comment);
+    if (item && !answersItem) named.push(id);
     // a folded thread draws no replies
     if (isThreadCollapsed(s, comment)) continue;
     const replies = childComments[id] ?? [];
@@ -47,5 +48,5 @@ export function pageComments(
     }
   }
 
-  return Array.from(named);
+  return named;
 }

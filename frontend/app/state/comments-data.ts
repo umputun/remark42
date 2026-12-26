@@ -108,18 +108,3 @@ export function patchAuthor(c: CommentsState, id: User['id'], fields: Partial<Us
   c.revision++;
   c.page = { ...c.page };
 }
-
-/** the same fields on several comments, as hiding their author changes all of them */
-export function patchComments(
-  c: CommentsState,
-  ids: Comment['id'][],
-  patch: Partial<Pick<Comment, 'hidden'>>,
-): void {
-  let changed = false;
-  for (const id of ids) {
-    if (!Object.prototype.hasOwnProperty.call(c.allComments, id)) continue;
-    c.allComments[id] = { ...c.allComments[id], ...patch };
-    changed = true;
-  }
-  if (changed) c.revision++;
-}

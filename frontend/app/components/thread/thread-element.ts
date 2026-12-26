@@ -6,6 +6,7 @@ import { keyedParts } from '../../common/list.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { state } from '../../state/state.ts';
 import { isThreadCollapsed, setCollapse } from '../../state/thread.ts';
+import { isHidden } from '../../utils/hidden-users.ts';
 import { mountConnectedComment, type OwnProps } from '../comment/connect.ts';
 import { lockingReplies } from '../comment/edit-deadline.ts';
 
@@ -102,9 +103,7 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
       // the replies a folded thread does not draw are not its comments on the page. A string, which
       // compares by value: a reload builds the lists of replies anew, and a comment whose replies did
       // not change is not drawn again
-      replyIds: isThreadCollapsed(state, data)
-        ? ''
-        : Array.from(new Set(state.comments.childComments[id] ?? noReplies)).join(' '),
+      replyIds: isThreadCollapsed(state, data) ? '' : (state.comments.childComments[id] ?? noReplies).join(' '),
     };
   };
 
@@ -119,10 +118,9 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     comment.update(own());
 
     // a collapsed thread draws no replies. The comment of an author the reader hid is one line,
-    // and the replies to it are drawn under that line as under any comment. A reply the state
-    // holds twice, as an answer racing a reload can leave it, is drawn once
+    // and the replies to it are drawn under that line as under any comment
     const shown = collapsed ? noReplies : getReplies(id, level);
-    const drawn = Array.from(new Set(shown.filter((replyId) => state.comments.allComments[replyId])));
+    const drawn = shown.filter((replyId) => state.comments.allComments[replyId]);
 
     const children: Node[] = [article];
     // a comment folds what is under it: one with no replies has the control only once it is folded,
@@ -131,7 +129,8 @@ export function mountThread(root: HTMLElement, props: { id: string; level: numbe
     // deepest level the replies are drawn beside the comment by the thread above it, which leaves out
     // those of a folded one, so there the control only opens a folded comment
     const hasReplies = (state.comments.childComments[id]?.length ?? 0) > 0;
-    const foldable = (level < MAX_LEVEL && drawn.length > 0) || (collapsed && (hasReplies || !data.hidden));
+    const foldable = (level < MAX_LEVEL && drawn.length > 0) ||
+      (collapsed && (hasReplies || !isHidden(state.hiddenUsers, data)));
     if (foldable) {
       toggle.className = collapsed
         ? 'thread-collapse-button thread-collapse-button_collapsed'
