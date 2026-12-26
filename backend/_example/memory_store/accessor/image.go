@@ -83,40 +83,28 @@ func (m *MemImage) Delete(id string) error {
 
 // Commit moves image from staging to permanent
 func (m *MemImage) Commit(id string) error {
-	m.mu.RLock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	img, ok := m.imagesStaging[id]
-	m.mu.RUnlock()
 	if !ok {
 		return fmt.Errorf("failed to commit %s, not found in staging", id)
 	}
-
-	m.mu.Lock()
 	m.images[id] = img
-	m.mu.Unlock()
-
 	return nil
 }
 
 // Cleanup runs removal loop for old images on staging
 func (m *MemImage) Cleanup(_ context.Context, ttl time.Duration) error {
-	var idsToRemove []string
-
-	m.mu.RLock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for id, t := range m.insertTime {
 		age := time.Since(t)
 		if age > ttl {
 			log.Printf("[INFO] remove staging image %s, age %v", id, age)
-			idsToRemove = append(idsToRemove, id)
+			delete(m.insertTime, id)
+			delete(m.imagesStaging, id)
 		}
 	}
-	m.mu.RUnlock()
-
-	m.mu.Lock()
-	for _, id := range idsToRemove {
-		delete(m.insertTime, id)
-		delete(m.imagesStaging, id)
-	}
-	m.mu.Unlock()
 	return nil
 }
 
