@@ -253,13 +253,12 @@ func requestSignInEmail(t *testing.T, frame playwright.FrameLocator, username, a
 // assertSignedIn checks the panel has swapped Sign in for the signed-in user's own controls.
 // Sign out is an icon button, so its title is the only text it carries.
 //
-// The first wait is deliberately short. Everything under /auth/ is capped at two requests a
-// second per reader, a bare literal at backend/app/rest/api/rest.go:242. The initial status and
-// login can spend the bucket before the read that repaints the panel, leaving the widget signed
-// out over a session that exists. Waiting longer cannot help because nothing will ask again, so
-// on the short wait expiring, hand focus back to the frame: the widget re-probes on
-// visibilitychange and window focus while a sign-in is pending. A sign-in that genuinely failed
-// still fails here, since the second read finds no state either
+// The first wait is deliberately short. After a sign-in in a provider's window the widget asks who
+// is signed in when the focus comes back to the frame, and a focus that came back before that window
+// had closed tells it nothing, while one that came before its cookies were there is asked about again
+// only a minute later. So when the short wait ends the frame is given the focus once more. The other
+// sign-ins ask by themselves, and one that failed fails here all the same, since the focus makes
+// nobody signed in
 func assertSignedIn(t *testing.T, page playwright.Page, frame playwright.FrameLocator) {
 	t.Helper()
 
