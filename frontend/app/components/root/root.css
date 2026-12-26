@@ -68,7 +68,8 @@
 .root-sort-picker {
   display: flex;
   justify-content: flex-end;
-  margin-top: 24px;
+  /* below, it keeps an error clear of the focus ring of the picker */
+  margin: 24px 0 4px;
   font-size: 14px;
 }
 

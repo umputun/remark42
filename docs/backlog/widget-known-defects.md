@@ -1,37 +1,14 @@
 ---
 worth: yes
-where: frontend/app/state/loading.ts, frontend/app/state/comments.ts, frontend/app/components/auth/auth.css, frontend/app/components/icon-button/icon-button.css, frontend/app/components/comment-form/emoji-completion.ts, frontend/app/common/fetcher.ts, frontend/app/components/comment/comment-element.ts
+where: frontend/app/components/auth/auth.css, frontend/app/components/icon-button/icon-button.css, frontend/app/components/comment-form/emoji-completion.ts, frontend/app/common/fetcher.ts, frontend/app/components/comment/comment-element.ts
 added: 2026-11-30
 ---
 
 # known widget defects
 
-Seven defects on master, found while the widget's other defects were fixed, which none of those
+Five defects on master, found while the widget's other defects were fixed, which none of those
 fixes caused and each of which needs a change of its own. Paths are under
 `frontend/app`.
-
-## An older thread request takes away the preloader of a newer one
-
-`state/loading.ts`, `requestComments`: a request with the preloader sets `isFetching` when it goes
-out, and its success clears it with no check that it is still the newest such request. The sort
-picker stays usable while the thread loads, so a reader who changes the sort while the first page,
-or an earlier change of sort, is on its way starts a second request. When the earlier one answers
-first, the dots go away and the earlier order is drawn under the newly chosen sort. That draw
-changes the comments, so the newer request asks again, and the chosen order appears only when its
-second answer arrives.
-
-Reproduce: hold every `/api/v1/find` request, change the sort, then release only the first. The
-dots are gone and the thread shows the old order while the newer request is still open.
-
-## A failed change of sort order shows no error
-
-`state/comments.ts`, `updateSorting`, with `requestComments` in `state/loading.ts`: once the thread
-has loaded, a failed request takes the preloader away and `updateSorting` puts the previous sort
-back into the picker. The comments stay in the old order and nothing says the request failed. Before
-the thread has loaded successfully, a failed request with the preloader shows an error and a Retry
-button.
-
-Reproduce: load a thread, block `/api/v1/find` in the browser's developer tools, change the sort.
 
 ## Keyboard focus on the sign-in provider choices is invisible
 
