@@ -831,22 +831,124 @@ func TestThread_FailedFirstLoadOffersARetry(t *testing.T) {
 	waitVisible(t, comment(frame, own))
 	waitHidden(t, alert, "the message stayed after the thread loaded")
 
-	// once the thread has loaded, a change of sort that fails keeps it on screen as it was, with no
-	// message over it: the sort goes back and the comments stay
+}
+
+// TestThread_FailedSortChangeSaysSo covers a change of sort order that fails: the comments stay, the picker goes back to
+// their order and keeps the keyboard, and the reason shows between the two, until the next change starts. There is no
+// Retry, since the picker is the way to ask again
+func TestThread_FailedSortChangeSaysSo(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	older, newer := "sort fails older "+runID, "sort fails newer "+runID
+	seedComment(t, thread, older, "")
+	seedComment(t, thread, newer, "")
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	var failing atomic.Bool
+	require.NoError(t, page.Route("**/api/v1/find?**", func(route playwright.Route) {
+		if failing.Load() {
+			fulfillJSON(t, route, http.StatusInternalServerError, `{"code":0,"error":"no","details":"no"}`)
+			return
+		}
+		_ = route.Continue()
+	}))
+	embedConfigOn(t, page, "/web/privacy.html", map[string]any{"url": thread, "default_sort": sortNewestFirst})
+	frame := widget(t, page)
+	waitVisible(t, comment(frame, older))
+
 	sort := frame.Locator(".sort-picker select")
-	before, err := sort.InputValue()
+	alert := frame.Locator(`[role="alert"]`)
+	require.NoError(t, sort.Focus())
+	// every time the message appears, for a screen reader to read, and every time it goes
+	_, err := frame.Locator("body").Evaluate(`() => {
+		window.alerts = [];
+		let last = '';
+		new MutationObserver(() => {
+			const text = document.querySelector('[role="alert"]')?.textContent ?? '';
+			if (text !== last) window.alerts.push(last = text);
+		}).observe(document.body, { subtree: true, childList: true, characterData: true });
+	}`, nil)
 	require.NoError(t, err)
+
 	failing.Store(true)
-	failed.Store(false)
-	setSort(t, frame, sortOldestFirst)
-	eventually(t, waitTimeout, "the failed change of sort did not go back", func() bool {
-		v, verr := sort.InputValue()
-		return failed.Load() && verr == nil && v == before
-	})
-	waitVisible(t, comment(frame, text))
-	n, err := alert.Count()
+	for range 2 {
+		setSort(t, frame, sortOldestFirst)
+		waitText(t, alert, "Something went wrong.", "a failed change of sort order gave no reason")
+		v, inputErr := sort.InputValue()
+		require.NoError(t, inputErr)
+		assert.Equal(t, sortNewestFirst, v, "the picker did not go back to the order on screen")
+		top, textErr := firstCommentText(frame)
+		require.NoError(t, textErr)
+		assert.Contains(t, top, newer, "the comments did not stay as they were")
+		assert.Equal(t, "in", focusIn(t, sort), "the picker lost the keyboard")
+	}
+	between, err := alert.Evaluate(`(el) => {
+		const after = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+		return after(document.querySelector('.sort-picker'), el) && after(el, document.querySelector('article'));
+	}`, nil)
 	require.NoError(t, err)
-	assert.Zero(t, n, "a failed change of sort put the message over the thread that stayed")
+	assert.Equal(t, true, between, "the message is not between the picker and the first comment")
+	retries, err := frame.Locator(`button:has-text("Retry")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, retries, "a thread that is on screen offers a Retry")
+
+	failing.Store(false)
+	setSort(t, frame, sortOldestFirst)
+	waitHidden(t, alert, "the message stayed after the order changed")
+	eventually(t, waitTimeout, "the order did not change once the server answered", func() bool {
+		top, textErr := firstCommentText(frame)
+		return textErr == nil && strings.Contains(top, older)
+	})
+	said, err := frame.Locator("body").Evaluate(`() => window.alerts.map((t) => (t ? 'shown' : 'gone')).join(' ')`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "shown gone shown gone", said, "each failure is to be read out once, the second one too")
+}
+
+// TestThread_SortChangedWhileTheThreadLoads covers a sort picked while the first page is on its way: the first page answers
+// first, in the order the reader has left, and must not take the preloader away or show in place of the order chosen
+func TestThread_SortChangedWhileTheThreadLoads(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	older, newer := "sort waits older "+runID, "sort waits newer "+runID
+	seedComment(t, thread, older, "")
+	seedComment(t, thread, newer, "")
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	find := func(order string) string { return "**/api/v1/find?**sort=" + neturl.QueryEscape(order) + "**" }
+	releaseFirst, releaseChosen := holdRequests(t, page, find(sortNewestFirst)), holdRequests(t, page, find(sortOldestFirst))
+	var asked atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if strings.Contains(r.URL(), "/api/v1/find?") && strings.Contains(r.URL(), "sort="+neturl.QueryEscape(sortOldestFirst)) {
+			asked.Add(1)
+		}
+	})
+	embedConfigOn(t, page, "/web/privacy.html", map[string]any{"url": thread, "default_sort": sortNewestFirst})
+	frame := widget(t, page)
+	waitVisible(t, frame.Locator(".sort-picker select"))
+	setSort(t, frame, sortOldestFirst)
+	eventually(t, waitTimeout, "the widget did not ask for the order chosen", func() bool { return asked.Load() == 1 })
+
+	_, err := page.ExpectResponse("**/api/v1/find?**", func() error {
+		releaseFirst()
+		return nil
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	// the page would show as soon as it had come
+	_, err = frame.Locator("body").Evaluate(`() => new Promise((resolve) => setTimeout(resolve, 500))`, nil)
+	require.NoError(t, err)
+	assert.Zero(t, articleCount(t, frame), "the first page shows under the order chosen after it")
+	waitVisible(t, frame.Locator(".root-threads .preloader"))
+
+	releaseChosen()
+	eventually(t, waitTimeout, "the order chosen did not show", func() bool {
+		top, textErr := firstCommentText(frame)
+		return textErr == nil && strings.Contains(top, older)
+	})
+	assert.Equal(t, int32(1), asked.Load(), "the order chosen was asked for again, which keeps the reader waiting")
 }
 
 // TestThread_RetryFollowsALinkToAComment covers a page opened at a link to a comment whose first

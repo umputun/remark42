@@ -20,11 +20,18 @@ import { offersAfterPosting } from './subscription-offer.ts';
  */
 export const COMMENTS_PAGE_SIZE = 100;
 
+/** keeps the order for the next page the reader opens */
+function rememberSort(sort: Sorting) {
+  setItem(LS_SORT_KEY, sort);
+}
+
 const loading = createThreadLoading({
   getPostComments: (sort, params) => api.getPostComments(sort, params),
   pageSize: COMMENTS_PAGE_SIZE,
   state,
   change,
+  // a reload can bring the thread in the order the reader chose when the request of the choice itself fails
+  onSortShown: rememberSort,
 });
 
 /** a load of fetchComments or reloadComments that succeeded moves the reader's visit to the post's info it brought */
@@ -140,20 +147,14 @@ export function setCommentMode(mode: CommentsState['activeComment'] = null): voi
   });
 }
 
-/** shows the thread in another order; the order before stays when the comments fail to load */
+/** shows the thread in another order; the order before stays when the comments fail to load, with the error in the state */
 export async function updateSorting(sort: Sorting): Promise<void> {
-  const before = state.comments.sort;
   change((s) => {
     s.comments.sort = sort;
+    s.comments.sortError = null;
   });
-  try {
-    await fetchComments();
-    setItem(LS_SORT_KEY, sort);
-  } catch {
-    change((s) => {
-      s.comments.sort = before;
-    });
-  }
+  // the order on screen by then, which a later choice may have brought
+  await fetchComments().then(() => rememberSort(state.comments.sort), () => undefined);
 }
 
 /** opens or closes the post for new comments */

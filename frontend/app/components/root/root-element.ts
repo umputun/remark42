@@ -162,6 +162,10 @@ export function mountRoot(node: HTMLElement) {
     'span',
   );
 
+  // the sign-in form's error box, under the picker the reader has just used
+  const sortErrorBox = element('div', { class: 'auth-error', role: 'alert' });
+  let sortErrorShown: unknown = null;
+
   const threadsBox = element('div', { class: 'root-threads' });
   // the list holds the threads only: the preloader and the button below are not its items
   const threadList = element('div', { role: 'list' });
@@ -314,7 +318,17 @@ export function mountRoot(node: HTMLElement) {
         if (pinnedComments.length > 0) {
           inMain.push(pinnedRegion);
         }
-        inMain.push(sortPickerBox, threadsBox);
+        inMain.push(sortPickerBox);
+        const { sortError } = state.comments;
+        // written once, since a screen reader reads the box again each time its text is written
+        if (sortError !== sortErrorShown) {
+          sortErrorShown = sortError;
+          sortErrorBox.textContent = sortError === null ? '' : extractErrorMessageFromResponse(sortError, intl);
+        }
+        if (sortError !== null) {
+          inMain.push(sortErrorBox);
+        }
+        inMain.push(threadsBox);
         placeChildren(sortPickerBox, [sortPicker.element(true) as Node]);
       }
       placeChildren(main, inMain);

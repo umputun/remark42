@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
+import { LS_SORT_KEY } from '../common/constants.ts';
 import type { Comment } from '../common/types.ts';
-import { addComment, approveComment, removeComment, setCommentsReadOnlyState, updateComment } from './comments.ts';
+import {
+  addComment,
+  approveComment,
+  reloadComments,
+  removeComment,
+  setCommentsReadOnlyState,
+  updateComment,
+  updateSorting,
+} from './comments.ts';
 import { insertComment } from './comments-data.ts';
 import { change, setRedraw, state } from './state.ts';
 
@@ -248,5 +257,73 @@ describe('the post count', () => {
     answer = json({ id: 'a1', approved: true });
     await approveComment('a1', 'text', true);
     assert.equal(state.info.count, 3);
+  });
+});
+
+describe('a change of sort order', () => {
+  /** the answers to the requests of the thread, held by order until the test lets one go */
+  const answers = new Map<string, (res: Response) => void>();
+  const thread = { comments: [], info: { url: 'https://example.com/post', count: 0 } };
+  const serverFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    localStorage.removeItem(LS_SORT_KEY);
+    globalThis.fetch = ((url: string) =>
+      new Promise((resolve) => {
+        answers.set(new URL(url).searchParams.get('sort') ?? '', resolve);
+      })) as unknown as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = serverFetch;
+  });
+
+  it('remembers the last order chosen, whichever answers first', async () => {
+    const changes = [updateSorting('+time'), updateSorting('-score')];
+    answers.get('-score')?.(json(thread)());
+    await changes[1];
+    answers.get('+time')?.(json(thread)());
+    await changes[0];
+
+    assert.equal(localStorage.getItem(LS_SORT_KEY), '-score');
+  });
+
+  it('remembers the order on screen when the reader leaves it and comes back before the other one loads', async () => {
+    const shown = state.comments.sort;
+    const away = updateSorting('+active');
+    const back = updateSorting(shown);
+    answers.get('+active')?.(json(thread)());
+    answers.get(shown)?.(json(thread)());
+    await Promise.all([away, back]);
+
+    assert.equal(localStorage.getItem(LS_SORT_KEY), shown);
+  });
+
+  it('remembers the order a reload brought when the request of the change itself fails', async () => {
+    const chosen = updateSorting('+controversy');
+    const own = answers.get('+controversy');
+    const reload = reloadComments();
+    answers.get('+controversy')?.(json(thread)());
+    await reload;
+    // the reload has changed the comments, so an answer would be asked for again
+    own?.(new Response('{"code":0,"error":"no"}', { ...jsonInit, status: 500 }));
+    await chosen;
+
+    assert.equal(state.comments.sort, '+controversy');
+    assert.equal(state.comments.sortError, null);
+    assert.equal(localStorage.getItem(LS_SORT_KEY), '+controversy');
+  });
+
+  it('remembers no order that failed, and takes the error of the last change away when the next one starts', async () => {
+    const failed = updateSorting('+time');
+    answers.get('+time')?.(new Response('{"code":0,"error":"no"}', { ...jsonInit, status: 500 }));
+    await failed;
+    assert.notEqual(state.comments.sortError, null);
+    assert.equal(localStorage.getItem(LS_SORT_KEY), null);
+
+    const next = updateSorting('+score');
+    assert.equal(state.comments.sortError, null);
+    answers.get('+score')?.(json(thread)());
+    await next;
+    assert.equal(localStorage.getItem(LS_SORT_KEY), '+score');
   });
 });

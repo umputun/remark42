@@ -36,10 +36,12 @@ const node = (id: string, patch: Partial<Comment> = {}): Node => ({ comment: com
 /** a response that arrives when the test says so */
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((r, j) => {
     resolve = r;
+    reject = j;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 /**
@@ -82,6 +84,8 @@ function setup() {
   const request = fakeRequest();
   const state = createState();
   let drawn = 0;
+  /** the orders the thread was shown in after the first one */
+  const shown: Sorting[] = [];
   const loading = createThreadLoading({
     getPostComments: request.fn,
     pageSize: 100,
@@ -90,6 +94,7 @@ function setup() {
       fn(state);
       drawn++;
     },
+    onSortShown: (sort) => shown.push(sort),
   });
   const comments = () => state.comments;
   /** how many times the widget was drawn since the last call */
@@ -113,7 +118,7 @@ function setup() {
     return loading.fetchComments();
   };
 
-  return { state, request, loading, comments, hide, sortBy, draws };
+  return { state, request, loading, comments, hide, sortBy, draws, shown };
 }
 
 describe('a load the reader got ahead of', () => {
@@ -253,10 +258,9 @@ describe('a load the reader got ahead of', () => {
   });
 
   it('does not put the order of an earlier sort change back', async () => {
-    const { request, nextResponse, sortBy } = started();
+    const { request, nextResponse, comments, sortBy } = started();
     const first = nextResponse();
     const second = nextResponse();
-    const third = nextResponse();
 
     const earlier = sortBy('+controversy');
     const later = sortBy('-score');
@@ -264,13 +268,11 @@ describe('a load the reader got ahead of', () => {
     await later;
     // the answer to the earlier choice comes last and is in an order the reader has left
     first.resolve(tree(node('c1', { score: 1 })));
-    await until(() => request.calls.length === 3, 'the earlier sort sent again');
-    third.resolve(tree(node('c1', { score: 2 })));
     await earlier;
 
+    assert.equal(comments().allComments.c1.score, 2);
     assert.deepEqual(request.calls, [
       ['+controversy', { limit: 100 }],
-      ['-score', { limit: 100 }],
       ['-score', { limit: 100 }],
     ]);
   });
@@ -398,12 +400,11 @@ describe('a thread loaded in pages', () => {
     loads.push(sortBy('+time'));
     await until(() => request.calls.length === 2, 'the second request');
     first.resolve(tree([node('c1')], { count_left: 1, last_comment: 'c1' }));
-    await loads[0];
     await new Promise((r) => setImmediate(r));
     assert.equal(settled, false, 'the second request is still on its way');
 
-    request.resolveAlways(tree([node('c9')], { count_left: 0, last_comment: 'c9' }));
     second.resolve(tree([node('c9')], { count_left: 0, last_comment: 'c9' }));
+    await Promise.all(loads);
     await waiting;
 
     assert.deepEqual(comments().topComments, ['c9']);
@@ -517,21 +518,18 @@ describe('a thread loaded in pages', () => {
     const sorted = deferred<Tree>();
     request.returnOnce(reloaded.promise);
     request.returnOnce(sorted.promise);
-    request.resolveAlways(tree([node('z')], { count_left: 0, last_comment: 'z' }));
 
     const reload = loading.reloadComments();
     const sort = sortBy('+time');
     await until(() => request.calls.length === 3, 'the reload and the sort both asked');
     // the reload comes back short of b, but the thread is now asked for in another order
     reloaded.resolve(tree([node('a')], { count_left: 3, last_comment: 'a' }));
-    await reload;
     sorted.resolve(tree([node('x')], { count_left: 3, last_comment: 'x' }));
-    await sort;
+    await Promise.all([reload, sort]);
 
-    // the sort's own request is sent again, since the reload changed the comments while it was on its way,
-    // but no page of the new order follows the old cursor
-    assert.deepEqual(offsets(request.calls), []);
-    assert.deepEqual(comments().topComments, ['z']);
+    // no page of the new order follows the old cursor
+    assert.equal(request.calls.length, 3);
+    assert.deepEqual(comments().topComments, ['x']);
   });
 
   it('asks again from where a reload ended when it lands while a page is on its way', async () => {
@@ -1034,5 +1032,292 @@ describe('a first load that fails', () => {
 
     assert.equal(comments().loadError, null);
     assert.deepEqual(comments().topComments, ['c1']);
+  });
+});
+
+describe('a change of sort order', () => {
+  const tree = (id: string, info: { count_left?: number; last_comment?: string } = {}) =>
+    ({ comments: [node(id)], info: { url: 'https://example.com/post', count: 1, ...info } }) as Tree;
+  const failure = new Error('no answer');
+
+  /** a thread on screen in the default order, all of it when `loaded`, or still on its way */
+  async function opened(loaded = true) {
+    const s = setup();
+    const response = () => {
+      const next = deferred<Tree>();
+      s.request.returnOnce(next.promise);
+      return next;
+    };
+    const firstAnswer = response();
+    const first = s.loading.fetchComments();
+    if (loaded) {
+      firstAnswer.resolve(tree('old'));
+      await first;
+    }
+    const order = s.comments().sort;
+    /** lets everything that has an answer run to its end */
+    const settle = () => new Promise((r) => setImmediate(r));
+    return { ...s, response, first, firstAnswer, order, settle };
+  }
+
+  it('keeps the preloader until the chosen order comes, when the first page answers before it', async () => {
+    const { request, comments, sortBy, response, first, firstAnswer, settle } = await opened(false);
+    const sorted = response();
+    const sort = sortBy('+time');
+
+    firstAnswer.resolve(tree('first page'));
+    await settle();
+    assert.equal(comments().isFetching, true, 'the chosen order is still on its way');
+    assert.deepEqual(comments().topComments, []);
+
+    sorted.resolve(tree('sorted'));
+    await Promise.all([first, sort]);
+    assert.equal(comments().isFetching, false);
+    assert.deepEqual(comments().topComments, ['sorted']);
+    assert.equal(request.calls.length, 2, 'the chosen order is asked for once');
+  });
+
+  it('keeps the order of the last of two changes, whichever answers first', async () => {
+    for (const lastFirst of [false, true]) {
+      const { comments, sortBy, response, settle } = await opened();
+      const answers = [response(), response()];
+      const changes = [sortBy('+time'), sortBy('-score')];
+      const trees = [tree('earlier'), tree('last')];
+
+      for (const i of lastFirst ? [1, 0] : [0, 1]) {
+        answers[i].resolve(trees[i]);
+        await settle();
+      }
+      await Promise.all(changes);
+
+      assert.equal(comments().sort, '-score');
+      assert.deepEqual(comments().topComments, ['last']);
+      assert.equal(comments().isFetching, false);
+    }
+  });
+
+  it('goes back to the order on screen when it fails, keeps the comments and says why', async () => {
+    const { request, comments, sortBy, order } = await opened();
+    request.returnOnce(Promise.reject(failure));
+
+    await assert.rejects(sortBy('+time'), /no answer/);
+
+    assert.equal(comments().sort, order);
+    assert.deepEqual(comments().topComments, ['old']);
+    assert.equal(comments().isFetching, false);
+    assert.equal(comments().sortError, failure);
+    assert.equal(comments().loadError, null, 'a Retry has nothing to bring: the thread is there');
+  });
+
+  it('continues the thread on screen with a page asked for while a change is on its way', async () => {
+    const { request, loading, comments, sortBy, response, first, firstAnswer, order, settle } = await opened(false);
+    firstAnswer.resolve(tree('old', { count_left: 1, last_comment: 'old' }));
+    await first;
+    const sorted = response();
+    const page = response();
+
+    const sort = assert.rejects(sortBy('+time'), /no answer/);
+    const more = loading.loadMoreComments();
+    await settle();
+    sorted.reject(failure);
+    await sort;
+    page.resolve(tree('next'));
+    await more;
+
+    assert.deepEqual(request.last(), [order, { limit: 100, offsetId: 'old' }]);
+    assert.deepEqual(comments().topComments, ['old', 'next']);
+  });
+
+  it('goes back to the order on screen when the last of two changes fails, not to the one before it', async () => {
+    const { request, comments, sortBy, response, order } = await opened();
+    const [earlier, last] = [response(), response()];
+    const changes = [sortBy('+time'), sortBy('-score')];
+
+    earlier.resolve(tree('earlier'));
+    last.reject(failure);
+    const results = await Promise.allSettled(changes);
+
+    assert.deepEqual(results.map((r) => r.status), ['rejected', 'rejected']);
+    assert.equal(comments().sort, order);
+    assert.deepEqual(comments().topComments, ['old']);
+    assert.equal(comments().sortError, failure);
+    assert.equal(request.calls.length, 3);
+  });
+
+  it('tells of an order a reload brought although every change of order failed', async () => {
+    const { request, loading, comments, sortBy, response, shown } = await opened();
+    const [earlier, reloaded, last] = [response(), response(), response()];
+    const changes = [sortBy('+time')];
+    const reload = loading.reloadComments();
+    reloaded.resolve(tree('reloaded'));
+    await reload;
+    changes.push(sortBy('-score'));
+
+    earlier.reject(failure);
+    last.reject(failure);
+    await Promise.allSettled(changes);
+
+    assert.equal(comments().sort, '+time');
+    assert.deepEqual(shown, ['+time']);
+    assert.equal(request.calls.length, 4);
+  });
+
+  it('leaves the order and the error to a later change when an earlier one fails', async () => {
+    const { comments, sortBy, response } = await opened();
+    const [earlier, last] = [response(), response()];
+    const changes = [sortBy('+time'), sortBy('-score')];
+
+    earlier.reject(failure);
+    await assert.rejects(changes[0], /no answer/);
+    assert.equal(comments().sort, '-score');
+    assert.equal(comments().isFetching, true);
+    assert.equal(comments().sortError, null);
+
+    last.resolve(tree('last'));
+    await changes[1];
+    assert.deepEqual(comments().topComments, ['last']);
+    assert.equal(comments().sortError, null);
+  });
+
+  it('shows the first page, and why the order is not the chosen one, when the change made while it was on its way fails', async () => {
+    for (const failsFirst of [true, false]) {
+      const { comments, sortBy, response, first, firstAnswer, order, settle } = await opened(false);
+      const sorted = response();
+      const sort = sortBy('+time').catch((e: unknown) => e);
+
+      const answers = [() => sorted.reject(failure), () => firstAnswer.resolve(tree('first page'))];
+      for (const answer of failsFirst ? answers : answers.reverse()) {
+        answer();
+        await settle();
+      }
+      assert.equal(await sort, failure);
+      await first;
+
+      assert.equal(comments().sort, order);
+      assert.deepEqual(comments().topComments, ['first page']);
+      assert.equal(comments().loadError, null);
+      assert.equal(comments().sortError, failure);
+      assert.equal(comments().isFetching, false);
+    }
+  });
+
+  it('shows the first page when two changes made while it was on its way fail, in either order', async () => {
+    for (const lastFirst of [false, true]) {
+      const { comments, sortBy, response, first, firstAnswer, order, settle } = await opened(false);
+      const answers = [response(), response()];
+      const earlier = sortBy('+time');
+      firstAnswer.resolve(tree('first page'));
+      await settle();
+      const changes = [earlier, sortBy('-score')];
+
+      for (const i of lastFirst ? [1, 0] : [0, 1]) {
+        answers[i].reject(failure);
+        await settle();
+      }
+      await Promise.allSettled(changes);
+      await first;
+
+      assert.equal(comments().sort, order);
+      assert.deepEqual(comments().topComments, ['first page']);
+      assert.equal(comments().loadError, null);
+      assert.equal(comments().sortError, failure);
+    }
+  });
+
+  it('asks once for the last order when the change before it fails, with a reload on its way too', async () => {
+    const { request, loading, comments, sortBy, response, settle } = await opened();
+    const [reloaded, earlier, last] = [response(), response(), response()];
+    const reload = loading.reloadComments();
+    const changes = [sortBy('+time')];
+    reloaded.resolve(tree('old'));
+    await settle();
+    changes.push(sortBy('-score'));
+
+    earlier.reject(failure);
+    await settle();
+    last.resolve(tree('last'));
+    await Promise.allSettled([...changes, reload]);
+
+    assert.deepEqual(comments().topComments, ['last']);
+    assert.deepEqual(request.calls.map(([sort]) => sort).slice(2), ['+time', '-score']);
+  });
+
+  it('leaves the preloader to the last change when the reader comes back to an order still on its way', async () => {
+    const { request, loading, comments, sortBy, response, order, first, firstAnswer, settle } = await opened(false);
+    const [, back] = [response(), response()];
+    const changes = [sortBy('+time'), sortBy(order)];
+
+    firstAnswer.resolve(tree('first page'));
+    await settle();
+    assert.equal(comments().isFetching, true);
+    assert.deepEqual(comments().topComments, []);
+
+    back.resolve(tree('back', { count_left: 1, last_comment: 'back' }));
+    await Promise.all([first, changes[1]]);
+    assert.deepEqual(comments().topComments, ['back']);
+    request.resolveOnce(tree('page two', { count_left: 0 }));
+    await loading.loadMoreComments();
+    assert.equal(request.calls.length, 4);
+  });
+
+  it('keeps the pages loaded since when an earlier request in the same order answers late', async () => {
+    const { request, loading, comments, sortBy, response, order, first, firstAnswer } = await opened(false);
+    const [, back] = [response(), response()];
+    const changes = [sortBy('+time'), sortBy(order)];
+    back.resolve(tree('back', { count_left: 1, last_comment: 'back' }));
+    await changes[1];
+    request.resolveOnce(tree('page two', { count_left: 0 }));
+    await loading.loadMoreComments();
+
+    firstAnswer.resolve(tree('first page'));
+    await first;
+
+    assert.deepEqual(comments().topComments, ['back', 'page two']);
+  });
+
+  it('shows the failure of the thread, not of the order, while no thread has loaded', async () => {
+    const { comments, sortBy, response, first, firstAnswer } = await opened(false);
+    const sorted = response();
+    const sort = sortBy('+time');
+
+    firstAnswer.reject(new Error('first'));
+    sorted.reject(failure);
+    await Promise.allSettled([first, sort]);
+
+    assert.equal(comments().loadError, failure);
+    assert.equal(comments().sortError, null);
+  });
+
+  it('says nothing of a failed change once the thread is asked for again, as Retry does', async () => {
+    const { request, loading, comments, sortBy, response, first, firstAnswer } = await opened(false);
+    const sorted = response();
+    const sort = sortBy('+time');
+    sorted.reject(failure);
+    await assert.rejects(sort, /no answer/);
+    request.resolveOnce(tree('retried'));
+
+    await loading.fetchComments();
+    firstAnswer.resolve(tree('first page'));
+    await first;
+
+    assert.deepEqual(comments().topComments, ['retried']);
+    assert.equal(comments().sortError, null);
+  });
+
+  it('asks again in the order on screen for a reload that a failed change had set another order for', async () => {
+    const { request, loading, comments, sortBy, response, order } = await opened();
+    const [sorted, reloaded] = [response(), response()];
+    request.resolveOnce(tree('new'));
+
+    const sort = sortBy('+time');
+    const reload = loading.reloadComments();
+    sorted.reject(failure);
+    await assert.rejects(sort, /no answer/);
+    reloaded.resolve(tree('sorted'));
+    await reload;
+
+    assert.deepEqual(request.last(), [order, { limit: 0 }]);
+    assert.deepEqual(comments().topComments, ['new']);
+    assert.equal(comments().sort, order);
   });
 });

@@ -19,6 +19,8 @@ export interface ThreadLoadingDeps {
   state: ReadState;
   /** changes that state, and draws the widget from it */
   change: Change;
+  /** told the order of the thread on screen each time it becomes another one */
+  onSortShown: (sort: Sorting) => void;
 }
 
 /** marks the comments of the users the reader hid and drops none, so the replies to them stay in the thread */
@@ -46,15 +48,21 @@ function dropLiftedBlocks(s: State, { comments, pinned = [] }: Tree, listed: Rea
 }
 
 /** the functions that load the thread, over the request, the page size and the state given */
-export function createThreadLoading({ getPostComments, pageSize, state, change }: ThreadLoadingDeps) {
+export function createThreadLoading({ getPostComments, pageSize, state, change, onSortShown }: ThreadLoadingDeps) {
   const comments = state.comments;
 
   /** counts requests of the thread from its start, so that a page asked for before one of them is dropped */
   let threadRequests = 0;
-  /** counts the requests that show the preloader, so that only the last of them takes it away on a failure */
+  /** counts the requests that show the preloader, so that only the last of them takes it away */
   let preloaderRequests = 0;
+  /** the last of them, which an earlier one gives way to */
+  let lastWithPreloader: Promise<Tree> | null = null;
   /** whether the thread has loaded once, after which a failed request leaves it on screen as it was */
   let threadLoaded = false;
+  /** the order of the thread on screen, which a change of sort that fails goes back to */
+  let sortOnScreen = comments.sort;
+  /** why a change of sort failed before any thread had loaded, told once a request made before it brings the thread */
+  let failedSort: unknown = null;
 
   /** how many comments to ask for from the start of the thread, measured as the request goes out; 0 asks for all */
   type Limit = () => number;
@@ -79,6 +87,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
   /** requests the thread from its start and puts it into the state, with or without the loading state */
   const requestComments = (withPreloader: boolean, limit: Limit = firstPage): Promise<Tree> => {
     const request = loadFromStart(withPreloader, limit);
+    if (withPreloader) lastWithPreloader = request;
     const settled = request.catch(() => undefined);
     fromStart.add(settled);
     void settled.then(() => fromStart.delete(settled));
@@ -89,12 +98,14 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
     threadRequests++;
     const preloaderRequest = withPreloader ? ++preloaderRequests : 0;
     if (withPreloader) {
+      failedSort = null;
       change((s) => {
         s.comments.isFetching = true;
         s.comments.loadError = null;
       });
     }
     let data: Tree;
+    let sort: Sorting;
     let requestedFor: number;
     let page: CommentsPage;
     let pinned: Comment[] | undefined;
@@ -108,9 +119,22 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
       // page that came meanwhile has grown
       do {
         requestedFor = comments.revision;
+        sort = comments.sort;
         blocked = state.bannedUsers;
-        data = await getPostComments(comments.sort, { limit: limit() });
-      } while (comments.revision !== requestedFor);
+        data = await getPostComments(sort, { limit: limit() });
+        // a request with a preloader made since has the place: this answer gives way to it, and so does a
+        // reload in an order the reader has left. Once the newer one fails the order goes back, which can make
+        // this answer the right one again
+        let newest = preloaderRequest;
+        while (newest !== preloaderRequests && (withPreloader || comments.sort !== sort)) {
+          newest = preloaderRequests;
+          try {
+            return await lastWithPreloader!;
+          } catch (err) {
+            if (withPreloader && newest === preloaderRequests && comments.sort !== sort) throw err;
+          }
+        }
+      } while (comments.revision !== requestedFor || comments.sort !== sort);
       const countLeft = data.info.count_left || 0;
       const hidden = Object.keys(state.hiddenUsers);
       // the server's list stands in for the pins found in the tree only while part of the thread is
@@ -131,20 +155,36 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
       if (withPreloader && preloaderRequest === preloaderRequests) {
         change((s) => {
           s.comments.isFetching = false;
-          // the failure is the reader's to see only while there is no thread: once one has loaded,
-          // even an empty one or by a request made later, it stays on screen as it was. A request can
-          // be rejected with nothing, as an error status with the JSON body `null` is, and null here
-          // means no failure, so such a rejection is kept as an error of its own
-          if (!threadLoaded) s.comments.loadError = err ?? new Error('the request failed without a reason');
+          // once a thread has loaded, even an empty one or by a request made later, it stays on screen as it
+          // was, and only a change of sort has a failure to show. A request can be rejected with nothing, as
+          // an error status with the JSON body `null` is, and null here means no failure, so such a rejection
+          // is kept as an error of its own
+          const failure = err ?? new Error('the request failed without a reason');
+          const sortFailed = s.comments.sort !== sortOnScreen;
+          if (!threadLoaded) {
+            s.comments.loadError = failure;
+            if (sortFailed) failedSort = failure;
+          } else if (sortFailed) {
+            s.comments.sortError = failure;
+          }
+          s.comments.sort = sortOnScreen;
         });
       }
       throw err;
     }
 
     threadLoaded = true;
+    if (sort !== sortOnScreen) {
+      sortOnScreen = sort;
+      onSortShown(sort);
+    }
     change((s) => {
       if (withPreloader) s.comments.isFetching = false;
       s.comments.loadError = null;
+      if (failedSort !== null) {
+        s.comments.sortError = failedSort;
+        failedSort = null;
+      }
       setThread(s.comments, data.comments, pinned);
       dropLiftedBlocks(s, data, blocked);
       s.comments.page = page;
@@ -251,10 +291,11 @@ export function createThreadLoading({ getPostComments, pageSize, state, change }
 
   const requestMoreComments = async (rest: boolean): Promise<boolean> => {
     for (;;) {
-      const { page, sort } = comments;
+      const { page } = comments;
       if (page.countLeft === 0) return false;
       const request = threadRequests;
-      const data = await getPostComments(sort, {
+      // the order of the thread the page continues: a change of sort on its way can still fail
+      const data = await getPostComments(sortOnScreen, {
         limit: rest ? 0 : pageSize,
         offsetId: page.lastComment,
       });
