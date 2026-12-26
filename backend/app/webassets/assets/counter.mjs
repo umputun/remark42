@@ -78,7 +78,7 @@
         });
       } catch (e) {}
     };
-    request.open("POST", base + "/api/v1/counts?site=" + config.site_id, true);
+    request.open("POST", base + "/api/v1/counts?site=" + encodeURIComponent(config.site_id), true);
     request.setRequestHeader("Content-Type", "application/json");
     request.send(JSON.stringify(Object.keys(byUrl)));
   }
