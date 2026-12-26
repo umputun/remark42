@@ -115,22 +115,22 @@ describe('the reader', () => {
 });
 
 describe('what an administrator does with a user', () => {
-  it('lists the blocked users the server has, and none for an empty answer', async () => {
+  it('lists the blocked users the server has, which the loaded comments then say too', async () => {
     answers['/admin/blocked'] = [{ id: 'troll', name: 'troll', time: '' }];
-    await fetchBlockedUsers();
-    assert.deepEqual(state.bannedUsers.map((u) => u.id), ['troll']);
+    assert.deepEqual((await fetchBlockedUsers()).map((u) => u.id), ['troll']);
+    assert.deepEqual(loaded((c) => c.user.block), ['c1', 'c3']);
+    // the server's answer when nobody is blocked
     answers['/admin/blocked'] = null;
-    await fetchBlockedUsers();
-    assert.deepEqual(state.bannedUsers, []);
+    assert.deepEqual(await fetchBlockedUsers(), []);
+    assert.deepEqual(loaded((c) => c.user.block), []);
   });
 
   it('blocks a user and lets them back, on every comment of theirs', async () => {
-    await blockUser('troll', 'troll', '1440m');
-    assert.deepEqual(state.bannedUsers.map((u) => u.id), ['troll']);
+    await blockUser('troll', '1440m');
+    assert.deepEqual(loaded((c) => c.user.block), ['c1', 'c3']);
 
     await unblockUser('troll');
-    assert.deepEqual(state.bannedUsers, []);
-    assert.deepEqual(loaded((c) => c.user.block === false), ['c1', 'c3']);
+    assert.deepEqual(loaded((c) => c.user.block), []);
     assert.deepEqual(sent, ['PUT /admin/user/troll 1', 'PUT /admin/user/troll 0']);
   });
 
@@ -144,9 +144,9 @@ describe('what an administrator does with a user', () => {
 
   it('changes nothing when the server refuses', async () => {
     answers = { '/admin/user/troll': 403, '/admin/verify/troll': 403 };
-    await assert.rejects(blockUser('troll', 'troll', 'permanently'));
+    await assert.rejects(blockUser('troll', 'permanently'));
     await assert.rejects(setVerifiedStatus('troll', true));
-    assert.deepEqual(state.bannedUsers, []);
+    assert.deepEqual(loaded((c) => c.user.block), []);
     assert.deepEqual(loaded((c) => c.user.verified), []);
   });
 });

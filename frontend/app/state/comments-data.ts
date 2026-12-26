@@ -103,7 +103,10 @@ export function patchAuthor(c: CommentsState, id: User['id'], fields: Partial<Us
   for (const comment of theirs) {
     c.allComments[comment.id] = { ...comment, user: { ...comment.user, ...fields } };
   }
-  if (theirs.length > 0) c.revision++;
+  // comments on their way can be from before the change, even when the author has none loaded, so each of these makes
+  // the loading ask again: the revision for the thread, the page for a further one
+  c.revision++;
+  c.page = { ...c.page };
 }
 
 /** the same fields on several comments, as hiding their author changes all of them */

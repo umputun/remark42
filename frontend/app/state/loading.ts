@@ -3,11 +3,11 @@
 // passed in, so this runs with no API, settings or browser behind it, and the paging rules can be
 // tested outside a browser.
 
-import type { Comment, Node, Sorting, Tree, User } from '../common/types.ts';
+import type { Comment, Node, Sorting, Tree } from '../common/types.ts';
 import { cmpRef } from '../utils/cmpRef.ts';
-import { countComments, dropLoadedThreads, markHidden, walkTree } from './comment-tree.ts';
+import { countComments, dropLoadedThreads, markHidden } from './comment-tree.ts';
 import { appendPage, setThread } from './comments-data.ts';
-import type { Change, CommentsPage, ReadState, State } from './state.ts';
+import type { Change, CommentsPage, ReadState } from './state.ts';
 
 /** what loading the thread needs from outside */
 export interface ThreadLoadingDeps {
@@ -26,25 +26,6 @@ export interface ThreadLoadingDeps {
 /** marks the comments of the users the reader hid and drops none, so the replies to them stay in the thread */
 function hideInTree(tree: Node[], state: ReadState): Node[] {
   return markHidden(tree, new Set(Object.keys(state.hiddenUsers)));
-}
-
-/**
- * takes the authors the server shows as not blocked off the list of blocked users: another admin lifted the block, or
- * it ran out
- *
- * @param listed  the list as the request went out. A user blocked since is not in it, and stays on the list
- */
-function dropLiftedBlocks(s: State, { comments, pinned = [] }: Tree, listed: ReadState['bannedUsers']) {
-  const notBlocked = new Set<User['id']>();
-  const look = ({ user }: Comment) => {
-    if (!user.block) notBlocked.add(user.id);
-  };
-  walkTree(comments, ({ comment }) => look(comment));
-  pinned.forEach(look);
-  const lifted = listed.filter((user) => notBlocked.has(user.id));
-  if (lifted.length > 0) {
-    s.bannedUsers = s.bannedUsers.filter((user) => !lifted.includes(user));
-  }
 }
 
 /** the functions that load the thread, over the request, the page size and the state given */
@@ -109,7 +90,6 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     let requestedFor: number;
     let page: CommentsPage;
     let pinned: Comment[] | undefined;
-    let blocked: ReadState['bannedUsers'];
     try {
       // a response is taken only when the state still holds the comments it was requested for. A
       // comment posted, edited or voted on while the request was in flight is newer than the
@@ -120,7 +100,6 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
       do {
         requestedFor = comments.revision;
         sort = comments.sort;
-        blocked = state.bannedUsers;
         data = await getPostComments(sort, { limit: limit() });
         // a request with a preloader made since has the place: this answer gives way to it, and so does a
         // reload in an order the reader has left. Once the newer one fails the order goes back, which can make
@@ -186,7 +165,6 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         failedSort = null;
       }
       setThread(s.comments, data.comments, pinned);
-      dropLiftedBlocks(s, data, blocked);
       s.comments.page = page;
       s.info = cmpRef(s.info, data.info);
     });

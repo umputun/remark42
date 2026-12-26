@@ -3,13 +3,13 @@ import { afterEach, describe, it } from 'node:test';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
-import type { BlockedUser, Comment, User } from '../common/types.ts';
+import type { Comment, User } from '../common/types.ts';
 import { LS_SORT_KEY } from '../common/constants.ts';
 import { defaultSort } from '../common/settings.ts';
 import { insertComment } from './comments-data.ts';
 import { change, createState, setRedraw, state } from './state.ts';
 import type { ReadState } from './state.ts';
-import { addBlocked } from './user-data.ts';
+import { addHidden } from './user-data.ts';
 
 const reader = { id: 'github_1', name: 'reader' } as User;
 
@@ -86,7 +86,6 @@ describe('a change of the state', () => {
   it('is the only place where the type lets a field, a list or a map of the state be assigned', () => {
     const read: ReadState = createState();
     const comment = { id: 'c1', pid: '' } as Comment;
-    const blocked = { id: 'github_2', name: 'blocked', time: '' } as BlockedUser;
 
     // @ts-expect-error a field of the state is assigned inside change() only
     read.user = reader;
@@ -98,16 +97,14 @@ describe('a change of the state', () => {
     read.comments.allComments.c1 = comment;
     // @ts-expect-error a list is not added to
     read.comments.topComments.push('c1');
-    // @ts-expect-error nor is the list of blocked users
-    read.bannedUsers.push(blocked);
     // @ts-expect-error a fold is not set
     read.collapsedThreads.c1 = true;
     // @ts-expect-error a user is not hidden
     read.hiddenUsers.github_2 = reader;
     // @ts-expect-error the functions that change the comments do not take the state as it is read
     insertComment(read.comments, comment);
-    // @ts-expect-error nor do the ones that change the lists of users
-    addBlocked(read, blocked);
+    // @ts-expect-error nor do the ones that change the reader and the hidden users
+    addHidden(read, reader);
     // the type stops at the records: this compiles, and replacing records whole is the rule against it
     read.info.read_only = true;
 

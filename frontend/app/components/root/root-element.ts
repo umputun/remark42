@@ -17,6 +17,7 @@ import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX, IS_MOBILE, MAX_SHOWN_ROOT_COMMENTS } from '../../common/constants.ts';
 import { maxShownComments, noFooter, siteId, url } from '../../common/settings.ts';
+import type { BlockedUser } from '../../common/types.ts';
 import { setRedraw, state } from '../../state/state.ts';
 import { fetchBlockedUsers, fetchUser, signout } from '../../state/user.ts';
 import { showNewSince, startVisit } from '../../state/visits.ts';
@@ -83,6 +84,7 @@ export function mountRoot(node: HTMLElement) {
   let isLoadingMore = false;
   let wasSomeoneUnblocked = false;
   let isSettingsVisible = false;
+  let blockedUsers: BlockedUser[] = []; // as the settings page opened with them
 
   const widget = element('div');
   node.append(widget);
@@ -116,7 +118,7 @@ export function mountRoot(node: HTMLElement) {
   const settingsProps = () => ({
     user: state.user,
     hiddenUsers: state.hiddenUsers,
-    blockedUsers: state.bannedUsers,
+    blockedUsers,
     onUnblockSomeone: () => {
       wasSomeoneUnblocked = true;
     },
@@ -365,7 +367,7 @@ export function mountRoot(node: HTMLElement) {
   async function onBlockedUsersShow() {
     const { user } = state;
     if (user && user.admin) {
-      await fetchBlockedUsers();
+      blockedUsers = await fetchBlockedUsers();
     }
     isSettingsVisible = true;
     render();
