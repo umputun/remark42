@@ -86,7 +86,12 @@ const cases: Record<keyof typeof data, Case[]> = {
     {
       what: 'an author verified',
       change: (c) => data.patchAuthor(c, 'author', { verified: true }),
-      replaced: [(c) => c.allComments.c1, (c) => c.allComments.c2, (c) => c.allComments.c3],
+      replaced: [(c) => c.allComments.c1, (c) => c.allComments.c2, (c) => c.allComments.c3, (c) => c.page],
+    },
+    {
+      what: 'an author with no loaded comment, who can have one on its way',
+      change: (c) => data.patchAuthor(c, 'nobody', { verified: true }),
+      replaced: [(c) => c.page],
     },
   ],
   patchComments: [
@@ -163,7 +168,6 @@ describe('a change to an author', () => {
 describe('a call that changes nothing', () => {
   const nothing: Array<[string, (c: CommentsState) => void]> = [
     ['a page with no threads', (c) => data.appendPage(c, [])],
-    ['a change to an author with no loaded comment', (c) => data.patchAuthor(c, 'nobody', { verified: true })],
     ['a change to comments that are not loaded', (c) => data.patchComments(c, ['c9'], { hidden: true })],
   ];
   for (const [what, call] of nothing) {

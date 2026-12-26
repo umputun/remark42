@@ -154,8 +154,8 @@ The rest of this section is about `last-comments`:
 
 ## The state is one plain object
 
-`app/state/state.ts` holds what the widget knows: the reader, the lists of blocked and hidden users,
-the theme, the post's info, the folded threads and the comments. There is no store, action, reducer
+`app/state/state.ts` holds what the widget knows: the reader, the users the reader hides, the
+theme, the post's info, the folded threads and the comments. There is no store, action, reducer
 or subscription. The parts read `state`; the functions in `state/comments.ts`, `state/user.ts` and
 `state/thread.ts` talk to the server where they have to and change the state through `change(fn)`,
 which runs `fn` on the state and then draws the widget again. A part imports the functions it

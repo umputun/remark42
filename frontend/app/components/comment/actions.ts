@@ -124,7 +124,7 @@ export function mountActions(root: HTMLElement, initial: ActionsProps, handlers:
       const question = ttl === 'permanently'
         ? say('blockUserPermanently', { userName: author.name })
         : say('blockUser', { userName: author.name, duration });
-      handlers.ask(question, () => users.blockUser(author.id, author.name, ttl));
+      handlers.ask(question, () => users.blockUser(author.id, ttl));
     }, BLOCK_WAIT_MS);
   }
 

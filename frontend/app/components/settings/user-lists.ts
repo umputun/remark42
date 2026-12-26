@@ -13,7 +13,6 @@ import { classes, element, focusLost, placeChildren } from '../../common/dom.ts'
 import { defineMessages, intl } from '../../common/intl.ts';
 import { inlineConfirm } from '../../common/settings.ts';
 import { blockUser, hideUser, unblockUser, unhideUser } from '../../state/user.ts';
-import { ttlToTime } from '../../utils/ttl-to-time.ts';
 import type { BlockedUser, User } from '../../common/types.ts';
 import { questions } from '../confirm-dialog/questions.ts';
 import { isPermanentBlock, reblock } from './reblock.ts';
@@ -82,10 +81,10 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
     }
     askedAbout = user;
     if (unblocked.has(user.id)) {
-      const { until } = reblock(blockTimes.get(user.id) ?? user.time);
-      const message = until
-        ? say('blockUserUntil', { userName: user.name, day: intl.formatDate(until), time: intl.formatTime(until) })
-        : say('blockUserPermanently', { userName: user.name });
+      const { ttl, until } = reblock(blockTimes.get(user.id) ?? user.time);
+      const message = ttl === 'permanently'
+        ? say('blockUserPermanently', { userName: user.name })
+        : say('blockUserUntil', { userName: user.name, day: intl.formatDate(until), time: intl.formatTime(until) });
       question.ask(message, () => blockAgain(user));
     } else {
       question.ask(say('unblockUser', { userName: user.name }), () => {
@@ -100,11 +99,9 @@ export function mountSettings(root: HTMLElement, initial: SettingsProps) {
   function blockAgain(user: BlockedUser) {
     // counted from the answer, as the question may have waited for it
     const { ttl, until } = reblock(blockTimes.get(user.id) ?? user.time);
-    send(user, blockUser(user.id, user.name, ttl), () => {
+    send(user, blockUser(user.id, ttl), () => {
       unblocked.delete(user.id);
-      // the end reblock gave, which the server reaches by the elapsed minutes; a ttl of a month or a day would
-      // give a calendar month or day here
-      blockTimes.set(user.id, until ? until.toISOString() : ttlToTime(ttl));
+      blockTimes.set(user.id, until.toISOString());
     });
   }
 

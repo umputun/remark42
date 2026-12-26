@@ -9,7 +9,7 @@ import { insertComment, patchComment, patchComments, replaceComment, setThread }
 import { createThreadLoading } from './loading.ts';
 import { createState } from './state.ts';
 import type { CommentsState } from './state.ts';
-import { addBlocked, addHidden } from './user-data.ts';
+import { addHidden } from './user-data.ts';
 
 type Params = { limit?: number; offsetId?: string };
 
@@ -221,40 +221,6 @@ describe('a load the reader got ahead of', () => {
 
     assert.deepEqual(comments().topComments, ['c1']);
     assert.equal(comments().allComments.c1.hidden, true);
-  });
-
-  it('takes a user off the blocked list when the answer shows them as not blocked', async () => {
-    const { state, request, loading } = started();
-    for (const id of [author.id, 'still blocked', 'not in the thread']) {
-      addBlocked(state, { id, name: id, time: '' });
-    }
-    request.resolveOnce(tree(node('c1'), node('c2', { user: { ...author, id: 'still blocked', block: true } })));
-
-    await loading.reloadComments();
-
-    assert.deepEqual(state.bannedUsers.map((user) => user.id).sort(), ['not in the thread', 'still blocked']);
-  });
-
-  it('takes a user off the blocked list whose only comment in the answer is a pin of a later page', async () => {
-    const { state, request, loading } = started();
-    addBlocked(state, { id: 'pinned', name: 'pinned', time: '' });
-    const pinned = [comment('c9', { pin: true, user: { ...author, id: 'pinned' } })];
-    request.resolveOnce({ ...tree(node('c1')), pinned } as Tree);
-
-    await loading.reloadComments();
-
-    assert.deepEqual(state.bannedUsers, []);
-  });
-
-  it('keeps a user on the blocked list who was blocked after the request went out', async () => {
-    const { state, loading, nextResponse } = started();
-    const response = nextResponse();
-    const loaded = loading.reloadComments();
-    addBlocked(state, { id: author.id, name: author.name, time: '' });
-    response.resolve(tree(node('c1')));
-    await loaded;
-
-    assert.deepEqual(state.bannedUsers.map((user) => user.id), [author.id]);
   });
 
   it('does not put the order of an earlier sort change back', async () => {

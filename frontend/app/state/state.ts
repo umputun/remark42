@@ -13,7 +13,7 @@
 // reader, the post's info, a list of ids: each is a new object once it differs, so a part that
 // was given the same object as last time knows it has nothing to draw.
 
-import type { BlockedUser, Comment, CommentMode, PostInfo, Sorting, Theme, User } from '../common/types.ts';
+import type { Comment, CommentMode, PostInfo, Sorting, Theme, User } from '../common/types.ts';
 import { LS_SORT_KEY } from '../common/constants.ts';
 import { defaultSort } from '../common/settings.ts';
 import { getItem } from '../common/local-storage.ts';
@@ -56,7 +56,6 @@ export interface CommentsState {
 export interface State {
   /** the reader, null when nobody is signed in */
   user: User | null;
-  bannedUsers: BlockedUser[];
   hiddenUsers: Record<User['id'], User>;
   theme: Theme;
   info: PostInfo;
@@ -75,7 +74,6 @@ export interface State {
 export function createState(): State {
   return {
     user: null,
-    bannedUsers: [],
     hiddenUsers: {},
     // remark.ts sets the document's before the first draw
     theme: 'light',
@@ -102,7 +100,7 @@ export function createState(): State {
 }
 
 /** T with no field, list or map in it assignable, down to the records, which stay as the server types them */
-type Shut<T> = T extends Comment | User | BlockedUser | PostInfo ? T
+type Shut<T> = T extends Comment | User | PostInfo ? T
   : T extends (infer U)[] ? readonly Shut<U>[]
   : T extends object ? { readonly [K in keyof T]: Shut<T[K]> }
   : T;

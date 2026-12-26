@@ -22,7 +22,7 @@ function provided(data: Comment) {
   return {
     editMode: active !== null && active.id === data.id ? active.state : CommentMode.None,
     user: state.user,
-    isUserBanned: data.user.block || state.bannedUsers.find((u) => u.id === data.user.id) !== undefined,
+    isUserBanned: data.user.block,
     post_info: state.info,
     collapsed,
     collapsedReplies: collapsed ? countReplies(state.comments.childComments, data.id) : 0,

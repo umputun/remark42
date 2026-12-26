@@ -9,13 +9,12 @@ import type { BlockDuration, BlockedUser, Theme, User } from '../common/types.ts
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
-import { ttlToTime } from '../utils/ttl-to-time.ts';
 import { reloadComments } from './comments.ts';
 import { patchAuthor, patchComments } from './comments-data.ts';
 import { noteReader } from './visits.ts';
 import { createReaderSync } from './reader-sync.ts';
 import { change, state } from './state.ts';
-import { addBlocked, addHidden, removeBlocked, removeHidden, setSubscribed } from './user-data.ts';
+import { addHidden, removeHidden, setSubscribed } from './user-data.ts';
 import { takeSignin } from './waiting-signins.ts';
 
 /**
@@ -106,25 +105,29 @@ export function setTheme(theme: Theme): void {
   });
 }
 
+/**
+ * the users blocked on the site, for the settings. The loaded comments say whether their author is blocked as it was
+ * when they were loaded, and someone else may have blocked or unblocked users since, so they are brought up to date
+ */
 export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
   const blocked = (await api.getBlocked()) || [];
+  const listed = new Set(blocked.map((user) => user.id));
   change((s) => {
-    s.bannedUsers = blocked;
+    const authors = Object.values(s.comments.allComments).map((comment) => comment.user);
+    const outdated = authors.filter((user) => Boolean(user.block) !== listed.has(user.id)).map((user) => user.id);
+    new Set(outdated).forEach((id) => patchAuthor(s.comments, id, { block: listed.has(id) }));
   });
   return blocked;
 }
 
-export async function blockUser(id: User['id'], name: string, ttl: BlockDuration): Promise<void> {
+export async function blockUser(id: User['id'], ttl: BlockDuration): Promise<void> {
   await api.blockUser(id, ttl);
-  change((s) => addBlocked(s, { id, name, time: ttlToTime(ttl) }));
+  change((s) => patchAuthor(s.comments, id, { block: true }));
 }
 
 export async function unblockUser(id: User['id']): Promise<void> {
   await api.unblockUser(id);
-  change((s) => {
-    removeBlocked(s, id);
-    patchAuthor(s.comments, id, { block: false });
-  });
+  change((s) => patchAuthor(s.comments, id, { block: false }));
 }
 
 export async function setVerifiedStatus(id: User['id'], verified: boolean): Promise<void> {

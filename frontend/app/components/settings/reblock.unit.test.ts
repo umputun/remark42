@@ -15,7 +15,10 @@ test('a temporary block is given back for the time it had left', () => {
 });
 
 test('a permanent block is given back as permanent', () => {
-  assert.deepEqual(reblock('2126-12-13T10:00:00Z', now), { ttl: 'permanently', until: null });
+  assert.deepEqual(reblock('2126-12-13T10:00:00Z', now), {
+    ttl: 'permanently',
+    until: new Date('2126-12-13T10:00:00Z'),
+  });
 });
 
 test('a block that ended meanwhile is given back for a minute', () => {
@@ -23,5 +26,5 @@ test('a block that ended meanwhile is given back for a minute', () => {
 });
 
 test('a time that cannot be read makes a permanent block, which the question names', () => {
-  assert.deepEqual(reblock('not a time', now), { ttl: 'permanently', until: null });
+  assert.deepEqual(reblock('not a time', now), { ttl: 'permanently', until: new Date('2126-12-13T10:00:00Z') });
 });

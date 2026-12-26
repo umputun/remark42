@@ -1,21 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { BlockedUser, User } from '../common/types.ts';
-
-import { addBlocked, addHidden, removeBlocked, removeHidden, setSubscribed } from './user-data.ts';
+// first, so the modules after it find a browser to read as they load
+import '../tests/browser-globals.ts';
+import type { User } from '../common/types.ts';
+import { createState } from './state.ts';
+import { addHidden, removeHidden, setSubscribed } from './user-data.ts';
 
 function person(id: string): User {
   return { id, name: id } as User;
 }
 
-function blocked(id: string): BlockedUser {
-  return { id, name: id, time: '' } as BlockedUser;
-}
-
-/** the part of the state these functions change */
-function lists(part: { user?: User | null; bannedUsers?: BlockedUser[]; hiddenUsers?: Record<string, User> } = {}) {
-  return { user: null, bannedUsers: [], hiddenUsers: {}, ...part };
+/** a state with the part these functions change */
+function lists(part: { user?: User | null; hiddenUsers?: Record<string, User> } = {}) {
+  return { ...createState(), ...part };
 }
 
 describe('the reader', () => {
@@ -80,60 +78,6 @@ describe('the reader', () => {
 
     assert.notEqual(s.user, someone);
     assert.equal(someone.email_subscription, undefined);
-  });
-});
-
-describe('blocked users', () => {
-  it('puts a newly banned user at the front', () => {
-    const s = lists({ bannedUsers: [blocked('a')] });
-
-    addBlocked(s, blocked('b'));
-
-    assert.deepEqual(
-      s.bannedUsers.map((u) => u.id),
-      ['b', 'a'],
-    );
-  });
-
-  // the same reference, not merely an equal list: the panels re-render on identity
-  it('does not list an already banned user twice', () => {
-    const list = [blocked('a')];
-    const s = lists({ bannedUsers: list });
-
-    addBlocked(s, blocked('a'));
-
-    assert.equal(s.bannedUsers, list);
-  });
-
-  it('removes an unbanned user', () => {
-    const s = lists({ bannedUsers: [blocked('a'), blocked('b'), blocked('c')] });
-
-    removeBlocked(s, 'b');
-
-    assert.deepEqual(
-      s.bannedUsers.map((u) => u.id),
-      ['a', 'c'],
-    );
-  });
-
-  it('keeps the same list when unbanning someone who was not banned', () => {
-    const list = [blocked('a')];
-    const s = lists({ bannedUsers: list });
-
-    removeBlocked(s, 'zzz');
-
-    assert.equal(s.bannedUsers, list);
-  });
-
-  it('leaves the previous list untouched', () => {
-    const list = [blocked('a')];
-
-    addBlocked(lists({ bannedUsers: list }), blocked('b'));
-    removeBlocked(lists({ bannedUsers: list }), 'a');
-    assert.deepEqual(
-      list.map((u) => u.id),
-      ['a'],
-    );
   });
 });
 
