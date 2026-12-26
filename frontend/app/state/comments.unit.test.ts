@@ -23,7 +23,7 @@ Object.assign(globalThis, { document: { cookie: '' } });
 let hold: Promise<void> = Promise.resolve();
 const jsonInit = { headers: { 'Content-Type': 'application/json' } };
 /** what the next request is answered with, and what it was sent with */
-let answer: (url: string, init: RequestInit) => Response = () => new Response('{}', jsonInit);
+let answer: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response('{}', jsonInit);
 let sent: { url: string; init: RequestInit } | undefined;
 
 const json = (body: unknown) => () => new Response(JSON.stringify(body), jsonInit);
@@ -247,6 +247,52 @@ describe('the post count', () => {
     answer = json({});
     await removeComment('e2');
     assert.equal(state.info.count, 3);
+  });
+
+  // the count of such a load is from before the removal or from after it, and nothing in the thread tells which.
+  // Here another comment was published meanwhile, so the count from after the removal is the one the page had
+  for (const [when, brought] of [['before', 5], ['after', 4]] as const) {
+    it(`takes the server's count when a load made ${when} the removal answers before it`, async () => {
+      change((s) => {
+        insertComment(s.comments, comment('d1'));
+        s.user = { id: 'admin', name: 'admin', admin: true } as typeof s.user;
+      });
+      count(4);
+      const info = state.info;
+      let onServer = brought as number;
+      let release!: () => void;
+      const removal = new Promise<Response>((resolve) => {
+        release = () => resolve(json({})());
+      });
+      answer = (url) => url.includes('/find') ? json({ comments: [], info: { ...info, count: onServer } })() : removal;
+
+      const removed = removeComment('d1');
+      await reloadComments();
+      onServer = 4;
+      release();
+      await removed;
+
+      assert.equal(state.info.count, 4);
+    });
+  }
+
+  it('takes out two comments deleted at once without loading the thread again', async () => {
+    change((s) => {
+      insertComment(s.comments, comment('t1'));
+      insertComment(s.comments, comment('t2'));
+      s.user = { id: 'admin', name: 'admin', admin: true } as typeof s.user;
+    });
+    count(5);
+    const urls: string[] = [];
+    answer = (url) => {
+      urls.push(url);
+      return json({})();
+    };
+
+    await Promise.all([removeComment('t1'), removeComment('t2')]);
+
+    assert.equal(state.info.count, 3);
+    assert.equal(urls.length, 2, 'only the removals are asked for');
   });
 
   it('counts a held comment once it is approved', async () => {

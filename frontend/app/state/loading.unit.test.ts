@@ -304,7 +304,7 @@ describe('a thread loaded in pages', () => {
   // `count` is the server's count of the thread's comments that are not deleted
   const tree = (
     nodes: Node[],
-    page: { count_left?: number; last_comment?: string; count?: number } = {},
+    page: { count_left?: number; last_comment?: string; count?: number; read_only?: boolean } = {},
     pinned?: Comment[],
   ) => ({ comments: nodes, info: { url: 'https://example.com/post', count: 0, ...page }, pinned }) as Tree;
   const offsets = (calls: Array<[Sorting, Params]>) => calls.filter(([, p]) => p?.offsetId);
@@ -746,6 +746,26 @@ describe('a thread loaded in pages', () => {
       ['-active', { limit: 0, offsetId: 'c2' }],
     ]);
     assert.deepEqual(comments().topComments, ['c1', 'c2', 'c3', 'c4']);
+  });
+
+  it('keeps the count that the reader changed while a page was on its way', async () => {
+    const { request, loading, state, comments } = setup();
+    request.resolveOnce(tree([node('c1'), node('c2')], { count_left: 1, last_comment: 'c2', count: 3 }));
+    await loading.fetchComments();
+    const page = deferred<Tree>();
+    request.returnOnce(page.promise);
+
+    const more = loading.loadMoreComments();
+    await until(() => request.calls.length === 2, 'the page was requested');
+    replaceComment(comments(), comment('c1', { delete: true }));
+    state.info = { ...state.info, count: 2 };
+    // an admin closed the post meanwhile, which the page tells
+    page.resolve(tree([node('c3')], { last_comment: 'c3', count: 3, read_only: true }));
+    await more;
+
+    assert.equal(state.info.count, 2);
+    assert.equal(state.info.read_only, true);
+    assert.deepEqual(comments().topComments, ['c1', 'c2', 'c3']);
   });
 
   it('loads the whole rest of the thread when asked for it', async () => {
