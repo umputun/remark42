@@ -752,6 +752,37 @@ func TestComment_BlockedAuthorCannotPost(t *testing.T) {
 	waitVisible(t, authorFrame.Locator("text=blocked").First())
 }
 
+// TestComment_BlockedAuthorIsOfferedNoEdit covers a commenter blocked while the edit window is open: the server takes no
+// edit from them and still lets them delete the comment, so Edit goes with the next load and Delete stays
+func TestComment_BlockedAuthorIsOfferedNoEdit(t *testing.T) {
+	t.Parallel()
+
+	text := "no edit once blocked " + runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("noedit"))
+	postComment(t, authorFrame, text)
+	waitVisible(t, actions(authorFrame, text).Locator(`button:has-text("Edit")`))
+
+	admin := newPage(t)
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	adminFrame := openURL(t, admin, threadURL(t))
+	signInDev(t, admin, adminFrame)
+	moderation := actions(adminFrame, text)
+	_, err := moderation.Locator("select").SelectOption(playwright.SelectOptionValues{Values: &[]string{"1440m"}})
+	require.NoError(t, err)
+	waitVisible(t, moderation.Locator(`button:has-text("Unblock")`))
+
+	setSort(t, authorFrame, sortOldestFirst)
+	// the badge of a blocked author, which only the thread as loaded again shows
+	waitVisible(t, comment(authorFrame, text).Locator(".comment-status"))
+	own := actions(authorFrame, text)
+	waitVisible(t, own.Locator(`button:has-text("Delete")`))
+	edits, err := own.Locator(`button:has-text("Edit")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, edits, "a blocked commenter is offered an edit the server refuses")
+}
+
 // TestComment_BlockAfterUnblockReachesTheSameUser covers changing the length of a block, which a
 // moderator does by taking the block back and blocking again from the same comment. Unblock
 // rewrites the author on that user's comments in the page, and the next block is sent for
