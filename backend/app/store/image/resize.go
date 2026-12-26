@@ -125,6 +125,9 @@ func resize(data []byte, limitW, limitH int) []byte {
 	if limitW <= 0 || limitH <= 0 || (shownW <= limitW && shownH <= limitH) {
 		return data // the original keeps its EXIF, so it is shown turned as before
 	}
+	if src.Bounds().Empty() {
+		return data // the first frame of a gif can be empty, and the frames after it are not decoded
+	}
 
 	// scaled as stored to the size it is shown at, turned by a quarter when the orientation does, and then turned
 	// upright, which is cheap at the new size. The size is the decoded picture's, as a gif's first frame can be
@@ -134,12 +137,18 @@ func resize(data []byte, limitW, limitH int) []byte {
 		w, h = h, w
 	}
 	newW, newH := getProportionalSizes(w, h, limitW, limitH)
+	scaler := draw.Interpolator(draw.CatmullRom)
+	if newW == 0 || newH == 0 {
+		// thinner than a pixel at the new size: it keeps one, and a simpler filter limits the memory scaling takes
+		newW, newH = max(newW, 1), max(newH, 1)
+		scaler = draw.ApproxBiLinear
+	}
 	if orientation >= 5 {
 		newW, newH = newH, newW
 	}
 	large = true // scaling can take more memory than the picture itself
 	m := image.NewRGBA(image.Rect(0, 0, newW, newH))
-	draw.CatmullRom.Scale(m, m.Bounds(), src, src.Bounds(), draw.Src, nil)
+	scaler.Scale(m, m.Bounds(), src, src.Bounds(), draw.Src, nil)
 	m = orient(m, orientation)
 
 	var out bytes.Buffer
@@ -259,7 +268,7 @@ func jpegScans(data []byte) (scans int) {
 	return scans
 }
 
-// getProportionalSizes returns width and height resized by both dimensions proportionally
+// getProportionalSizes returns width and height resized by both dimensions proportionally, 0 for a side below one pixel
 func getProportionalSizes(srcW, srcH, limitW, limitH int) (resW, resH int) {
 	if srcW <= limitW && srcH <= limitH {
 		return srcW, srcH
@@ -271,7 +280,7 @@ func getProportionalSizes(srcW, srcH, limitW, limitH int) (resW, resH int) {
 	ratioH := float64(srcH) / float64(limitH)
 	propW := float64(srcW) / ratioH
 
-	if int(propH) > limitH {
+	if propH >= float64(limitH)+1 { // as a float, since an int of a 32-bit build can be too small for it
 		return int(propW), limitH
 	}
 
