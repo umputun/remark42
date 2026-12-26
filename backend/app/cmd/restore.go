@@ -49,7 +49,8 @@ func (rc *RestoreCommand) Execute(args []string) error {
 }
 
 // newestBackup returns the day's backup to restore when no file is given: fname if it exists, as "backup -f" can write
-// such a name, or else the newest of the files "backup" writes that day, which have the time after the date
+// such a name, or else the newest of the files "backup" writes that day, which have the time after the date. Other names
+// "backup -f" can write don't tell when they were made
 func newestBackup(fname string) (string, error) {
 	if _, err := os.Stat(fname); err == nil {
 		return fname, nil
@@ -60,7 +61,11 @@ func newestBackup(fname string) (string, error) {
 		return "", fmt.Errorf("can't look for a backup in %s: %w", dir, err)
 	}
 	for i := len(files) - 1; i >= 0; i-- { // sorted by name, so by time
-		if name := files[i].Name(); strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".gz") {
+		name := files[i].Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".gz") {
+			continue
+		}
+		if _, err := time.Parse("150405", strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".gz")); err == nil {
 			return filepath.Join(dir, name), nil
 		}
 	}

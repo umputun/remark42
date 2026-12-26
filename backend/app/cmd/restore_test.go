@@ -48,6 +48,10 @@ func TestRestore_ExecuteWithoutFile(t *testing.T) {
 			"userbackup-remark-" + today + "T090000.gz", "userbackup-remark-" + today + "T101500.gz",
 			"userbackup-remark-20200101T235959.gz", "userbackup-remark2-" + today + "T230000.gz",
 			"userbackup-remark-" + today + "T230000.gz.1-abc.tmp"}},
+		{name: "a name given by hand is not a time", want: "userbackup-remark-" + today + "T154500.gz", files: []string{
+			"userbackup-remark-" + today + "Tmorning.gz", "userbackup-remark-" + today + "T154500.gz",
+			"userbackup-remark-" + today + "T235959-old.gz"}},
+		{name: "only a name given by hand", files: []string{"userbackup-remark-" + today + "Tmorning.gz"}},
 		{name: "named by the date", want: "userbackup-remark-" + today + ".gz", files: []string{
 			"userbackup-remark-" + today + ".gz", "userbackup-remark-" + today + "T101500.gz"}},
 		{name: "none of the day", files: []string{"userbackup-remark-20200101T235959.gz"}},
