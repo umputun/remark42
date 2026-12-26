@@ -3,6 +3,7 @@ package migrator
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -443,6 +445,34 @@ func TestNative_ImportMalformedStream(t *testing.T) {
 				require.ErrorIs(t, CheckNativeBackup(strings.NewReader(inp), "radio-t"), ErrBackupDamaged)
 			})
 		}
+	}
+}
+
+// only the header and the first comment are read, so a caller with a stream doesn't wait for its end
+func TestCheckNativeSite(t *testing.T) {
+	const comment = `{"id":"c1","locator":{"site":"radio-t","url":"https://radio-t.com"}}` + "\n"
+	const header = `{"version":1,"site":"radio-t","users":[],"posts":[]}` + "\n"
+	tbl := []struct {
+		name, inp string
+		err       error
+	}{
+		{name: "site in the header", inp: header + comment},
+		{name: "site in the first comment", inp: `{"version":1,"users":[],"posts":[]}` + "\n" + comment},
+		{name: "another site", inp: `{"version":1,"site":"other","users":[],"posts":[]}` + "\n" + comment, err: ErrSiteMismatch},
+		{name: "no site", inp: `{"version":1,"users":[],"posts":[]}` + "\n" + `{"id":"c1"}` + "\n", err: ErrSiteUnknown},
+		{name: "another format", inp: `{"version":1,"comments":[]}` + "\n", err: ErrNotNativeBackup},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckNativeSite(strings.NewReader(tt.inp), "radio-t")
+			if tt.err != nil {
+				require.ErrorIs(t, err, tt.err)
+				return
+			}
+			require.NoError(t, err)
+			rest := iotest.ErrReader(errors.New("read past the first comment"))
+			require.NoError(t, CheckNativeSite(io.MultiReader(strings.NewReader(tt.inp), rest), "radio-t"))
+		})
 	}
 }
 

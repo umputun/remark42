@@ -1572,3 +1572,14 @@ func TestRest_PanicInTheRequestLog(t *testing.T) {
 		})
 	}
 }
+
+// the widget cuts the text to the limit it is sent, so it has to be the one comments are checked against
+func TestRest_ConfigCommentSizeLimit(t *testing.T) {
+	for size, want := range map[int]float64{4000: 4000, 0: 2048, -1: 2048} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			ts, _ := startupT(t, func(srv *Rest) { srv.DataService.MaxCommentSize = size })
+			j := callJSON[R.JSON](t, http.MethodGet, ts.URL+"/api/v1/config?site=remark42", "", "")
+			assert.InDelta(t, want, j["max_comment_size"], 0)
+		})
+	}
+}

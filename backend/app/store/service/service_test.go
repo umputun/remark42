@@ -1423,6 +1423,17 @@ func TestService_ValidateComment(t *testing.T) {
 	}
 }
 
+func TestService_CommentSizeLimit(t *testing.T) {
+	for size, want := range map[int]int{2000: 2000, 0: 2048, -1: 2048} {
+		b := DataStore{MaxCommentSize: size, AdminStore: admin.NewStaticKeyStore("secret 123")}
+		assert.Equal(t, want, b.CommentSizeLimit())
+		c := store.Comment{Orig: strings.Repeat("x", want), User: store.User{ID: "myid", Name: "name"}}
+		require.NoError(t, b.ValidateComment(&c), "size %d", size)
+		c.Orig += "x"
+		require.ErrorContains(t, b.ValidateComment(&c), "exceeded max allowed size", "size %d", size)
+	}
+}
+
 func TestService_Counts(t *testing.T) {
 	b := prepStoreEngine(t) // two comments for https://radio-t.com
 

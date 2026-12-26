@@ -728,7 +728,7 @@ func (s *Rest) configCtrl(w http.ResponseWriter, r *http.Request) {
 		EditDuration:          int(s.DataService.EditDuration.Seconds()),
 		AdminEdit:             s.DataService.AdminEdits,
 		MinCommentSize:        s.DataService.MinCommentSize,
-		MaxCommentSize:        s.DataService.MaxCommentSize,
+		MaxCommentSize:        s.DataService.CommentSizeLimit(),
 		Admins:                admins,
 		AdminEmail:            emails,
 		LowScore:              s.ScoreThresholds.Low,

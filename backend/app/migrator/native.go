@@ -248,6 +248,14 @@ func (h nativeHead) source() (string, error) {
 	return rec.Locator.SiteID, nil
 }
 
+// CheckNativeSite reads the start of a native backup from r, its header and first comment, and returns the error Import
+// would return for them: one wrapping ErrNotNativeBackup, ErrSiteMismatch or ErrSiteUnknown, as in CheckNativeBackup,
+// which reads the backup to its end and finds a damaged one as well
+func CheckNativeSite(r io.Reader, siteID string) error {
+	_, err := readNativeHead(json.NewDecoder(r), siteID)
+	return err
+}
+
 // CheckNativeBackup reads the whole native backup from r and returns the error Import would return before
 // changing anything: one wrapping ErrNotNativeBackup for input that is not a native backup, ErrSiteMismatch for a
 // backup made from a site other than siteID, ErrSiteUnknown for one whose header names no site and whose first
