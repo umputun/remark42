@@ -61,6 +61,8 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
   let threadLoaded = false;
   /** the order of the thread on screen, which a change of sort that fails goes back to */
   let sortOnScreen = comments.sort;
+  /** why a change of sort failed before any thread had loaded, told once a request made before it brings the thread */
+  let failedSort: unknown = null;
 
   /** how many comments to ask for from the start of the thread, measured as the request goes out; 0 asks for all */
   type Limit = () => number;
@@ -96,6 +98,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     threadRequests++;
     const preloaderRequest = withPreloader ? ++preloaderRequests : 0;
     if (withPreloader) {
+      failedSort = null;
       change((s) => {
         s.comments.isFetching = true;
         s.comments.loadError = null;
@@ -157,8 +160,13 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
           // an error status with the JSON body `null` is, and null here means no failure, so such a rejection
           // is kept as an error of its own
           const failure = err ?? new Error('the request failed without a reason');
-          if (!threadLoaded) s.comments.loadError = failure;
-          else if (s.comments.sort !== sortOnScreen) s.comments.sortError = failure;
+          const sortFailed = s.comments.sort !== sortOnScreen;
+          if (!threadLoaded) {
+            s.comments.loadError = failure;
+            if (sortFailed) failedSort = failure;
+          } else if (sortFailed) {
+            s.comments.sortError = failure;
+          }
           s.comments.sort = sortOnScreen;
         });
       }
@@ -173,6 +181,10 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     change((s) => {
       if (withPreloader) s.comments.isFetching = false;
       s.comments.loadError = null;
+      if (failedSort !== null) {
+        s.comments.sortError = failedSort;
+        failedSort = null;
+      }
       setThread(s.comments, data.comments, pinned);
       dropLiftedBlocks(s, data, blocked);
       s.comments.page = page;

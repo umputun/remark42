@@ -1179,7 +1179,7 @@ describe('a change of sort order', () => {
     assert.equal(comments().sortError, null);
   });
 
-  it('shows the first page when the change made while it was on its way fails', async () => {
+  it('shows the first page, and why the order is not the chosen one, when the change made while it was on its way fails', async () => {
     for (const failsFirst of [true, false]) {
       const { comments, sortBy, response, first, firstAnswer, order, settle } = await opened(false);
       const sorted = response();
@@ -1196,6 +1196,7 @@ describe('a change of sort order', () => {
       assert.equal(comments().sort, order);
       assert.deepEqual(comments().topComments, ['first page']);
       assert.equal(comments().loadError, null);
+      assert.equal(comments().sortError, failure);
       assert.equal(comments().isFetching, false);
     }
   });
@@ -1219,6 +1220,7 @@ describe('a change of sort order', () => {
       assert.equal(comments().sort, order);
       assert.deepEqual(comments().topComments, ['first page']);
       assert.equal(comments().loadError, null);
+      assert.equal(comments().sortError, failure);
     }
   });
 
@@ -1283,6 +1285,22 @@ describe('a change of sort order', () => {
     await Promise.allSettled([first, sort]);
 
     assert.equal(comments().loadError, failure);
+    assert.equal(comments().sortError, null);
+  });
+
+  it('says nothing of a failed change once the thread is asked for again, as Retry does', async () => {
+    const { request, loading, comments, sortBy, response, first, firstAnswer } = await opened(false);
+    const sorted = response();
+    const sort = sortBy('+time');
+    sorted.reject(failure);
+    await assert.rejects(sort, /no answer/);
+    request.resolveOnce(tree('retried'));
+
+    await loading.fetchComments();
+    firstAnswer.resolve(tree('first page'));
+    await first;
+
+    assert.deepEqual(comments().topComments, ['retried']);
     assert.equal(comments().sortError, null);
   });
 
