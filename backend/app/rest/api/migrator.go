@@ -160,7 +160,7 @@ func (m *Migrator) exportCtrl(w http.ResponseWriter, r *http.Request) {
 	siteID := r.URL.Query().Get("site")
 	done, ok := m.tryStartExport(siteID)
 	if !ok {
-		rest.SendErrorJSONFromHelper(w, r, http.StatusConflict, fmt.Errorf("import or remap in progress"),
+		rest.SendErrorJSON(w, r, http.StatusConflict, fmt.Errorf("import or remap in progress"),
 			"export rejected, retry once the import or remap of the site ends", rest.ErrActionRejected)
 		return
 	}

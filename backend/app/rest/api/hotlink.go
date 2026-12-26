@@ -35,7 +35,7 @@ func refuseHotlinks(on bool, remarkURL string, allowedHosts []string) func(http.
 			if host, ok := hotlinkHost(r.Header.Get("Referer"), hosts); ok {
 				log.Printf("[DEBUG] refused picture %s to a page on %s", r.URL.Path, host)
 				w.Header().Set("Cache-Control", "no-store")
-				rest.SendErrorJSONFromHelper(w, r, http.StatusForbidden, fmt.Errorf("referer %s not allowed", host),
+				rest.SendErrorJSON(w, r, http.StatusForbidden, fmt.Errorf("referer %s not allowed", host),
 					"picture refused to a page of another site", rest.ErrActionRejected)
 				return
 			}
