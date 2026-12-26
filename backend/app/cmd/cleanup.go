@@ -170,19 +170,29 @@ func (cc *CleanupCommand) postsInRange(ctx context.Context, fromS, toS string) (
 // without a limit with only its default page, the example memory store with 1000 posts, so the limit is explicit
 const listPostsPage = 1000
 
-// get all posts via GET /list?site=siteID&limit=1000&skip=N, a page at a time until a page comes back short
+// get all posts via GET /list?site=siteID&limit=1000&skip=N, a page at a time until a page brings no new post, as
+// an engine may return fewer posts than asked for or ignore skip
 func (cc *CleanupCommand) listPosts(ctx context.Context) ([]store.PostInfo, error) {
-	list := []store.PostInfo{}
-	for {
-		listURL := fmt.Sprintf("%s/api/v1/list?site=%s&limit=%d&skip=%d", cc.RemarkURL, url.QueryEscape(cc.Site), listPostsPage, len(list))
+	list, seen := []store.PostInfo{}, map[string]bool{}
+	for skip := 0; ; {
+		listURL := fmt.Sprintf("%s/api/v1/list?site=%s&limit=%d&skip=%d", cc.RemarkURL, url.QueryEscape(cc.Site), listPostsPage, skip)
 		page := []store.PostInfo{}
 		if err := cc.getJSON(ctx, listURL, &page); err != nil {
 			return nil, fmt.Errorf("can't get list of posts for site %s: %w", cc.Site, err)
 		}
-		list = append(list, page...)
-		if len(page) < listPostsPage {
+		added := 0
+		for _, post := range page {
+			if seen[post.URL] {
+				continue
+			}
+			seen[post.URL] = true
+			added++
+			list = append(list, post)
+		}
+		if added == 0 {
 			return list, nil
 		}
+		skip += len(page)
 	}
 }
 

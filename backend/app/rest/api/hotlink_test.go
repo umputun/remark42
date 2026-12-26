@@ -96,8 +96,10 @@ func TestRest_PictureHotlinks(t *testing.T) {
 			assert.Equal(t, http.StatusOK, status, "referer %q", referer)
 			assert.Contains(t, hdr.Values("Vary"), "Referer", "a cache keeps the answers to different referers apart")
 		}
+		logs := captureLog(t)
 		status, hdr := load(t, ts, id, "https://forum.example.net/thread")
 		assert.Equal(t, http.StatusForbidden, status)
+		assert.Contains(t, logs.String(), "[rest/api/hotlink.go:", "the line of the refusal is logged")
 		status, _ = load(t, ts, id, "https://remark42.com/post")
 		assert.Equal(t, http.StatusForbidden, status, "a page on another host of the same domain is another site's")
 		assert.Equal(t, "no-store", hdr.Get("Cache-Control"))

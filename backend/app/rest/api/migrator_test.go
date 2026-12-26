@@ -1134,6 +1134,7 @@ func TestMigrator_ImportRefusesWhatWouldClearTheSite(t *testing.T) {
 
 func TestMigrator_ExportAndImportExcludeEachOther(t *testing.T) {
 	ts, release := startupWithGatedImport(t)
+	logs := captureLog(t)
 	body := `{"version":1,"site":"remark42","users":[],"posts":[]}` + "\n" +
 		`{"id":"c1","locator":{"site":"remark42","url":"https://radio-t.com/blah1"},"time":"2018-04-30T01:37:00Z"}`
 	_, code := call(t, http.MethodPost, ts.URL+"/api/v1/admin/import?site=remark42", body, adminPasswd)
@@ -1142,6 +1143,7 @@ func TestMigrator_ExportAndImportExcludeEachOther(t *testing.T) {
 	res, code := call(t, http.MethodGet, ts.URL+"/api/v1/admin/export?site=remark42&mode=file", "", adminPasswd)
 	assert.Equal(t, http.StatusConflict, code, "no export of a site an import is replacing")
 	assert.Contains(t, res, "import or remap in progress")
+	assert.Contains(t, logs.String(), " api.(*Migrator).exportCtrl]", "the line of the refusal is logged")
 	release()
 	waitForMigrationCompletion(t, ts)
 	_, code = call(t, http.MethodGet, ts.URL+"/api/v1/admin/export?site=remark42&mode=file", "", adminPasswd)
