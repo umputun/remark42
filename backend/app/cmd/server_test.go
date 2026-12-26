@@ -97,7 +97,7 @@ func TestServerApp(t *testing.T) {
 	body, _ = io.ReadAll(resp.Body)
 	t.Log(string(body))
 
-	email, err := app.dataService.AdminStore.Email("")
+	email, err := app.restSrv.DataService.AdminStore.Email("")
 	assert.NoError(t, err)
 	assert.Equal(t, "admin@demo.remark42.com", email, "default admin email")
 }
@@ -126,7 +126,7 @@ func TestServerApp_DevMode(t *testing.T) {
 
 func TestServerApp_ImportersStoreAvatars(t *testing.T) {
 	app := startServerApp(t, nil)
-	proxy := app.authenticator.AvatarProxy()
+	proxy := app.restSrv.Authenticator.AvatarProxy()
 	require.NotNil(t, proxy)
 	disqus, ok := app.restSrv.Migrator.DisqusImporter.(*migrator.Disqus)
 	require.True(t, ok)
@@ -1541,7 +1541,7 @@ func TestServerApp_PictureShownOnAnotherSite(t *testing.T) {
 	})
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, stdimage.NewRGBA(stdimage.Rect(0, 0, 4, 4))))
-	picture, err := app.imageService.Save("user1", &buf)
+	picture, err := app.restSrv.ImageService.Save("user1", &buf)
 	require.NoError(t, err)
 
 	ids := map[string]string{}
@@ -1549,17 +1549,17 @@ func TestServerApp_PictureShownOnAnotherSite(t *testing.T) {
 		return store.Locator{SiteID: site, URL: "https://" + site + ".example.com/post"}
 	}
 	for _, site := range app.Sites {
-		ids[site], err = app.dataService.Create(store.Comment{Locator: locator(site), User: store.User{ID: "user1", Name: "user 1"},
-			PostTitle: "post", Text: `<img src="` + app.imageService.ImageAPI + picture + `"/>`})
+		ids[site], err = app.restSrv.DataService.Create(store.Comment{Locator: locator(site), User: store.User{ID: "user1", Name: "user 1"},
+			PostTitle: "post", Text: `<img src="` + app.restSrv.ImageService.ImageAPI + picture + `"/>`})
 		require.NoError(t, err)
 	}
 
-	require.NoError(t, app.dataService.Delete(locator("first"), ids["first"], store.SoftDelete))
-	_, err = app.imageService.Load(picture)
+	require.NoError(t, app.restSrv.DataService.Delete(locator("first"), ids["first"], store.SoftDelete))
+	_, err = app.restSrv.ImageService.Load(picture)
 	require.NoError(t, err, "the second site still shows the picture")
 
-	require.NoError(t, app.dataService.Delete(locator("second"), ids["second"], store.SoftDelete))
-	_, err = app.imageService.Load(picture)
+	require.NoError(t, app.restSrv.DataService.Delete(locator("second"), ids["second"], store.SoftDelete))
+	_, err = app.restSrv.ImageService.Load(picture)
 	require.Error(t, err, "no site shows the picture any more")
 }
 

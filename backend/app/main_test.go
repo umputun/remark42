@@ -140,9 +140,6 @@ func TestMain(m *testing.M) {
 	// both ignores are for leaks which are detected locally
 	goleak.VerifyTestMain(
 		m,
-		// the shutdown goroutine in serverApp.run is not joined by Wait, and Rest.Shutdown gives
-		// httpServer.Shutdown a second, which can outlast goleak's retry budget on a loaded runner
-		goleak.IgnoreTopFunction("net/http.(*Server).Shutdown"),
 		goleak.IgnoreTopFunction("github.com/umputun/remark42/backend/app.init.0.func1"),
 		// this will be fixed in https://github.com/hashicorp/golang-lru/issues/159
 		goleak.IgnoreTopFunction("github.com/hashicorp/golang-lru/v2/expirable.NewLRU[...].func1"),

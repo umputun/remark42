@@ -465,9 +465,9 @@ func TestServerApp_BlockEndsSessionWithExpiredToken(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, "expired token of a user who is not blocked is refreshed, %s", body)
 	status, body = getUser("id-1", refreshedBefore)
 	require.Equal(t, http.StatusOK, status, "and once more, from the refresh cache, %s", body)
-	_, cached := app.authRefreshCache.Get(refreshedBefore)
+	_, cached := app.restSrv.Authenticator.Middleware().RefreshCache.Get(refreshedBefore)
 	require.True(t, cached, "the refresh of the first cookie is cached")
-	_, cached = app.authRefreshCache.Get(neverRefreshed)
+	_, cached = app.restSrv.Authenticator.Middleware().RefreshCache.Get(neverRefreshed)
 	require.False(t, cached, "the second cookie has not been refreshed")
 
 	req, err := http.NewRequest(http.MethodPut,
@@ -1053,7 +1053,7 @@ func TestServerCommand_servesAudience(t *testing.T) {
 // fail on every send, so the provider is not offered
 func TestServerApp_EmailLoginNeedsSender(t *testing.T) {
 	hasEmail := func(app *serverApp) bool {
-		for _, p := range app.authenticator.Providers() {
+		for _, p := range app.restSrv.Authenticator.Providers() {
 			if p.Name() == "email" {
 				return true
 			}
