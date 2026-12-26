@@ -324,19 +324,20 @@ export function mountSubscriptionOffer(
     const busy = loading || starting;
     const parts: Node[] = [];
     if (telegram) {
-      const linkProps = { bot: telegram.bot, token: telegram.token, errorMessage: error, onSubmit: checkTelegram };
+      // a Check, or a new link for an expired one, on its way keeps the link and its button, where the keyboard is
+      const linkProps = {
+        bot: telegram.bot,
+        token: telegram.token,
+        errorMessage: error,
+        busy,
+        onSubmit: checkTelegram,
+      };
       if (link) {
         link.update(linkProps);
       } else {
         link = telegramLink(linkProps);
       }
-      // a Check, or a new link for an expired one, on its way keeps the link and its button, where the keyboard is
-      const nodes = link.nodes();
-      const check = nodes.find((node): node is HTMLButtonElement => node instanceof HTMLButtonElement);
-      if (check) {
-        setUnavailable(check, busy);
-      }
-      parts.push(...nodes);
+      parts.push(...link.nodes());
     }
     placeChildren(telegramBox, [...parts, ...(busy ? [preloader] : []), ...(telegram ? [] : errorShown())]);
     // the way back to the offer, from where a failed or expired link is asked for again
