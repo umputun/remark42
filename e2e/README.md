@@ -50,16 +50,18 @@ make e2e-cover
 ```
 
 Reports what the suite reaches in the backend. The backend runs in a container instead of in the
-test process, so `go test -cover` sees nothing. `compose-e2e-coverage.yml` overlays the stack with
-a `COVERAGE` argument that instruments the binary, and `e2e/coverage.sh` runs the suite and reports
-the result. The widget is not measured.
+test process, so `go test -cover` sees nothing. `e2e/coverage.sh` overlays the stack with a
+`COVERAGE` argument that instruments the binary, runs the suite and reports the result. The widget
+is not measured.
 
 The backend is built with `go build -cover` and mounts a profile directory per instance. The
 profiles are merged into `e2e/coverage/e2e.cov` and the total printed.
 
-The overlay is a separate file because a bind mount in the short form creates its host path when
-it is missing. Carried in `compose-e2e-test.yml`, it would have an ordinary `make e2e` create
-`e2e/coverage` itself, owned by whatever the daemon runs as. A plain run leaves no trace of
+The script writes the overlay to `e2e/coverage/compose.yml`, for every service of
+`compose-e2e-test.yml` whose name starts with `remark42`, so a new instance is measured without
+being listed anywhere else. It is a separate file because a bind mount in the short form creates its
+host path when it is missing. Carried in `compose-e2e-test.yml`, it would have an ordinary `make e2e`
+create `e2e/coverage` itself, owned by whatever the daemon runs as. A plain run leaves no trace of
 coverage, and `compose-e2e-test.yml` is what a plain run uses.
 
 Three ways this could report nothing and still look like a result, so each one fails instead:
@@ -108,7 +110,7 @@ A failing test also logs whatever the browser wrote to its console, which is whe
 
 The suite refuses a running stack that was not brought up from the sources under test. Every checkout builds the image tag the compose file names, so a stack from another worktree, or from this one before an edit, answers on these ports and passes every readiness probe while serving code nobody is looking at.
 
-`e2e/stamp.sh` digests the content of `backend`, `frontend`, `Dockerfile`, `docker-init.sh`, `.dockerignore`, the two e2e compose files, `e2e/telegramstub` and `e2e/oauthstub`, which are the other two images compose builds from sources here; compose puts it in the container's environment and the suite reads it back. It digests content and not `HEAD`, so a commit touching only the suite does not invalidate a stack. `make e2e-up` stamps the same way, so a stack started by hand is accepted. On a mismatch the failure says to run `make e2e-down`.
+`e2e/stamp.sh` digests the content of `backend`, `frontend`, `Dockerfile`, `docker-init.sh`, `.dockerignore`, `compose-e2e-test.yml`, `e2e/telegramstub` and `e2e/oauthstub`, which are the other two images compose builds from sources here; compose puts it in the container's environment and the suite reads it back. It digests content and not `HEAD`, so a commit touching only the suite does not invalidate a stack. `make e2e-up` stamps the same way, so a stack started by hand is accepted. On a mismatch the failure says to run `make e2e-down`.
 
 Before pushing, `cd e2e && go vet -tags=e2e ./...` and `golangci-lint run --build-tags=e2e --config ../backend/.golangci.yml`. CI runs both, and neither is covered by a plain `go vet ./...` because of the build tag.
 

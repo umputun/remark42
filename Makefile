@@ -48,8 +48,7 @@ e2e-ui:
 	cd e2e && E2E_HEADLESS=false E2E_KEEP=1 go test -tags=e2e -count 1 -parallel 4 -v -timeout 20m ./...
 
 # what the browser suite reaches in the backend, which the profile from `go test` cannot show: the
-# binary is instrumented at build time instead. compose-e2e-coverage.yml is the overlay that does
-# it, and it names the instrumented instances.
+# binary is instrumented at build time instead, in every remark42 instance of the stack
 e2e-cover:
 	./e2e/coverage.sh
 
