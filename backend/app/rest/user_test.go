@@ -23,19 +23,10 @@ func TestUser_GetUserInfo(t *testing.T) {
 }
 
 func TestUser_MustGetUserInfo(t *testing.T) {
-	defer func() {
-		if r := recover(); r != nil {
-			t.Log("recovered from panic")
-		}
-	}()
-
 	r, err := http.NewRequest("GET", "http://blah.com", http.NoBody)
 	assert.NoError(t, err)
-	_ = MustGetUserInfo(r)
-	assert.Fail(t, "should panic")
+	assert.Panics(t, func() { MustGetUserInfo(r) }, "no user info")
 
 	r = token.SetUserInfo(r, token.User{Name: "test", ID: "id"})
-	u := MustGetUserInfo(r)
-	assert.NoError(t, err)
-	assert.Equal(t, store.User{Name: "test", ID: "id"}, u)
+	assert.Equal(t, store.User{Name: "test", ID: "id"}, MustGetUserInfo(r))
 }
