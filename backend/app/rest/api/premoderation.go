@@ -123,56 +123,51 @@ func (p *Premoderator) IsAdmin(siteID string, user store.User) bool {
 	return p.store.AdminForSite(siteID, user)
 }
 
-// premoderateComment sets PendingApproval on the comment according to the active strategy.
-func (p *Premoderator) premoderateComment(comment store.Comment, user store.User) (store.Comment, error) {
-	// admin messages are approved by default
-	if p.IsAdmin(comment.Locator.SiteID, user) || p.store.IsVerified(comment.Locator.SiteID, comment.User.ID) {
-		comment.PendingApproval = false
-		return comment, nil
+// newCommentNeedsApproval reports whether a new comment must wait for approval
+func (p *Premoderator) newCommentNeedsApproval(comment store.Comment, user store.User) (bool, error) {
+	siteID := comment.Locator.SiteID
+	if p.IsAdmin(siteID, user) || p.store.IsVerified(siteID, comment.User.ID) {
+		return false, nil
 	}
 
-	// if previous comments were approved and the strategy is "first" approve other comments by default
 	switch p.strategy {
 	case PremoderationLinks:
 		if p.elsewhere(comment.Locator.URL) {
-			comment.PendingApproval = true
-			return comment, nil
+			return true, nil
 		}
-		hasLink, err := comment.ContainsLinks()
-		if err != nil {
-			return store.Comment{}, err
-		}
-		if !hasLink {
-			comment.PendingApproval = false
-			return comment, nil
-		}
-		trusted, err := p.trustedWithLinks(comment.Locator.SiteID, user.ID)
-		if err != nil {
-			return store.Comment{}, err
-		}
-		comment.PendingApproval = !trusted
-		return comment, nil
-
+		return p.linksNeedApproval(siteID, user.ID, comment)
 	case PremoderationFirst:
-		comment.PendingApproval = true
 		// read as a guest reads them, so the held comments of the user, which do not count here, take no room
 		prevComments, err := p.store.User(user.SiteID, user.ID, 100, 0, store.User{})
 		if err != nil {
-			return store.Comment{}, fmt.Errorf("error accessing user's comments: %s", err.Error())
+			return true, fmt.Errorf("error accessing user's comments: %s", err.Error())
 		}
-		// if there is a previously approved comment then approve the new comment
-		for _, pc := range prevComments {
-			if !pc.PendingApproval && !pc.Deleted {
-				comment.PendingApproval = false
-				return comment, nil
-			}
-		}
-	case PremoderationAll: // we need to approve every single comment
-		comment.PendingApproval = true
-	default: // if no premoderation is applied we mark new comments as approved
-		comment.PendingApproval = false
+		published := slices.ContainsFunc(prevComments, func(c store.Comment) bool {
+			return !c.PendingApproval && !c.Deleted
+		})
+		return !published, nil
+	case PremoderationAll:
+		return true, nil
+	default:
+		return false, nil
 	}
-	return comment, nil
+}
+
+// linksNeedApproval reports whether the comment must wait because it has a link and its author is not trusted with links.
+// The author's comments are read only when there is a link
+func (p *Premoderator) linksNeedApproval(siteID, userID string, comment store.Comment) (bool, error) {
+	hasLink, err := comment.ContainsLinks()
+	if err != nil {
+		return true, err
+	}
+	if !hasLink {
+		return false, nil
+	}
+	trusted, err := p.trustedWithLinks(siteID, userID)
+	if err != nil {
+		return true, err
+	}
+	return !trusted, nil
 }
 
 // trustedWithLinks reports whether the user has a published comment with a link on the site, one an admin
@@ -244,7 +239,7 @@ func (p Premoderator) ApproveComment(locator store.Locator, id string, approveSt
 	}
 }
 
-// UpdateNeedApproval returns the pendingApproval status for this comment update. Ex: false, means that pendingApproval should be false.
+// UpdateNeedApproval reports whether the comment must wait for approval after the edit.
 // An edit can hold a comment again but never releases a held one, as only an admin's approval does, and a
 // comment an admin rejected stays held whatever its new text is. currComment is the comment as stored, edited
 // the comment as the edit leaves it, with the signed-in editor as its user, whose admin status counts now
@@ -256,13 +251,8 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 
 	switch p.strategy {
 	case PremoderationAll:
-		// we always want to check what is being posted, unless the user saved the text they wrote unchanged,
-		// compared as written, as a change of case is a change too
-		if currComment.Orig == edited.Orig { // keep the status as is
-			return currComment.PendingApproval, nil
-		}
-		// else put it in pendingApproval
-		return true, nil
+		// compare the text as written, as a change of case is a change too
+		return currComment.PendingApproval || currComment.Orig != edited.Orig, nil
 	case PremoderationLinks:
 		// a held comment stays held whatever the edit does to its links
 		if currComment.PendingApproval {
@@ -278,18 +268,7 @@ func (p Premoderator) UpdateNeedApproval(currComment, edited store.Comment) (boo
 		if hadLinks {
 			return false, nil
 		}
-		hasLinks, err := edited.ContainsLinks()
-		if err != nil {
-			return true, err
-		}
-		if !hasLinks {
-			return false, nil
-		}
-		trusted, err := p.trustedWithLinks(siteID, edited.User.ID)
-		if err != nil {
-			return true, err
-		}
-		return !trusted, nil
+		return p.linksNeedApproval(siteID, edited.User.ID, edited)
 	default:
 		return currComment.PendingApproval, nil
 	}

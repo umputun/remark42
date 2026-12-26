@@ -170,12 +170,13 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	comment, err := s.premoderator.premoderateComment(comment, user)
+	pending, err := s.premoderator.newCommentNeedsApproval(comment, user)
 	if err != nil {
 		rest.SendErrorJSON(w, r, http.StatusInternalServerError, err, "error handling premoderation", rest.ErrPremoderationFailure)
 		return
 	}
-	comment.Released = !comment.PendingApproval // a comment published on arrival is announced now
+	comment.PendingApproval = pending
+	comment.Released = !pending // a comment published on arrival is announced now
 
 	id, err := s.dataService.Create(comment)
 	if errors.Is(err, service.ErrUserBlocked) { // the author got blocked during the title fetch in Create
