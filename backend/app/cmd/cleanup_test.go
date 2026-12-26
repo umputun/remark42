@@ -100,6 +100,29 @@ func TestCleanup_postsInRangeKeepsPostsWithoutTimes(t *testing.T) {
 	assert.Equal(t, "http://test.com/post", posts[0].URL)
 }
 
+// both days of a range are whole, midnight to midnight
+func TestCleanup_postsInRangeIncludesBothDays(t *testing.T) {
+	from, next := time.Date(2018, 12, 18, 0, 0, 0, 0, time.Local), time.Date(2018, 12, 20, 0, 0, 0, 0, time.Local)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/list", func(w http.ResponseWriter, _ *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode([]store.PostInfo{
+			{URL: "before", FirstTS: from.Add(-time.Nanosecond), LastTS: from},
+			{URL: "first moment", FirstTS: from, LastTS: from},
+			{URL: "last moment", FirstTS: from.Add(time.Hour), LastTS: next.Add(-time.Nanosecond)},
+			{URL: "after", FirstTS: from.Add(time.Hour), LastTS: next}}))
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	cmd := CleanupCommand{}
+	parseCmd(t, &cmd, ts.URL, "--site=remark", "--admin-passwd=secret")
+	posts, err := cmd.postsInRange(t.Context(), "20181218", "20181219")
+	require.NoError(t, err)
+	require.Len(t, posts, 2)
+	assert.Equal(t, "first moment", posts[0].URL)
+	assert.Equal(t, "last moment", posts[1].URL)
+}
+
 // TestCleanup_listPostsReadsAllPages checks the posts of a site with more posts than one request returns,
 // and more than the 10,000 the command once asked for, are all listed
 func TestCleanup_listPostsReadsAllPages(t *testing.T) {

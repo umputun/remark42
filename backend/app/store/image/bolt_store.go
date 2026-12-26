@@ -40,9 +40,15 @@ func NewBoltStorage(fileName string, options bolt.Options) (*Bolt, error) {
 		return nil
 	})
 	if err != nil {
+		_ = db.Close() // the file is locked while it is open
 		return nil, fmt.Errorf("failed to initialize boltdb db %q buckets: %w", fileName, err)
 	}
 	return &Bolt{db: db}, nil
+}
+
+// Close closes the database
+func (b *Bolt) Close() error {
+	return b.db.Close()
 }
 
 // Save saves image for given id to staging bucket in DB

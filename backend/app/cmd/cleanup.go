@@ -159,7 +159,7 @@ func (cc *CleanupCommand) postsInRange(ctx context.Context, fromS, toS string) (
 			filteredList = append(filteredList, postInfo)
 			continue
 		}
-		if postInfo.FirstTS.After(from) && postInfo.LastTS.Before(to.AddDate(0, 0, 1)) {
+		if !postInfo.FirstTS.Before(from) && postInfo.LastTS.Before(to.AddDate(0, 0, 1)) {
 			filteredList = append(filteredList, postInfo)
 		}
 	}

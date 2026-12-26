@@ -323,18 +323,21 @@ func TestServerApp_UnsubscribeTokenIsNotALogin(t *testing.T) {
 // TestServerApp_UnsubscribeLinkPerRecipient follows a reply notification from the notifier through the
 // mail sent to every subscriber up the thread to the unsubscribe link in it. A reply reaches the authors
 // of all the comments above it, so each mail's link must name its own recipient, or the handler finds
-// another user's address in it and refuses to unsubscribe anyone.
+// another user's address in it and refuses to unsubscribe anyone. The site id has a character that means
+// something else in an address, and the handler compares the site of the link with the one of its token.
 func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
+	const siteID = "news+eu"
 	smtpSrv := startSMTPCapture(t) // before the app, so it is closed after the app stops
 	app := startServerApp(t, func(o ServerCommand) ServerCommand {
 		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.port()
 		o.SMTP.Username, o.SMTP.Password = "", "" // the capture server offers no AUTH
 		o.Admin.Shared.Email = []string{"admin@example.org"}
+		o.Sites = []string{siteID}
 		return o
 	})
 
 	// thread a <- b <- c, the authors of a and b subscribed, c's reply is the one notified about
-	locator := store.Locator{SiteID: "remark", URL: "https://example.org/post"}
+	locator := store.Locator{SiteID: siteID, URL: "https://example.org/post"}
 	create := func(userID, parentID string) store.Comment {
 		id, err := app.dataService.Create(store.Comment{Locator: locator, ParentID: parentID, PostTitle: "post",
 			Text: "comment of " + userID, User: store.User{ID: userID, Name: userID}})
@@ -347,7 +350,7 @@ func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
 	b := create("email_b", a.ID)
 	c := create("email_c", b.ID)
 	for user, address := range map[string]string{"email_a": "a@example.org", "email_b": "b@example.org"} {
-		_, err := app.dataService.SetUserEmail("remark", user, address)
+		_, err := app.dataService.SetUserEmail(siteID, user, address)
 		require.NoError(t, err)
 	}
 
@@ -391,7 +394,7 @@ func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
 		return fmt.Sprintf("http://localhost:%d%s", app.Port, u.RequestURI())
 	}
 	email := func(user string) string {
-		address, err := app.dataService.GetUserEmail("remark", user)
+		address, err := app.dataService.GetUserEmail(siteID, user)
 		require.NoError(t, err)
 		return address
 	}

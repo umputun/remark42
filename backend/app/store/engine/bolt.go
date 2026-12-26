@@ -53,14 +53,20 @@ type BoltSite struct {
 }
 
 // NewBoltDB makes persistent boltdb-based store. For each site new boltdb file created
-func NewBoltDB(options bolt.Options, sites ...BoltSite) (*BoltDB, error) {
+func NewBoltDB(options bolt.Options, sites ...BoltSite) (_ *BoltDB, err error) {
 	log.Printf("[INFO] bolt store for sites %+v, options %+v", sites, options)
 	result := BoltDB{dbs: make(map[string]*bolt.DB)}
+	defer func() {
+		if err != nil {
+			_ = result.Close() // the files opened before the failure, each locked while it is open
+		}
+	}()
 	for _, site := range sites {
 		db, err := bolt.Open(site.FileName, 0o600, &options) //nolint:gocritic //octalLiteral is OK as FileMode
 		if err != nil {
 			return nil, fmt.Errorf("failed to make boltdb for %s: %w", site.FileName, err)
 		}
+		result.dbs[site.SiteID] = db
 
 		// make top-level buckets
 		topBuckets := []string{postsBucketName, lastBucketName, userBucketName, userDetailsBucketName,
@@ -77,8 +83,6 @@ func NewBoltDB(options bolt.Options, sites ...BoltSite) (*BoltDB, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to create top level bucket: %w", err)
 		}
-
-		result.dbs[site.SiteID] = db
 		log.Printf("[DEBUG] bolt store created for %s", site.SiteID)
 	}
 	return &result, nil

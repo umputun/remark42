@@ -312,7 +312,7 @@ func TestEmail_UnsubscribeLinkPerRecipient(t *testing.T) {
 		dest := &MockDest{id: 1}
 		s := NewService(dataStore, 1, dest)
 		s.Submit(Request{Comment: store.Comment{ID: "c", ParentID: "p4", User: store.User{ID: "u5"},
-			Locator: store.Locator{SiteID: "remark"}}})
+			Locator: store.Locator{SiteID: "news+eu&co"}}})
 		synctest.Wait()
 		s.Close()
 		require.Len(t, dest.Get(), 1)
@@ -332,7 +332,7 @@ func TestEmail_UnsubscribeLinkPerRecipient(t *testing.T) {
 		} {
 			msg, err := email.buildMessageFromRequest(req, address, false)
 			require.NoError(t, err)
-			link := "https://example.org/email/unsubscribe.html?site=remark&tkn=" + user + "::" + address
+			link := "https://example.org/email/unsubscribe.html?site=news%2Beu%26co&tkn=" + user + "::" + address
 			assert.Equal(t, link, msg.unsubscribeLink, "link in the header of the message to %s", address)
 			assert.Contains(t, msg.body, "Unsubscribe link: "+template.HTMLEscapeString(link),
 				"link in the text of the message to %s", address)
