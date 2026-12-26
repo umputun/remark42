@@ -70,7 +70,7 @@ Backend tests must never depend on how fast the machine is. CI runs them under `
 - **Close idle connections before shutting a test server down.** Clients built as `http.Client{Timeout: x}` share `http.DefaultTransport`, and `Shutdown` waits on their keep-alive connections until its own deadline expires.
 - **Keep the test timeout budgets aligned.** `Makefile`, `ci-backend.yml`, `release.yml` and the command above all use `-timeout=300s`; the wait helpers allow 30s per condition, so a shorter per-package budget turns a slow runner into a timeout panic instead of a readable failure.
 
-`chooseUnusedPort` and the server-start wait helpers are duplicated in `app`, `app/cmd`, `app/rest/api` and `_example/memory_store/server`. Nothing shares them today; keep the copies in step when changing one.
+Backend tests share `UnusedPort` and `WaitHTTP` in `app/internal/testserver`. Keep them in step with `chooseUnusedPort` and `waitForHTTPServerStart` in `_example/memory_store/server/rpc_test.go`, which belongs to a separate module. The TCP-only waits stay local to `app/cmd` and `app/rest/api`.
 
 ## Release Procedure
 

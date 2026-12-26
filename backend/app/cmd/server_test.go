@@ -17,14 +17,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/textproto"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +44,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/internal/testserver"
 	"github.com/umputun/remark42/backend/app/migrator"
 	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/service"
@@ -161,8 +160,8 @@ func TestServerApp_PremoderationLinksByDefault(t *testing.T) {
 func TestServerApp_WithSSL(t *testing.T) {
 	tmp := t.TempDir()
 	opts := ServerCommand{}
-	sslPort := chooseUnusedPort(t)
-	port := chooseUnusedPort(t)
+	sslPort := testserver.UnusedPort(t)
+	port := testserver.UnusedPort(t)
 	parseCmd(t, &opts, fmt.Sprintf("https://localhost:%d", sslPort), "--admin-passwd=password", "--port="+strconv.Itoa(port),
 		"--store.bolt.path="+tmp+"/xyz", "--backup="+tmp, "--avatar.type=bolt", "--avatar.bolt.file="+tmp+"/ava-test.db",
 		"--ssl.type=static", "--ssl.cert=testdata/cert.pem", "--ssl.key=testdata/key.pem",
@@ -173,8 +172,9 @@ func TestServerApp_WithSSL(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel() // this context is not the one createAppFromCmd registers for cleanup
 	go func() { _ = app.run(ctx) }()
+	defer app.Wait()
+	defer cancel()
 	waitForServerStart(t, sslPort, port) // the redirect check below uses the plain http port
 
 	client := http.Client{
@@ -205,15 +205,12 @@ func TestServerApp_WithSSL(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	assert.NoError(t, err)
 	assert.Equal(t, "pong", string(body))
-
-	cancel()
-	app.Wait()
 }
 
 func TestServerApp_WithRemote(t *testing.T) {
 	tmp := t.TempDir()
 	opts := ServerCommand{}
-	port := chooseUnusedPort(t)
+	port := testserver.UnusedPort(t)
 	parseCmd(t, &opts, "https://demo.remark42.com", "--admin-passwd=password", "--cache.type=none",
 		"--store.type=rpc", "--store.rpc.api=http://127.0.0.1",
 		"--port="+strconv.Itoa(port), "--avatar.fs.path="+tmp,
@@ -226,9 +223,10 @@ func TestServerApp_WithRemote(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel() // this context is not the one createAppFromCmd registers for cleanup
 	go func() { _ = app.run(ctx) }()
-	waitForHTTPServerStart(t, port)
+	defer app.Wait()
+	defer cancel()
+	testserver.WaitHTTP(t, port)
 
 	// send ping
 	resp, err := http.Get(fmt.Sprintf("http://localhost:%d/api/v1/ping", port))
@@ -239,9 +237,6 @@ func TestServerApp_WithRemote(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	assert.NoError(t, err)
 	assert.Equal(t, "pong", string(body))
-
-	cancel()
-	app.Wait()
 }
 
 func TestServerApp_Failed(t *testing.T) {
@@ -349,7 +344,7 @@ func TestServerApp_Shutdown(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() { errCh <- app.run(ctx) }()
 	defer cancel()
-	waitForHTTPServerStart(t, app.Port)
+	testserver.WaitHTTP(t, app.Port)
 	cancel()
 
 	select {
@@ -369,13 +364,13 @@ func TestServerApp_RunWaitsForHTTPShutdown(t *testing.T) {
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() { errCh <- app.run(ctx) }()
-	waitForHTTPServerStart(t, app.Port)
+	testserver.WaitHTTP(t, app.Port)
 
 	d := net.Dialer{}
 	conn, err := d.DialContext(t.Context(), "tcp", fmt.Sprintf("127.0.0.1:%d", app.Port))
 	require.NoError(t, err)
 	defer conn.Close()
-	waitForHTTPServerStart(t, app.Port) // the server accepts in order, so once a later request is answered it holds conn
+	testserver.WaitHTTP(t, app.Port) // the server accepts in order, so once a later request is answered it holds conn
 	cancel()
 
 	select {
@@ -419,7 +414,7 @@ func TestServerApp_ShutdownStopsExportBeforeStoresClose(t *testing.T) {
 			app.restSrv.Migrator.NativeExporter = exporter
 			errCh := make(chan error, 1)
 			go func() { errCh <- app.run(ctx) }()
-			waitForHTTPServerStart(t, app.Port)
+			testserver.WaitHTTP(t, app.Port)
 
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
 				fmt.Sprintf("http://localhost:%d/api/v1/admin/export?site=remark&mode=%s", app.Port, mode), http.NoBody)
@@ -530,7 +525,7 @@ func TestServerApp_ShutdownCommitsPictures(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() { errCh <- app.run(ctx) }()
 	defer cancel()
-	waitForHTTPServerStart(t, app.Port)
+	testserver.WaitHTTP(t, app.Port)
 	client := http.Client{Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
 
@@ -597,7 +592,7 @@ func TestServerApp_ImageProxySignedURLs(t *testing.T) {
 		<-errCh
 		app.Wait()
 	}()
-	waitForHTTPServerStart(t, app.Port)
+	testserver.WaitHTTP(t, app.Port)
 	client := http.Client{Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
 
@@ -686,7 +681,7 @@ func TestServerApp_MainSignal(t *testing.T) {
 	sigErr := make(chan error, 1)
 
 	s := ServerCommand{}
-	port := chooseUnusedPort(t)
+	port := testserver.UnusedPort(t)
 	tmp := t.TempDir()
 	args := []string{"test", "--store.bolt.path=" + tmp + "/xyz", "--backup=" + tmp, "--avatar.type=bolt",
 		"--avatar.bolt.file=" + tmp + "/ava-test.db", "--port=" + strconv.Itoa(port), "--image.fs.path=" + tmp}
@@ -723,7 +718,7 @@ func TestServerApp_RunCanceledBeforeRESTStart(t *testing.T) {
 		require.NoError(t, err)
 		app.Wait()
 	case <-time.After(serverStartTimeout):
-		waitForHTTPServerStart(t, app.Port)
+		testserver.WaitHTTP(t, app.Port)
 		app.restSrv.Shutdown()
 		select {
 		case <-errCh:
@@ -1020,46 +1015,6 @@ func TestServerCommand_TitlesFromAllowedHosts(t *testing.T) {
 	}
 }
 
-// chooseUnusedPort asks the kernel for a free port from the ephemeral range, which makes a
-// collision between concurrently running package test binaries very unlikely
-func chooseUnusedPort(t *testing.T) int {
-	t.Helper()
-	var err error
-	for range 10 {
-		// probe on the loopback address the tests dial: on macOS a wildcard bind succeeds on a port
-		// another process holds on 127.0.0.1 only, and requests to that address then reach the other
-		// process instead of the server under test
-		ln, loopbackErr := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, loopbackErr, "no free port available")
-		port := ln.Addr().(*net.TCPAddr).Port
-		require.NoError(t, ln.Close())
-		// also check the wildcard bind: on macOS, an outgoing connection from another local
-		// address can prevent it even when the port is free on 127.0.0.1
-		if ln, err = net.Listen("tcp", fmt.Sprintf(":%d", port)); err == nil {
-			require.NoError(t, ln.Close())
-			return port
-		}
-	}
-	require.NoError(t, err, "no port free on all addresses")
-	return 0
-}
-
-// waitForHTTPServerStart blocks until the server on port answers, failing the test naming the
-// port if it never does
-func waitForHTTPServerStart(t *testing.T, port int) {
-	t.Helper()
-	client := http.Client{Timeout: time.Second}
-	defer client.CloseIdleConnections()
-	require.Eventually(t, func() bool {
-		resp, err := client.Get(fmt.Sprintf("http://localhost:%d", port))
-		if err != nil {
-			return false
-		}
-		_ = resp.Body.Close()
-		return true
-	}, serverStartTimeout, serverStartPoll, "http server on port %d didn't start", port)
-}
-
 // waitForServerStart blocks until something accepts on every listed port, failing the test
 // naming the port that never came up
 func waitForServerStart(t *testing.T, ports ...int) {
@@ -1122,7 +1077,7 @@ func startServerApp(t *testing.T, fn func(o ServerCommand) ServerCommand) *serve
 			t.Errorf("server app on port %d did not stop after context cancel", app.Port)
 		}
 	})
-	waitForHTTPServerStart(t, app.Port)
+	testserver.WaitHTTP(t, app.Port)
 	return app
 }
 
@@ -1131,7 +1086,7 @@ func startServerApp(t *testing.T, fn func(o ServerCommand) ServerCommand) *serve
 func prepServerApp(t *testing.T, fn func(o ServerCommand) ServerCommand) (*serverApp, context.Context, context.CancelFunc) {
 	cmd := ServerCommand{}
 	parseCmd(t, &cmd, "https://demo.remark42.com", "--admin-passwd=password", "--site=remark")
-	cmd.Port = chooseUnusedPort(t)
+	cmd.Port = testserver.UnusedPort(t)
 	tmp := t.TempDir()
 	cmd.Avatar.FS.Path, cmd.Avatar.Type, cmd.Image.FS.Path = filepath.Join(tmp, "avatars"), "fs", filepath.Join(tmp, "images")
 	cmd.Store.Bolt.Timeout = 10 * time.Second
@@ -1194,22 +1149,14 @@ func TestServerApp_ImageDisable(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			port := chooseUnusedPort(t)
-			app, ctx, cancel := prepServerApp(t, func(o ServerCommand) ServerCommand {
-				o.Port = port
+			app := startServerApp(t, func(o ServerCommand) ServerCommand {
 				o.Image.Disable = tt.disable
 				return o
 			})
-			go func() { _ = app.run(ctx) }()
-			waitForHTTPServerStart(t, port)
-			defer func() {
-				cancel()
-				app.Wait()
-			}()
 
 			client := &http.Client{Timeout: 5 * time.Second}
 			defer client.CloseIdleConnections()
-			baseURL := fmt.Sprintf("http://localhost:%d/api/v1", port)
+			baseURL := fmt.Sprintf("http://localhost:%d/api/v1", app.Port)
 
 			resp, err := client.Get(baseURL + "/config?site=remark")
 			require.NoError(t, err)
@@ -1642,104 +1589,6 @@ func TestServerCommand_demoSiteID(t *testing.T) {
 	}
 	for _, tt := range tbl {
 		assert.Equal(t, tt.want, (&ServerCommand{Sites: tt.sites}).demoSiteID(), "sites %q", tt.sites)
-	}
-}
-
-// smtpCapture is an SMTP server on a loopback port which accepts every mail and keeps it
-type smtpCapture struct {
-	ln    net.Listener
-	wg    sync.WaitGroup
-	mu    sync.Mutex
-	conns map[net.Conn]struct{}
-	mails []capturedMail
-}
-
-type capturedMail struct {
-	to   []string
-	data []byte
-}
-
-// startSMTPCapture starts an smtpCapture, stopped when the test ends
-func startSMTPCapture(t *testing.T) *smtpCapture {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	s := &smtpCapture{ln: ln, conns: map[net.Conn]struct{}{}}
-	s.wg.Go(func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			s.mu.Lock()
-			s.conns[conn] = struct{}{}
-			s.mu.Unlock()
-			s.wg.Go(func() { s.serve(conn) })
-		}
-	})
-	t.Cleanup(func() {
-		_ = ln.Close()
-		s.mu.Lock()
-		for conn := range s.conns {
-			_ = conn.Close()
-		}
-		s.mu.Unlock()
-		s.wg.Wait()
-	})
-	return s
-}
-
-func (s *smtpCapture) port() int { return s.ln.Addr().(*net.TCPAddr).Port }
-
-func (s *smtpCapture) messages() []capturedMail {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.mails)
-}
-
-// serve answers one SMTP session with the replies net/smtp needs to deliver a mail without AUTH or TLS
-func (s *smtpCapture) serve(conn net.Conn) {
-	defer func() {
-		s.mu.Lock()
-		delete(s.conns, conn)
-		s.mu.Unlock()
-		_ = conn.Close()
-	}()
-	tp := textproto.NewConn(conn)
-	if tp.PrintfLine("220 localhost ESMTP") != nil {
-		return
-	}
-	var m capturedMail
-	for {
-		line, err := tp.ReadLine()
-		if err != nil {
-			return
-		}
-		verb, arg, _ := strings.Cut(line, " ")
-		reply := "250 ok"
-		switch strings.ToUpper(verb) {
-		case "MAIL":
-			m = capturedMail{}
-		case "RCPT":
-			_, addr, _ := strings.Cut(arg, ":")
-			m.to = append(m.to, strings.Trim(addr, "<> "))
-		case "DATA":
-			if tp.PrintfLine("354 go ahead") != nil {
-				return
-			}
-			if m.data, err = tp.ReadDotBytes(); err != nil {
-				return
-			}
-			s.mu.Lock()
-			s.mails = append(s.mails, m)
-			s.mu.Unlock()
-		case "QUIT":
-			_ = tp.PrintfLine("221 bye")
-			return
-		}
-		if tp.PrintfLine("%s", reply) != nil {
-			return
-		}
 	}
 }
 

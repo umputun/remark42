@@ -40,7 +40,7 @@ func wpTestComment(id, author, email, approved, commentType, date string) string
 
 func TestWordPress_ImportAvatars(t *testing.T) {
 	hosts := newPhotoHosts(t)
-	ds := newAvatarTestStore(t)
+	ds := newImportStore(t, "test")
 	_, err := ds.Create(store.Comment{ID: "old", Text: "old comment", User: store.User{ID: "old_user", Name: "Old"},
 		Locator: store.Locator{SiteID: "test", URL: "https://example.com/old"}, Timestamp: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)})
 	require.NoError(t, err)
@@ -99,7 +99,7 @@ func TestWordPress_ImportAvatars(t *testing.T) {
 // a fetcher set up
 func TestWordPress_ImportWithoutAvatars(t *testing.T) {
 	hosts := newPhotoHosts(t)
-	ds := newAvatarTestStore(t)
+	ds := newImportStore(t, "test")
 	export := `<rss><channel><wp:wxr_version>1.2</wp:wxr_version><item><title>Post</title><link>https://example.com/p1</link>` +
 		wpTestComment("1", "Alice", "alice@example.com", "1", "comment", "2020-01-01 10:00:01") + `</item></channel></rss>`
 	hosts.serve("http://203.0.113.1/avatar/"+gravatarHash("alice@example.com")+"?d=404&s=80", testPNG(t, color.RGBA{R: 255, A: 255}))

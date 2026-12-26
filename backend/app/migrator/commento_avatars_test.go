@@ -253,7 +253,7 @@ func TestCommentoAvatars_Timeout(t *testing.T) {
 
 func TestCommento_ImportAvatars(t *testing.T) {
 	hosts := newPhotoHosts(t)
-	ds := newAvatarTestStore(t)
+	ds := newImportStore(t, "test")
 	_, err := ds.Create(store.Comment{ID: "old", Text: "old comment", User: store.User{ID: "old_user", Name: "Old"},
 		Locator: store.Locator{SiteID: "test", URL: "https://example.com/old"}, Timestamp: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)})
 	require.NoError(t, err)

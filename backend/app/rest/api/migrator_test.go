@@ -236,12 +236,7 @@ func TestMigrator_ImportFromWP(t *testing.T) {
 }
 
 func TestMigrator_ImportFailureFlushesCache(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
-		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-		require.NoError(t, err)
-		srv.Cache = cache.NewScache(lru)
-		srv.Migrator.Cache = srv.Cache
-	})
+	ts, _ := startupT(t, withLRU(t))
 
 	const postURL = "https://radio-t.com/blah-before-import"
 	addComment(t, store.Comment{Text: "existing comment", Locator: store.Locator{SiteID: "remark42", URL: postURL}}, ts)
@@ -431,11 +426,7 @@ func (p panickingImporter) Import(r io.Reader, siteID string) (int, error) {
 }
 
 func TestMigrator_ImportPanicKeepsServer(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
-		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-		require.NoError(t, err)
-		srv.Cache = cache.NewScache(lru)
-		srv.Migrator.Cache = srv.Cache
+	ts, _ := startupT(t, withLRU(t), func(srv *Rest) {
 		srv.Migrator.DisqusImporter = panickingImporter{ds: srv.DataService}
 	})
 
@@ -766,11 +757,7 @@ func (c clearingFailedImporter) Import(r io.Reader, siteID string) (int, error) 
 }
 
 func TestMigrator_RemapFailureFlushesCache(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
-		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-		require.NoError(t, err)
-		srv.Cache = cache.NewScache(lru)
-		srv.Migrator.Cache = srv.Cache
+	ts, _ := startupT(t, withLRU(t), func(srv *Rest) {
 		srv.Migrator.NativeImporter = clearingFailedImporter{ds: srv.DataService}
 	})
 
@@ -830,11 +817,7 @@ func TestMigrator_RemapClosesFile(t *testing.T) {
 }
 
 func TestMigrator_RemapPanicKeepsServer(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
-		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-		require.NoError(t, err)
-		srv.Cache = cache.NewScache(lru)
-		srv.Migrator.Cache = srv.Cache
+	ts, _ := startupT(t, withLRU(t), func(srv *Rest) {
 		srv.Migrator.NativeImporter = panickingImporter{ds: srv.DataService}
 	})
 

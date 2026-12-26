@@ -222,13 +222,9 @@ func TestRest_Find(t *testing.T) {
 }
 
 func TestRest_FindFlushedForURLWithKeySeparator(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) {
-		backend, err := cache.NewLruCache[[]byte]()
-		require.NoError(t, err)
-		lc := cache.NewScache[[]byte](backend)
-		t.Cleanup(func() { assert.NoError(t, lc.Close()) })
-		srv.Cache = lc
-	})
+	lru, err := cache.NewLruCache[[]byte]()
+	require.NoError(t, err)
+	ts, _ := startupT(t, withCache(t, cache.NewScache(lru)))
 
 	// "@@" separates the parts of a cache key, so the page URL has to be escaped inside the key
 	// for a new comment to flush the cached /find response
@@ -435,7 +431,7 @@ func TestRest_LastVoteIsPerUser(t *testing.T) {
 	// startupT's cache stores nothing, which would hide the defect this covers
 	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
 	require.NoError(t, err)
-	ts, _ := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
+	ts, _ := startupT(t, withCache(t, cache.NewScache(lru)))
 
 	const postURL = "https://radio-t.com/blah-last-vote"
 	id := addComment(t, store.Comment{Text: "vote target", Locator: store.Locator{SiteID: "remark42", URL: postURL}}, ts)
@@ -969,9 +965,7 @@ func TestRest_Counts(t *testing.T) {
 }
 
 func TestRest_CountsCachedPerList(t *testing.T) {
-	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-	require.NoError(t, err)
-	ts, _ := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
+	ts, _ := startupT(t, withLRU(t))
 
 	addComment(t, store.Comment{Text: "test", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}}, ts)
 
@@ -1440,7 +1434,7 @@ func TestRest_CacheKeys(t *testing.T) {
 func TestRest_ChangeDropsTheSiteAndVoteOnlyWhatShowsIt(t *testing.T) {
 	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
 	require.NoError(t, err)
-	ts, _ := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
+	ts, _ := startupT(t, withCache(t, cache.NewScache(lru)))
 
 	const post, otherPost = "https://radio-t.com/blah1", "https://radio-t.com/blah2"
 	id := addComment(t, store.Comment{Text: "voted", Locator: store.Locator{SiteID: "remark42", URL: post}}, ts)

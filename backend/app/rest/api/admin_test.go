@@ -337,13 +337,11 @@ func TestAdmin_DeleteUserKeepsAvatar(t *testing.T) {
 }
 
 func TestAdmin_DeleteUserFlushesCache(t *testing.T) {
-	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-	require.NoError(t, err)
-	ts, srv := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
+	ts, srv := startupT(t, withLRU(t))
 
 	c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
 		User: store.User{Name: "user1", ID: "user1", Picture: "https://demo.remark42.com/api/v1/avatar/pic.image"}}
-	_, err = srv.DataService.Create(c)
+	_, err := srv.DataService.Create(c)
 	require.NoError(t, err)
 
 	findText := func() string {
@@ -364,13 +362,11 @@ func TestAdmin_DeleteUserFlushesCache(t *testing.T) {
 
 // the comments are deleted before the avatar, so a failed avatar removal must not leave them in the cache
 func TestAdmin_DeleteMeRequestAvatarRemoveErrorFlushesCache(t *testing.T) {
-	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-	require.NoError(t, err)
-	ts, srv := startupT(t, func(srv *Rest) { srv.Cache = cache.NewScache[[]byte](lru) })
+	ts, srv := startupT(t, withLRU(t))
 
 	c := store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"},
 		User: store.User{Name: "user1", ID: "user1"}}
-	_, err = srv.DataService.Create(c)
+	_, err := srv.DataService.Create(c)
 	require.NoError(t, err)
 
 	findText := func() string {
@@ -424,11 +420,7 @@ func TestAdmin_Pin(t *testing.T) {
 }
 
 func TestAdmin_PinFlushesLastComments(t *testing.T) {
-	ts, _ := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
-		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-		require.NoError(t, err)
-		srv.Cache = cache.NewScache(lru)
-	})
+	ts, _ := startupT(t, withLRU(t))
 
 	id := addComment(t, store.Comment{Text: "test test #1", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}, ts)
 	res, code := get(t, ts.URL+"/api/v1/last/10?site=remark42")
@@ -837,11 +829,7 @@ func TestAdmin_Verify(t *testing.T) {
 }
 
 func TestAdmin_VerifyFlushesLastComments(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) { // a real cache, the default test one keeps nothing
-		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-		require.NoError(t, err)
-		srv.Cache = cache.NewScache(lru)
-	})
+	ts, srv := startupT(t, withLRU(t))
 
 	_, err := srv.DataService.Create(store.Comment{Text: "test test #1", User: store.User{Name: "user1 name", ID: "user1"},
 		Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}})
@@ -1418,11 +1406,8 @@ func TestAdmin_ApproveCommentsNotificationsFirstFailed(t *testing.T) {
 // an approval that fails part-way flushes the cache also when it changed only comments released before, which it
 // does not announce, so readers see the comment it released again
 func TestAdmin_ApproveCommentsFailedReleaseFlushesCache(t *testing.T) {
-	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-	require.NoError(t, err)
 	var eng *failUpdateEngine
-	ts, _ := startupT(t, withPremoderation(t, "first"), func(srv *Rest) {
-		srv.Cache = cache.NewScache[[]byte](lru)
+	ts, _ := startupT(t, withPremoderation(t, "first"), withLRU(t), func(srv *Rest) {
 		eng = &failUpdateEngine{Interface: srv.DataService.Engine}
 		srv.DataService.Engine = eng
 	})
@@ -1637,11 +1622,7 @@ func TestAdmin_Access(t *testing.T) {
 
 // a new title and a pin show in the comments of their author, whose list is cached apart from the thread
 func TestAdmin_TitleAndPinReachTheCommentsOfTheUser(t *testing.T) {
-	ts, srv := startupT(t, func(srv *Rest) {
-		lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
-		require.NoError(t, err)
-		srv.Cache = cache.NewScache(lru)
-	})
+	ts, srv := startupT(t, withLRU(t))
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("<html><title>new title</title><body>text</body></html>"))
 	}))

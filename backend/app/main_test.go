@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+
+	"github.com/umputun/remark42/backend/app/internal/testserver"
 )
 
 func Test_Main(t *testing.T) {
@@ -69,7 +70,7 @@ func runMain(t *testing.T, args ...string) (port int) {
 	dir, err := os.MkdirTemp(os.TempDir(), "remark42")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	port = chooseUnusedPort(t)
+	port = testserver.UnusedPort(t)
 	os.Args = append([]string{"test", "server", "--secret=123456", "--store.bolt.path=" + dir, "--backup=" + dir,
 		"--avatar.fs.path=" + dir, "--image.fs.path=" + dir, "--port=" + strconv.Itoa(port),
 		"--url=https://demo.remark42.com", "--dbg"}, args...)
@@ -80,11 +81,12 @@ func runMain(t *testing.T, args ...string) (port int) {
 		close(finished)
 	}()
 	t.Cleanup(func() {
+		http.DefaultClient.CloseIdleConnections()
 		assert.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
 		<-finished
 	})
 
-	waitForHTTPServerStart(t, port)
+	testserver.WaitHTTP(t, port)
 	return port
 }
 
@@ -94,46 +96,6 @@ func TestGetDump(t *testing.T) {
 	assert.Contains(t, dump, "[running]")
 	assert.Contains(t, dump, "backend/app/main.go")
 	t.Logf("\n dump: %s", dump)
-}
-
-// chooseUnusedPort asks the kernel for a free port from the ephemeral range, which makes a
-// collision between concurrently running package test binaries very unlikely
-func chooseUnusedPort(t *testing.T) int {
-	t.Helper()
-	var err error
-	for range 10 {
-		// probe on the loopback address the tests dial: on macOS a wildcard bind succeeds on a port
-		// another process holds on 127.0.0.1 only, and requests to that address then reach the other
-		// process instead of the server under test
-		ln, loopbackErr := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, loopbackErr, "no free port available")
-		port := ln.Addr().(*net.TCPAddr).Port
-		require.NoError(t, ln.Close())
-		// also check the wildcard bind: on macOS, an outgoing connection from another local
-		// address can prevent it even when the port is free on 127.0.0.1
-		if ln, err = net.Listen("tcp", fmt.Sprintf(":%d", port)); err == nil {
-			require.NoError(t, ln.Close())
-			return port
-		}
-	}
-	require.NoError(t, err, "no port free on all addresses")
-	return 0
-}
-
-// waitForHTTPServerStart blocks until the server on port answers, failing the test naming the
-// port if it never does
-func waitForHTTPServerStart(t *testing.T, port int) {
-	t.Helper()
-	client := http.Client{Timeout: time.Second}
-	defer client.CloseIdleConnections()
-	require.Eventually(t, func() bool {
-		resp, err := client.Get(fmt.Sprintf("http://localhost:%d", port))
-		if err != nil {
-			return false
-		}
-		_ = resp.Body.Close()
-		return true
-	}, 30*time.Second, 10*time.Millisecond, "http server on port %d didn't start", port)
 }
 
 func TestMain(m *testing.M) {

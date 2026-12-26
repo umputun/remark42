@@ -38,6 +38,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 	"go.uber.org/goleak"
 
+	"github.com/umputun/remark42/backend/app/internal/testserver"
 	"github.com/umputun/remark42/backend/app/migrator"
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest"
@@ -742,7 +743,7 @@ func sendRaw(t *testing.T, handler http.Handler, req string) net.Conn {
 
 func TestRest_Shutdown(t *testing.T) {
 	srv := Rest{Authenticator: &auth.Service{}, ImageProxy: &proxy.Image{}}
-	port := chooseUnusedPort(t)
+	port := testserver.UnusedPort(t)
 	done := make(chan bool)
 
 	// without waiting for channel close at the end goroutine will stay alive after test finish
@@ -1015,7 +1016,7 @@ func TestRest_filterComments(t *testing.T) {
 }
 
 func TestRest_RunStaticSSLMode(t *testing.T) {
-	sslPort := chooseUnusedPort(t)
+	sslPort := testserver.UnusedPort(t)
 	srv := Rest{
 		Authenticator: auth.NewService(auth.Opts{
 			AvatarStore:       avatar.NewLocalFS(t.TempDir()),
@@ -1032,11 +1033,11 @@ func TestRest_RunStaticSSLMode(t *testing.T) {
 		RemarkURL: fmt.Sprintf("https://localhost:%d", sslPort),
 	}
 
-	port := chooseUnusedPort(t)
-	go func() {
-		srv.Run("", port)
-	}()
-
+	port := testserver.UnusedPort(t)
+	var server sync.WaitGroup
+	server.Go(func() { srv.Run("", port) })
+	defer server.Wait()
+	defer srv.Shutdown()
 	waitForServerStart(t, sslPort, port)
 
 	client := http.Client{
@@ -1065,12 +1066,10 @@ func TestRest_RunStaticSSLMode(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	assert.NoError(t, err)
 	assert.Equal(t, "pong", string(body))
-
-	srv.Shutdown()
 }
 
 func TestRest_RunAutocertModeHTTPOnly(t *testing.T) {
-	sslPort := chooseUnusedPort(t)
+	sslPort := testserver.UnusedPort(t)
 	srv := Rest{
 		Authenticator: &auth.Service{},
 		ImageProxy:    &proxy.Image{},
@@ -1081,12 +1080,11 @@ func TestRest_RunAutocertModeHTTPOnly(t *testing.T) {
 		RemarkURL: fmt.Sprintf("https://localhost:%d", sslPort),
 	}
 
-	port := chooseUnusedPort(t)
-	go func() {
-		// can't check https server locally, just only http server
-		srv.Run("", port)
-	}()
-
+	port := testserver.UnusedPort(t)
+	var server sync.WaitGroup
+	server.Go(func() { srv.Run("", port) })
+	defer server.Wait()
+	defer srv.Shutdown()
 	waitForServerStart(t, sslPort, port)
 
 	client := http.Client{
@@ -1102,8 +1100,6 @@ func TestRest_RunAutocertModeHTTPOnly(t *testing.T) {
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 	assert.Equal(t, fmt.Sprintf("https://localhost:%d/blah?param=1", sslPort), resp.Header.Get("Location"))
-
-	srv.Shutdown()
 }
 
 func Test_urlKey(t *testing.T) {
@@ -1285,6 +1281,44 @@ func startupT(t *testing.T, srvHook ...func(srv *Rest)) (ts *httptest.Server, sr
 	})
 
 	return ts, srv
+}
+
+// withLRU gives startupT a cache that keeps responses between requests.
+func withLRU(t *testing.T) func(*Rest) {
+	t.Helper()
+	lru, err := cache.NewLruCache(cache.NewOpts[[]byte]().MaxKeys(100))
+	require.NoError(t, err)
+	return withCache(t, cache.NewScache(lru))
+}
+
+// withCache shares c with the migrator and closes it after startupT stops the server.
+func withCache(t *testing.T, c LoadingCache) func(*Rest) {
+	t.Helper()
+	t.Cleanup(func() { assert.NoError(t, c.Close()) })
+	return func(srv *Rest) {
+		srv.Cache = c
+		srv.Migrator.Cache = c
+	}
+}
+
+func TestWithLRU(t *testing.T) {
+	_, srv := startupT(t, withLRU(t))
+	read := func(t *testing.T, value string) string {
+		t.Helper()
+		key := cache.NewKey("remark42").ID(t.Name()).Scopes("remark42")
+		data, err := srv.pubRest.cache.Get(key, func() ([]byte, error) { return []byte(value), nil })
+		require.NoError(t, err)
+		return string(data)
+	}
+	t.Run("cache hit", func(t *testing.T) {
+		require.Equal(t, "first", read(t, "first"))
+		assert.Equal(t, "first", read(t, "second"))
+	})
+	t.Run("migrator flush", func(t *testing.T) {
+		require.Equal(t, "first", read(t, "first"))
+		flushSite(srv.Migrator.Cache, "remark42")
+		assert.Equal(t, "second", read(t, "second"))
+	})
 }
 
 // withPremoderation is a hook for startupT that turns premoderation on with the strategy
@@ -1484,30 +1518,6 @@ func addCommentGetCreatedTime(t *testing.T, c store.Comment, ts *httptest.Server
 func addComment(t *testing.T, c store.Comment, ts *httptest.Server) string {
 	id, _ := addCommentGetCreatedTime(t, c, ts)
 	return id
-}
-
-// chooseUnusedPort asks the kernel for a free port from the ephemeral range, which makes a
-// collision between concurrently running package test binaries very unlikely
-func chooseUnusedPort(t *testing.T) int {
-	t.Helper()
-	var err error
-	for range 10 {
-		// probe on the loopback address the tests dial: on macOS a wildcard bind succeeds on a port
-		// another process holds on 127.0.0.1 only, and requests to that address then reach the other
-		// process instead of the server under test
-		ln, loopbackErr := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, loopbackErr, "no free port available")
-		port := ln.Addr().(*net.TCPAddr).Port
-		require.NoError(t, ln.Close())
-		// also check the wildcard bind: on macOS, an outgoing connection from another local
-		// address can prevent it even when the port is free on 127.0.0.1
-		if ln, err = net.Listen("tcp", fmt.Sprintf(":%d", port)); err == nil {
-			require.NoError(t, ln.Close())
-			return port
-		}
-	}
-	require.NoError(t, err, "no port free on all addresses")
-	return 0
 }
 
 // waitForServerStart blocks until something accepts on every listed port, failing the test

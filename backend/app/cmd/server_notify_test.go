@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/internal/testserver"
 	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/store"
 )
@@ -218,9 +219,9 @@ func TestServerApp_EmailSubscriptionNeedsSender(t *testing.T) {
 // server and checks the address each mail goes to. The library percent-decodes the recipients of a mailto
 // destination, so an address stored with a % in it reaches that address only when it is escaped for it.
 func TestServerApp_MailReachesStoredAddress(t *testing.T) {
-	smtpSrv := startSMTPCapture(t) // before the app, so it is closed after the app stops
+	smtpSrv := testserver.StartSMTP(t) // before the app, so it is closed after the app stops
 	app := startServerApp(t, func(o ServerCommand) ServerCommand {
-		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.port()
+		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.Port
 		o.SMTP.Username, o.SMTP.Password = "", "" // the capture server offers no AUTH
 		o.Notify.Admins = nil
 		return o
@@ -246,11 +247,11 @@ func TestServerApp_MailReachesStoredAddress(t *testing.T) {
 	}
 
 	app.restSrv.NotifyService.Submit(notify.Request{Comment: last})
-	require.Eventually(t, func() bool { return len(smtpSrv.messages()) == len(addresses) }, serverStartTimeout, serverStartPoll,
+	require.Eventually(t, func() bool { return len(smtpSrv.Messages()) == len(addresses) }, serverStartTimeout, serverStartPoll,
 		"mail to a, b, c, d and e")
 	var to []string
-	for _, m := range smtpSrv.messages() {
-		to = append(to, m.to...)
+	for _, m := range smtpSrv.Messages() {
+		to = append(to, m.To...)
 	}
 	assert.ElementsMatch(t, []string{"a%2Btag@example.org", "b+tag@example.org", "c&co=x%20@example.org", "d@[IPv6:2001:db8::1]",
 		"/e@example.org"}, to,
@@ -327,9 +328,9 @@ func TestServerApp_UnsubscribeTokenIsNotALogin(t *testing.T) {
 // something else in an address, and the handler compares the site of the link with the one of its token.
 func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
 	const siteID = "news+eu"
-	smtpSrv := startSMTPCapture(t) // before the app, so it is closed after the app stops
+	smtpSrv := testserver.StartSMTP(t) // before the app, so it is closed after the app stops
 	app := startServerApp(t, func(o ServerCommand) ServerCommand {
-		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.port()
+		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.Port
 		o.SMTP.Username, o.SMTP.Password = "", "" // the capture server offers no AUTH
 		o.Admin.Shared.Email = []string{"admin@example.org"}
 		o.Sites = []string{siteID}
@@ -355,22 +356,22 @@ func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
 	}
 
 	app.restSrv.NotifyService.Submit(notify.Request{Comment: c})
-	require.Eventually(t, func() bool { return len(smtpSrv.messages()) == 3 }, serverStartTimeout, serverStartPoll,
+	require.Eventually(t, func() bool { return len(smtpSrv.Messages()) == 3 }, serverStartTimeout, serverStartPoll,
 		"mail to a, b and the admin")
 
 	links := map[string]string{}
-	for _, m := range smtpSrv.messages() {
-		require.Len(t, m.to, 1, "one recipient per mail")
-		header, body := readMail(t, m.data)
-		if m.to[0] == "admin@example.org" {
+	for _, m := range smtpSrv.Messages() {
+		require.Len(t, m.To, 1, "one recipient per mail")
+		header, body := readMail(t, m.Data)
+		if m.To[0] == "admin@example.org" {
 			assert.Empty(t, header.Get("List-Unsubscribe"), "no unsubscribe header in the admin's mail")
 			assert.NotContains(t, body, "unsubscribe.html", "no unsubscribe link in the admin's mail")
 			continue
 		}
 		link := strings.TrimSuffix(strings.TrimPrefix(header.Get("List-Unsubscribe"), "<"), ">")
-		require.NotEmpty(t, link, "unsubscribe header in the mail to %s", m.to[0])
-		assert.Contains(t, body, `href="`+link+`"`, "the link in the text of the mail to %s is the one in its header", m.to[0])
-		links[m.to[0]] = link
+		require.NotEmpty(t, link, "unsubscribe header in the mail to %s", m.To[0])
+		assert.Contains(t, body, `href="`+link+`"`, "the link in the text of the mail to %s is the one in its header", m.To[0])
+		links[m.To[0]] = link
 	}
 	require.Len(t, links, 2, "mail to a and b, none to c, who wrote the reply")
 

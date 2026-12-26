@@ -19,12 +19,8 @@ import (
 	"github.com/go-pkgz/auth/v2/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	bolt "go.etcd.io/bbolt"
 
 	"github.com/umputun/remark42/backend/app/store"
-	"github.com/umputun/remark42/backend/app/store/admin"
-	"github.com/umputun/remark42/backend/app/store/engine"
-	"github.com/umputun/remark42/backend/app/store/service"
 )
 
 // fakeDisqus answers the avatar endpoint the way disqus does: a redirect to the CDN image, or to its
@@ -81,16 +77,6 @@ func (f *fakeDisqus) requested(user string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.requests[user]
-}
-
-// newAvatarTestStore makes a data store on a fresh bolt db with the site "test"
-func newAvatarTestStore(t *testing.T) *service.DataStore {
-	t.Helper()
-	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
-	require.NoError(t, err)
-	ds := &service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
-	t.Cleanup(func() { _ = ds.Close() })
-	return ds
 }
 
 func testPNG(t *testing.T, c color.Color) []byte {
@@ -157,7 +143,7 @@ func TestDisqus_ImportAvatars(t *testing.T) {
 		post("c8", "frank", "Frank", "false", "true") + // spam, not imported
 		`</disqus>`
 
-	ds := newAvatarTestStore(t)
+	ds := newImportStore(t, "test")
 	avatars, proxy, waits := testAvatars(t, f)
 	d := Disqus{DataStore: ds, avatars: avatars}
 	size, err := d.Import(io.MultiReader(strings.NewReader(xml)), "test") // not seekable, so it goes through a temp file
@@ -197,7 +183,7 @@ func TestDisqus_ImportAvatarsDisqusDown(t *testing.T) {
 		`<thread dsq:id="t1"><link>https://example.com/p1</link><createdAt>2020-01-01T09:00:00Z</createdAt></thread>` +
 		posts.String() + `</disqus>`
 
-	ds := newAvatarTestStore(t)
+	ds := newImportStore(t, "test")
 	avatars, _, _ := testAvatars(t, f)
 	size, err := (&Disqus{DataStore: ds, avatars: avatars}).Import(strings.NewReader(xml), "test")
 	require.NoError(t, err, "comments are imported without avatars")
@@ -245,7 +231,7 @@ func TestDisqus_ImportAvatarsReaders(t *testing.T) {
 			f := newFakeDisqus(t)
 			alice := testPNG(t, color.RGBA{R: 255, A: 255})
 			f.images["alice"] = alice
-			ds := newAvatarTestStore(t)
+			ds := newImportStore(t, "test")
 			avatars, proxy, _ := testAvatars(t, f)
 			size, err := (&Disqus{DataStore: ds, avatars: avatars}).Import(tt.reader(t), "test")
 			require.NoError(t, err)
@@ -269,7 +255,7 @@ func TestDisqus_ImportAvatarsSkipsWhatImportSkips(t *testing.T) {
 	f := newFakeDisqus(t)
 	f.images["alice"], f.images["gina"], f.images["hank"] = testPNG(t, color.White), testPNG(t, color.White), testPNG(t, color.White)
 	avatars, _, _ := testAvatars(t, f)
-	ds := newAvatarTestStore(t)
+	ds := newImportStore(t, "test")
 	export := `<disqus xmlns="http://disqus.com" xmlns:dsq="http://disqus.com/disqus-internals">` + threads + posts + `</disqus>`
 	size, err := (&Disqus{DataStore: ds, avatars: avatars}).Import(strings.NewReader(export), "test")
 	require.NoError(t, err)
@@ -284,7 +270,7 @@ func TestDisqus_ImportAvatarsSkipsWhatImportSkips(t *testing.T) {
 }
 
 func TestDisqus_ImportWithoutAvatars(t *testing.T) {
-	ds := newAvatarTestStore(t)
+	ds := newImportStore(t, "test")
 	fh := strings.NewReader(`<disqus xmlns="http://disqus.com" xmlns:dsq="http://disqus.com/disqus-internals">` +
 		`<thread dsq:id="t1"><link>https://example.com/p1</link><createdAt>2020-01-01T09:00:00Z</createdAt></thread>` +
 		`<post dsq:id="c1"><message>m</message><createdAt>2020-01-01T10:00:00Z</createdAt><author><name>A</name>` +

@@ -2,28 +2,20 @@ package migrator
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	bolt "go.etcd.io/bbolt"
 
 	"github.com/umputun/remark42/backend/app/store"
-	"github.com/umputun/remark42/backend/app/store/admin"
-	"github.com/umputun/remark42/backend/app/store/engine"
-	"github.com/umputun/remark42/backend/app/store/service"
 )
 
 func TestCommento_Import(t *testing.T) {
-	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "remark-test.db"), SiteID: "test"})
-	require.NoError(t, err, "create store")
-	dataStore := service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
-	defer dataStore.Close()
+	dataStore := newImportStore(t, "test")
 
-	d := Commento{DataStore: &dataStore}
+	d := Commento{DataStore: dataStore}
 	fh, err := os.Open("testdata/commento.json")
 	require.NoError(t, err)
 	size, err := d.Import(fh, "test")
