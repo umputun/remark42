@@ -160,14 +160,14 @@ func TestPremoderator_WithPageHosts(t *testing.T) {
 			require.Equal(t, tt.page, c.SanitizeAsURL(tt.page), "the address is one a comment can have")
 			p, err := NewPremoderator("links", &mockPremoderationStore{isVerified: tt.user.ID == verified.ID})
 			require.NoError(t, err)
-			got, err := p.premoderateComment(c, tt.user)
+			got, err := p.newCommentNeedsApproval(c, tt.user)
 			require.NoError(t, err)
-			assert.False(t, got.PendingApproval, "not held without the page hosts")
+			assert.False(t, got, "not held without the page hosts")
 
 			p = p.WithPageHosts("https://remark.example/comments", tt.allowed)
-			got, err = p.premoderateComment(c, tt.user)
+			got, err = p.newCommentNeedsApproval(c, tt.user)
 			require.NoError(t, err)
-			assert.Equal(t, tt.held, got.PendingApproval)
+			assert.Equal(t, tt.held, got)
 		})
 	}
 
@@ -177,9 +177,9 @@ func TestPremoderator_WithPageHosts(t *testing.T) {
 		require.NoError(t, err)
 		p = p.WithPageHosts("https://remark.example", hosts)
 		for page, held := range map[string]bool{"https://blog.example/post": false, "https://other.example/post": true} {
-			got, err := p.premoderateComment(store.Comment{Text: link, Locator: store.Locator{SiteID: "site1", URL: page}}, user)
+			got, err := p.newCommentNeedsApproval(store.Comment{Text: link, Locator: store.Locator{SiteID: "site1", URL: page}}, user)
 			require.NoError(t, err)
-			assert.Equal(t, held, got.PendingApproval, page)
+			assert.Equal(t, held, got, page)
 		}
 	})
 
@@ -188,9 +188,9 @@ func TestPremoderator_WithPageHosts(t *testing.T) {
 			p, err := NewPremoderator(strategy, &mockPremoderationStore{userComments: []store.Comment{{ID: "approved"}}})
 			require.NoError(t, err)
 			p = p.WithPageHosts("https://remark.example", hosts)
-			got, err := p.premoderateComment(store.Comment{Locator: store.Locator{SiteID: "site1", URL: "https://other.example"}}, user)
+			got, err := p.newCommentNeedsApproval(store.Comment{Locator: store.Locator{SiteID: "site1", URL: "https://other.example"}}, user)
 			require.NoError(t, err)
-			assert.False(t, got.PendingApproval)
+			assert.False(t, got)
 		})
 	}
 }
@@ -203,25 +203,25 @@ func TestPremoderateComment(t *testing.T) {
 	t.Run("admin always approved", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationAll, store: &mockPremoderationStore{}}
 		c := store.Comment{PendingApproval: true, User: adminUser}
-		got, err := p.premoderateComment(c, adminUser)
+		got, err := p.newCommentNeedsApproval(c, adminUser)
 		require.NoError(t, err)
-		assert.False(t, got.PendingApproval)
+		assert.False(t, got)
 	})
 
 	t.Run("links strategy: no link", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		c := store.Comment{Text: "just text", User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.False(t, got.PendingApproval)
+		assert.False(t, got)
 	})
 
 	t.Run("links strategy: with link", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		c := store.Comment{Text: `<a href="http://example.com">link</a>`, User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.True(t, got.PendingApproval)
+		assert.True(t, got)
 	})
 
 	link := `<a href="http://example.com">link</a>`
@@ -229,9 +229,9 @@ func TestPremoderateComment(t *testing.T) {
 		prev := []store.Comment{{Text: "plain"}, {Text: `<a href="http://other.example.com">approved</a>`}}
 		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{userComments: prev}}
 		c := store.Comment{Text: link, User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.False(t, got.PendingApproval, "a user with a published comment with a link is held again")
+		assert.False(t, got, "a user with a published comment with a link is held again")
 	})
 
 	t.Run("links strategy: no published comment with a link", func(t *testing.T) {
@@ -242,9 +242,9 @@ func TestPremoderateComment(t *testing.T) {
 		}
 		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{userComments: prev}}
 		c := store.Comment{Text: link, User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.True(t, got.PendingApproval)
+		assert.True(t, got)
 	})
 
 	t.Run("links strategy: a store returning short pages", func(t *testing.T) {
@@ -256,25 +256,25 @@ func TestPremoderateComment(t *testing.T) {
 		ms := &mockPremoderationStore{userComments: prev, userPage: 100}
 		p := Premoderator{strategy: PremoderationLinks, store: ms}
 		c := store.Comment{Text: link, User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.False(t, got.PendingApproval, "a comment with a link past a short page is not found")
+		assert.False(t, got, "a comment with a link past a short page is not found")
 	})
 
 	t.Run("links strategy: a store ignoring skip", func(t *testing.T) {
 		ms := &mockPremoderationStore{userComments: []store.Comment{{Text: "plain"}}, ignoreSkip: true}
 		p := Premoderator{strategy: PremoderationLinks, store: ms}
 		c := store.Comment{Text: link, User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.True(t, got.PendingApproval)
+		assert.True(t, got)
 		assert.LessOrEqual(t, ms.userCalls, trustMaxComments, "the search does not stop at its bound")
 	})
 
 	t.Run("links strategy: store error", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{userErr: errors.New("db down")}}
 		c := store.Comment{Text: link, User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		_, err := p.premoderateComment(c, regularUser)
+		_, err := p.newCommentNeedsApproval(c, regularUser)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "db down")
 	})
@@ -282,34 +282,34 @@ func TestPremoderateComment(t *testing.T) {
 	t.Run("links strategy: verified user approved", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{isVerified: true}}
 		c := store.Comment{Text: `<a href="http://example.com">link</a>`, User: verifiedUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, verifiedUser)
+		got, err := p.newCommentNeedsApproval(c, verifiedUser)
 		require.NoError(t, err)
-		assert.False(t, got.PendingApproval)
+		assert.False(t, got)
 	})
 
 	t.Run("links strategy: admin in comment approved", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{}}
 		c := store.Comment{Text: `<a href="http://example.com">link</a>`, User: adminUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, adminUser)
+		got, err := p.newCommentNeedsApproval(c, adminUser)
 		require.NoError(t, err)
-		assert.False(t, got.PendingApproval)
+		assert.False(t, got)
 	})
 
 	t.Run("first strategy: no previous comments", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationFirst, store: &mockPremoderationStore{}}
 		c := store.Comment{User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.True(t, got.PendingApproval)
+		assert.True(t, got)
 	})
 
 	t.Run("first strategy: previously approved comment exists", func(t *testing.T) {
 		prev := []store.Comment{{PendingApproval: false, Deleted: false}}
 		p := Premoderator{strategy: PremoderationFirst, store: &mockPremoderationStore{userComments: prev}}
 		c := store.Comment{User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.False(t, got.PendingApproval)
+		assert.False(t, got)
 	})
 
 	t.Run("first strategy: only pending/deleted previous comments", func(t *testing.T) {
@@ -319,15 +319,15 @@ func TestPremoderateComment(t *testing.T) {
 		}
 		p := Premoderator{strategy: PremoderationFirst, store: &mockPremoderationStore{userComments: prev}}
 		c := store.Comment{PendingApproval: true, User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.True(t, got.PendingApproval)
+		assert.True(t, got)
 	})
 
 	t.Run("first strategy: store error", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationFirst, store: &mockPremoderationStore{userErr: errors.New("db down")}}
 		c := store.Comment{User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		_, err := p.premoderateComment(c, regularUser)
+		_, err := p.newCommentNeedsApproval(c, regularUser)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "db down")
 	})
@@ -335,17 +335,17 @@ func TestPremoderateComment(t *testing.T) {
 	t.Run("all strategy: always pending", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationAll, store: &mockPremoderationStore{}}
 		c := store.Comment{User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.True(t, got.PendingApproval)
+		assert.True(t, got)
 	})
 
 	t.Run("none strategy: always approved", func(t *testing.T) {
 		p := Premoderator{strategy: PremoderationNone, store: &mockPremoderationStore{}}
 		c := store.Comment{User: regularUser, Locator: store.Locator{SiteID: "site1"}}
-		got, err := p.premoderateComment(c, regularUser)
+		got, err := p.newCommentNeedsApproval(c, regularUser)
 		require.NoError(t, err)
-		assert.False(t, got.PendingApproval)
+		assert.False(t, got)
 	})
 }
 
@@ -455,9 +455,10 @@ func TestPremoderatorUpdateNeedApproval(t *testing.T) {
 		curr     store.Comment
 		edited   store.Comment
 		verified bool
-		prev     []store.Comment // the author's comments as a guest reads them
+		prev     []store.Comment // the author's comments, including held ones
 		userErr  error           // the error reading prev
 		want     bool
+		wantErr  bool
 	}{
 		{name: "none strategy: no check", strategy: PremoderationNone,
 			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
@@ -470,6 +471,9 @@ func TestPremoderatorUpdateNeedApproval(t *testing.T) {
 		{name: "link added", strategy: PremoderationLinks,
 			curr:   store.Comment{Text: "text"},
 			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: true},
+		{name: "first link added while the store fails", strategy: PremoderationLinks, userErr: errors.New("db down"),
+			curr:   store.Comment{Text: "text"},
+			edited: store.Comment{Text: `<a href="https://a.com">x</a>`}, want: true, wantErr: true},
 		{name: "link removed", strategy: PremoderationLinks,
 			curr:   store.Comment{Text: `<a href="https://a.com">x</a>`},
 			edited: store.Comment{Text: "text"}, want: false},
@@ -516,6 +520,9 @@ func TestPremoderatorUpdateNeedApproval(t *testing.T) {
 		{name: "rejected, verified author", strategy: PremoderationLinks, verified: true,
 			curr:   store.Comment{Text: "text", PendingApproval: true},
 			edited: store.Comment{Text: "other text"}, want: true},
+		{name: "all strategy: held comment saved unchanged", strategy: PremoderationAll,
+			curr:   store.Comment{Orig: "text", PendingApproval: true},
+			edited: store.Comment{Orig: "text"}, want: true},
 		{name: "rejected, admin author", strategy: PremoderationAll,
 			curr:   store.Comment{Orig: "text", PendingApproval: true, User: store.User{ID: "admin", Admin: true}},
 			edited: store.Comment{Orig: "other text", User: store.User{ID: "admin", Admin: true}}, want: true},
@@ -555,7 +562,11 @@ func TestPremoderatorUpdateNeedApproval(t *testing.T) {
 			p := Premoderator{strategy: tt.strategy,
 				store: &mockPremoderationStore{isVerified: tt.verified, userComments: tt.prev, userErr: tt.userErr}}
 			got, err := p.UpdateNeedApproval(tt.curr, tt.edited)
-			require.NoError(t, err)
+			if tt.wantErr {
+				require.ErrorIs(t, err, tt.userErr)
+			} else {
+				require.NoError(t, err)
+			}
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -639,9 +650,9 @@ func TestPremoderateCommentFirstWithManyHeld(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	c, err := p.premoderateComment(store.Comment{Text: "new", Locator: locator, User: user, PendingApproval: true}, user)
+	pending, err := p.newCommentNeedsApproval(store.Comment{Text: "new", Locator: locator, User: user, PendingApproval: true}, user)
 	require.NoError(t, err)
-	assert.False(t, c.PendingApproval, "the earlier approved comment approves the new one")
+	assert.False(t, pending, "the earlier approved comment approves the new one")
 }
 
 // a user is trusted with links by a published comment with a link however many comments they posted since, while
@@ -661,9 +672,9 @@ func TestPremoderateCommentLinksTrust(t *testing.T) {
 	}
 	premoderate := func(user store.User) bool {
 		t.Helper()
-		c, e := p.premoderateComment(store.Comment{Text: "new " + link, Locator: locator, User: user}, user)
+		pending, e := p.newCommentNeedsApproval(store.Comment{Text: "new " + link, Locator: locator, User: user}, user)
 		require.NoError(t, e)
-		return c.PendingApproval
+		return pending
 	}
 
 	trusted := store.User{ID: "trusted", Name: "trusted", SiteID: "remark42"}

@@ -2805,6 +2805,26 @@ func TestRest_HeldParentRefusesReplyAndVote(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, code, "the author sees the held parent and can reply: %s", body)
 }
 
+func TestRest_CreatePremoderationFailure(t *testing.T) {
+	ts, srv := startupT(t, func(srv *Rest) {
+		srv.Premoderator = Premoderator{strategy: PremoderationLinks, store: &mockPremoderationStore{userErr: errors.New("db down")}}
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	plainID := addComment(t, store.Comment{Text: "plain text", Locator: locator}, ts)
+
+	req, err := json.Marshal(store.Comment{Text: "a [link](https://example.com)", Locator: locator})
+	require.NoError(t, err)
+	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", string(req), devToken)
+	require.Equal(t, http.StatusInternalServerError, code, body)
+	assert.Equal(t, errorResponse{Error: "error accessing user's comments: db down", Details: "error handling premoderation",
+		Code: 21}, decodeError(t, body))
+
+	stored, err := srv.DataService.FindRaw(locator)
+	require.NoError(t, err)
+	require.Len(t, stored, 1, "a failed approval check must not store even a held comment")
+	assert.Equal(t, plainID, stored[0].ID)
+}
+
 func TestRest_CreateReleasedWhenPublished(t *testing.T) {
 	ts, srv := startupT(t, withPremoderation(t, "links"))
 	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
