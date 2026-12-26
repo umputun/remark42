@@ -54,7 +54,7 @@ export function postMessageToIframe(target: HTMLIFrameElement, data: ChildMessag
 }
 
 /**
- * Whether a message reaching the widget document came from the page embedding it.
+ * Calls `handle` with every message the page embedding the widget document sends it.
  *
  * The embed script is the only legitimate sender, and it always posts from the parent. Browser
  * extensions post their own messages into the frame, and so can any window holding a reference to
@@ -64,9 +64,17 @@ export function postMessageToIframe(target: HTMLIFrameElement, data: ChildMessag
  *
  * A widget opened directly rather than embedded has `window.parent === window`, so its own messages
  * still pass, which is what the counter and last-comments pages rely on.
+ *
+ * @returns stops the listening
  */
-export function isFromParent(evt: MessageEvent): boolean {
-  return evt.source === window.parent;
+export function onPageMessage(handle: (message: ChildMessage) => void): () => void {
+  const listener = (evt: MessageEvent) => {
+    if (evt.source === window.parent) {
+      handle(parseMessage(evt));
+    }
+  };
+  window.addEventListener('message', listener);
+  return () => window.removeEventListener('message', listener);
 }
 
 /**
