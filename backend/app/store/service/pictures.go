@@ -73,6 +73,16 @@ func (s *DataStore) ResubmitStagingImagesSince(sites []string, since time.Time) 
 	return errors.Join(errs...)
 }
 
+// ResubmitStagingImages commits the images of comments posted or edited before a restart, for a caller that does it once.
+// One that retries keeps the time from StagingImagesSince and calls ResubmitStagingImagesSince, as the server does
+func (s *DataStore) ResubmitStagingImages(sites []string) error {
+	since, err := s.StagingImagesSince()
+	if err != nil {
+		return err
+	}
+	return s.ResubmitStagingImagesSince(sites, since)
+}
+
 // submitImages initiated delayed commit of all images from the comment uploaded to remark42, and the fetch of
 // the external images it shows through the image proxy, which the commit keeps as well
 func (s *DataStore) submitImages(comment store.Comment) {

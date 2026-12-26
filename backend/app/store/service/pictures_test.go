@@ -769,7 +769,7 @@ func TestService_ResubmitStagingImagesHeldComment(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+		require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 		time.Sleep(b.EditDuration + time.Millisecond*100) // the fake clock of the bubble, see TestService_ResubmitStagingImages
 
 		committed := make([]string, 0, len(mockStore.CommitCalls()))
@@ -820,7 +820,7 @@ func TestService_ResubmitStagingImages(t *testing.T) {
 		require.NoError(t, err)
 
 		// resubmit single comment with three images, of which two are in staging storage
-		err = resubmitStagingImages(&b, []string{"radio-t"})
+		err = b.ResubmitStagingImages([]string{"radio-t"})
 		assert.NoError(t, err)
 		assert.Equal(t, 3, len(mockStore.CommitCalls()), "committed right away")
 
@@ -849,7 +849,7 @@ func TestService_ResubmitStagingImages(t *testing.T) {
 		bEmpty := DataStore{Engine: &engEmpty, EditDuration: 10 * time.Millisecond, ImageService: imgSvcEmpty}
 
 		// with nothing staged, resubmit goes through the comments still in their edit window only
-		err = resubmitStagingImages(&bEmpty, []string{"radio-t", "non_existent"})
+		err = bEmpty.ResubmitStagingImages([]string{"radio-t", "non_existent"})
 		assert.NoError(t, err)
 		require.Len(t, engEmpty.FindCalls(), 2)
 		assert.Equal(t, store.Locator{SiteID: "radio-t", URL: "https://radio-t"}, engEmpty.FindCalls()[0].Req.Locator)
@@ -870,7 +870,7 @@ func TestService_ResubmitStagingImages(t *testing.T) {
 		bError := DataStore{Engine: eng, EditDuration: 10 * time.Millisecond, ImageService: imgSvcError}
 
 		// resubmit will receive error from image storage and should return it
-		err = resubmitStagingImages(&bError, []string{"radio-t"})
+		err = bError.ResubmitStagingImages([]string{"radio-t"})
 		assert.EqualError(t, err, "mock_err")
 
 		assert.Equal(t, 1, len(mockStore.InfoCalls()))
@@ -909,7 +909,7 @@ func TestService_ResubmitStagingImages_CommitFails(t *testing.T) {
 		imgSvc := image.NewService(imgStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/"})
 		defer imgSvc.Close(context.Background())
 		b := DataStore{Engine: eng, EditDuration: editDuration, ImageService: imgSvc}
-		require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+		require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 		ctx, cancel := context.WithCancel(t.Context())
 		var wg sync.WaitGroup
 		wg.Go(func() { imgSvc.Cleanup(ctx) })
@@ -967,20 +967,20 @@ func TestService_ResubmitStagingImages_StagedAfterComment(t *testing.T) {
 
 	t.Run("comment in its edit window", func(t *testing.T) {
 		b, committed := prep(t, time.Minute, time.Second)
-		require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
+		require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 		assert.True(t, committed(), "picture committed right away")
 	})
 
 	t.Run("comment past its edit window", func(t *testing.T) {
 		b, committed := prep(t, 2*editDuration, time.Second)
-		require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
+		require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 		assert.True(t, committed(), "picture committed right away")
 	})
 
 	t.Run("picture staged just after its comment's edit window", func(t *testing.T) {
 		// a submit after a restart can reset the staging time just as the comment's window ends
 		b, committed := prep(t, 3*editDuration, editDuration+time.Second)
-		require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
+		require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 		assert.True(t, committed(), "picture committed right away")
 	})
 }
@@ -1022,7 +1022,7 @@ func TestService_ResubmitStagingImages_ShownWhileStalled(t *testing.T) {
 			imgSvc := image.NewService(fsStore, image.ServiceParams{EditDuration: editDuration, ImageAPI: "/api/v1/picture/"})
 			defer imgSvc.Close(context.Background())
 			b := DataStore{Engine: eng, EditDuration: editDuration, ImageService: imgSvc}
-			require.NoError(t, resubmitStagingImages(&b, []string{"radio-t"}))
+			require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 			assert.FileExists(t, filepath.Join(fsStore.Location, picID), "the recovery finds the comment and commits its picture")
 		})
 	}
@@ -1090,7 +1090,7 @@ func TestService_ResubmitStagingImages_SharedWithNewerComment(t *testing.T) {
 				// a stop commits what is submitted, so it waits for the end of the test
 				t.Cleanup(func() { imgSvc.Close(context.Background()) })
 				b := DataStore{Engine: failing, EditDuration: editDuration, ImageService: imgSvc}
-				return resubmitStagingImages(&b, []string{"radio-t", "other"})
+				return b.ResubmitStagingImages([]string{"radio-t", "other"})
 			}
 
 			err = restart()
@@ -1167,7 +1167,7 @@ func TestService_ResubmitStagingImages_EditAfterRestart(t *testing.T) {
 	_, err := eng.Create(comment)
 	require.NoError(t, err)
 
-	require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
+	require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 
 	// the comment is edited after the restart to add a second picture
 	require.NoError(t, fsStore.Save("dev_user/pic2", []byte("picture 2")))
@@ -1208,7 +1208,7 @@ func TestService_ResubmitStagingImages_EngineError(t *testing.T) {
 	b := DataStore{Engine: &engineMock, EditDuration: 10 * time.Millisecond, ImageService: imgSvc}
 
 	// one call without error and one with error
-	err := resubmitStagingImages(&b, []string{"site1", "site2"})
+	err := b.ResubmitStagingImages([]string{"site1", "site2"})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "problem finding comments for site site2: post https://site2/post: mockError")
 
@@ -1239,7 +1239,7 @@ func TestService_ResubmitStagingImagesManyNewerComments(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
+			require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 			_, err = os.Stat(filepath.Join(fsStore.Location, "dev_user", "pic1"))
 			assert.NoError(t, err, "the picture of the older comment is committed")
 		})
@@ -1276,7 +1276,7 @@ func TestService_ResubmitStagingImagesLateEdit(t *testing.T) {
 		Locator: store.Locator{URL: "https://radio-t.com", SiteID: "radio-t"}, User: store.User{ID: "dev_user"}})
 	require.NoError(t, err)
 
-	require.NoError(t, resubmitStagingImages(b, []string{"radio-t"}))
+	require.NoError(t, b.ResubmitStagingImages([]string{"radio-t"}))
 	_, err = os.Stat(filepath.Join(fsStore.Location, "dev_user", "pic3"))
 	assert.NoError(t, err, "the picture of the comment edited before the stop is committed")
 }
@@ -1349,15 +1349,6 @@ func deletedImages(m *image.StoreMock) []string {
 		res = append(res, call.ID)
 	}
 	return res
-}
-
-// resubmitStagingImages runs the recovery of staged images as the server does after a restart
-func resubmitStagingImages(s *DataStore, sites []string) error {
-	since, err := s.StagingImagesSince()
-	if err != nil {
-		return err
-	}
-	return s.ResubmitStagingImagesSince(sites, since)
 }
 
 // the pictures of a comment that can't be read when they are due are committed as the comment had them when it was
