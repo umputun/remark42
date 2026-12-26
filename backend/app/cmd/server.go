@@ -23,13 +23,11 @@ import (
 	log "github.com/go-pkgz/lgr"
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/go-pkgz/auth/v2"
 	"github.com/go-pkgz/auth/v2/avatar"
 	"github.com/go-pkgz/auth/v2/provider"
 	cache "github.com/go-pkgz/lcw/v2"
 
 	"github.com/umputun/remark42/backend/app/migrator"
-	"github.com/umputun/remark42/backend/app/notify"
 	"github.com/umputun/remark42/backend/app/rest/api"
 	"github.com/umputun/remark42/backend/app/rest/proxy"
 	"github.com/umputun/remark42/backend/app/safehttp"
@@ -320,21 +318,15 @@ type AdminRPCGroup struct {
 	SecretPerSite bool `long:"secret_per_site" env:"SECRET_PER_SITE" description:"enable JWT secret retrieval per aud, which is site_id in this case"`
 }
 
-// serverApp holds all active objects
+// serverApp runs the REST server and its background tasks
 type serverApp struct {
 	*ServerCommand
-	restSrv       *api.Rest
-	exporter      migrator.Exporter
-	backupGuard   migrator.SiteGuard // keeps automatic backups from running during an import or remap
-	devAuth       *provider.DevAuthServer
-	dataService   *service.DataStore
-	notifyService *notify.Service
-	imageService  *image.Service
-	authenticator *auth.Service
-	terminated    chan struct{}
-
-	authRefreshCache *authRefreshCache // for the tests, the authenticator has its own reference
-	opened           []openedResource  // closed by run on shutdown, in this order
+	restSrv     *api.Rest
+	exporter    migrator.Exporter
+	backupGuard migrator.SiteGuard // keeps automatic backups from running during an import or remap
+	devAuth     *provider.DevAuthServer
+	terminated  chan struct{}
+	opened      []openedResource // closed by run on shutdown, in this order
 }
 
 // clearSecretEnv removes secrets from the environment once the flags are parsed. The webhook headers,
@@ -690,18 +682,13 @@ func (s *ServerCommand) newServerApp(ctx context.Context) (_ *serverApp, err err
 	srv.ScoreThresholds.Low, srv.ScoreThresholds.Critical = s.LowScore, s.CriticalScore
 
 	return &serverApp{
-		ServerCommand:    s,
-		restSrv:          srv,
-		exporter:         exporter,
-		backupGuard:      migr,
-		devAuth:          devAuth,
-		dataService:      dataService,
-		notifyService:    notifyService,
-		imageService:     imageService,
-		authenticator:    authenticator,
-		terminated:       make(chan struct{}),
-		authRefreshCache: refreshCache,
-		opened:           opened,
+		ServerCommand: s,
+		restSrv:       srv,
+		exporter:      exporter,
+		backupGuard:   migr,
+		devAuth:       devAuth,
+		terminated:    make(chan struct{}),
+		opened:        opened,
 	}, nil
 }
 
@@ -735,11 +722,13 @@ func (s *ServerCommand) getAllowedDomains() []string {
 	return domains
 }
 
-// Run all application objects
+// run starts the server and waits for shutdown to finish
 func (a *serverApp) run(ctx context.Context) error {
 	if a.AdminPasswd != "" {
 		log.Printf("[WARN] admin basic auth enabled")
 	}
+
+	srv := a.restSrv
 
 	// shutdown on context cancellation, or when the server stops on its own, as the https server does when its
 	// port is taken while the http one keeps serving; shutdownDone tells run that the shutdown has finished
@@ -751,23 +740,23 @@ func (a *serverApp) run(ctx context.Context) error {
 			log.Print("[INFO] shutdown initiated")
 		case <-serverStopped:
 		}
-		a.restSrv.Shutdown()
+		srv.Shutdown()
 	}()
 
 	stopBackups := a.activateBackup(ctx)
 	if a.Auth.Dev {
 		go a.devAuth.Run(ctx) // dev oauth2 server on :8084
 	}
-	go a.expireCache(ctx, a.restSrv.Cache)
+	go a.expireCache(ctx, srv.Cache)
 
 	// the pictures of comments posted before a restart are submitted again, then the cleanup of staging starts.
 	// Staging is read before the server answers anything, as a preview moves the staging time of the pictures it
 	// shows past the comments that hold them
-	startPicturesRecovery(ctx, a.dataService, a.Sites, a.imageService.Cleanup)
+	startPicturesRecovery(ctx, srv.DataService, a.Sites, srv.ImageService.Cleanup)
 
 	// a listener that failed, as on a taken port, is returned once the rest has stopped, so the process exits with
 	// an error and a supervisor that restarts it on failure does so; a shutdown asked for ends with nil
-	srvErr := a.restSrv.Serve(a.Address, a.Port)
+	srvErr := srv.Serve(a.Address, a.Port)
 	close(serverStopped)
 	<-shutdownDone // the http server returns from Serve as soon as its shutdown starts, not when it ends
 
@@ -780,9 +769,9 @@ func (a *serverApp) run(ctx context.Context) error {
 	// commit reads its comment from the store. Bounded by a minute, as a safeguard against a store that hangs
 	minuteCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	a.imageService.Close(minuteCtx)
+	srv.ImageService.Close(minuteCtx)
 	closeAll(a.opened)
-	a.notifyService.Close()
+	srv.NotifyService.Close()
 
 	close(a.terminated)
 	if srvErr != nil {

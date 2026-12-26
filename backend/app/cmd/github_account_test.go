@@ -239,7 +239,7 @@ func TestServerApp_GithubAccount(t *testing.T) {
 
 	recorded := func() string {
 		t.Helper()
-		account, getErr := app.dataService.GetUserGithubAccount("remark", octocatLoginID)
+		account, getErr := app.restSrv.DataService.GetUserGithubAccount("remark", octocatLoginID)
 		require.NoError(t, getErr)
 		return account
 	}
@@ -251,7 +251,7 @@ func TestServerApp_GithubAccount(t *testing.T) {
 	assert.Empty(t, recorded(), "and nothing is recorded")
 
 	// a comment from before the ids were made from the account
-	_, err = app.dataService.Create(store.Comment{Text: "earlier", User: store.User{ID: octocatLoginID, Name: "octocat"},
+	_, err = app.restSrv.DataService.Create(store.Comment{Text: "earlier", User: store.User{ID: octocatLoginID, Name: "octocat"},
 		Locator: store.Locator{SiteID: "remark", URL: "https://radio-t.com/blah"}})
 	require.NoError(t, err)
 	u = signIn(octocatID)
@@ -260,7 +260,7 @@ func TestServerApp_GithubAccount(t *testing.T) {
 	assert.Equal(t, octocatID, recorded(), "goes to the account that signed in first")
 	assert.Equal(t, octocatLoginID, signIn(octocatID).ID, "and stays with it")
 
-	require.NoError(t, app.dataService.SetBlock("remark", octocatLoginID, true, time.Hour))
+	require.NoError(t, app.restSrv.DataService.SetBlock("remark", octocatLoginID, true, time.Hour))
 	other := signIn(otherAccountID)
 	assert.Equal(t, otherAccountID, other.ID, "another account under the login keeps its own id")
 	assert.False(t, other.IsAdmin(), "without the admin right of the earlier holder")
@@ -269,8 +269,8 @@ func TestServerApp_GithubAccount(t *testing.T) {
 	assert.True(t, owner.BoolAttr("blocked"), "the block stays with the earlier holder")
 
 	// a deletion of the user's data keeps the record, as it keeps the block and the admin right of the id
-	require.NoError(t, app.dataService.DeleteUser("remark", octocatLoginID, store.HardDelete))
-	require.NoError(t, app.dataService.DeleteUserDetail("remark", octocatLoginID, engine.AllUserDetails))
+	require.NoError(t, app.restSrv.DataService.DeleteUser("remark", octocatLoginID, store.HardDelete))
+	require.NoError(t, app.restSrv.DataService.DeleteUserDetail("remark", octocatLoginID, engine.AllUserDetails))
 	assert.Equal(t, octocatID, recorded())
 	assert.Equal(t, otherAccountID, signIn(otherAccountID).ID, "another account still keeps its own id")
 	assert.Equal(t, octocatLoginID, signIn(octocatID).ID, "and the earlier holder its login-based one")
@@ -278,11 +278,11 @@ func TestServerApp_GithubAccount(t *testing.T) {
 	// a permanent block from before the ids were made from the account: the comments are deleted and
 	// no account is recorded, and the block still holds whoever signs in first under the login
 	blockedLoginID := githubLoginID("blocked")
-	_, err = app.dataService.Create(store.Comment{Text: "spam", User: store.User{ID: blockedLoginID, Name: "blocked"},
+	_, err = app.restSrv.DataService.Create(store.Comment{Text: "spam", User: store.User{ID: blockedLoginID, Name: "blocked"},
 		Locator: store.Locator{SiteID: "remark", URL: "https://radio-t.com/blah"}})
 	require.NoError(t, err)
-	require.NoError(t, app.dataService.SetBlock("remark", blockedLoginID, true, 0))
-	require.NoError(t, app.dataService.DeleteUser("remark", blockedLoginID, store.SoftDelete))
+	require.NoError(t, app.restSrv.DataService.SetBlock("remark", blockedLoginID, true, 0))
+	require.NoError(t, app.restSrv.DataService.DeleteUser("remark", blockedLoginID, store.SoftDelete))
 	blocked := token.User{ID: otherAccountID, Name: "blocked"}
 	blocked.SetStrAttr(githubLoginAttr, "blocked")
 	tkn, err := app.restSrv.Authenticator.TokenService().Token(token.Claims{
@@ -297,7 +297,7 @@ func TestServerApp_GithubAccount(t *testing.T) {
 
 	// a login whose only comment is held for premoderation: the comment is the owner's, held or not
 	heldLoginID := githubLoginID("heldonly")
-	_, err = app.dataService.Create(store.Comment{Text: "held", User: store.User{ID: heldLoginID, Name: "heldonly"},
+	_, err = app.restSrv.DataService.Create(store.Comment{Text: "held", User: store.User{ID: heldLoginID, Name: "heldonly"},
 		Locator: store.Locator{SiteID: "remark", URL: "https://radio-t.com/blah"}, PendingApproval: true})
 	require.NoError(t, err)
 	held := token.User{ID: otherAccountID, Name: "heldonly"}

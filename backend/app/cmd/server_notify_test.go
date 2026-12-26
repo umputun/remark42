@@ -231,21 +231,21 @@ func TestServerApp_MailReachesStoredAddress(t *testing.T) {
 	parentID := ""
 	var last store.Comment
 	for _, userID := range []string{"email_a", "email_b", "email_c", "email_d", "email_e", "email_f"} {
-		id, err := app.dataService.Create(store.Comment{Locator: locator, ParentID: parentID, PostTitle: "post",
+		id, err := app.restSrv.DataService.Create(store.Comment{Locator: locator, ParentID: parentID, PostTitle: "post",
 			Text: "comment of " + userID, User: store.User{ID: userID, Name: userID}})
 		require.NoError(t, err)
-		last, err = app.dataService.Get(locator, id, store.User{})
+		last, err = app.restSrv.DataService.Get(locator, id, store.User{})
 		require.NoError(t, err)
 		parentID = id
 	}
 	addresses := map[string]string{"email_a": "a%2Btag@example.org", "email_b": "b+tag@example.org", "email_c": "c&co=x%20@example.org",
 		"email_d": "d@[IPv6:2001:db8::1]", "email_e": "/e@example.org"}
 	for user, address := range addresses {
-		_, err := app.dataService.SetUserEmail("remark", user, address)
+		_, err := app.restSrv.DataService.SetUserEmail("remark", user, address)
 		require.NoError(t, err)
 	}
 
-	app.notifyService.Submit(notify.Request{Comment: last})
+	app.restSrv.NotifyService.Submit(notify.Request{Comment: last})
 	require.Eventually(t, func() bool { return len(smtpSrv.messages()) == len(addresses) }, serverStartTimeout, serverStartPoll,
 		"mail to a, b, c, d and e")
 	var to []string
@@ -297,7 +297,7 @@ func TestServerApp_UnsubscribeTokenIsNotALogin(t *testing.T) {
 	})
 	port := app.Port
 
-	destinations, err := app.makeNotifyDestinations(app.authenticator)
+	destinations, err := app.makeNotifyDestinations(app.restSrv.Authenticator)
 	require.NoError(t, err)
 	var tkn string
 	for _, d := range destinations {
@@ -339,10 +339,10 @@ func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
 	// thread a <- b <- c, the authors of a and b subscribed, c's reply is the one notified about
 	locator := store.Locator{SiteID: siteID, URL: "https://example.org/post"}
 	create := func(userID, parentID string) store.Comment {
-		id, err := app.dataService.Create(store.Comment{Locator: locator, ParentID: parentID, PostTitle: "post",
+		id, err := app.restSrv.DataService.Create(store.Comment{Locator: locator, ParentID: parentID, PostTitle: "post",
 			Text: "comment of " + userID, User: store.User{ID: userID, Name: userID}})
 		require.NoError(t, err)
-		c, err := app.dataService.Get(locator, id, store.User{})
+		c, err := app.restSrv.DataService.Get(locator, id, store.User{})
 		require.NoError(t, err)
 		return c
 	}
@@ -350,11 +350,11 @@ func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
 	b := create("email_b", a.ID)
 	c := create("email_c", b.ID)
 	for user, address := range map[string]string{"email_a": "a@example.org", "email_b": "b@example.org"} {
-		_, err := app.dataService.SetUserEmail(siteID, user, address)
+		_, err := app.restSrv.DataService.SetUserEmail(siteID, user, address)
 		require.NoError(t, err)
 	}
 
-	app.notifyService.Submit(notify.Request{Comment: c})
+	app.restSrv.NotifyService.Submit(notify.Request{Comment: c})
 	require.Eventually(t, func() bool { return len(smtpSrv.messages()) == 3 }, serverStartTimeout, serverStartPoll,
 		"mail to a, b and the admin")
 
@@ -378,7 +378,7 @@ func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
 	handshake := func(link string) string {
 		u, err := url.Parse(link)
 		require.NoError(t, err)
-		claims, err := app.authenticator.TokenService().Parse(u.Query().Get("tkn"))
+		claims, err := app.restSrv.Authenticator.TokenService().Parse(u.Query().Get("tkn"))
 		require.NoError(t, err)
 		require.NotNil(t, claims.Handshake)
 		return claims.Handshake.ID
@@ -394,7 +394,7 @@ func TestServerApp_UnsubscribeLinkPerRecipient(t *testing.T) {
 		return fmt.Sprintf("http://localhost:%d%s", app.Port, u.RequestURI())
 	}
 	email := func(user string) string {
-		address, err := app.dataService.GetUserEmail(siteID, user)
+		address, err := app.restSrv.DataService.GetUserEmail(siteID, user)
 		require.NoError(t, err)
 		return address
 	}
