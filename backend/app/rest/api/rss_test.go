@@ -320,17 +320,13 @@ func TestServer_RssRepliesWithOrphanReply(t *testing.T) {
 // another reader. The author of a held comment sees it in their feed, and the feed of a regular user is
 // cached apart from the anonymous one
 func TestServer_RssFeedIsNotSharedBetweenReaders(t *testing.T) {
-	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
-		backend, err := cache.NewLruCache[[]byte]()
-		require.NoError(t, err)
-		lc := cache.NewScache[[]byte](backend)
-		t.Cleanup(func() { assert.NoError(t, lc.Close()) })
-		srv.Cache = lc
-	})
+	lru, err := cache.NewLruCache[[]byte]()
+	require.NoError(t, err)
+	ts, srv := startupT(t, withPremoderation(t, "all"), withCache(t, cache.NewScache(lru)))
 
 	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}
 	// the author of the held comment is the user of devToken, so their own feed carries it
-	_, err := srv.DataService.Create(store.Comment{ID: "held", Text: "<p>held text</p>", Locator: locator,
+	_, err = srv.DataService.Create(store.Comment{ID: "held", Text: "<p>held text</p>", Locator: locator,
 		Timestamp: time.Now(), User: store.User{ID: "provider1_dev", Name: "developer one"}, PendingApproval: true})
 	require.NoError(t, err)
 
@@ -355,17 +351,13 @@ func TestServer_RssFeedIsNotSharedBetweenReaders(t *testing.T) {
 // the site and reply feeds are cached per reader too: a reply quotes its held parent only for a reader who
 // may see it, so the feed of the parent's author must not be served to another reader
 func TestServer_RssSiteAndReplyFeedsAreNotSharedBetweenReaders(t *testing.T) {
-	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
-		backend, err := cache.NewLruCache[[]byte]()
-		require.NoError(t, err)
-		lc := cache.NewScache[[]byte](backend)
-		t.Cleanup(func() { assert.NoError(t, lc.Close()) })
-		srv.Cache = lc
-	})
+	lru, err := cache.NewLruCache[[]byte]()
+	require.NoError(t, err)
+	ts, srv := startupT(t, withPremoderation(t, "all"), withCache(t, cache.NewScache(lru)))
 
 	locator := store.Locator{URL: "https://radio-t.com/held", SiteID: "remark42"}
 	// the held parent belongs to the user of devToken, and the approved reply to it is what both feeds list
-	_, err := srv.DataService.Create(store.Comment{ID: "held-parent", Text: "<p>held parent text</p>", Locator: locator,
+	_, err = srv.DataService.Create(store.Comment{ID: "held-parent", Text: "<p>held parent text</p>", Locator: locator,
 		Timestamp: time.Now(), User: store.User{ID: "provider1_dev", Name: "developer one"}, PendingApproval: true})
 	require.NoError(t, err)
 	_, err = srv.DataService.Create(store.Comment{ID: "reply", ParentID: "held-parent", Text: "<p>reply text</p>",

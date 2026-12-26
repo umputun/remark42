@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/internal/testserver"
 	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/engine"
 )
@@ -369,7 +370,7 @@ func TestServerApp_RefusesRemoteStoreWithoutGithubAccount(t *testing.T) {
 	tmp := t.TempDir()
 	opts := ServerCommand{}
 	parseCmd(t, &opts, "https://demo.remark42.com", "--admin-passwd=password", "--cache.type=none",
-		"--store.type=rpc", "--store.rpc.api="+ts.URL, "--port="+strconv.Itoa(chooseUnusedPort(t)), "--avatar.fs.path="+tmp)
+		"--store.type=rpc", "--store.rpc.api="+ts.URL, "--port="+strconv.Itoa(testserver.UnusedPort(t)), "--avatar.fs.path="+tmp)
 	opts.BackupLocation, opts.Image.FS.Path = tmp, tmp
 
 	opts.Auth.Github.CSEC, opts.Auth.Github.CID = "csec", "cid"

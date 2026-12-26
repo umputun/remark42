@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/umputun/remark42/backend/app/internal/testserver"
 	"github.com/umputun/remark42/backend/app/rest"
 )
 
@@ -950,10 +951,10 @@ func TestServerApp_LoginRejectsUnknownSite(t *testing.T) {
 // TestServerApp_LoginEnabledSiteOnly asks every provider for a sign-in to a site that is not enabled, and every one
 // except Twitter for a sign-in to the enabled site
 func TestServerApp_LoginEnabledSiteOnly(t *testing.T) {
-	smtpSrv := startSMTPCapture(t) // before the app, so it is closed after the app stops
+	smtpSrv := testserver.StartSMTP(t) // before the app, so it is closed after the app stops
 	telegramAPI := newTelegramAPITestServer(t)
 	app := startServerApp(t, func(o ServerCommand) ServerCommand {
-		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.port()
+		o.SMTP.Host, o.SMTP.Port = "127.0.0.1", smtpSrv.Port
 		o.SMTP.Username, o.SMTP.Password = "", "" // the capture server offers no AUTH
 		o.Auth.Anonymous, o.Auth.Telegram = true, true
 		o.Telegram.Token, o.Telegram.Timeout, o.Telegram.APIURL = "stub-token", time.Second, telegramAPI.URL
@@ -997,7 +998,7 @@ func TestServerApp_LoginEnabledSiteOnly(t *testing.T) {
 			assert.JSONEq(t, `{"code":6,"details":"sign-in refused","error":"site is not enabled"}`, string(body))
 			assert.Empty(t, resp.Cookies())
 			if pr.Name() == "email" {
-				assert.Len(t, smtpSrv.messages(), 1, "a mail for the enabled site only")
+				assert.Len(t, smtpSrv.Messages(), 1, "a mail for the enabled site only")
 			}
 		})
 	}

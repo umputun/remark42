@@ -24,12 +24,8 @@ import (
 
 func TestWordPress_Import(t *testing.T) {
 	siteID := "testWP"
-	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "remark-test.db"), SiteID: siteID})
-	assert.NoError(t, err, "create store")
-
-	dataStore := service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
-	defer dataStore.Close()
-	wp := WordPress{DataStore: &dataStore, DisableFancyTextFormatting: false}
+	dataStore := newImportStore(t, siteID)
+	wp := WordPress{DataStore: dataStore, DisableFancyTextFormatting: false}
 	size, err := wp.Import(strings.NewReader(xmlTestWP), siteID)
 	assert.NoError(t, err)
 	assert.Equal(t, 2, size)
@@ -63,7 +59,7 @@ func TestWordPress_Import(t *testing.T) {
 	assert.Equal(t, 2, count)
 
 	// test with DisableFancyTextFormatting
-	wp = WordPress{DataStore: &dataStore, DisableFancyTextFormatting: true}
+	wp = WordPress{DataStore: dataStore, DisableFancyTextFormatting: true}
 	size, err = wp.Import(strings.NewReader(xmlTestWP), siteID)
 	assert.NoError(t, err)
 	assert.Equal(t, 2, size)
@@ -278,7 +274,7 @@ func TestWordPress_CommentText(t *testing.T) {
 				if !fancy && tt.plain != "" {
 					want = tt.plain
 				}
-				ds := newImportStore(t)
+				ds := newImportStore(t, "test")
 				_, err := (&WordPress{DataStore: ds, DisableFancyTextFormatting: !fancy}).Import(strings.NewReader(xml), "test")
 				require.NoError(t, err)
 				c, err := ds.Get(store.Locator{SiteID: "test", URL: "https://example.com/p1"}, "1", adminUser)
@@ -516,13 +512,11 @@ Row3 markdown` +
 // WordPress dates have one-second resolution; comments posted in the same second keep their place in the
 // site's last comments and in their author's list and count
 func TestWordPress_ImportSameSecondComments(t *testing.T) {
-	dbFile := filepath.Join(t.TempDir(), "remark-test.db")
-	dataStore := sameSecondStore(t, dbFile)
+	dataStore := newImportStore(t, "testWP")
 	size, err := (&WordPress{DataStore: dataStore}).Import(strings.NewReader(wpSameSecondExport), "testWP")
 	require.NoError(t, err)
 	assert.Equal(t, 3, size)
 	checkSameSecondComments(t, dataStore, []string{"1", "2", "3"}, 2)
-	require.NoError(t, dataStore.Close())
 }
 
 // a site imported by an earlier version, which kept one index entry per timestamp, gets the lost entries
@@ -647,7 +641,7 @@ func TestWordPress_ImportCharactersXMLDoesNotAllow(t *testing.T) {
 
 		check := func(t *testing.T, wp WordPress, r io.Reader) (last store.Comment) {
 			t.Helper()
-			ds := newAvatarTestStore(t)
+			ds := newImportStore(t, "test")
 			_, err := ds.Create(store.Comment{ID: "old", Text: "old comment", User: store.User{ID: "old_user", Name: "Old"},
 				Locator: store.Locator{SiteID: "test", URL: "https://example.com/old"}})
 			require.NoError(t, err)

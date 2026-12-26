@@ -75,12 +75,8 @@ func TestImporters_UnreadableInput(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
-			require.NoError(t, err)
-			ds := &service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
-			defer ds.Close()
-
-			_, err = ds.Create(store.Comment{ID: "existing", Text: "kept", Locator: store.Locator{SiteID: "test", URL: "https://example.com/p1"},
+			ds := newImportStore(t, "test")
+			_, err := ds.Create(store.Comment{ID: "existing", Text: "kept", Locator: store.Locator{SiteID: "test", URL: "https://example.com/p1"},
 				User: store.User{ID: "u1", Name: "user"}})
 			require.NoError(t, err)
 
@@ -108,12 +104,8 @@ func TestImporters_ValidInputWithoutComments(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
-			require.NoError(t, err)
-			ds := &service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
-			defer ds.Close()
-
-			_, err = ds.Create(store.Comment{ID: "existing", Text: "removed", Locator: store.Locator{SiteID: "test", URL: "https://example.com/p1"},
+			ds := newImportStore(t, "test")
+			_, err := ds.Create(store.Comment{ID: "existing", Text: "removed", Locator: store.Locator{SiteID: "test", URL: "https://example.com/p1"},
 				User: store.User{ID: "u1", Name: "user"}})
 			require.NoError(t, err)
 
@@ -126,13 +118,14 @@ func TestImporters_ValidInputWithoutComments(t *testing.T) {
 	}
 }
 
-// newImportStore makes a data store on a fresh bolt db with the site "test"
-func newImportStore(t *testing.T) *service.DataStore {
+// newImportStore opens a fresh single-site Bolt store and closes it when the test ends.
+func newImportStore(t *testing.T, siteID string) *service.DataStore {
 	t.Helper()
-	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: "test"})
-	require.NoError(t, err)
+	site := engine.BoltSite{FileName: filepath.Join(t.TempDir(), "test.db"), SiteID: siteID}
+	b, err := engine.NewBoltDB(bolt.Options{NoSync: true}, site)
+	require.NoError(t, err, "create store")
 	ds := &service.DataStore{Engine: b, AdminStore: admin.NewStaticStore("12345", nil, []string{}, "")}
-	t.Cleanup(func() { _ = ds.Close() })
+	t.Cleanup(func() { require.NoError(t, ds.Close()) })
 	return ds
 }
 
@@ -211,7 +204,7 @@ func TestImportComments_RepliesStayVisible(t *testing.T) {
 	}
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			ds := newImportStore(t)
+			ds := newImportStore(t, "test")
 			passed, err := importComments(ds, strings.NewReader(""), "test", func(_ io.Reader, _ string, emit func(store.Comment) error) error {
 				for _, c := range tt.comments {
 					require.NoError(t, emit(c))
@@ -231,7 +224,7 @@ func TestImportComments_RepliesStayVisible(t *testing.T) {
 	}
 
 	t.Run("input breaks off", func(t *testing.T) {
-		ds := newImportStore(t)
+		ds := newImportStore(t, "test")
 		passed, err := importComments(ds, strings.NewReader(""), "test", func(_ io.Reader, _ string, emit func(store.Comment) error) error {
 			require.NoError(t, emit(mk("p1", "", 1, false)))
 			require.NoError(t, emit(mk("r1", "gone", 2, false)))
@@ -243,7 +236,7 @@ func TestImportComments_RepliesStayVisible(t *testing.T) {
 	})
 
 	t.Run("post with deleted comments only", func(t *testing.T) {
-		ds := newImportStore(t)
+		ds := newImportStore(t, "test")
 		_, err := importComments(ds, strings.NewReader(""), "test", func(_ io.Reader, _ string, emit func(store.Comment) error) error {
 			require.NoError(t, emit(mk("p1", "", 1, false)))
 			d1, d2 := mk("d1", "", 2, true), mk("d2", "d1", 3, true)
@@ -278,7 +271,7 @@ func TestDisqus_ImportRepliesToRemovedComments(t *testing.T) {
 		post("p6", "", "true", "false") + // deleted, no replies
 		`</disqus>`
 
-	ds := newImportStore(t)
+	ds := newImportStore(t, "test")
 	size, err := (&Disqus{DataStore: ds}).Import(strings.NewReader(xml), "test")
 	require.NoError(t, err)
 	assert.Equal(t, 3, size)
@@ -305,7 +298,7 @@ func TestCommento_ImportCodeBlockTheHighlighterPanicsOn(t *testing.T) {
 {"commentHex":"c2","domain":"example.com","url":"/p1","commenterHex":"u1","markdown":"**see**\n\n` + "```" + `raku\n=begin pod\n` + "```" + `","parentHex":"root","state":"approved","creationDate":"2021-03-17T12:00:02Z"},
 {"commentHex":"c3","domain":"example.com","url":"/p1","commenterHex":"u1","markdown":"reply","parentHex":"c2","state":"approved","creationDate":"2021-03-17T12:00:03Z"}
 ],"commenters":[{"commenterHex":"u1","name":"User One","photo":"undefined"}]}`
-	ds := newImportStore(t)
+	ds := newImportStore(t, "test")
 	var size int
 	var err error
 	require.NotPanics(t, func() { size, err = (&Commento{DataStore: ds}).Import(strings.NewReader(export), "test") })
@@ -332,7 +325,7 @@ func TestCommento_ImportFidelity(t *testing.T) {
 {"commenterHex":"u1","name":"With photo","photo":"https://example.com/u1.png"},
 {"commenterHex":"u2","name":"No photo","photo":"undefined"}
 ]}`
-	ds := newImportStore(t)
+	ds := newImportStore(t, "test")
 	size, err := (&Commento{DataStore: ds}).Import(strings.NewReader(export), "test")
 	require.NoError(t, err)
 	assert.Equal(t, 3, size)
