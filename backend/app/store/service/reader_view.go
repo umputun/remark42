@@ -36,7 +36,8 @@ func (s *DataStore) alterCommentCached(c store.Comment, user store.User, flags *
 		c.User.IP = ""
 	}
 
-	c = s.prepVotes(c, user)
+	c.Vote = voteFor(c.Votes, user.ID)
+	c.Votes, c.VotedIPs = nil, nil                 // a reader sees neither the voters nor the hashes of their addresses
 	c.Released = false                             // bookkeeping for the release notifications, of no use to readers
 	c.Locator.URL = c.SanitizeAsURL(c.Locator.URL) // urls prior to #927
 	c.PostTitle = c.SanitizeText(c.PostTitle)
@@ -98,21 +99,4 @@ func (f *userFlagCache) flag(flag engine.Flag, siteID, userID string) bool {
 	}
 	f.flags[req] = v
 	return v
-}
-
-// prepare vote info for client view
-func (s *DataStore) prepVotes(c store.Comment, user store.User) store.Comment {
-	c.Vote = 0 // default is "none" (not voted)
-
-	if v, ok := c.Votes[user.ID]; ok {
-		if v {
-			c.Vote = 1
-		} else {
-			c.Vote = -1
-		}
-	}
-
-	c.Votes = nil    // hide voters list
-	c.VotedIPs = nil // hide voted ips (hashes)
-	return c
 }
