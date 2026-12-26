@@ -589,14 +589,19 @@ func (s *DataStore) Counts(siteID string, postIDs []string) ([]store.PostInfo, e
 	return res, nil
 }
 
+// CommentSizeLimit returns how many characters a comment can have: MaxCommentSize, or the default for zero and less
+func (s *DataStore) CommentSizeLimit() int {
+	if s.MaxCommentSize <= 0 {
+		return defaultCommentMaxSize
+	}
+	return s.MaxCommentSize
+}
+
 // ValidateComment checks if comment size below max and user fields set.
 // It also validates the absence of relative links as they are almost never the intention of the commenter,
 // usually added by mistakes and only create confusion.
 func (s *DataStore) ValidateComment(c *store.Comment) error {
-	maxSize := s.MaxCommentSize
-	if s.MaxCommentSize <= 0 {
-		maxSize = defaultCommentMaxSize
-	}
+	maxSize := s.CommentSizeLimit()
 	if c.Orig == "" {
 		return fmt.Errorf("empty comment text")
 	}
