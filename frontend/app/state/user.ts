@@ -105,12 +105,28 @@ export function setTheme(theme: Theme): void {
   });
 }
 
+/** how many blocks and unblocks this frame has sent, and their answers: a list from before one of them lacks it */
+let blocksSent = 0;
+let blocksAnswered: Promise<void> = Promise.resolve();
+
+function sendBlock(request: Promise<unknown>): Promise<unknown> {
+  blocksSent += 1;
+  blocksAnswered = Promise.all([blocksAnswered, request.catch(() => undefined)]).then(() => undefined);
+  return request;
+}
+
 /**
  * the users blocked on the site, for the settings. The loaded comments say whether their author is blocked as it was
  * when they were loaded, and someone else may have blocked or unblocked users since, so they are brought up to date
  */
 export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
-  const blocked = (await api.getBlocked()) || [];
+  let blocked: BlockedUser[];
+  let sentBefore: number;
+  do {
+    sentBefore = blocksSent;
+    await blocksAnswered;
+    blocked = (await api.getBlocked()) || [];
+  } while (blocksSent !== sentBefore);
   const listed = new Set(blocked.map((user) => user.id));
   change((s) => {
     const authors = Object.values(s.comments.allComments).map((comment) => comment.user);
@@ -121,12 +137,12 @@ export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
 }
 
 export async function blockUser(id: User['id'], ttl: BlockDuration): Promise<void> {
-  await api.blockUser(id, ttl);
+  await sendBlock(api.blockUser(id, ttl));
   change((s) => patchAuthor(s.comments, id, { block: true }));
 }
 
 export async function unblockUser(id: User['id']): Promise<void> {
-  await api.unblockUser(id);
+  await sendBlock(api.unblockUser(id));
   change((s) => patchAuthor(s.comments, id, { block: false }));
 }
 

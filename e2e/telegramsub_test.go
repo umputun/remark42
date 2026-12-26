@@ -101,8 +101,21 @@ func TestTelegramSub_RoundTrip(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.Status(), "the server refused the telegram unsubscribe")
 	waitVisible(t, frame.Locator(`text=You have unsubscribed from Telegram updates`))
 
-	require.NoError(t, frame.Locator(`button:text-is("Resubscribe")`).Click())
+	// two presses before the answer ask for one link: a second one would take the place of the first
+	var asked atomic.Int32
+	release := holdRequests(t, page, "**/api/v1/telegram/subscribe**", func(string) bool {
+		asked.Add(1)
+		return true
+	})
+	resubscribe := frame.Locator(`button:text-is("Resubscribe")`)
+	require.NoError(t, resubscribe.Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+	require.NoError(t, page.Keyboard().Press("Enter"))
+	eventually(t, waitTimeout, "Resubscribe asked for no link", func() bool { return asked.Load() > 0 })
+	release()
 	secondToken := telegramSubscriptionToken(t, frame)
+	assert.Equal(t, int32(1), asked.Load(), "a second press of Resubscribe asked for another link")
+	assert.True(t, strings.HasPrefix(focused(t, frame), "a:"), "the keyboard is not on the link that replaced Resubscribe")
 	require.NotEqual(t, firstToken, secondToken, "resubscribe reused the one-time token already consumed")
 	confirmTelegramSubscription(t, page, frame, secondToken, readerID)
 }
