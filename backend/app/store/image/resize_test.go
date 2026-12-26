@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -98,6 +99,95 @@ func TestService_resize(t *testing.T) {
 		bounds := imgRz.Bounds()
 		assert.Equal(t, c.wr, bounds.Dx(), "file %s", c.file)
 		assert.Equal(t, c.hr, bounds.Dy(), "file %s", c.file)
+	}
+}
+
+// a picture thinner than a pixel at its new size is resized to one pixel, and the memory this takes is limited
+func TestService_resizeThin(t *testing.T) {
+	tbl := []struct {
+		name        string
+		w, h        int
+		orientation uint16 // of a jpeg, 0 for a png
+		resW, resH  int
+	}{
+		{"wide", 3000, 1, 0, 2400, 1},
+		{"wide, two rows", 5000, 2, 0, 2400, 1},
+		{"tall", 1, 1000, 0, 1, 900},
+		{"tall, two columns", 2, 2000, 0, 1, 900},
+		{"wide jpeg", 3000, 1, 1, 2400, 1},
+		{"wide jpeg shown tall", 3000, 1, 6, 1, 900},
+		{"tall jpeg shown wide", 1, 3000, 6, 2400, 1},
+		{"wide, memory", 1 << 20, 1, 0, 2400, 1},
+		{"tall, memory", 1, 1 << 20, 0, 1, 900},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			src := image.NewGray(image.Rect(0, 0, tt.w, tt.h))
+			for i := range src.Pix {
+				src.Pix[i] = 200
+			}
+			var buf bytes.Buffer
+			if tt.orientation == 0 {
+				require.NoError(t, png.Encode(&buf, src))
+			} else {
+				require.NoError(t, jpeg.Encode(&buf, src, nil))
+				buf = *bytes.NewBuffer(withExifOrientation(t, buf.Bytes(), binary.BigEndian, tt.orientation))
+			}
+
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			resized := resize(buf.Bytes(), 2400, 900)
+			runtime.ReadMemStats(&after)
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16<<20), "bytes allocated")
+
+			img, format, err := image.Decode(bytes.NewReader(resized))
+			require.NoError(t, err)
+			assert.Equal(t, "png", format)
+			require.Equal(t, image.Rect(0, 0, tt.resW, tt.resH), img.Bounds())
+			for _, p := range []image.Point{{}, {X: tt.resW / 2, Y: tt.resH / 2}, {X: tt.resW - 1, Y: tt.resH - 1}} {
+				assert.Equal(t, color.RGBA{R: 200, G: 200, B: 200, A: 255}, color.RGBAModel.Convert(img.At(p.X, p.Y)), "at %v", p)
+			}
+		})
+	}
+}
+
+// a gif over the limit whose first frame is empty is kept as it is, as its other frames can show something
+func TestService_resizeEmptyFrame(t *testing.T) {
+	for _, tt := range []struct{ screenW, screenH, frameW, frameH int }{
+		{3000, 16, 0, 0}, {3000, 16, 1, 0}, {3000, 16, 0, 1}, {3000, 16, 3000, 0},
+		{16, 3000, 0, 0}, {16, 3000, 1, 0}, {16, 3000, 0, 1}, {16, 3000, 0, 3000},
+	} {
+		t.Run(fmt.Sprintf("%dx%d in %dx%d", tt.frameW, tt.frameH, tt.screenW, tt.screenH), func(t *testing.T) {
+			data := gifWithFrame(t, tt.screenW, tt.screenH, image.Rect(0, 0, tt.frameW, tt.frameH))
+			img, _, err := image.Decode(bytes.NewReader(data))
+			require.NoError(t, err)
+			require.True(t, img.Bounds().Empty())
+			assert.Equal(t, data, resize(data, 2400, 900))
+		})
+	}
+}
+
+// every pixel of a picture takes part in the resized one, when that is at least a pixel wide and high
+func TestService_resizeUsesEveryPixel(t *testing.T) {
+	for _, tt := range []struct{ w, h, limit, resW, resH int }{
+		{400, 400, 100, 100, 100},
+		{400, 5, 100, 100, 1},
+	} {
+		t.Run(fmt.Sprintf("%dx%d", tt.w, tt.h), func(t *testing.T) {
+			src := image.NewGray(image.Rect(0, 0, tt.w, tt.h))
+			for i := range src.Pix {
+				if i%tt.w%4 == 0 { // a white column in every four, which a filter that looks at the middle two misses
+					src.Pix[i] = 255
+				}
+			}
+			var buf bytes.Buffer
+			require.NoError(t, png.Encode(&buf, src))
+			img, _, err := image.Decode(bytes.NewReader(resize(buf.Bytes(), tt.limit, tt.limit)))
+			require.NoError(t, err)
+			require.Equal(t, image.Rect(0, 0, tt.resW, tt.resH), img.Bounds())
+			got := color.GrayModel.Convert(img.At(tt.resW/2, tt.resH/2)).(color.Gray)
+			assert.InDelta(t, 255/4, got.Y, 10, "the mean of the four columns")
+		})
 	}
 }
 
@@ -496,6 +586,10 @@ func TestGetProportionalSizes(t *testing.T) {
 		{400, 200, 50, 25, 50, 25},
 		{100, 100, 50, 25, 25, 25},
 		{100, 200, 50, 25, 12, 25},
+		{100, 51, 50, 25, 50, 25}, // 25.5 high, which is rounded down to the limit
+		{3000, 2, 2400, 900, 2400, 1},
+		{3000, 1, 2400, 900, 2400, 0},
+		{1, 1000, 2400, 900, 0, 900},
 	}
 
 	for i, tt := range tbl {
