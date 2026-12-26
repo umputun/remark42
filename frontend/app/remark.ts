@@ -15,7 +15,7 @@ import { preloaderElement } from './components/preloader-element.ts';
 import { extractErrorMessageFromResponse } from './utils/errorUtils.ts';
 import { fetchHiddenUsers, followHiddenUsersAcrossFrames, followReaderAcrossFrames, setTheme } from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
-import { locale, rawParams, theme } from './common/settings.ts';
+import { locale, rawParams } from './common/settings.ts';
 import { markSiteFills, passedNames } from './common/site-fills.ts';
 
 if (document.readyState === 'loading') {
@@ -46,7 +46,6 @@ function applyTheme(next: Theme) {
   document.documentElement.classList.toggle('dark', next === 'dark');
   document.documentElement.style.colorScheme = next;
   markFills();
-  // the widget draws from the state, whose initial theme is the URL's
   setTheme(next);
 }
 
@@ -75,10 +74,9 @@ async function init(): Promise<void> {
     }
   });
 
-  // the inline listener in iframe.html keeps the latest theme the parent posted before this bundle
-  // ran; the URL only has the one the iframe was built with
-  const current = window.remark_config?.theme;
-  applyTheme(isTheme(current) ? current : theme);
+  // iframe.html shows the theme of the address, and then the latest one the parent posted before this
+  // bundle ran
+  applyTheme(document.documentElement.style.colorScheme === 'dark' ? 'dark' : 'light');
 
   const messages = await loadLocale(locale).catch(() => ({}));
   // before the configuration: a failure to get it is said in the reader's language
@@ -105,13 +103,6 @@ async function init(): Promise<void> {
     simple_view: config.simple_view || rawParams.simple_view === 'true',
   };
 
-  // the page embedding the widget names this frame for a screen reader; only the document knows the
-  // reader's language
-  postMessageToParent({
-    frameTitle: `${
-      intl.formatMessage(rawParams.page === 'profile' ? frameNames.profile : frameNames.comments)
-    } | Remark42`,
-  });
   if (rawParams.page === 'profile') {
     drawProfile(node);
   } else {
@@ -144,7 +135,7 @@ function loadConfig(node: HTMLElement): Promise<Config> {
 /** the message of a failed request for the configuration, with the button that asks again */
 function showConfigError(node: HTMLElement, err: unknown, focus: boolean, retry: (held: boolean) => void) {
   const button = buttonElement({ className: 'root-more-comments' });
-  button.textContent = intl.formatMessage(frameNames.retry);
+  button.textContent = intl.formatMessage(errorMessages.retry);
   // the frame follows the message's height, which changes as the window does, until Retry replaces it
   const heightObserver = new ResizeObserver(() => updateIframeHeight());
   button.addEventListener('click', () => {
@@ -171,9 +162,7 @@ function drawProfile(node: HTMLElement) {
   mountProfile(anchor);
 }
 
-const frameNames = defineMessages({
-  comments: { id: 'user.comments', defaultMessage: 'Comments' },
-  profile: { id: 'profile.title', defaultMessage: 'Profile' },
+const errorMessages = defineMessages({
   // the root's, for a failed first load of the comments
   retry: { id: 'retry', defaultMessage: 'Retry' },
 });

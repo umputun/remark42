@@ -21,28 +21,16 @@
     if (window.location.search === "?selfClose") {
       window.close();
     }
-    (function () {
-      // the parent sets color-scheme on the iframe element from the theme param. this document
-      // must match it before the first paint, otherwise the canvas is painted opaque in its own
-      // scheme instead of staying transparent, which flashes white on dark host pages.
-      try {
-        var pairs = window.location.search.substring(1).split("&");
-        var theme = "";
-
-        for (var i = 0; i < pairs.length; i++) {
-          var pair = pairs[i].split("=");
-          if (pair[0] === "theme") {
-            theme = decodeURIComponent(pair[1] || "");
-            break;
-          }
-        }
-
-        document.documentElement.style.colorScheme = theme === "dark" ? "dark" : "light";
-        // remark.css keys the colors of each theme on these classes, the preloader's included
-        document.documentElement.classList.toggle("light", theme !== "dark");
-        document.documentElement.classList.toggle("dark", theme === "dark");
-      } catch (e) {}
-    })();
+    // remark.css keys the colors of each theme on these classes, the preloader's included. The scheme
+    // must match the one the parent sets on the iframe element, and before the first paint: otherwise
+    // the canvas is painted opaque in its own scheme instead of staying transparent, which flashes
+    // white on dark host pages
+    function showTheme(theme) {
+      document.documentElement.style.colorScheme = theme;
+      document.documentElement.classList.toggle("light", theme === "light");
+      document.documentElement.classList.toggle("dark", theme === "dark");
+    }
+    showTheme(new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light");
     (function () {
       try {
         var name = JSON.parse(window.name);
@@ -103,10 +91,9 @@
 
         // the title of the page the comments are on, which a new comment carries. kept apart
         // from document.title, whose placeholder above names no page: a document opened on its
-        // own never receives a title, and then the backend reads it from the page instead. Kept
-        // out of remark_config: this document's query fills that, and whoever opens or frames
-        // this document writes the query. An empty one is kept too: a host page that clears its
-        // title leaves the backend to read the page again, instead of the title it had before
+        // own never receives a title, and then the backend reads it from the page instead. An empty
+        // one is kept too: a host page that clears its title leaves the backend to read the page
+        // again, instead of the title it had before
         if (typeof data.title === "string") {
           window.remark42HostPageTitle = data.title;
           if (data.title) {
@@ -115,34 +102,18 @@
         }
 
         // the bundle has not registered its own listener yet: it runs only once this document
-        // is parsed, after `inited` below, which is when the parent posts the current theme. Keep
-        // the latest one where remark.ts reads it on start, and match color-scheme to the iframe
-        // element meanwhile
+        // is parsed, after `inited` below, which is when the parent posts the current theme. The
+        // bundle takes the theme shown by then
         if (data.theme === "light" || data.theme === "dark") {
-          remark_config.theme = data.theme;
-          document.documentElement.style.colorScheme = data.theme;
-          document.documentElement.classList.toggle("light", data.theme === "light");
-          document.documentElement.classList.toggle("dark", data.theme === "dark");
+          showTheme(data.theme);
         }
       } catch (e) {}
     });
 
-    var remark_config = window.location.search.length < 2 ? {} : window.location.search
-      .substring(1)
-      .split("&")
-      .reduce(function (c, x) {
-        var splitted = x.split("=");
-        if (!splitted[1]) {
-          splitted[1] = "";
-        }
-        c[splitted[0]] = decodeURIComponent(splitted[1]);
-        return c;
-      }, {});
-
     // the address every request of the widget goes to, with the reader's session. Read from where
     // this document was served, never from its query, which whichever page frames it writes. The
     // instance serves it as <host>/web/iframe.html, and its policy allows requests to this origin only
-    remark_config.host = location.origin + location.pathname.replace(/\/[^/]*$/, "").replace(/\/web$/, "");
+    var remark_config = { host: location.origin + location.pathname.replace(/\/[^/]*$/, "").replace(/\/web$/, "") };
 
     window.parent.postMessage({ inited: true }, "*");
     </script>

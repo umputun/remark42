@@ -28,12 +28,6 @@ describe('englishFrom', () => {
     assert.match(errors[0], /^1 of the 1 messages in en\.json are no longer in the source: gone\./);
     assert.deepEqual(englishFrom(extract(frames), { gone: 'Gone' }, true).errors, []);
   });
-
-  it('stops when a frame has lost its name, confirmed or not', () => {
-    const { errors } = englishFrom(extract(`{ id: 'user.comments', defaultMessage: 'Comments' }`), {}, true);
-    assert.equal(errors.length, 1);
-    assert.match(errors[0], /^profile\.title no longer in the source/);
-  });
 });
 
 describe('updated', () => {

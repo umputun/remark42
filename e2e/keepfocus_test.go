@@ -468,8 +468,8 @@ func TestA11y_EmailSubscriptionKeepsTheFocus(t *testing.T) {
 }
 
 // TestA11y_FramesAreNamedInTheReadersLanguage covers the titles of the two frames, which a screen
-// reader announces as the reader enters them: the page embedding the widget sets them, and only the
-// document inside knows the reader's language. The heading and the live region speak it too
+// reader announces as the reader enters them: the page embedding the widget sets them, in the
+// language of the document inside. The heading and the live region speak it too
 func TestA11y_FramesAreNamedInTheReadersLanguage(t *testing.T) {
 	t.Parallel()
 
@@ -501,8 +501,8 @@ func TestA11y_FramesAreNamedInTheReadersLanguage(t *testing.T) {
 }
 
 // TestA11y_FramesAreNamedInTheReadersLanguageBeforeTheyLoad covers the name a frame gets from the page that creates
-// it, which VoiceOver in Safari keeps after the document renames the frame. The frames' documents are answered with an
-// error here, so no document is there to post a name, and the name each frame has is the one the page gave it
+// it, which is the one VoiceOver in Safari keeps. The frames' documents are answered with an error here, so the name
+// is there whatever becomes of the document
 func TestA11y_FramesAreNamedInTheReadersLanguageBeforeTheyLoad(t *testing.T) {
 	t.Parallel()
 

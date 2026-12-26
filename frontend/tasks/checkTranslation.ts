@@ -7,11 +7,10 @@ import { droppedKeys, type Extraction, extractMessages, sourcesIn } from './extr
 import {
   app,
   type Catalogue,
-  FRAME_NAME_IDS,
   frameNamesPath,
   frameNamesSource,
   locales,
-  missingFrameNameIds,
+  namesFrames,
   readCatalogue,
 } from './translations.ts';
 
@@ -124,29 +123,14 @@ export function valueErrors(catalogues: Record<string, Catalogue>): string[] {
   return errors;
 }
 
-/**
- * What is wrong with the frame names the embed script carries: a message that names a frame and is
- * gone from the source, or a table that differs from the one the catalogues give.
- */
-export function frameNameErrors(
-  extraction: Extraction,
-  catalogues: Record<string, Catalogue>,
-  written: string,
-): string[] {
-  const errors = FRAME_NAME_IDS.filter((id) => !(id in extraction.messages)).map(
-    (id) => `"${id}" names a frame in app/common/frame-names.ts but is no longer in the source.`,
-  );
-  // without its messages the table the catalogues give cannot be written, and the errors above say why
-  if (errors.length || missingFrameNameIds(catalogues.en).length) {
-    return errors;
-  }
-  if (written !== frameNamesSource(catalogues)) {
-    errors.push(
-      `app/common/frame-names.ts does not match the catalogues. Run "make frontend-translations" and commit it.`,
-    );
+/** What is wrong with the frame names the embed script carries: a table that differs from the one the catalogues give. */
+export function frameNameErrors(catalogues: Record<string, Catalogue>, written: string): string[] {
+  // an English catalogue without the names gives no table, and keyErrors reports what it lacks
+  if (!namesFrames(catalogues.en) || written === frameNamesSource(catalogues)) {
+    return [];
   }
 
-  return errors;
+  return [`app/common/frame-names.ts does not match the catalogues. Run "make frontend-translations" and commit it.`];
 }
 
 function main(): void {
@@ -157,7 +141,7 @@ function main(): void {
   const errors = [
     ...keyErrors(extraction, catalogues),
     ...valueErrors(catalogues),
-    ...frameNameErrors(extraction, catalogues, readFileSync(frameNamesPath, 'utf8')),
+    ...frameNameErrors(catalogues, readFileSync(frameNamesPath, 'utf8')),
   ];
 
   if (errors.length) {
