@@ -34,7 +34,7 @@ export function oauthList(providers: OAuthProvider[], onOauthClick: (evt: MouseE
       {
         target: '_blank',
         rel: 'noopener noreferrer',
-        href: `${BASE_URL}/auth/${provider}/login?from=${location}&site=${siteId}`,
+        href: `${BASE_URL}/auth/${provider}/login?from=${location}&site=${encodeURIComponent(siteId)}`,
         class: classes('oauth-button', VARIANT[variant]),
         'data-provider-name': name,
         title: intl.formatMessage(messages.oauthTitle, { provider: name }),

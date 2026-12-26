@@ -89,6 +89,16 @@
     var body = document.querySelector("body");
     var theme = "light";
 
+    // the page and the widget change together; a widget still loading starts in the theme of its config
+    function changeTheme(next) {
+      body.classList.toggle("document_theme_dark", next === "dark");
+      body.classList.toggle("document_theme_light", next !== "dark");
+      remark_config.theme = next;
+      if (window.REMARK42) {
+        window.REMARK42.changeTheme(next);
+      }
+    }
+
     if ("matchMedia" in window) {
       var mq = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -103,23 +113,13 @@
       theme = getTheme();
 
       mq.addEventListener("change", function () {
-        REMARK42.changeTheme(getTheme());
+        changeTheme(getTheme());
       });
     }
 
     document.getElementById("toggle-theme").addEventListener("click", function (e) {
       e.preventDefault();
-
-      if (body.classList.contains("document_theme_dark")) {
-        body.classList.add("document_theme_light");
-        body.classList.remove("document_theme_dark");
-        window.REMARK42.changeTheme("light");
-        return;
-      }
-
-      body.classList.add("document_theme_dark");
-      body.classList.remove("document_theme_light");
-      window.REMARK42.changeTheme("dark");
+      changeTheme(body.classList.contains("document_theme_dark") ? "light" : "dark");
     });
 
     var remarkBase = location.origin + location.pathname.replace(/\/[^/]*$/, "").replace(/\/web$/, "");

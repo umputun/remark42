@@ -45,4 +45,12 @@ describe('toQuery', () => {
 
     assert.equal(toQuery(params), 'site_id=remark&simple_view=false&max_shown_comments=0&locale=');
   });
+
+  it('writes a space and a plus so that decodeURIComponent and parseQuery both read them back', () => {
+    const query = toQuery({ site_id: 'news desk + more' });
+
+    assert.equal(query, 'site_id=news%20desk%20%2B%20more');
+    assert.equal(decodeURIComponent(query), 'site_id=news desk + more');
+    assert.deepEqual(parseQuery(query), { site_id: 'news desk + more' });
+  });
 });

@@ -372,6 +372,28 @@ func TestWidgets_CounterIgnoresTheFragmentOfThePage(t *testing.T) {
 	waitText(t, page.Locator(".remark42__counter"), "1", "the counter did not count the comments of the page")
 }
 
+// TestWidgets_CounterSendsTheSiteIDAsItIs covers a site id with characters that mean something in an address, which
+// the counter put into its request as written
+func TestWidgets_CounterSendsTheSiteIDAsItIs(t *testing.T) {
+	t.Parallel()
+
+	const siteID = "news + desk & co#1"
+	page := newPage(t)
+	_, err := page.Goto(baseURL + "/web/privacy.html")
+	require.NoError(t, err)
+	_, err = page.Evaluate(`([host, site_id]) => { window.remark_config = { host, site_id }; }`, []any{baseURL, siteID})
+	require.NoError(t, err)
+
+	req, err := page.ExpectRequest("**/api/v1/counts**", func() error {
+		_, e := page.AddScriptTag(playwright.PageAddScriptTagOptions{URL: new(baseURL + "/web/counter.mjs")})
+		return e
+	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "the counter asked the server for nothing")
+	asked, err := neturl.Parse(req.URL())
+	require.NoError(t, err)
+	assert.Equal(t, siteID, asked.Query().Get("site"), "the counter asked for another site: %s", req.URL())
+}
+
 // commentCount asks the API what the counter should be showing
 func commentCount(t *testing.T, page playwright.Page, url string) int {
 	t.Helper()
