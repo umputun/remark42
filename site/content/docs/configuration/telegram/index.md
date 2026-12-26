@@ -69,6 +69,8 @@ To integrate notifications about any comment on your sites with remark42 with [T
 
    Note: When using channels or groups, ensure the bot has "Post messages" permission.
 
+The destination in `NOTIFY_TELEGRAM_CHAN` receives admin notifications whenever `NOTIFY_ADMINS` or `NOTIFY_USERS` includes `telegram`. To use Telegram for user notifications only, include `telegram` in `NOTIFY_USERS`, omit it from `NOTIFY_ADMINS`, and leave `NOTIFY_TELEGRAM_CHAN` empty.
+
 ### Notifications for users
 
 Enabling Telegram user notifications allows users to sign up for notifications about replies to their messages. To do it, set the variable `NOTIFY_USERS=telegram`.
