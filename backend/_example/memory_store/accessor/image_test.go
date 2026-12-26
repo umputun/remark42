@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,6 +104,42 @@ func TestMemImage_Cleanup(t *testing.T) {
 	svc := NewMemImageStore()
 	err := svc.Cleanup(context.TODO(), time.Minute)
 	assert.NoError(t, err)
+}
+
+// whichever of the two comes first, the picture is gone after both
+func TestMemImage_CommitWithDelete(t *testing.T) {
+	for range 5000 {
+		svc := NewMemImageStore()
+		assert.NoError(t, svc.Save("test_img", []byte("img")))
+
+		var wg sync.WaitGroup
+		wg.Go(func() { _ = svc.Commit("test_img") }) // fails if the picture is deleted first
+		wg.Go(func() { assert.NoError(t, svc.Delete("test_img")) })
+		wg.Wait()
+
+		if _, err := svc.Load("test_img"); !assert.EqualError(t, err, "image test_img not found", "a deleted picture is back") {
+			return
+		}
+	}
+}
+
+// a cleanup that comes first removes the picture and the reset fails, one that comes second keeps it
+func TestMemImage_CleanupWithReset(t *testing.T) {
+	for range 5000 {
+		svc := NewMemImageStore()
+		assert.NoError(t, svc.Save("test_img", []byte("img")))
+		svc.insertTime["test_img"] = time.Now().Add(-2 * time.Hour)
+
+		var resetErr error
+		var wg sync.WaitGroup
+		wg.Go(func() { assert.NoError(t, svc.Cleanup(context.Background(), time.Hour)) })
+		wg.Go(func() { resetErr = svc.ResetCleanupTimer("test_img") })
+		wg.Wait()
+
+		if _, err := svc.Load("test_img"); !assert.Equal(t, resetErr == nil, err == nil, "a picture whose timer was reset is kept") {
+			return
+		}
+	}
 }
 
 func TestMemImage_Info(t *testing.T) {
