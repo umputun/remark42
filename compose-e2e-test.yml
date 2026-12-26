@@ -17,17 +17,26 @@ x-ping: &ping
   timeout: 3s
   retries: 30
 
-# an extra instance running the image the first service builds, for the services that need
-# nothing else from the stack
+# every instance runs with links premoderation, which the moderation cases assert on, set here
+# so that they do not depend on the server default
+x-test-environment: &test-environment
+  PREMODERATION: links
+  SECRET: "12345"
+  # default is 0.5/sec, which the suite exceeds whenever a test posts twice in a row
+  UPDATE_LIMIT: "100"
+
+# every extra instance runs the image built by remark42. An instance with its own depends_on
+# also merges *remark42-started there because YAML replaces the whole mapping.
 x-instance: &instance
-  image: ghcr.io/umputun/remark42:dev
+  image: &test-image ghcr.io/umputun/remark42:dev
   # these services have no build of their own, so without this a pull could substitute the
   # published image for the one built from this checkout
   pull_policy: never
   # only needs the image the first service builds, not a running one
-  depends_on:
+  depends_on: &remark42-started
     remark42:
       condition: service_started
+  healthcheck: *ping
 
 services:
   remark42:
@@ -38,7 +47,7 @@ services:
         - SKIP_BACKEND_TEST=true
         - SKIP_FRONTEND_TEST=true
 
-    image: ghcr.io/umputun/remark42:dev
+    image: *test-image
     container_name: "remark42-e2e"
 
     ports:
@@ -50,30 +59,25 @@ services:
     # host it reads out of REMARK_URL, and a loopback bind inside the container cannot be
     # published. the suite maps the name back to 127.0.0.1 in the browser, see e2e/
     environment:
-      # every instance runs with links premoderation, which the moderation cases assert on, set here
-      # so that they do not depend on the server default
-      - PREMODERATION=links
-      - REMARK_URL=http://remark42:8080
-      - SECRET=12345
-      - DEBUG=true
-      - ADMIN_PASSWD=password
-      - AUTH_DEV=true # local oauth2 "dev" provider, bound to the REMARK_URL host on :8084
+      <<: *test-environment
+      REMARK_URL: http://remark42:8080
+      DEBUG: "true"
+      ADMIN_PASSWD: password
+      AUTH_DEV: "true" # local oauth2 "dev" provider, bound to the REMARK_URL host on :8084
       # ADMIN_EDIT stays off: it gives admins an infinite edit window, which removes the
       # countdown TestComment_EditWithinTheDeadline asserts on
-      - ADMIN_SHARED_ID=dev_user # set admin flag for default user on local oauth2
-      - AUTH_ANON=true
-      - AUTH_EMAIL_ENABLE=true
+      ADMIN_SHARED_ID: dev_user # set admin flag for default user on local oauth2
+      AUTH_ANON: "true"
+      AUTH_EMAIL_ENABLE: "true"
       # the auth sender reads AUTH_EMAIL_FROM, the notify module reads NOTIFY_EMAIL_FROM. both
       # go to mailpit, which the suite reads back over HTTP
-      - AUTH_EMAIL_FROM=remark42@example.com
+      AUTH_EMAIL_FROM: remark42@example.com
       # without this email_notifications is false and the subscribe control never renders, so
       # the whole subscribe, confirm and unsubscribe flow is unreachable from a browser
-      - NOTIFY_USERS=email
-      - NOTIFY_EMAIL_FROM=notify@example.com
-      - SMTP_HOST=mailpit
-      - SMTP_PORT=1025
-      # default is 0.5/sec, which the suite exceeds whenever a test posts twice in a row
-      - UPDATE_LIMIT=100
+      NOTIFY_USERS: email
+      NOTIFY_EMAIL_FROM: notify@example.com
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
       # digest of the sources this stack was brought up from, from e2e/stamp.sh, which the suite
       # reads back and compares against the checkout it is running in. every checkout builds the
       # image tag above, so a stack from another worktree answers on these ports and passes every
@@ -83,7 +87,7 @@ services:
       # the backend stage is part of the go build's cache key, so every frontend edit would
       # rebuild the backend too. the cost is that `docker compose up` without --build would stamp
       # a stale image, which neither `make e2e-up` nor the suite does
-      - E2E_SOURCE_STAMP=${E2E_STAMP:-unstamped}
+      E2E_SOURCE_STAMP: "${E2E_STAMP:-unstamped}"
     volumes:
       - remark42-e2e-var:/srv/var
       # an instance owner's own stylesheet, mounted the way the Custom styles page says, so the
@@ -107,28 +111,23 @@ services:
     # REMARK_URL hostname, so a second instance on the same host would register the
     # first one's provider
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=http://remark42-shortedit:8081
-      - SECRET=12345
-      - AUTH_ANON=true
+      <<: *test-environment
+      REMARK_URL: http://remark42-shortedit:8081
+      AUTH_ANON: "true"
       # long enough that the post round trip and the first assertion comfortably fit inside
       # the window, short enough that waiting it out costs a few seconds
-      - EDIT_TIME=15s
-      - UPDATE_LIMIT=100
+      EDIT_TIME: 15s
     volumes:
       - remark42-e2e-shortedit-var:/srv/var
-    healthcheck: *ping
 
   # ADMIN_EDIT gives admins an unlimited edit window, which #1986 reported the frontend ignoring.
   # a separate instance because the setting is global and removes the countdown the ordinary
   # deadline cases assert on
   remark42-adminedit:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-adminedit"
-    pull_policy: never
     depends_on:
-      remark42:
-        condition: service_started
+      <<: *remark42-started
       mailpit:
         condition: service_healthy
 
@@ -136,27 +135,24 @@ services:
       - "127.0.0.1:8082:8080"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=http://remark42-adminedit:8082
-      - SECRET=12345
-      - ADMIN_EDIT=true
+      <<: *test-environment
+      REMARK_URL: http://remark42-adminedit:8082
+      ADMIN_EDIT: "true"
       # email auth, because its user id is the only one that can be written down ahead of time.
       # the dev provider's port is fixed at 8084 and cannot be published twice, and the anonymous
       # id is hashed from the name AND the client address (anonymousUserID in server_auth.go), which
       # differs between a laptop and a runner, so an id pinned here would make an admin of nobody on CI.
       # the email id is sha1 of the address alone (go-pkgz/auth provider/verify.go:92), so this is
       # email_$(printf adminedit@example.com | shasum) and the test signs in as that address
-      - AUTH_EMAIL_ENABLE=true
-      - AUTH_EMAIL_FROM=remark42@example.com
-      - SMTP_HOST=mailpit
-      - SMTP_PORT=1025
-      - ADMIN_SHARED_ID=email_0212c0d9ebf846e898888d617f82d4147747bdc3
+      AUTH_EMAIL_ENABLE: "true"
+      AUTH_EMAIL_FROM: remark42@example.com
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      ADMIN_SHARED_ID: email_0212c0d9ebf846e898888d617f82d4147747bdc3
       # short, so "after the deadline" is a few seconds instead of the default five minutes
-      - EDIT_TIME=15s
-      - UPDATE_LIMIT=100
+      EDIT_TIME: 15s
     volumes:
       - remark42-e2e-adminedit-var:/srv/var
-    healthcheck: *ping
 
   # AUTH_SEND_JWT_HEADER moves the token out of the cookie and into a header the frontend has to
   # keep for itself, which #1877 reported losing on every reload
@@ -168,19 +164,16 @@ services:
       - "127.0.0.1:8083:8080"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=http://remark42-jwtheader:8083
-      - SECRET=12345
-      - AUTH_ANON=true
-      - AUTH_SEND_JWT_HEADER=true
+      <<: *test-environment
+      REMARK_URL: http://remark42-jwtheader:8083
+      AUTH_ANON: "true"
+      AUTH_SEND_JWT_HEADER: "true"
       # short, so a case can outlive the token the widget holds in memory without waiting out the
       # default five minutes. the backend refuses that token in a header once it has expired and
       # renews only the one in the cookie, which is what a session in this mode has to survive
-      - AUTH_TTL_JWT=15s
-      - UPDATE_LIMIT=100
+      AUTH_TTL_JWT: 15s
     volumes:
       - remark42-e2e-jwtheader-var:/srv/var
-    healthcheck: *ping
 
   # answers as the Telegram bot API, so the auth flow that ends inside Telegram becomes drivable.
   # the provider's configurable base url directs both authentication and notifications here
@@ -204,12 +197,10 @@ services:
   # telegram auth on its own instance: adding it to the main one would change the provider list
   # every other case reads out of the auth panel
   remark42-telegram:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-telegram"
-    pull_policy: never
     depends_on:
-      remark42:
-        condition: service_started
+      <<: *remark42-started
       telegram-stub:
         condition: service_healthy
 
@@ -217,20 +208,17 @@ services:
       - "127.0.0.1:8087:8080"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=http://remark42-telegram:8087
-      - SECRET=12345
-      - AUTH_TELEGRAM=true
-      - TELEGRAM_TOKEN=stub-token
+      <<: *test-environment
+      REMARK_URL: http://remark42-telegram:8087
+      AUTH_TELEGRAM: "true"
+      TELEGRAM_TOKEN: stub-token
       # the whole reason this instance exists: every bot call goes to the stub instead of Telegram
-      - TELEGRAM_API_URL=http://telegram-stub:8091
+      TELEGRAM_API_URL: http://telegram-stub:8091
       # notifications through the same stub, which is what makes the telegram subscription flow
       # drivable: the update poll runs through the notify service, so both halves have to agree
-      - NOTIFY_USERS=telegram
-      - UPDATE_LIMIT=100
+      NOTIFY_USERS: telegram
     volumes:
       - remark42-e2e-telegram-var:/srv/var
-    healthcheck: *ping
 
   # no auth provider at all, which #1456 reported rendering as a widget with nothing to say. it
   # cannot be a setting on another instance: the absence is the configuration
@@ -242,17 +230,14 @@ services:
       - "127.0.0.1:8085:8080"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=http://remark42-noauth:8085
-      - SECRET=12345
+      <<: *test-environment
+      REMARK_URL: http://remark42-noauth:8085
       # its own address and nothing else, so this instance also serves as the negative case for
       # embedding: the browser refuses to frame it anywhere but here, and the widget document
       # never runs to report itself inited
-      - ALLOWED_HOSTS=http://remark42-noauth:8085
-      - UPDATE_LIMIT=100
+      ALLOWED_HOSTS: http://remark42-noauth:8085
     volumes:
       - remark42-e2e-noauth-var:/srv/var
-    healthcheck: *ping
 
   # anonymous voting, which the default configuration refuses: rest_private.go turns down a vote
   # from an anonymous user unless ANON_VOTE is set, and it only works alongside VOTES_IP, which
@@ -265,16 +250,13 @@ services:
       - "127.0.0.1:8086:8080"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=http://remark42-anonvote:8086
-      - SECRET=12345
-      - AUTH_ANON=true
-      - ANON_VOTE=true
-      - VOTES_IP=true
-      - UPDATE_LIMIT=100
+      <<: *test-environment
+      REMARK_URL: http://remark42-anonvote:8086
+      AUTH_ANON: "true"
+      ANON_VOTE: "true"
+      VOTES_IP: "true"
     volumes:
       - remark42-e2e-anonvote-var:/srv/var
-    healthcheck: *ping
 
   # image uploads switched off, which is an instance-wide server option: it refuses POST /picture,
   # strips images from new and edited comments, and tells the widget through /config to drop its
@@ -287,12 +269,10 @@ services:
   # is not an alternative, its port is fixed at 8084 and cannot be published twice. anonymous stays
   # for the one case about what an anonymous reader is told
   remark42-noimages:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-noimages"
-    pull_policy: never
     depends_on:
-      remark42:
-        condition: service_started
+      <<: *remark42-started
       mailpit:
         condition: service_healthy
 
@@ -300,19 +280,16 @@ services:
       - "127.0.0.1:8088:8080"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=http://remark42-noimages:8088
-      - SECRET=12345
-      - AUTH_ANON=true
-      - AUTH_EMAIL_ENABLE=true
-      - AUTH_EMAIL_FROM=remark42@example.com
-      - SMTP_HOST=mailpit
-      - SMTP_PORT=1025
-      - IMAGE_DISABLE=true
-      - UPDATE_LIMIT=100
+      <<: *test-environment
+      REMARK_URL: http://remark42-noimages:8088
+      AUTH_ANON: "true"
+      AUTH_EMAIL_ENABLE: "true"
+      AUTH_EMAIL_FROM: remark42@example.com
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      IMAGE_DISABLE: "true"
     volumes:
       - remark42-e2e-noimages-var:/srv/var
-    healthcheck: *ping
 
   # a page on an origin the widget is not served from, which is the separate-domain setup the
   # manuals describe and the one readers actually hit problems with. every other host page in the
@@ -334,12 +311,10 @@ services:
   # page protocol: Secure cookies, SameSite=None, Partitioned, and any code reading
   # location.protocol. The certificate is self-signed and the suite passes IgnoreHTTPSErrors
   remark42-https:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-https"
-    pull_policy: never
     depends_on:
-      remark42:
-        condition: service_started
+      <<: *remark42-started
       mailpit:
         condition: service_started
 
@@ -347,34 +322,31 @@ services:
       - "127.0.0.1:8443:8443"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=https://remark42-https:8443
-      - SECRET=12345
-      - AUTH_ANON=true
-      - SSL_TYPE=static
-      - SSL_PORT=8443
-      - SSL_CERT=/srv/tls/cert.pem
-      - SSL_KEY=/srv/tls/key.pem
+      <<: *test-environment
+      REMARK_URL: https://remark42-https:8443
+      AUTH_ANON: "true"
+      SSL_TYPE: static
+      SSL_PORT: "8443"
+      SSL_CERT: /srv/tls/cert.pem
+      SSL_KEY: /srv/tls/key.pem
       # the widget is embedded from another origin here, so its cookies have to survive a
       # third-party frame; this is the setting that decides whether they do
-      - AUTH_SAME_SITE=none
+      AUTH_SAME_SITE: none
       # header delivery on, so the TLS cases run with the token in X-JWT as well. The embedded
       # pair a framed widget keeps does not depend on it: remark42-https-cookie below is the same
       # instance with the flag off
-      - AUTH_SEND_JWT_HEADER=true
+      AUTH_SEND_JWT_HEADER: "true"
       # email as well as anonymous, so the flow most operators run off-domain is measured here
       # and not inferred from the anonymous one. the embedded pair is added to whichever
       # sign-in sets the cookies, whatever the provider, which is exactly the assumption a case
       # signing in by email checks
-      - AUTH_EMAIL_ENABLE=true
-      - AUTH_EMAIL_FROM=remark42@example.com
-      - SMTP_HOST=mailpit
-      - SMTP_PORT=1025
-      - UPDATE_LIMIT=100
+      AUTH_EMAIL_ENABLE: "true"
+      AUTH_EMAIL_FROM: remark42@example.com
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
     volumes:
       - remark42-e2e-https-var:/srv/var
       - ./e2e/tls:/srv/tls:ro
-    healthcheck: *ping
 
   # the same TLS instance with AUTH_SEND_JWT_HEADER and AUTH_SAME_SITE at their defaults, which is
   # what an operator starts from. A widget framed by another site is given the embedded pair in
@@ -382,63 +354,49 @@ services:
   # this one has to give the framed reader a session it can keep as well. The token is short, so a
   # case can see it renewed in the embedded pair
   remark42-https-cookie:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-https-cookie"
-    pull_policy: never
-    depends_on:
-      remark42:
-        condition: service_started
 
     ports:
       - "127.0.0.1:8447:8447"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=https://remark42-https-cookie:8447
-      - SECRET=12345
-      - AUTH_ANON=true
-      - SSL_TYPE=static
-      - SSL_PORT=8447
-      - SSL_CERT=/srv/tls/cert.pem
-      - SSL_KEY=/srv/tls/key.pem
-      - AUTH_TTL_JWT=15s
-      - UPDATE_LIMIT=100
+      <<: *test-environment
+      REMARK_URL: https://remark42-https-cookie:8447
+      AUTH_ANON: "true"
+      SSL_TYPE: static
+      SSL_PORT: "8447"
+      SSL_CERT: /srv/tls/cert.pem
+      SSL_KEY: /srv/tls/key.pem
+      AUTH_TTL_JWT: 15s
     volumes:
       - remark42-e2e-https-cookie-var:/srv/var
       - ./e2e/tls:/srv/tls:ro
-    healthcheck: *ping
 
   # the TLS instance a reader in a browser still taking third-party cookies shares one session with:
   # AUTH_SAME_SITE=none with header delivery off, so a frame on another site sees the shared pair
   # and is served from it. Signing out on remark42's own page has to stay signed out after that
   # frame reloads, and the short token is what makes the frame need a renewal
   remark42-https-shared:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-https-shared"
-    pull_policy: never
-    depends_on:
-      remark42:
-        condition: service_started
 
     ports:
       - "127.0.0.1:8446:8446"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=https://remark42-https-shared:8446
-      - SECRET=12345
-      - AUTH_ANON=true
-      - SSL_TYPE=static
-      - SSL_PORT=8446
-      - SSL_CERT=/srv/tls/cert.pem
-      - SSL_KEY=/srv/tls/key.pem
-      - AUTH_SAME_SITE=none
-      - AUTH_TTL_JWT=15s
-      - UPDATE_LIMIT=100
+      <<: *test-environment
+      REMARK_URL: https://remark42-https-shared:8446
+      AUTH_ANON: "true"
+      SSL_TYPE: static
+      SSL_PORT: "8446"
+      SSL_CERT: /srv/tls/cert.pem
+      SSL_KEY: /srv/tls/key.pem
+      AUTH_SAME_SITE: none
+      AUTH_TTL_JWT: 15s
     volumes:
       - remark42-e2e-https-shared-var:/srv/var
       - ./e2e/tls:/srv/tls:ro
-    healthcheck: *ping
 
   # and a host page for it, on its own name, so the embed is genuinely cross-site over TLS
   host-site-https:
@@ -484,12 +442,10 @@ services:
   # frame. With the configuration readers start from: SameSite left to the browser and no JWT
   # header, so nothing but the handoff gives the frame a session
   remark42-oauth:
-    image: ghcr.io/umputun/remark42:dev
+    <<: *instance
     container_name: "remark42-e2e-oauth"
-    pull_policy: never
     depends_on:
-      remark42:
-        condition: service_started
+      <<: *remark42-started
       oauth-stub:
         condition: service_healthy
 
@@ -497,24 +453,21 @@ services:
       - "127.0.0.1:8445:8445"
 
     environment:
-      - PREMODERATION=links
-      - REMARK_URL=https://remark42-oauth:8445
-      - SECRET=12345
-      - SSL_TYPE=static
-      - SSL_PORT=8445
-      - SSL_CERT=/srv/tls/cert.pem
-      - SSL_KEY=/srv/tls/key.pem
-      - AUTH_CUSTOM_NAME=stubauth
-      - AUTH_CUSTOM_CID=e2e-client
-      - AUTH_CUSTOM_CSEC=e2e-secret
-      - AUTH_CUSTOM_AUTH_URL=https://oauth-stub:8493/authorize
-      - AUTH_CUSTOM_TOKEN_URL=http://oauth-stub:8092/token
-      - AUTH_CUSTOM_INFO_URL=http://oauth-stub:8092/user
-      - UPDATE_LIMIT=100
+      <<: *test-environment
+      REMARK_URL: https://remark42-oauth:8445
+      SSL_TYPE: static
+      SSL_PORT: "8445"
+      SSL_CERT: /srv/tls/cert.pem
+      SSL_KEY: /srv/tls/key.pem
+      AUTH_CUSTOM_NAME: stubauth
+      AUTH_CUSTOM_CID: e2e-client
+      AUTH_CUSTOM_CSEC: e2e-secret
+      AUTH_CUSTOM_AUTH_URL: https://oauth-stub:8493/authorize
+      AUTH_CUSTOM_TOKEN_URL: http://oauth-stub:8092/token
+      AUTH_CUSTOM_INFO_URL: http://oauth-stub:8092/user
     volumes:
       - remark42-e2e-oauth-var:/srv/var
       - ./e2e/tls:/srv/tls:ro
-    healthcheck: *ping
 
   # catches the email-auth verification message; the suite reads it back over the HTTP API
   mailpit:
