@@ -10,7 +10,7 @@
 # sources in this repository, and leaving it out let an edited stub run behind a stack the guard
 # had just accepted.
 #
-# .dockerignore decides what goes into the image, and the compose files configure the instances
+# .dockerignore decides what goes into the image, and compose-e2e-test.yml configures the instances
 # the suite talks to, so an edit to either is a different stack too, and so is one to e2e/custom.css,
 # the stylesheet the main instance mounts.
 #
@@ -20,7 +20,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-sources="backend frontend Dockerfile docker-init.sh .dockerignore compose-e2e-test.yml compose-e2e-coverage.yml e2e/telegramstub e2e/oauthstub e2e/custom.css"
+sources="backend frontend Dockerfile docker-init.sh .dockerignore compose-e2e-test.yml e2e/telegramstub e2e/oauthstub e2e/custom.css"
 
 if command -v sha256sum >/dev/null 2>&1; then
 	sha256=sha256sum

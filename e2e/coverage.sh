@@ -5,22 +5,24 @@
 # nothing. It is therefore instrumented at build time with `go build -cover`, which writes a
 # profile as each instance exits.
 #
-# The instrumented services are read out of the coverage overlay, so that file is the only place
-# the list is written down.
+# What makes a run an instrumented one is an overlay written here for every remark42 service of
+# compose-e2e-test.yml, so an instance added there is measured. It is not part of that file because
+# a bind mount in the short form creates its host path when it is missing, and a plain run must
+# leave no trace of coverage.
 set -eu
 
 cd "$(dirname "$0")/.."
 
-compose="-f compose-e2e-test.yml -f compose-e2e-coverage.yml"
-instances=$(awk '/^  [a-z0-9-]*:$/ { gsub(/[ :]/, ""); print }' compose-e2e-coverage.yml)
+overlay=e2e/coverage/compose.yml
+compose="-f compose-e2e-test.yml -f $overlay"
+instances=$(docker compose -f compose-e2e-test.yml config --services | grep '^remark42')
 
 ./e2e/tls/generate.sh
 
 # an interrupted run leaves the stack up, and `up` below would not recreate a container whose
 # configuration has not changed: it would keep the mount it already holds, which the wipe just
 # unlinked, and write its profile into a directory nothing can read. Start from no stack at all.
-# shellcheck disable=SC2086
-docker compose $compose down -v >/dev/null 2>&1 || true
+docker compose -f compose-e2e-test.yml down -v >/dev/null 2>&1 || true
 
 rm -rf e2e/coverage
 # the container writes as its own user, and this directory is generated, gitignored, and holds
@@ -28,6 +30,17 @@ rm -rf e2e/coverage
 for i in $instances; do
 	install -d -m 0777 "e2e/coverage/$i"
 done
+
+# the build argument goes to the one service that builds the image the others run
+{
+	printf 'services:\n'
+	for i in $instances; do
+		printf '  %s:\n    environment: [GOCOVERDIR=/coverage]\n    volumes: ["./e2e/coverage/%s:/coverage"]\n' "$i" "$i"
+		if [ "$i" = remark42 ]; then
+			printf '    build: {args: [COVERAGE=1]}\n'
+		fi
+	done
+} >"$overlay"
 
 # the stack comes down however this ends. Everything below can exit under `set -e`, and a running
 # or half-stopped stack is what the next plain run would then find
