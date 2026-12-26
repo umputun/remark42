@@ -126,7 +126,7 @@ services:
 | notify.users                   | NOTIFY_USERS                   | none                    | type of user notifications (`telegram`, `email`), _multi_ |
 | notify.admins                  | NOTIFY_ADMINS                  | none                    | type of admin notifications (`telegram`, `slack`, `webhook` and/or `email`), _multi_ |
 | notify.queue                   | NOTIFY_QUEUE                   | `100`                   | size of notification queue                               |
-| notify.telegram.chan           | NOTIFY_TELEGRAM_CHAN           |                         | the ID of telegram channel for admin notifications       |
+| notify.telegram.chan           | NOTIFY_TELEGRAM_CHAN           |                         | the ID of telegram channel for admin notifications, sent there when `notify.admins` or `notify.users` includes `telegram` |
 | notify.slack.token             | NOTIFY_SLACK_TOKEN             |                         | Slack token                                              |
 | notify.slack.chan              | NOTIFY_SLACK_CHAN              | `general`               | Slack channel for admin notifications                    |
 | notify.webhook.url             | NOTIFY_WEBHOOK_URL             |                         | Webhook notification URL for admin notifications         |
