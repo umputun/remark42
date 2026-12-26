@@ -34,6 +34,8 @@
 // moving the focus away closes the list.
 
 import { element } from '../../common/dom.ts';
+import { intl } from '../../common/intl.ts';
+import { messages } from './comment-form.messages.ts';
 import { loadEmoji } from './emoji-data.ts';
 import { searchEmoji } from './emoji-search.ts';
 import { insertText } from './insert-text.ts';
@@ -178,7 +180,7 @@ export function emojiCompletion(textarea: HTMLTextAreaElement) {
     }
     return element(
       'ul',
-      { class: 'text-expander', role: 'listbox' },
+      { class: 'text-expander', role: 'listbox', 'aria-label': intl.formatMessage(messages.emojiSuggestions) },
       found
         .slice(0, LIMIT)
         .map(({ key, emoji }) =>

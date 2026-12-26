@@ -74,6 +74,7 @@
   "comment.verify-user": "Искате ли да маркирате {userName} като проверен?",
   "commentForm.anonymous-uploading-disabled": "Анонимните потребители не могат да качват картинки. Влезте с акаунт, за да прикачвате картинки.",
   "commentForm.edit-form": "Редактиране на коментар",
+  "commentForm.emoji-suggestions": "Предложения за емоджи",
   "commentForm.exceeded-size": "{fileName} е по-голям от лимита от {maxImageSize}",
   "commentForm.field-label": "Вашият коментар",
   "commentForm.field-label-reply": "Вашият отговор",

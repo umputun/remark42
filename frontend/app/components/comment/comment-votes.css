@@ -30,6 +30,12 @@
   opacity: 1;
 }
 
+/* inside the button: at the edge of the widget an outline drawn outside it is cut off */
+.comment-votes-button:focus-visible {
+  opacity: 1;
+  outline-offset: -2px;
+}
+
 .comment-votes-up:hover,
 .comment-votes-up_active {
   color: rgb(var(--upvote-color));

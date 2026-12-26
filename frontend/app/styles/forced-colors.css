@@ -1,0 +1,8 @@
+/* Forced colors, such as the contrast themes of Windows, take every box-shadow away, and most controls show the
+   focus with a box-shadow alone. This file is the last one in remark.css, so its outline wins over their
+   `outline: none`. What only a background color tells apart is in the stylesheet of its component */
+@media (forced-colors: active) {
+  :root :focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

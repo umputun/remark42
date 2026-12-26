@@ -74,6 +74,7 @@
   "comment.verify-user": "Bạn có muốn xác thực {userName}?",
   "commentForm.anonymous-uploading-disabled": "Người dùng ẩn danh không thể tải ảnh lên. Vui lòng đăng nhập bằng tài khoản để đính kèm ảnh.",
   "commentForm.edit-form": "Sửa bình luận",
+  "commentForm.emoji-suggestions": "Gợi ý biểu tượng cảm xúc",
   "commentForm.exceeded-size": "{fileName} vượt kích thước giới hạn {maxImageSize}",
   "commentForm.field-label": "Bình luận của bạn",
   "commentForm.field-label-reply": "Câu trả lời của bạn",

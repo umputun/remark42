@@ -74,6 +74,7 @@
   "comment.verify-user": "Подтвердить учетную запись для {userName}?",
   "commentForm.anonymous-uploading-disabled": "Анонимные пользователи не могут загружать изображения. Войдите в учетную запись, чтобы прикреплять изображения.",
   "commentForm.edit-form": "Редактирование комментария",
+  "commentForm.emoji-suggestions": "Подсказки эмодзи",
   "commentForm.exceeded-size": "Размер файла {fileName} не должен превышать {maxImageSize}",
   "commentForm.field-label": "Ваш комментарий",
   "commentForm.field-label-reply": "Ваш ответ",

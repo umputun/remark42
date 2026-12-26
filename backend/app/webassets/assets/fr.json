@@ -74,6 +74,7 @@
   "comment.verify-user": "Voulez-vous marquer {userName} comme vérifié ?",
   "commentForm.anonymous-uploading-disabled": "Les utilisateurs anonymes ne peuvent pas charger d'images. Connectez-vous avec un compte pour joindre des images.",
   "commentForm.edit-form": "Modifier le commentaire",
+  "commentForm.emoji-suggestions": "Suggestions d’emojis",
   "commentForm.exceeded-size": "Le fichier {fileName} dépasse la taille limite de {maxImageSize}",
   "commentForm.field-label": "Votre commentaire",
   "commentForm.field-label-reply": "Votre réponse",

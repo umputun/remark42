@@ -33,6 +33,10 @@ export const messages = defineMessages({
     id: 'commentForm.edit-form',
     defaultMessage: 'Edit comment',
   },
+  emojiSuggestions: {
+    id: 'commentForm.emoji-suggestions',
+    defaultMessage: 'Emoji suggestions',
+  },
   fieldLabel: {
     id: 'commentForm.field-label',
     defaultMessage: 'Your comment',

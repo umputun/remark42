@@ -646,3 +646,92 @@ func TestA11y_ProfileClosesAtOnceUnderReducedMotion(t *testing.T) {
 		waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the close button did not close the profile")
 	})
 }
+
+// TestA11y_KeyboardFocusShowsOnEveryControl walks through the sign-in form and the comment form with Tab, in both themes
+// and in forced colors, which take every box-shadow away. Each control that takes the focus shows it, by an outline or a
+// shadow in another color than what is next to it: the control's own fill, unless the outline stands clear of it, and
+// what the control stands on. The sort picker, the choices of the sign-in form and the toolbar's file input are hidden,
+// so there the element drawn in their place does
+func TestA11y_KeyboardFocusShowsOnEveryControl(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, theme string
+		colors      *playwright.ForcedColors
+	}{
+		{"light theme", "light", playwright.ForcedColorsNone},
+		{"dark theme", "dark", playwright.ForcedColorsNone},
+		{"forced colors", "", playwright.ForcedColorsActive}, // the colors of the reader's system replace the theme's
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := newPage(t)
+			require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ForcedColors: tc.colors}))
+			frame := openThread(t, page)
+			if tc.theme != "" {
+				_, err := page.Evaluate(`(theme) => window.REMARK42.changeTheme(theme)`, tc.theme)
+				require.NoError(t, err)
+				eventually(t, waitTimeout, "the widget did not take the theme", func() bool {
+					return widgetColorScheme(t, page) == tc.theme
+				})
+			}
+
+			// walk presses Tab from the control given until the focus reaches the last one, and hands back the
+			// controls on the way that do not show the focus
+			walk := func(first, last string) (hidden []string) {
+				t.Helper()
+				require.NoError(t, frame.Locator(first).First().Focus())
+				for range 25 {
+					require.NoError(t, page.Keyboard().Press("Tab"))
+					v, err := frame.Locator("body").Evaluate(`(body, last) => {
+						const el = document.activeElement;
+						const shown = el.matches('.auth-tabs-radio')
+							? el.nextElementSibling
+							: el.closest('.select, label.markdown-toolbar-item') ?? el;
+						const clear = (color) => color === 'transparent' || /^rgba\(.*, 0\)$/.test(color);
+						const behind = (at) => {
+							while (at.parentElement && clear(getComputedStyle(at).backgroundColor)) at = at.parentElement;
+							return getComputedStyle(at).backgroundColor;
+						};
+						// the widget is transparent there, and what it stands on is the host page's
+						body.style.backgroundColor = 'rgb(var(--primary-background-color))';
+						const own = behind(shown);
+						const around = behind(shown.parentElement);
+						const seen = (color, ...next) => !clear(color) && !next.includes(color);
+						const style = getComputedStyle(shown);
+						const outlined = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 &&
+							seen(style.outlineColor, around, ...(parseFloat(style.outlineOffset) > 0 ? [] : [own]));
+						const shadows = style.boxShadow === 'none' ? [] : style.boxShadow.split(/,(?![^(]*\))/);
+						const shows = outlined ||
+							shadows.some((shadow) => seen(shadow.trim().replace(/ -?[\d.]+px .*/, ''), around, own));
+						window.e2eWalked = [...(window.e2eWalked ?? []), el.className];
+						return { control: shows ? '' : el.className, last: el.matches(last) };
+					}`, last)
+					require.NoError(t, err)
+					got, ok := v.(map[string]any)
+					require.True(t, ok, "the page did not describe the focused control: %v", v)
+					if control, _ := got["control"].(string); control != "" {
+						hidden = append(hidden, control)
+					}
+					if got["last"] == true {
+						return hidden
+					}
+				}
+				require.Fail(t, "Tab never reached "+last)
+				return nil
+			}
+
+			require.NoError(t, frame.Locator(".auth-button").Click())
+			waitVisible(t, frame.Locator(".auth-tabs-item").First())
+			assert.Empty(t, walk(".auth-button", ".auth-tabs-radio"), "controls of the sign-in form above the choices")
+			assert.Empty(t, walk(".auth-tabs-radio:checked", ".auth-submit"), "controls of the sign-in form below the choices")
+			require.NoError(t, frame.Locator(".auth-button").Click())
+			waitHidden(t, frame.Locator(".auth-dropdown"), "the button did not close the sign-in form")
+
+			signInDev(t, page, frame)
+			assert.Empty(t, walk(`[title="Open your profile"]`, ".select-element"), "controls from the reader's name to the sort picker")
+			walked, err := frame.Locator("body").Evaluate(`() => window.e2eWalked.includes('markdown-toolbar-file-input')`, nil)
+			require.NoError(t, err)
+			assert.Equal(t, true, walked, "Tab did not pass the toolbar's file input")
+		})
+	}
+}

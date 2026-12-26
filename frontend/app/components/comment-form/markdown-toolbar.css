@@ -34,6 +34,13 @@
   &:hover {
     color: rgb(var(--link-color));
   }
+
+  /* the file input is hidden, so its label shows the focus, as the browser shows it on the buttons next to it.
+     Firefox does not know the color and takes its own */
+  &:has(> .markdown-toolbar-file-input:focus-visible) {
+    outline: auto;
+    outline-color: -webkit-focus-ring-color;
+  }
 }
 
 .markdown-toolbar-icon {
