@@ -21,7 +21,7 @@ import { setRedraw, state } from '../../state/state.ts';
 import { fetchBlockedUsers, fetchUser, signout } from '../../state/user.ts';
 import { showNewSince, startVisit } from '../../state/visits.ts';
 import { addComment, fetchComments, loadMoreComments } from '../../state/comments.ts';
-import { isFromParent, parseMessage, updateIframeHeight } from '../../utils/post-message.ts';
+import { onPageMessage, updateIframeHeight } from '../../utils/post-message.ts';
 import { answerReaderAsks } from '../../utils/reader.ts';
 import { announce, setAnnouncer } from '../../utils/announce.ts';
 import { focusProfileOpener } from '../../utils/profile-opener.ts';
@@ -467,24 +467,6 @@ export function mountRoot(node: HTMLElement) {
     },
   });
 
-  function onMessage(event: MessageEvent) {
-    if (!isFromParent(event)) {
-      return;
-    }
-    const data = parseMessage(event);
-    // the theme is applied, state included, by the listener in remark.ts, which is in place before
-    // the widget is drawn. The profile asking for a sign-out: nothing has been ended yet, so the
-    // request is made here
-    if (data.signout === true) {
-      signout();
-    }
-    // the page has given the focus back to this frame: it goes to the control the profile was
-    // opened with
-    if (data.profileClosed === true) {
-      focusProfileOpener();
-    }
-  }
-
   // set before the first drawing, so a change made while the widget is drawn is drawn too
   setRedraw(render);
   render();
@@ -507,6 +489,18 @@ export function mountRoot(node: HTMLElement) {
     window.addEventListener('hashchange', (e) => links.follow(new URL(e.newURL).hash));
   });
 
-  window.addEventListener('message', onMessage);
+  onPageMessage((message) => {
+    // the theme is applied, state included, by the listener in remark.ts, which is in place before
+    // the widget is drawn. The profile asking for a sign-out: nothing has been ended yet, so the
+    // request is made here
+    if (message.signout === true) {
+      signout();
+    }
+    // the page has given the focus back to this frame: it goes to the control the profile was
+    // opened with
+    if (message.profileClosed === true) {
+      focusProfileOpener();
+    }
+  });
   answerReaderAsks(() => state.user);
 }

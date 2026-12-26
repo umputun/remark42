@@ -2,7 +2,7 @@ import { defineMessages, intl, setIntl } from './common/intl.ts';
 import { getDirection } from './common/direction.ts';
 import { getDocumentLang } from './common/document-lang.ts';
 import { loadLocale } from './utils/loadLocale.ts';
-import { isFromParent, parseMessage, postMessageToParent, updateIframeHeight } from './utils/post-message.ts';
+import { onPageMessage, postMessageToParent, updateIframeHeight } from './utils/post-message.ts';
 import { mountRoot } from './components/root/root-element.ts';
 import { mountProfile } from './components/profile/profile-element.ts';
 import { NODE_ID, THEMES } from './common/constants.ts';
@@ -62,15 +62,9 @@ async function init(): Promise<void> {
 
   // before the await below: a theme the parent posts while the locale loads would otherwise reach
   // no listener. The parent can flip it at any time after that too
-  window.addEventListener('message', (evt) => {
-    if (!isFromParent(evt)) {
-      return;
-    }
-
-    const data = parseMessage(evt);
-
-    if (isTheme(data.theme)) {
-      applyTheme(data.theme);
+  onPageMessage((message) => {
+    if (isTheme(message.theme)) {
+      applyTheme(message.theme);
     }
   });
 
