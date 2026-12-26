@@ -1,58 +1,52 @@
 // The actions under a comment (reply, edit with its countdown, hide, copy, pin, block, delete), in
-// plain TypeScript. mountActions fills an element the caller owns; update() redraws it in place
-// and destroy() stops the countdown. Each button calls the handler of the latest props, so a
-// caller may pass new functions on every update.
+// plain TypeScript. mountActions fills an element the caller owns, decides which actions the reader
+// has and runs them; update() redraws it in place and destroy() stops its timers. The forms and the
+// question asked before an action are the comment's own.
 
+import { copy as copyText } from '../../common/copy.ts';
 import { element, isUnavailable, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
+import { StaticStore } from '../../common/static-store.ts';
+import { type BlockTTL, CommentMode } from '../../common/types.ts';
+import * as comments from '../../state/comments.ts';
+import * as users from '../../state/user.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
 import { countdown } from '../countdown.ts';
 import { selectElement } from '../select/select-element.ts';
+import type { CommentProps } from './comment-element.ts';
+import { localDatetime } from './comment-header.ts';
 import { getBlockingDurations } from './getBlockingDurations.ts';
-import type { BlockTTL } from '../../common/types.ts';
 
-export interface ActionsProps {
-  admin: boolean | undefined;
-  /** the comment is the reader's own */
-  currentUser: boolean | undefined;
-  pinned: boolean | undefined;
-  copied: boolean | undefined;
-  /** the comment waits for an admin to approve it */
-  pendingApproval: boolean | undefined;
-  /**
-   * comments may be held for approval, so the approval action is offered on every comment; without it
-   * only a comment held before premoderation was turned off offers it
-   */
-  premoderation?: boolean;
-  /** the comment is deleted, so it can't be approved */
-  deleted: boolean | undefined;
-  /** its author is blocked */
-  bannedUser: boolean | undefined;
-  readOnly: boolean | undefined;
-  editing: boolean | undefined;
-  replying: boolean | undefined;
-  editable: boolean;
-  /** the server takes a delete of the comment from its author; an admin deletes any */
-  deletable: boolean;
-  /** when editing ends, in milliseconds; Infinity for never */
+// how long Copy shows that the text was copied, and how long a pick of a blocking period waits
+// for the select to settle before it asks
+const COPIED_MS = 3000;
+const BLOCK_WAIT_MS = 100;
+
+interface ActionsProps extends CommentProps {
+  /** when the reader's edits stop being taken, in milliseconds: Infinity for never, undefined when they are not taken now */
   editDeadline: number | undefined;
-  onCopy: () => void;
-  onToggleEditing: () => void;
-  onDelete: () => void;
-  onTogglePin: () => void;
-  onToggleReplying: () => void;
-  onHideUser: () => void;
-  onBlockUser: (ttl: BlockTTL) => void;
-  onUnblockUser: () => void;
-  /** approves or rejects the comment */
-  onToggleApprove: () => void;
-  /** the edit deadline has passed */
-  onDisableEditing: () => void;
+}
+
+interface ActionsHandlers {
+  /** opens the reply or the edit form, or closes the one that is open */
+  onReply: () => void;
+  onEdit: () => void;
+  /** runs the action once the reader agrees to the question */
+  ask: (question: string, action: () => unknown) => void;
+  /** the comment's text as it is on the page */
+  shownText: () => string;
 }
 
 /** @param root  an empty element; its attributes and children are this component's */
-export function mountActions(root: HTMLElement, initial: ActionsProps) {
+export function mountActions(root: HTMLElement, initial: ActionsProps, handlers: ActionsHandlers) {
   let props = initial;
+  let destroyed = false;
+  let copied = false;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let blockTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const say = (name: keyof typeof messages, values: Record<string, string> = {}) =>
+    intl.formatMessage(messages[name], values) as string;
 
   root.className = 'comment-actions';
   root.setAttribute('data-nosnippet', 'true');
@@ -61,18 +55,18 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
   const link = (label?: keyof typeof messages) => {
     const button = buttonElement({ kind: 'link', size: 'sm' });
     if (label) {
-      button.textContent = intl.formatMessage(messages[label]);
+      button.textContent = say(label);
     }
     return button;
   };
   const reply = link();
   const edit = link();
-  const timeLeft = countdown(() => props.onDisableEditing());
+  const timeLeft = countdown();
   const timer = element(
     'span',
     {
       role: 'timer',
-      title: intl.formatMessage(messages.editCountdown),
+      title: say('editCountdown'),
       class: 'comment-actions-countdown',
     },
     [timeLeft.text],
@@ -89,55 +83,120 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
   const unblock = link('unblock');
   const remove = link('delete');
   const blockItems = getBlockingDurations();
-  const blockTitle = intl.formatMessage(messages.blockingPeriod);
   const blockProps = () => ({
     items: blockItems,
     size: 'sm' as const,
-    title: blockTitle,
-    onChange: (ttl: string) => props.onBlockUser(ttl as BlockTTL),
+    title: say('blockingPeriod'),
+    onChange: (ttl: string) => blockUser(ttl as BlockTTL),
   });
   let block: ReturnType<typeof selectElement> | undefined;
 
-  reply.addEventListener('click', () => props.onToggleReplying());
-  edit.addEventListener('click', () => props.onToggleEditing());
-  hide.addEventListener('click', () => props.onHideUser());
-  copy.addEventListener('click', () => isUnavailable(copy) || props.onCopy());
-  pin.addEventListener('click', () => props.onTogglePin());
-  approve.addEventListener('click', () => props.onToggleApprove());
-  unblock.addEventListener('click', () => props.onUnblockUser());
-  remove.addEventListener('click', () => props.onDelete());
+  reply.addEventListener('click', handlers.onReply);
+  edit.addEventListener('click', handlers.onEdit);
+  hide.addEventListener('click', hideUser);
+  copy.addEventListener('click', () => isUnavailable(copy) || copyComment());
+  pin.addEventListener('click', togglePin);
+  approve.addEventListener('click', toggleApprove);
+  unblock.addEventListener('click', unblockUser);
+  remove.addEventListener('click', deleteComment);
 
   render();
 
-  function render() {
-    const {
-      admin,
-      currentUser,
-      pinned,
-      copied,
-      pendingApproval,
-      premoderation,
-      deleted,
-      bannedUser,
-      readOnly,
-      editing,
-      replying,
-      editable,
-      deletable,
-      editDeadline,
-    } = props;
-    const say = (name: keyof typeof messages) => intl.formatMessage(messages[name]);
+  function togglePin() {
+    const { id, pin: pinned } = props.data;
+    handlers.ask(say(pinned ? 'unpinComment' : 'pinComment'), () => comments.setPinState(id, !pinned));
+  }
 
-    reply.textContent = say(replying ? 'cancel' : 'reply');
+  function blockUser(ttl: BlockTTL) {
+    // the select reports a pick at once, and the question waits for it to settle
+    clearTimeout(blockTimer);
+    blockTimer = setTimeout(() => {
+      const { user: author } = props.data;
+      const period = blockItems.find((el) => el.value === ttl);
+      // the placeholder option has no duration
+      if (!period) {
+        return;
+      }
+      // only the first letter is lowered, so the label reads mid-sentence while languages that
+      // capitalise nouns, such as German, keep them capitalised
+      const duration = period.label.charAt(0).toLowerCase() + period.label.slice(1);
+      // a permanent block deletes the author's comments on the site too, which the question says
+      const question = ttl === 'permanently'
+        ? say('blockUserPermanently', { userName: author.name })
+        : say('blockUser', { userName: author.name, duration });
+      handlers.ask(question, () => users.blockUser(author.id, author.name, ttl));
+    }, BLOCK_WAIT_MS);
+  }
+
+  function unblockUser() {
+    const { user: author } = props.data;
+    handlers.ask(say('unblockUser', { userName: author.name }), () => users.unblockUser(author.id));
+  }
+
+  function deleteComment() {
+    const { id } = props.data;
+    handlers.ask(say('deleteMessage'), () => {
+      comments.setCommentMode({ id, state: CommentMode.None });
+      return comments.removeComment(id);
+    });
+  }
+
+  function toggleApprove() {
+    const { data } = props;
+    comments.approveComment(data.id, data.text, Boolean(data.pendingApproval));
+  }
+
+  function hideUser() {
+    const author = props.data.user;
+    handlers.ask(say('hideUserComments', { userName: author.name }), () => users.hideUser(author));
+  }
+
+  async function copyComment() {
+    const { user: author, time } = props.data;
+    try {
+      await copyText(`${author.name} ${localDatetime(new Date(time))}\n${handlers.shownText()}`);
+    } catch (e) {
+      console.log(e);
+    }
+    if (destroyed) {
+      return;
+    }
+    copied = true;
+    render();
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => {
+      copied = false;
+      render();
+    }, COPIED_MS);
+  }
+
+  function render() {
+    const { data, user, editMode, isUserBanned, editDeadline } = props;
+    const admin = Boolean(user?.admin);
+    const own = user !== null && data.user.id === user.id;
+    const readOnly = Boolean(props.post_info?.read_only);
+    const editing = editMode === CommentMode.Edit;
+    // the server takes no edit of a deleted comment, and a commenter's neither on a read-only post nor
+    // under a reply; an admin edits an answered comment where the site lets admins edit. An editor
+    // already open keeps its Cancel
+    const editable = editDeadline !== undefined && (editing || (!data.delete &&
+      (props.repliesCount === 0 || (admin && StaticStore.config.admin_edit)) &&
+      (!readOnly || admin)));
+    // a read-only post still lets commenters delete what they may no longer edit. The button outlives
+    // the comment, so the keyboard focus stays on it
+    const deletable = admin || (own && editDeadline !== undefined && props.repliesCount === 0);
+    const counting = editable && Number.isFinite(editDeadline);
+
+    reply.textContent = say(editMode === CommentMode.Reply ? 'cancel' : 'reply');
     edit.textContent = say(editing ? 'cancel' : 'edit');
     copy.textContent = say(copied ? 'copied' : 'copy');
     // Copied keeps the focus the reader pressed Copy with
-    setUnavailable(copy, Boolean(copied));
-    pin.textContent = say(pinned ? 'unpin' : 'pin');
-    approve.textContent = say(pendingApproval ? 'approve' : 'disapprove');
+    setUnavailable(copy, copied);
+    pin.textContent = say(data.pin ? 'unpin' : 'pin');
+    approve.textContent = say(data.pendingApproval ? 'approve' : 'disapprove');
     // a new select each time it comes back, so after a block and an unblock it offers the periods
     // afresh and picking the same one again blocks again
-    if (admin && !bannedUser) {
+    if (admin && !isUserBanned) {
       if (block?.root.parentNode === additional) {
         block.update(blockProps());
       } else {
@@ -149,8 +208,7 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
     if (!readOnly) {
       top.push(reply);
     }
-    const counting = Boolean(editable && editDeadline && Number.isFinite(editDeadline));
-    if (editable && editDeadline) {
+    if (editable) {
       top.push(edit);
       if (counting) {
         top.push(timer);
@@ -158,17 +216,19 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
     }
 
     const more: Node[] = [];
-    if (!currentUser) {
+    if (!own) {
       more.push(hide);
     }
     if (admin) {
       more.push(copy, pin);
-      if (!deleted && (premoderation || pendingApproval)) {
+      // with premoderation every comment can be approved or held again; without it only one that was
+      // held before premoderation was turned off
+      if (!data.delete && (StaticStore.config.premoderation || data.pendingApproval)) {
         more.push(approve);
       }
-      more.push(bannedUser || !block ? unblock : block.root);
+      more.push(isUserBanned || !block ? unblock : block.root);
     }
-    if ((currentUser && deletable) || admin) {
+    if (deletable) {
       more.push(remove);
     }
 
@@ -179,7 +239,6 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
     }
     placeChildren(root, top);
 
-    // last, since reaching the deadline calls back into the caller
     if (counting) {
       timeLeft.countTo(editDeadline as number);
     } else {
@@ -193,12 +252,30 @@ export function mountActions(root: HTMLElement, initial: ActionsProps) {
       render();
     },
     destroy() {
+      destroyed = true;
       timeLeft.stop();
+      clearTimeout(copiedTimer);
+      clearTimeout(blockTimer);
     },
   };
 }
 
 const messages = defineMessages({
+  deleteMessage: { id: 'comment.delete-message', defaultMessage: 'Do you really want to delete this comment?' },
+  hideUserComments: {
+    id: 'comment.hide-user-comment',
+    defaultMessage: 'Do you want to hide all comments by {userName}?',
+  },
+  pinComment: { id: 'comment.pin-comment', defaultMessage: 'Do you want to pin this comment?' },
+  unpinComment: { id: 'comment.unpin-comment', defaultMessage: 'Do you want to unpin this comment?' },
+  blockUser: { id: 'comment.block-user', defaultMessage: 'Do you want to block {userName} {duration}?' },
+  // the settings list asks the same, in the same words
+  blockUserPermanently: {
+    id: 'settings.block-user-permanently',
+    defaultMessage:
+      'Do you want to block {userName} permanently? A permanent block deletes all of their comments on this site.',
+  },
+  unblockUser: { id: 'comment.unblock-user', defaultMessage: 'Do you want to unblock {userName}?' },
   unblock: { id: 'comment.unblock', defaultMessage: 'Unblock' },
   pin: { id: 'comment.pin', defaultMessage: 'Pin' },
   unpin: { id: 'comment.unpin', defaultMessage: 'Unpin' },
