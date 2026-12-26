@@ -2,7 +2,7 @@
 // another tab or another device, so the widget asks the server whether it has: each time the page
 // becomes visible again, and every few seconds until the token in the email expires.
 
-import { getEmailSubscription } from '../../../common/api.ts';
+import { getEmailSubscription } from '../common/api.ts';
 
 // how often the widget asks whether the link in the email has confirmed the subscription
 export const CONFIRMATION_POLL_INTERVAL = 10 * 1000;
