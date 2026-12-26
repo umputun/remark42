@@ -6,16 +6,19 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-pkgz/lgr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/umputun/remark42/backend/app/store"
+	"github.com/umputun/remark42/backend/app/store/service"
 )
 
 // errorResponse is the JSON body rest.SendErrorJSON writes
@@ -146,6 +149,77 @@ func TestRest_VoteSameIP(t *testing.T) {
 	secret, err := srv.DataService.AdminStore.Key("remark42")
 	require.NoError(t, err)
 	assert.NotContains(t, body, store.HashValue("127.0.0.1", secret), "no address hash in the body")
+}
+
+// every reason a vote, an edit or a delete is refused for, with the status, the code and the text a client gets
+func TestRest_RefusedVotesAndEdits(t *testing.T) {
+	const voted, edited = "can't vote for comment", "can't update comment"
+	type act func(t *testing.T, ts *httptest.Server, id string) (body string, code int)
+	vote := func(tkn, val string) act {
+		return func(t *testing.T, ts *httptest.Server, id string) (body string, code int) {
+			return call(t, http.MethodPut, ts.URL+"/api/v1/vote/"+id+"?site=remark42&url=https://radio-t.com/blah&vote="+val, "", tkn)
+		}
+	}
+	edit := func(reqBody string) act {
+		return func(t *testing.T, ts *httptest.Server, id string) (body string, code int) {
+			return call(t, http.MethodPut, ts.URL+"/api/v1/comment/"+id+"?site=remark42&url=https://radio-t.com/blah", reqBody, devToken)
+		}
+	}
+	reply := func(t *testing.T, ts *httptest.Server, id string) (body string, code int) {
+		return call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42",
+			`{"text":"a reply","pid":"`+id+`","locator":{"site":"remark42","url":"https://radio-t.com/blah"}}`, dev2Token)
+	}
+
+	tbl := []struct {
+		name    string
+		setup   func(ds *service.DataStore)
+		before  act // has to be accepted
+		refused act
+		want    errorResponse // the ID of the comment is written as ID
+	}{
+		{name: "vote for own comment", refused: vote(devToken, "1"),
+			want: errorResponse{Code: 13, Details: voted, Error: "user provider1_dev can not vote for his own comment ID"}},
+		{name: "same vote again", before: vote(dev2Token, "1"), refused: vote(dev2Token, "1"),
+			want: errorResponse{Code: 14, Details: voted, Error: "user provider1_dev2 already voted for ID"}},
+		{name: "another user from the same address", setup: func(ds *service.DataStore) { ds.RestrictSameIPVotes.Enabled = true },
+			before: vote(dev2Token, "1"), refused: vote(emailUserToken, "1"),
+			want: errorResponse{Code: 17, Details: voted, Error: "the same ip already voted for ID"}},
+		{name: "too many votes", setup: func(ds *service.DataStore) { ds.MaxVotes = 1 },
+			before: vote(dev2Token, "1"), refused: vote(emailUserToken, "1"),
+			want: errorResponse{Code: 15, Details: voted, Error: "maximum number of votes exceeded for comment ID"}},
+		{name: "score at its minimum", setup: func(ds *service.DataStore) { ds.PositiveScore = true }, refused: vote(dev2Token, "-1"),
+			want: errorResponse{Code: 16, Details: voted, Error: "minimal score reached for comment ID"}},
+		{name: "edit after the edit time", setup: func(ds *service.DataStore) { ds.EditDuration = time.Nanosecond },
+			refused: edit(`{"text":"new text"}`),
+			want:    errorResponse{Code: 10, Details: edited, Error: "too late to edit ID"}},
+		{name: "delete after the edit time", setup: func(ds *service.DataStore) { ds.EditDuration = time.Nanosecond },
+			refused: edit(`{"delete":true}`),
+			want:    errorResponse{Code: 10, Details: edited, Error: "too late to edit ID"}},
+		{name: "editing disabled", setup: func(ds *service.DataStore) { ds.EditDuration = 0 }, refused: edit(`{"text":"new text"}`),
+			want: errorResponse{Code: 10, Details: edited, Error: "too late to edit ID, editing is disabled"}},
+		{name: "edit of a comment with a reply", before: reply, refused: edit(`{"text":"new text"}`),
+			want: errorResponse{Code: 11, Details: edited, Error: "parent comment with reply can't be edited, ID"}},
+		{name: "edit of a deleted comment", before: edit(`{"delete":true}`), refused: edit(`{"text":"new text"}`),
+			want: errorResponse{Code: 9, Details: edited, Error: "deleted comment can't be edited, ID"}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts, _ := startupT(t, func(srv *Rest) {
+				if tt.setup != nil {
+					tt.setup(srv.DataService)
+				}
+			})
+			id := addComment(t, store.Comment{Text: "test", Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}}, ts)
+			if tt.before != nil {
+				body, code := tt.before(t, ts, id)
+				require.Less(t, code, http.StatusBadRequest, body)
+			}
+			body, code := tt.refused(t, ts, id)
+			assert.Equal(t, http.StatusBadRequest, code)
+			tt.want.Error = strings.Replace(tt.want.Error, "ID", id, 1)
+			assert.Equal(t, tt.want, decodeError(t, body))
+		})
+	}
 }
 
 func TestAdmin_DeleteMeRequestAvatarErrorBody(t *testing.T) {

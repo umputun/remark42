@@ -206,8 +206,8 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	_ = R.EncodeJSON(w, http.StatusCreated, &finalComment)
 }
 
-// renderComment checks the text a user wrote and renders it, for a preview and for a new comment alike, so a preview
-// refuses what posting it would. It answers the request and returns false when it refuses the text
+// renderComment checks the text a user wrote and renders it, for a preview, a new comment and an edit alike, so each
+// refuses what the others would. It answers the request and returns false when it refuses the text
 func (s *private) renderComment(w http.ResponseWriter, r *http.Request, comment store.Comment) (rendered store.Comment, ok bool) {
 	comment.Orig = comment.Text // the text as written, before it is rendered
 	if err := s.dataService.ValidateComment(&comment); err != nil {
@@ -330,7 +330,7 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	updated, err := s.dataService.EditComment(locator, id, editReq)
+	_, err = s.dataService.EditComment(locator, id, editReq)
 	if errors.Is(err, service.ErrRestrictedWordsFound) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentRestrictWords)
 		return
@@ -344,13 +344,6 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 
 	flushSite(s.cache, locator.SiteID)
 
-	// a published comment the edit put on hold disappears from the page, so the admins are told about it as about
-	// a new held comment. Its readers see the new text once it is approved; a reply notification goes to them at a
-	// comment's first release only, see DataStore.ApproveComments
-	if heldAgain && s.notifyService != nil {
-		s.notifyService.Submit(notify.Request{Comment: updated, Audience: notify.AudienceAdmins})
-	}
-
 	// answer with what a read returns: the record EditComment hands back is the stored one
 	res, err := s.dataService.Get(locator, id, rest.GetUserOrEmpty(r))
 	if err != nil {
@@ -358,14 +351,22 @@ func (s *private) updateCommentCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// an edit of a published comment is told to the admins, so a text swapped in during the edit window does not
-	// pass unseen. Readers are not notified again, and a delete is not announced: mailing the removed text out
-	// would defeat the removal
-	if s.notifyService != nil && !edit.Delete && !heldAgain && !res.PendingApproval && !res.Deleted {
-		s.notifyService.Submit(notify.Request{Comment: res, Audience: notify.AudienceAdmins})
-	}
+	s.announceEdited(res, heldAgain)
 
 	R.RenderJSON(w, res)
+}
+
+// announceEdited tells the admins about an edit of a published comment, stored as read back after it, so a text swapped
+// in during the edit window does not pass unseen. heldAgain says that the edit put the comment on hold: it disappears
+// from the page and is announced as held. An edit of a comment held before is not announced, nor is a delete, as mailing
+// the removed text out would defeat the removal. The readers are told at a comment's first release only, see
+// DataStore.ApproveComments
+func (s *private) announceEdited(stored store.Comment, heldAgain bool) {
+	if s.notifyService == nil || stored.Deleted || (stored.PendingApproval && !heldAgain) {
+		return
+	}
+	stored.PendingApproval = heldAgain // an admin may have approved it before it was read back
+	s.notifyService.Submit(notify.Request{Comment: stored, Audience: notify.AudienceAdmins})
 }
 
 // checkEdit holds the new text of a comment to the rules of a new comment and returns the comment as the edit leaves
@@ -386,21 +387,13 @@ func (s *private) checkEdit(w http.ResponseWriter, r *http.Request, locator stor
 		return store.Comment{}, false
 	}
 
-	edited = curr
-	edited.Orig = text
-	edited.Text = s.commentFormatter.FormatText(text, s.disableFancyTextFormatting)
-	edited.User = user // the stored name was sanitized and can be empty where the signed-in one is not
-	if s.noTextLeft(edited.Text) {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
-			rest.ErrCommentValidation)
-		return store.Comment{}, false
-	}
-	if err := s.dataService.ValidateComment(&edited); err != nil {
-		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
+	shown := s.imageService.ExtractNonProxiedPictures(curr.Text)
+	curr.Text = text
+	curr.User = user // the stored name was sanitized and can be empty where the signed-in one is not
+	if edited, ok = s.renderComment(w, r, curr); !ok {
 		return store.Comment{}, false
 	}
 	// only the pictures the edit adds, as a comment whose picture is lost can still be edited
-	shown := s.imageService.ExtractNonProxiedPictures(curr.Text)
 	load := func(id string) error {
 		if slices.Contains(shown, id) {
 			return nil
