@@ -547,8 +547,7 @@ func (s *private) deleteTelegramCtrl(w http.ResponseWriter, r *http.Request) {
 const (
 	// userDataPageSize is how many comments userAllDataCtrl requests from the store at a time
 	userDataPageSize = 100
-	// maxUserDataComments bounds the user data export, so a store that keeps returning full pages
-	// (one ignoring skip, say) cannot make the export run forever; reaching it is logged
+	// maxUserDataComments bounds the user data export, so no store can make it run forever; reaching it is logged
 	maxUserDataComments = 10000
 )
 
@@ -582,7 +581,7 @@ func (s *private) userAllDataCtrl(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", "attachment;filename="+exportFile)
 
-	// stream page by page, so memory use stays at one page whatever the user's history.
+	// stream page by page, so memory use stays at one page, and the ids of the comments, whatever the user's history.
 	// After the first byte an error can only be logged; the gzip stream is then left unterminated,
 	// so the client sees a broken download instead of a complete-looking but truncated export.
 	gzWriter := gzip.NewWriter(w)
@@ -602,7 +601,24 @@ func (s *private) userAllDataCtrl(w http.ResponseWriter, r *http.Request) {
 	if !write([]byte(`, "comments":[`)) {
 		return
 	}
-	for exported, skip := 0, 0; len(page) > 0; {
+	// a store may return fewer comments than asked for, or ignore skip and return the same ones again, so the
+	// next page starts after the comments returned and a page with nothing new is the end
+	seen := map[string]bool{}
+	for exported, skip := 0, 0; ; {
+		returned := len(page)
+		skip += returned
+		page = slices.DeleteFunc(page, func(c store.Comment) bool {
+			key := c.Locator.URL + "|" + c.ID
+			exists := seen[key]
+			seen[key] = true
+			return exists
+		})
+		if len(page) == 0 {
+			if returned > 0 {
+				log.Printf("[WARN] user data export for %s can be incomplete, the store returned the same comments again", user.ID)
+			}
+			break
+		}
 		pageB, e := json.Marshal(page)
 		if e != nil {
 			log.Printf("[WARN] can't marshal user data export for %s, %v", user.ID, e)
@@ -613,14 +629,10 @@ func (s *private) userAllDataCtrl(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		exported += len(page)
-		if len(page) < userDataPageSize {
-			break
-		}
 		if exported >= maxUserDataComments {
 			log.Printf("[WARN] user data export for %s stopped at %d comments", user.ID, exported)
 			break
 		}
-		skip += userDataPageSize
 		if page, e = s.dataService.User(siteID, user.ID, userDataPageSize, skip, rest.GetUserOrEmpty(r)); e != nil {
 			log.Printf("[WARN] can't get user comments for data export of %s, %v", user.ID, e)
 			return

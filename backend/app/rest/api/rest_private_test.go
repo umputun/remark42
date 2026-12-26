@@ -2233,6 +2233,73 @@ func TestRest_UserAllDataPageBoundaries(t *testing.T) {
 	}
 }
 
+// a store can answer with fewer comments than asked for, as Bolt does when it can't read one of them, and a remote
+// one can ignore skip
+func TestRest_UserAllDataStorePages(t *testing.T) {
+	tbl := []struct {
+		name       string
+		comments   int
+		most       int // comments the store returns for a request at most
+		unreadable string
+		ignoreSkip bool
+	}{
+		{name: "short pages", comments: 120, most: 50},
+		{name: "a comment at a time", comments: 5, most: 1},
+		{name: "a comment that can't be read", comments: 120, most: 100, unreadable: "id-070"},
+		{name: "skip ignored, all in a short page", comments: 30, most: 100, ignoreSkip: true},
+		{name: "skip ignored, all in a full page", comments: 100, most: 100, ignoreSkip: true},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts, srv := startupT(t, func(srv *Rest) {
+				srv.DataService.Engine = limitedPagesEngine{Interface: srv.DataService.Engine, most: tt.most,
+					unreadable: tt.unreadable, ignoreSkip: tt.ignoreSkip}
+			})
+
+			c := store.Comment{User: store.User{ID: "provider1_dev", Name: "user name 1"}, Text: "test",
+				Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}, Timestamp: time.Date(2018, 5, 27, 1, 14, 10, 0, time.UTC)}
+			want := make([]string, 0, tt.comments)
+			for i := range tt.comments {
+				c.ID = fmt.Sprintf("id-%03d", i)
+				c.Timestamp = c.Timestamp.Add(time.Second)
+				_, err := srv.DataService.Create(c)
+				require.NoError(t, err)
+				if c.ID != tt.unreadable {
+					want = append([]string{c.ID}, want...)
+				}
+			}
+
+			logs := captureLog(t)
+			ids := make([]string, 0, tt.comments)
+			for _, c := range getUserAllData(t, ts.URL).Comments {
+				ids = append(ids, c.ID)
+			}
+			assert.Equal(t, want, ids, "every comment once, the newest first")
+			assert.Equal(t, tt.ignoreSkip, strings.Contains(logs.String(), "can be incomplete"),
+				"a store that ignores skip may have more comments than it returned, which is logged")
+		})
+	}
+}
+
+// limitedPagesEngine returns at most the given number of comments for a request, from the start if it ignores skip.
+// The unreadable comment is left out and still counts for the limit and skip, as in Bolt
+type limitedPagesEngine struct {
+	engine.Interface
+	most       int
+	unreadable string
+	ignoreSkip bool
+}
+
+func (e limitedPagesEngine) Find(req engine.FindRequest) ([]store.Comment, error) {
+	req.Limit = min(req.Limit, e.most)
+	if e.ignoreSkip {
+		req.Skip = 0
+	}
+	comments, err := e.Interface.Find(req)
+	return slices.DeleteFunc(comments, func(c store.Comment) bool { return c.ID == e.unreadable }), err
+}
+
 func TestRest_UserAllDataNoComments(t *testing.T) {
 	ts, _ := startupT(t)
 

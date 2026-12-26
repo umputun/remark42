@@ -130,6 +130,43 @@ func TestCleanup_listPostsReadsAllPages(t *testing.T) {
 	assert.Equal(t, posts, res, "each post once, in the server's order")
 }
 
+// a store can answer with fewer posts than asked for, and a remote one can ignore skip
+func TestCleanup_listPostsStorePages(t *testing.T) {
+	tbl := []struct {
+		name       string
+		most       int // posts the server returns for a request at most
+		ignoreSkip bool
+	}{
+		{name: "short pages", most: 50},
+		{name: "skip ignored", most: 120, ignoreSkip: true},
+	}
+	posts := make([]store.PostInfo, 120)
+	for i := range posts {
+		posts[i] = store.PostInfo{URL: fmt.Sprintf("http://test.com/post%05d", i)}
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				skip, err := strconv.Atoi(r.URL.Query().Get("skip"))
+				assert.NoError(t, err)
+				if tt.ignoreSkip {
+					skip = 0
+				}
+				page := posts[min(skip, len(posts)):]
+				assert.NoError(t, json.NewEncoder(w).Encode(page[:min(tt.most, len(page))]))
+			}))
+			defer ts.Close()
+
+			cmd := CleanupCommand{}
+			parseCmd(t, &cmd, ts.URL, "--site=remark", "--admin-passwd=secret")
+			res, err := cmd.listPosts(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, posts, res, "each post once, in the server's order")
+		})
+	}
+}
+
 func TestCleanup_listComments(t *testing.T) {
 	r := http.NewServeMux()
 	cleanupRoutes(t, r, nil)
@@ -340,7 +377,7 @@ func TestCleanup_ExecuteClearsSecretsFromEnv(t *testing.T) {
 func cleanupRoutes(t *testing.T, r *http.ServeMux, c *cleanedComments) {
 	r.HandleFunc("/api/v1/list", func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "GET", r.Method)
-		assert.Equal(t, "site=remark&limit=1000&skip=0", r.URL.RawQuery)
+		assert.Contains(t, []string{"site=remark&limit=1000&skip=0", "site=remark&limit=1000&skip=3"}, r.URL.RawQuery)
 		list := []store.PostInfo{
 			{
 				URL:     "http://test.com/post1",
