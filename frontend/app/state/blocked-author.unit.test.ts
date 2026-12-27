@@ -43,7 +43,7 @@ describe('whether the author of a comment is blocked', () => {
       insertComment(s.comments, comment('a1', 'troll'));
       insertComment(s.comments, comment('a2', 'troll'));
       insertComment(s.comments, comment('b1', 'reader'));
-      s.comments.page = { countLeft: 1, lastComment: 'a1', loaded: 3 };
+      s.comments.page = { countLeft: 1, lastComment: 'a1', loaded: 3, undeleted: 3 };
     });
   });
 

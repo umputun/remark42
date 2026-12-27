@@ -190,9 +190,8 @@ describe('what an administrator does with a user', () => {
           },
           { comment: comment('c5', person('admin')) },
         ]);
-        s.comments.page = { countLeft: 2, lastComment: 'c1', loaded: 5 };
+        s.comments.page = { countLeft: 2, lastComment: 'c1', loaded: 5, undeleted: 5 };
         s.comments.activeComment = mode;
-        // c1, c2, c5 and two on a later page
         s.info = { ...s.info, count: 5 };
       });
 
@@ -215,7 +214,7 @@ describe('what an administrator does with a user', () => {
     answers['/admin/user/troll'] = new Promise((resolve) => arrive = resolve);
     answers['/find'] = { comments: [{ comment: comment('c9', person('other')) }], info: { url: '', count: 2 } };
     change((s) => {
-      s.comments.page = { countLeft: 1, lastComment: 'c1', loaded: 3 };
+      s.comments.page = { countLeft: 1, lastComment: 'c1', loaded: 3, undeleted: 3 };
       s.info = { ...s.info, count: 4 };
     });
 

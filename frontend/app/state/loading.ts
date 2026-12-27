@@ -5,7 +5,7 @@
 
 import type { Comment, Node, Sorting, Tree } from '../common/types.ts';
 import { cmpRef } from '../utils/cmpRef.ts';
-import { countComments, countPublished, dropLoadedThreads, markHidden } from './comment-tree.ts';
+import { countComments, dropLoadedThreads, markHidden } from './comment-tree.ts';
 import { appendPage, setThread } from './comments-data.ts';
 import type { Change, CommentsPage, ReadState } from './state.ts';
 
@@ -59,6 +59,8 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     if (page.loaded > 0 && page.countLeft === 0) return 0;
     return Math.max(pageSize, page.loaded);
   };
+
+  const isUndeleted = (comment: Comment) => !comment.delete;
 
   /** the requests of the thread from its start still on their way, which threadSettled waits for */
   const fromStart = new Set<Promise<unknown>>();
@@ -121,6 +123,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         countLeft,
         lastComment: data.info.last_comment || '',
         loaded: countComments(data.comments),
+        undeleted: countComments(data.comments, isUndeleted),
       };
       data.comments = hideInTree(data.comments, state);
     } catch (err) {
@@ -236,10 +239,10 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
    *   which carries on where it ended
    * - at the end of the thread, a thread that moved ahead of the loaded ones while they were paged
    *   through, as a reply or a vote moves one under the sorts by activity, score or controversy, was
-   *   in none of the pages. The server's count then exceeds the published comments loaded, and the
-   *   thread is requested again whole. Comments that others deleted from the loaded part meanwhile
-   *   lower that count alone, so a skipped thread no bigger than the deletions goes unnoticed until
-   *   a reload
+   *   in none of the pages. The server's count then exceeds the undeleted comments received, and the
+   *   thread is requested again whole. Comments deleted from the loaded part meanwhile lower that
+   *   count but not the comments received, so a skipped thread no bigger than the deletions goes
+   *   unnoticed until a reload
    *
    * A reload whose answer lands while a call waits for its page moves the end of the loaded part,
    * and the call then asks again from where the reload ended.
@@ -265,7 +268,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     for (;;) {
       const { page } = comments;
       if (page.countLeft === 0) return false;
-      const { info } = state;
+      const { count } = state.info;
       const request = threadRequests;
       // the order of the thread the page continues: a change of sort on its way can still fail
       const data = await getPostComments(sortOnScreen, {
@@ -275,12 +278,8 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
       if (request !== threadRequests) return false;
       if (comments.page !== page) continue;
 
-      const countLeft = data.info.count_left || 0;
-      // at the end of the thread the count tells whether a thread is missing, and this one can be from before the
-      // reader's own change that came meanwhile or from after it
-      if (countLeft === 0 && state.info !== info) continue;
-
       const added = dropLoadedThreads(data.comments, comments.topComments);
+      const countLeft = data.info.count_left || 0;
       if (added.length === 0 && countLeft > 0) {
         await requestComments(false, () => page.loaded + pageSize);
         return true;
@@ -291,16 +290,17 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         countLeft,
         lastComment: data.info.last_comment || page.lastComment,
         loaded: page.loaded + countComments(added),
+        undeleted: page.undeleted + countComments(added, isUndeleted),
       };
       change((s) => {
         appendPage(s.comments, marked);
         s.comments.page = next;
         // once the reader's own change has moved the count, the page can bring one from before it
-        const own = s.info.count !== info.count;
-        s.info = cmpRef(s.info, own ? { ...data.info, count: s.info.count } : data.info);
+        const info = s.info.count === count ? data.info : { ...data.info, count: s.info.count };
+        s.info = cmpRef(s.info, info);
       });
 
-      if (countLeft === 0 && state.info.count > countPublished(comments)) {
+      if (countLeft === 0 && data.info.count > next.undeleted) {
         await requestComments(false, () => 0);
       }
       return true;
