@@ -9,7 +9,7 @@ import type { BlockDuration, BlockedUser, Theme, User } from '../common/types.ts
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
-import { reloadComments } from './comments.ts';
+import { markAuthorDeleted, reloadComments } from './comments.ts';
 import { patchAuthor, patchComments } from './comments-data.ts';
 import { noteReader } from './visits.ts';
 import { createReaderSync } from './reader-sync.ts';
@@ -136,14 +136,13 @@ export async function fetchBlockedUsers(): Promise<BlockedUser[]> {
   return blocked;
 }
 
-/** a permanent block deletes the user's comments on the server, so the loaded ones are read again */
+/** a permanent block deletes the user's comments on the server as well */
 export async function blockUser(id: User['id'], ttl: BlockDuration): Promise<void> {
   await sendBlock(api.blockUser(id, ttl));
-  change((s) => patchAuthor(s.comments, id, { block: true }));
-  if (ttl === 'permanently') {
-    // the block stands either way: a failed request leaves the comments on screen until the next load
-    await reloadComments().catch(() => undefined);
-  }
+  change((s) => {
+    patchAuthor(s.comments, id, { block: true });
+    if (ttl === 'permanently') markAuthorDeleted(s, id);
+  });
 }
 
 export async function unblockUser(id: User['id']): Promise<void> {

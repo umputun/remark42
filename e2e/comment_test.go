@@ -980,6 +980,56 @@ func TestComment_BlockedAuthorCannotPost(t *testing.T) {
 	waitVisible(t, authorFrame.Locator("text=blocked").First())
 }
 
+// TestComment_PermanentBlockKeepsTheOpenForm covers an admin who blocks an author for good while writing a reply under
+// that author's comment, or while editing a comment of their own. The server deletes the author's comments and leaves
+// one with no replies out of the thread, and what the admin has typed stays and can be sent
+func TestComment_PermanentBlockKeepsTheOpenForm(t *testing.T) {
+	t.Parallel()
+
+	first, second := "blocked with a reply open "+runID, "blocked with an edit open "+runID
+	for _, text := range []string{first, second} {
+		author := newPage(t)
+		authorFrame := openThread(t, author)
+		signInAnon(t, author, authorFrame, anonName("forgood"))
+		postComment(t, authorFrame, text)
+	}
+
+	admin := newPage(t)
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	frame := openThread(t, admin)
+	signInDev(t, admin, frame)
+	deleted := frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"})
+	block := func(text string) {
+		t.Helper()
+		_, err := actions(frame, text).Locator("select").SelectOption(playwright.SelectOptionValues{
+			Values: &[]string{"permanently"},
+		})
+		require.NoError(t, err)
+		waitHidden(t, comment(frame, text), "the comment of a user blocked for good stayed on the page")
+	}
+
+	require.NoError(t, actions(frame, first).Locator(`button:text-is("Reply")`).Click())
+	reply := "typed before the block " + runID
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(reply))
+	block(first)
+	waitVisible(t, deleted)
+	waitValue(t, replyForm(t, frame).Locator("textarea"), reply, "the reply under the deleted comment")
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+
+	require.NoError(t, actions(frame, reply).Locator(`button:text-is("Edit")`).Click())
+	edited := "edited before the block " + runID
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(edited))
+	block(second)
+	waitValue(t, replyForm(t, frame).Locator("textarea"), edited, "the edit open during the block")
+	submitForm(t, replyForm(t, frame), edited)
+	waitVisible(t, comment(frame, edited))
+
+	frame = reload(t, admin)
+	waitVisible(t, comment(frame, edited))
+	waitVisible(t, frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"}))
+}
+
 // TestComment_BlockedAuthorIsOfferedNoEdit covers a commenter blocked while the edit window is open: the server takes no
 // edit from them and still lets them delete the comment, so Edit goes with the next load and Delete stays
 func TestComment_BlockedAuthorIsOfferedNoEdit(t *testing.T) {

@@ -5,6 +5,7 @@ import { beforeEach, describe, it } from 'node:test';
 import '../tests/browser-globals.ts';
 import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { type Comment, CommentMode, type User } from '../common/types.ts';
+import { loadMoreComments } from './comments.ts';
 import { setThread } from './comments-data.ts';
 import { change, createState, state } from './state.ts';
 import {
@@ -176,16 +177,55 @@ describe('what an administrator does with a user', () => {
     assert.deepEqual(sent, ['PUT /admin/user/troll 1', 'PUT /admin/user/troll 0']);
   });
 
-  it('reads the comments again after a permanent block, which deletes those of the user', async () => {
-    await blockUser('troll', 'permanently');
-    assert.deepEqual(sent, ['PUT /admin/user/troll 1', 'GET /find']);
-    assert.deepEqual(state.comments.topComments, ['new']);
+  it('marks the comments of a user deleted after a permanent block, and keeps the thread with the form open in it', async () => {
+    const held = { ...comment('c3', person('troll')), pendingApproval: true };
+    const removed = { ...comment('c4', person('troll')), delete: true };
+    for (const mode of [{ id: 'c1', state: CommentMode.Reply }, { id: 'c5', state: CommentMode.Edit }]) {
+      sent.length = 0;
+      change((s) => {
+        setThread(s.comments, [
+          {
+            comment: { ...comment('c1', person('troll')), score: 3, controversy: 1.5, pin: true },
+            replies: [{ comment: comment('c2', person('other')) }, { comment: held }, { comment: removed }],
+          },
+          { comment: comment('c5', person('admin')) },
+        ]);
+        s.comments.page = { countLeft: 2, lastComment: 'c1', loaded: 5 };
+        s.comments.activeComment = mode;
+        // c1, c2, c5 and two on a later page
+        s.info = { ...s.info, count: 5 };
+      });
+
+      await blockUser('troll', 'permanently');
+
+      assert.deepEqual(sent, ['PUT /admin/user/troll 1']);
+      assert.deepEqual(loaded((c) => c.delete), ['c1', 'c3', 'c4']);
+      assert.deepEqual(loaded((c) => c.user.block), ['c1', 'c3', 'c4']);
+      const { score, controversy } = state.comments.allComments.c1;
+      assert.deepEqual({ score, controversy }, { score: 0, controversy: 0 });
+      assert.deepEqual(state.comments.pinnedComments, []);
+      assert.equal(state.info.count, 4, 'the held one and the deleted one were not counted');
+      assert.deepEqual(state.comments.topComments, ['c1', 'c5']);
+      assert.deepEqual(state.comments.activeComment, mode);
+    }
   });
 
-  it('keeps the block when the comments cannot be read again', async () => {
-    answers['/find'] = 500;
-    await blockUser('troll', 'permanently');
-    assert.deepEqual(loaded((c) => c.user.block), ['c1', 'c3']);
+  it('counts the comments of a blocked user out once when the last page answers before the block does', async () => {
+    let arrive!: (answer: unknown) => void;
+    answers['/admin/user/troll'] = new Promise((resolve) => arrive = resolve);
+    answers['/find'] = { comments: [{ comment: comment('c9', person('other')) }], info: { url: '', count: 2 } };
+    change((s) => {
+      s.comments.page = { countLeft: 1, lastComment: 'c1', loaded: 3 };
+      s.info = { ...s.info, count: 4 };
+    });
+
+    const blocked = blockUser('troll', 'permanently');
+    await loadMoreComments();
+    assert.equal(state.info.count, 2, 'the server has deleted c1 and c3 already');
+    arrive({});
+    await blocked;
+
+    assert.equal(state.info.count, 2);
   });
 
   it('verifies a user and takes it back, on every comment of theirs', async () => {

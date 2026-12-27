@@ -5,7 +5,7 @@
 
 import type { Comment, Node, Sorting, Tree } from '../common/types.ts';
 import { cmpRef } from '../utils/cmpRef.ts';
-import { countComments, dropLoadedThreads, markHidden } from './comment-tree.ts';
+import { countComments, countPublished, dropLoadedThreads, markHidden } from './comment-tree.ts';
 import { appendPage, setThread } from './comments-data.ts';
 import type { Change, CommentsPage, ReadState } from './state.ts';
 
@@ -58,24 +58,6 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     const { page } = comments;
     if (page.loaded > 0 && page.countLeft === 0) return 0;
     return Math.max(pageSize, page.loaded);
-  };
-
-  /** whether the server's count of the thread has the comment: an admin and its author receive a held one as well */
-  const isPublished = (comment: Comment) => !comment.delete && !comment.pendingApproval;
-
-  /**
-   * how many of the comments in the thread the server's count of it has, as they are now. A reply posted before the
-   * page of its parent came is in the state but not in the thread, so the replies are counted from the top
-   */
-  const countPublished = () => {
-    let count = 0;
-    const pending = [...comments.topComments];
-    while (pending.length > 0) {
-      const id = pending.pop() as Comment['id'];
-      if (isPublished(comments.allComments[id])) count++;
-      for (const reply of comments.childComments[id] || []) pending.push(reply);
-    }
-    return count;
   };
 
   /** the requests of the thread from its start still on their way, which threadSettled waits for */
@@ -283,7 +265,7 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
     for (;;) {
       const { page } = comments;
       if (page.countLeft === 0) return false;
-      const { count } = state.info;
+      const { info } = state;
       const request = threadRequests;
       // the order of the thread the page continues: a change of sort on its way can still fail
       const data = await getPostComments(sortOnScreen, {
@@ -293,8 +275,12 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
       if (request !== threadRequests) return false;
       if (comments.page !== page) continue;
 
-      const added = dropLoadedThreads(data.comments, comments.topComments);
       const countLeft = data.info.count_left || 0;
+      // at the end of the thread the count tells whether a thread is missing, and this one can be from before the
+      // reader's own change that came meanwhile or from after it
+      if (countLeft === 0 && state.info !== info) continue;
+
+      const added = dropLoadedThreads(data.comments, comments.topComments);
       if (added.length === 0 && countLeft > 0) {
         await requestComments(false, () => page.loaded + pageSize);
         return true;
@@ -310,11 +296,11 @@ export function createThreadLoading({ getPostComments, pageSize, state, change, 
         appendPage(s.comments, marked);
         s.comments.page = next;
         // once the reader's own change has moved the count, the page can bring one from before it
-        const info = s.info.count === count ? data.info : { ...data.info, count: s.info.count };
-        s.info = cmpRef(s.info, info);
+        const own = s.info.count !== info.count;
+        s.info = cmpRef(s.info, own ? { ...data.info, count: s.info.count } : data.info);
       });
 
-      if (countLeft === 0 && state.info.count > countPublished()) {
+      if (countLeft === 0 && state.info.count > countPublished(comments)) {
         await requestComments(false, () => 0);
       }
       return true;

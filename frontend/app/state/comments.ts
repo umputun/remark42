@@ -4,9 +4,10 @@
 import * as api from '../common/api.ts';
 import { LS_SORT_KEY } from '../common/constants.ts';
 import { setItem } from '../common/local-storage.ts';
-import type { Comment, Sorting, Tree } from '../common/types.ts';
+import type { Comment, Sorting, Tree, User } from '../common/types.ts';
 import { CommentMode } from '../common/types.ts';
-import { insertComment, patchComment as patch, replaceComment } from './comments-data.ts';
+import { countPublished } from './comment-tree.ts';
+import { insertComment, markDeleted, patchComment as patch, replaceComment } from './comments-data.ts';
 import { createThreadLoading } from './loading.ts';
 import { change, state } from './state.ts';
 import type { CommentsState, State } from './state.ts';
@@ -132,8 +133,7 @@ export async function removeComment(id: Comment['id']): Promise<void> {
   const loaded = state.comments.page !== page;
   change((s) => {
     const before = s.comments.allComments[id];
-    // the server clears the pin and the votes of a deleted comment
-    replaceComment(s.comments, { ...before, delete: true, pin: false, score: 0, controversy: 0 });
+    markDeleted(s.comments, [id]);
     // a form open under it goes with it, and stays with its text when the server refuses
     if (s.comments.activeComment?.id === id) {
       s.comments.activeComment = null;
@@ -144,6 +144,22 @@ export async function removeComment(id: Comment['id']): Promise<void> {
   });
   if (loaded) {
     await reloadComments().catch(() => undefined);
+  }
+}
+
+/**
+ * Marks the loaded comments of a user as deleted, which a permanent block does to them on the server. The thread is
+ * not loaded again for it: the server leaves a deleted comment with no replies out, and a reply being written under
+ * it would go too. Called inside change()
+ */
+export function markAuthorDeleted(s: State, id: User['id']): void {
+  const theirs = Object.values(s.comments.allComments).filter((comment) => comment.user.id === id);
+  const before = countPublished(s.comments);
+  markDeleted(s.comments, theirs.map((comment) => comment.id));
+  const published = countPublished(s.comments);
+  if (published !== before) {
+    // a page that answered before the block did can have brought the count without them already
+    s.info = { ...s.info, count: Math.max(published, s.info.count - (before - published)) };
   }
 }
 

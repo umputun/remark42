@@ -773,7 +773,7 @@ describe('a thread loaded in pages', () => {
 
   it('keeps the count that the reader changed while a page was on its way', async () => {
     const { request, loading, state, comments } = setup();
-    request.resolveOnce(tree([node('c1'), node('c2')], { count_left: 1, last_comment: 'c2', count: 3 }));
+    request.resolveOnce(tree([node('c1'), node('c2')], { count_left: 2, last_comment: 'c2', count: 4 }));
     await loading.fetchComments();
     const page = deferred<Tree>();
     request.returnOnce(page.promise);
@@ -781,14 +781,71 @@ describe('a thread loaded in pages', () => {
     const more = loading.loadMoreComments();
     await until(() => request.calls.length === 2, 'the page was requested');
     replaceComment(comments(), comment('c1', { delete: true }));
-    state.info = { ...state.info, count: 2 };
+    state.info = { ...state.info, count: 3 };
     // an admin closed the post meanwhile, which the page tells
-    page.resolve(tree([node('c3')], { last_comment: 'c3', count: 3, read_only: true }));
+    page.resolve(tree([node('c3')], { count_left: 1, last_comment: 'c3', count: 4, read_only: true }));
     await more;
 
-    assert.equal(state.info.count, 2);
+    assert.equal(state.info.count, 3);
     assert.equal(state.info.read_only, true);
     assert.deepEqual(comments().topComments, ['c1', 'c2', 'c3']);
+  });
+
+  it("takes the server's count from a page when an admin closed the post while it was on its way", async () => {
+    const { request, loading, state } = setup();
+    request.resolveOnce(tree([node('c1')], { count_left: 2, last_comment: 'c1', count: 3 }));
+    await loading.fetchComments();
+    const page = deferred<Tree>();
+    request.returnOnce(page.promise);
+
+    const more = loading.loadMoreComments();
+    await until(() => request.calls.length === 2, 'the page was requested');
+    state.info = { ...state.info, read_only: true };
+    page.resolve(tree([node('c2')], { count_left: 1, last_comment: 'c2', count: 5, read_only: true }));
+    await more;
+
+    assert.equal(state.info.count, 5);
+  });
+
+  // the count a page brings can be from before the reader's own change or from after it, and only the right one tells
+  // whether a thread is missing
+  it('asks for the last page again when the reader changed the count while it was on its way', async () => {
+    const older = Array.from({ length: 100 }, (_, i) => node(`c${101 - i}`));
+    const added = node('c102');
+    const reply = (c: CommentsState) => insertComment(c, comment('r1', { pid: 'c50' }));
+    const remove = (c: CommentsState) => replaceComment(c, comment('c60', { delete: true }));
+    // `counted` is how much of the change the count of the page has already
+    const changes = [
+      { what: 'a reply', apply: [reply], moves: 1, counted: 0 },
+      { what: 'a removal', apply: [remove], moves: -1, counted: 0 },
+      { what: 'a removal and a reply', apply: [remove, reply], moves: 0, counted: -1 },
+    ];
+    for (const { what, apply, moves, counted } of changes) {
+      for (const threads of [[added], []]) {
+        const { request, loading, state } = setup();
+        request.resolveOnce(tree(older, { count_left: 1, last_comment: 'c2', count: 101 }));
+        await loading.fetchComments();
+        const page = deferred<Tree>();
+        request.returnOnce(page.promise);
+
+        const more = loading.loadMoreComments();
+        await until(() => request.calls.length === 2, 'the page was requested');
+        apply.forEach((change) => change(state.comments));
+        state.info = { ...state.info, count: 101 + moves };
+        page.resolve(tree([node('c1')], { count: 101 + threads.length + counted }));
+        const count = 101 + threads.length + moves;
+        request.resolveOnce(tree([node('c1')], { count }));
+        request.resolveOnce(tree([...threads, ...older, node('c1')], { count }));
+        await more;
+
+        const asked = request.calls.slice(1).map(([, params]) => params);
+        const last = { limit: 100, offsetId: 'c2' };
+        const name = `${what}, ${threads.length} new threads`;
+        assert.deepEqual(state.comments.topComments, [...threads, ...older, node('c1')].map((n) => n.comment.id), name);
+        assert.deepEqual(asked, threads.length > 0 ? [last, last, { limit: 0 }] : [last, last], name);
+        assert.equal(state.info.count, count, name);
+      }
+    }
   });
 
   it('loads the whole rest of the thread when asked for it', async () => {

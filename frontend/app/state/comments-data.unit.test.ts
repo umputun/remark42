@@ -75,6 +75,13 @@ const cases: Record<keyof typeof data, Case[]> = {
       replaced: [(c) => c.allComments.c3, (c) => c.pinnedComments],
     },
   ],
+  markDeleted: [
+    {
+      what: 'a pinned comment and one that is not',
+      change: (c) => data.markDeleted(c, ['c1', 'c3']),
+      replaced: [(c) => c.allComments.c1, (c) => c.allComments.c3, (c) => c.pinnedComments],
+    },
+  ],
   patchComment: [
     {
       what: 'a vote',
