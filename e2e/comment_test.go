@@ -860,7 +860,6 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 		require.NoError(t, os.WriteFile(tooBig, make([]byte, 6*1024*1024), 0o600))
 		written := "undone during the upload " + runID
 		require.NoError(t, textarea.Fill(""))
-		// typed, which gives the browser something to undo
 		require.NoError(t, textarea.PressSequentially(written))
 		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles([]string{tooBig, path}))
 
@@ -884,7 +883,6 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 
 		unblock()
 		waitVisible(t, alerts.Filter(playwright.LocatorFilterOptions{HasText: "pixel.png"}))
-		// the errors are read once the form is free again, as the end of the upload must not take them away
 		eventually(t, waitTimeout, "the field stayed read-only after the upload", func() bool {
 			editable, eerr := textarea.IsEditable(playwright.LocatorIsEditableOptions{
 				Timeout: new(float64(pollTimeout.Milliseconds())),
@@ -980,9 +978,7 @@ func TestComment_BlockedAuthorCannotPost(t *testing.T) {
 	waitVisible(t, authorFrame.Locator("text=blocked").First())
 }
 
-// TestComment_PermanentBlockKeepsTheOpenForm covers an admin who blocks an author for good while writing a reply under
-// that author's comment, or while editing a comment of their own. The server deletes the author's comments and leaves
-// one with no replies out of the thread, and what the admin has typed stays and can be sent
+// the server leaves a deleted comment with no replies out of the thread, so a reload would take the open form with it
 func TestComment_PermanentBlockKeepsTheOpenForm(t *testing.T) {
 	t.Parallel()
 
@@ -1527,7 +1523,6 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, marks, "a guest sees the pending label")
 
-	// nor can a signed-in reader answer or vote on what they may not see: the server refuses both
 	reader := newPage(t)
 	configWith(t, reader, baseURL, probeURL, off)
 	readerFrame := openThread(t, reader)
@@ -1548,10 +1543,7 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 	waitVisible(t, comment(guestFrame, held))
 }
 
-// TestComment_HeldWhileItsReplyFormIsOpen covers a comment an admin holds while another reader writes a reply to it.
-// Once the thread is loaded again the reader may not see the comment, and the server takes no reply to it: the open
-// form keeps its text and its Cancel, and Reply is gone once it is closed. Deleting the comment does not bring it back,
-// since a held comment stays held then
+// the server takes no reply to a held comment from a reader who may not see it, and deleting it leaves it held
 func TestComment_HeldWhileItsReplyFormIsOpen(t *testing.T) {
 	t.Parallel()
 

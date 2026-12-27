@@ -276,8 +276,6 @@ func TestVote_DownvoteAndCorrection(t *testing.T) {
 	waitText(t, score(voterFrame, text), "0", "the correction did not survive a reload")
 }
 
-// TestVote_AnOldPageShowsTheVoteTheServerHas votes in one tab and then the opposite way in another that was loaded
-// before: the server takes the vote back, and the second tab, which knew of none, marks no vote either
 func TestVote_AnOldPageShowsTheVoteTheServerHas(t *testing.T) {
 	t.Parallel()
 
@@ -299,7 +297,7 @@ func TestVote_AnOldPageShowsTheVoteTheServerHas(t *testing.T) {
 	waitText(t, score(voterFrame, text), "1", "the upvote did not register")
 	vote(old, comment(oldFrame, text).Locator(`button[title="Vote down"]`))
 	waitText(t, score(oldFrame, text), "0", "the opposite vote did not take the upvote back")
-	// the arrows work again once the vote has settled, and both do when there is none
+	// the arrows stay disabled until the vote has settled
 	for _, title := range []string{"Vote up", "Vote down"} {
 		waitVisible(t, comment(oldFrame, text).Locator(`button[title="`+title+`"]:not([aria-disabled="true"])`))
 	}

@@ -1940,7 +1940,7 @@ func TestRest_Vote(t *testing.T) {
 	id1 := addComment(t, c1, ts)
 	addComment(t, c2, ts)
 
-	var body string // of the last vote's answer
+	var body string
 	vote := func(val int) (code int) {
 		body, code = call(t, http.MethodPut,
 			fmt.Sprintf("%s/api/v1/vote/%s?site=remark42&url=https://radio-t.com/blah&vote=%d", ts.URL, id1, val), "", dev2Token)
