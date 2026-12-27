@@ -272,3 +272,46 @@ func TestSettings_SpacePressesAnActionOnce(t *testing.T) {
 	require.NoError(t, frame.Locator(`button:has-text("Show settings")`).Press("Space"))
 	waitVisible(t, frame.Locator(`button:has-text("Hide settings")`))
 }
+
+// TestSettings_ClosedBeforeTheyLoad covers an admin who closes the settings while the list of blocked users loads. The
+// answer opened them all the same, under a button that said Show settings, and a failed request left the button saying
+// Hide settings over the thread
+func TestSettings_ClosedBeforeTheyLoad(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	show, hide := frame.Locator(`button:text-is("Show settings")`), frame.Locator(`button:text-is("Hide settings")`)
+	blocked := frame.Locator(`[role="region"][aria-label="Blocked users"]`)
+	thread := frame.Locator(commentFormSel).First()
+
+	const list = "**/api/v1/admin/blocked**"
+	release := holdRequests(t, page, list)
+	require.NoError(t, show.Click())
+	require.NoError(t, hide.Click())
+	_, err := page.ExpectResponse(list, func() error {
+		release()
+		return nil
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "the settings never asked for the blocked users")
+	// a request of the page itself, answered after the list, so the widget has had the time to draw it
+	_, err = page.Evaluate(`() => fetch(location.href).then((r) => r.text())`)
+	require.NoError(t, err)
+	n, err := blocked.Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "the settings opened after they were closed")
+	waitVisible(t, thread)
+	waitVisible(t, show)
+
+	require.NoError(t, page.Route(list, func(route playwright.Route) { _ = route.Abort() }))
+	require.NoError(t, show.Click())
+	waitVisible(t, show)
+	waitVisible(t, thread)
+
+	require.NoError(t, page.Unroute(list))
+	require.NoError(t, show.Click())
+	waitVisible(t, blocked)
+	require.NoError(t, hide.Click())
+	waitVisible(t, thread)
+}

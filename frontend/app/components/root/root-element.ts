@@ -63,6 +63,13 @@ const messages = defineMessages({
   retry: { id: 'retry', defaultMessage: 'Retry' },
 });
 
+interface OpenedSettings {
+  /** the users blocked as the settings opened; null while they load, with the thread still on the page */
+  blockedUsers: BlockedUser[] | null;
+  /** someone was unblocked, so the thread is loaded again once the settings close */
+  unblocked: boolean;
+}
+
 /**
  * The ids of the threads, each once. A thread the state holds twice, as an answer racing a reload
  * can leave it, is one thread: it takes one place in the page and in the count of threads shown.
@@ -82,9 +89,8 @@ export function mountRoot(node: HTMLElement) {
   // with every comment loaded, as before the setting applied to desktop
   let commentsShown = maxShownComments ?? (IS_MOBILE ? MAX_SHOWN_ROOT_COMMENTS : Infinity);
   let isLoadingMore = false;
-  let wasSomeoneUnblocked = false;
-  let isSettingsVisible = false;
-  let blockedUsers: BlockedUser[] = []; // as the settings page opened with them
+  /** the settings, from the press that opens them to the one that closes them */
+  let openedSettings: OpenedSettings | null = null;
 
   const widget = element('div');
   node.append(widget);
@@ -105,8 +111,8 @@ export function mountRoot(node: HTMLElement) {
     hiddenUsers: state.hiddenUsers,
     isCommentsDisabled: Boolean(state.info.read_only),
     postInfo: state.info,
-    onBlockedUsersShow,
-    onBlockedUsersHide,
+    settingsShown: openedSettings !== null,
+    onToggleSettings: toggleSettings,
   });
   const authPanel = optionalPart(
     (root) => mountAuthPanel(root, authPanelProps()),
@@ -118,9 +124,11 @@ export function mountRoot(node: HTMLElement) {
   const settingsProps = () => ({
     user: state.user,
     hiddenUsers: state.hiddenUsers,
-    blockedUsers,
+    blockedUsers: openedSettings?.blockedUsers ?? [],
     onUnblockSomeone: () => {
-      wasSomeoneUnblocked = true;
+      if (openedSettings) {
+        openedSettings.unblocked = true;
+      }
     },
   });
   const settings = optionalPart(
@@ -303,7 +311,7 @@ export function mountRoot(node: HTMLElement) {
     } else {
       children.push(authPanel.element(true) as Node, main);
 
-      if (isSettingsVisible) {
+      if (openedSettings?.blockedUsers) {
         form.element(false);
         sortPicker.element(false);
         threads.destroy();
@@ -364,22 +372,31 @@ export function mountRoot(node: HTMLElement) {
     heightObserver.observe(document.body);
   }
 
-  async function onBlockedUsersShow() {
-    const { user } = state;
-    if (user && user.admin) {
-      blockedUsers = await fetchBlockedUsers();
+  async function toggleSettings() {
+    if (openedSettings) {
+      // the comments of someone unblocked are shown again
+      if (openedSettings.unblocked) {
+        fetchComments({ keepLoaded: true });
+      }
+      openedSettings = null;
+      render();
+      return;
     }
-    isSettingsVisible = true;
+    const opening: OpenedSettings = { blockedUsers: state.user?.admin ? null : [], unblocked: false };
+    openedSettings = opening;
     render();
-  }
-
-  async function onBlockedUsersHide() {
-    // the comments of someone unblocked are shown again
-    if (wasSomeoneUnblocked) {
-      fetchComments({ keepLoaded: true });
+    if (opening.blockedUsers) {
+      return;
     }
-    wasSomeoneUnblocked = false;
-    isSettingsVisible = false;
+    try {
+      opening.blockedUsers = await fetchBlockedUsers();
+    } catch (err) {
+      console.error('Remark42: failed to load the blocked users', err);
+      // the button offers the settings again, unless they were closed meanwhile
+      if (openedSettings === opening) {
+        openedSettings = null;
+      }
+    }
     render();
   }
 

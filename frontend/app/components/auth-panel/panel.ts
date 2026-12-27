@@ -28,14 +28,14 @@ interface AuthPanelProps {
   hiddenUsers: Record<string, unknown>;
   isCommentsDisabled: boolean;
   postInfo: PostInfo;
-  onBlockedUsersShow?: () => void;
-  onBlockedUsersHide?: () => void;
+  /** whether the settings are open, or on their way */
+  settingsShown: boolean;
+  onToggleSettings: () => void;
 }
 
 /** @param root  an empty element; its attributes and children are this component's */
 export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   let props = initial;
-  let settingsShown = false;
 
   root.className = 'auth-panel';
   root.setAttribute('data-nosnippet', 'true');
@@ -85,15 +85,7 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   const cookies = element('div', { class: 'auth-panel-column' }, [say('enableCookies')]);
 
   const switches = element('div', { class: 'auth-panel-column auth-panel-column_separated' });
-  const settings = linkButton(() => {
-    if (settingsShown) {
-      props.onBlockedUsersHide?.();
-    } else {
-      props.onBlockedUsersShow?.();
-    }
-    settingsShown = !settingsShown;
-    render();
-  });
+  const settings = linkButton(() => props.onToggleSettings());
   const settingsBox = element('span', {}, [settings]);
   const readOnly = linkButton(() => setCommentsReadOnlyState(!props.isCommentsDisabled));
   const readOnlyBox = element('span', {}, [readOnly]);
@@ -102,7 +94,7 @@ export function mountAuthPanel(root: HTMLElement, initial: AuthPanelProps) {
   render();
 
   function render() {
-    const { user, postInfo, hiddenUsers, isCommentsDisabled } = props;
+    const { user, postInfo, hiddenUsers, isCommentsDisabled, settingsShown } = props;
     const admin = Boolean(user?.admin);
 
     if (user) {

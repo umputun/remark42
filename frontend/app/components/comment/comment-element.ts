@@ -12,6 +12,7 @@ import { deadlineTimer } from '../../common/deadline-timer.ts';
 import { sizeImages } from '../../common/sized-images.ts';
 import { type Comment as CommentData, CommentMode, type PostInfo, type User } from '../../common/types.ts';
 import * as comments from '../../state/comments.ts';
+import { state } from '../../state/state.ts';
 import { setCollapse } from '../../state/thread.ts';
 import * as users from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
@@ -132,8 +133,8 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const isAdmin = () => Boolean(props.user?.admin);
   const isCurrentUser = () => props.user !== null && props.data.user.id === props.user.id;
 
-  function setReplyEditState(state: CommentMode) {
-    comments.setCommentMode({ id: props.data.id, state });
+  function setReplyEditState(mode: CommentMode) {
+    comments.setCommentMode({ id: props.data.id, state: mode });
   }
 
   function toggleReplying() {
@@ -193,16 +194,21 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     return opened?.mode === CommentMode.Reply
       ? {
         onSubmit: async (value: string, pageTitle: string) => {
+          const form = state.comments.activeComment;
           const added = await comments.addComment(value, pageTitle, props.data.id);
-          setReplyEditState(CommentMode.None);
+          comments.closeSentForm(form);
           return added;
         },
         onCancel: toggleReplying,
       }
       : {
         onSubmit: async (value: string) => {
+          const form = opened;
           const saved = await comments.updateComment(props.data.id, value);
-          setReplyEditState(CommentMode.None);
+          // an editor opened again meanwhile, or drawn again after a fold or a change of sort, can hold another text
+          if (opened === form) {
+            setReplyEditState(CommentMode.None);
+          }
           return saved;
         },
         onCancel: toggleEditing,

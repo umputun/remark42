@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
 import { LS_SORT_KEY } from '../common/constants.ts';
-import type { Comment } from '../common/types.ts';
+import { type Comment, CommentMode } from '../common/types.ts';
 import {
   addComment,
   approveComment,
+  closeSentForm,
   reloadComments,
   removeComment,
+  setCommentMode,
   setCommentsReadOnlyState,
   updateComment,
   updateSorting,
@@ -33,6 +35,31 @@ globalThis.fetch = (async (url: string, init: RequestInit) => {
   await hold;
   return answer(url, init);
 }) as unknown as typeof fetch;
+
+describe('the form open under a comment', () => {
+  it('stays when one under another comment is to close', () => {
+    setCommentMode({ id: 'b', state: CommentMode.Edit });
+
+    setCommentMode({ id: 'a', state: CommentMode.None });
+    assert.deepEqual(state.comments.activeComment, { id: 'b', state: CommentMode.Edit });
+
+    setCommentMode({ id: 'b', state: CommentMode.None });
+    assert.equal(state.comments.activeComment, null);
+  });
+
+  it('closes once its text was sent, and one opened meanwhile stays, under the same comment too', () => {
+    setCommentMode({ id: 'a', state: CommentMode.Reply });
+    const sent = state.comments.activeComment;
+    setCommentMode({ id: 'a', state: CommentMode.None });
+    setCommentMode({ id: 'a', state: CommentMode.Reply });
+
+    closeSentForm(sent);
+    assert.deepEqual(state.comments.activeComment, { id: 'a', state: CommentMode.Reply });
+
+    closeSentForm(state.comments.activeComment);
+    assert.equal(state.comments.activeComment, null);
+  });
+});
 
 describe('closing the post for new comments', () => {
   it('replaces the post info, which every comment draws from', async () => {
@@ -84,6 +111,19 @@ describe('closing the post for new comments', () => {
 
     assert.equal(state.info.count, 2);
     assert.equal(state.info.read_only, true);
+  });
+
+  it('closes a reply form when the post is closed, and leaves an edit alone', async () => {
+    const left = async (mode: CommentMode, readOnly: boolean) => {
+      setCommentMode({ id: 'a', state: mode });
+      await setCommentsReadOnlyState(readOnly);
+      return state.comments.activeComment?.state ?? null;
+    };
+
+    assert.equal(await left(CommentMode.Edit, true), CommentMode.Edit);
+    assert.equal(await left(CommentMode.Edit, false), CommentMode.Edit);
+    assert.equal(await left(CommentMode.Reply, false), CommentMode.Reply);
+    assert.equal(await left(CommentMode.Reply, true), null);
   });
 });
 
@@ -189,6 +229,24 @@ describe('approving a comment', () => {
 
 // the count heads the thread for a screen reader, and the server leaves held and deleted comments
 // out of it; the reader's own changes move it until the next load brings the server's
+describe('a form under a comment that is deleted', () => {
+  it('goes with the comment, and stays when the server refuses', async () => {
+    change((s) => {
+      insertComment(s.comments, { id: 'f1', text: 'text' } as Comment);
+      s.user = { id: 'admin', name: 'admin', admin: true } as typeof s.user;
+    });
+    setCommentMode({ id: 'f1', state: CommentMode.Edit });
+
+    answer = () => new Response('{}', { ...jsonInit, status: 500 });
+    await assert.rejects(removeComment('f1'));
+    assert.deepEqual(state.comments.activeComment, { id: 'f1', state: CommentMode.Edit });
+
+    answer = json({});
+    await removeComment('f1');
+    assert.equal(state.comments.activeComment, null);
+  });
+});
+
 describe('deleting a pinned comment', () => {
   it('takes it out of the pinned block', async () => {
     change((s) => {

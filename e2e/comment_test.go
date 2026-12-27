@@ -274,6 +274,159 @@ func TestComment_OpenEditorKeepsCancel(t *testing.T) {
 	assert.Equal(t, "button:Reply in "+text, focused(t, frame), "the keyboard lost its place")
 }
 
+// TestComment_OpenEditorStaysWhileAnotherCommentChanges covers an editor that is open while a reply sent before it is
+// answered, while another comment is deleted and while the post is closed. Each of them closed whatever form was open,
+// and an edit keeps no draft, so its text was lost. An editor opened again while its first text is on the way keeps the
+// second one too
+func TestComment_OpenEditorStaysWhileAnotherCommentChanges(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	page.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	answered, edited, deleted := "answered "+runID, "edited meanwhile "+runID, "deleted meanwhile "+runID
+	for _, text := range []string{answered, edited, deleted} {
+		postComment(t, frame, text)
+	}
+
+	release := holdRequests(t, page, "**/api/v1/comment?**")
+	require.NoError(t, actions(frame, answered).Locator(`button:has-text("Reply")`).Click())
+	reply := "a slow reply " + runID
+	submitForm(t, replyForm(t, frame), reply)
+
+	require.NoError(t, actions(frame, edited).Locator(`button:has-text("Edit")`).Click())
+	editor := frame.Locator(`form[aria-label="Edit comment"] textarea`)
+	waitVisible(t, editor)
+	text := edited + " and not saved yet"
+	require.NoError(t, editor.Fill(text))
+	stays := func(when string) {
+		t.Helper()
+		n, err := editor.Count()
+		require.NoError(t, err)
+		require.Equal(t, 1, n, "the open editor closed %s", when)
+		got, err := editor.InputValue()
+		require.NoError(t, err)
+		assert.Equal(t, text, got, "the open editor lost its text %s", when)
+	}
+
+	release()
+	waitVisible(t, comment(frame, reply))
+	stays("with the answer to a reply sent before it")
+
+	require.NoError(t, actions(frame, deleted).Locator(`button:has-text("Delete")`).Click())
+	waitHidden(t, comment(frame, deleted), "the comment was not deleted")
+	stays("with the removal of another comment")
+
+	require.NoError(t, frame.Locator(`button:text-is("Disable comments")`).Click())
+	waitVisible(t, frame.Locator(`button:text-is("Enable comments")`))
+	stays("as the post was closed for comments")
+	require.NoError(t, frame.Locator(`button:text-is("Enable comments")`).Click())
+	waitVisible(t, frame.Locator(`button:text-is("Disable comments")`))
+	stays("as the post was opened for comments")
+
+	save := frame.Locator(`form[aria-label="Edit comment"] button[type="submit"]`)
+	release = holdRequests(t, page, "**/api/v1/comment/**")
+	require.NoError(t, save.Click())
+	require.NoError(t, actions(frame, edited).Locator(`button:text-is("Cancel")`).Click())
+	waitHidden(t, editor, "Cancel did not close the editor")
+	require.NoError(t, actions(frame, edited).Locator(`button:text-is("Edit")`).Click())
+	waitVisible(t, editor)
+	saved := text
+	text = edited + " and written while the first edit was saved"
+	require.NoError(t, editor.Fill(text))
+	release()
+	waitVisible(t, comment(frame, saved))
+	stays("with the answer to an edit sent before it")
+
+	require.NoError(t, save.Click())
+	waitVisible(t, comment(frame, text))
+	waitHidden(t, editor, "the editor stayed open after its own text was saved")
+
+	require.NoError(t, actions(frame, edited).Locator(`button:text-is("Edit")`).Click())
+	waitVisible(t, editor)
+	text = edited + " and about to be deleted"
+	require.NoError(t, editor.Fill(text))
+	const removal = "**/api/v1/admin/comment/**"
+	release = holdRequests(t, page, removal)
+	_, err := page.ExpectRequest(removal, func() error {
+		return actions(frame, edited).Locator(`button:text-is("Delete")`).Click()
+	}, playwright.PageExpectRequestOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err, "Delete asked the server nothing")
+	stays("while the server is asked to delete its comment")
+	release()
+	waitHidden(t, editor, "the editor stayed open under a deleted comment")
+}
+
+// TestComment_EditorDrawnAgainKeepsItsText covers an editor whose text is being saved when the thread is drawn again,
+// here in another order. The new editor is open for typing, and the answer to the first text leaves it alone
+func TestComment_EditorDrawnAgainKeepsItsText(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	edited := "edited and sorted " + runID
+	postComment(t, frame, edited)
+	require.NoError(t, actions(frame, edited).Locator(`button:text-is("Edit")`).Click())
+
+	release := holdRequests(t, page, "**/api/v1/comment/**")
+	form := frame.Locator(`form[aria-label="Edit comment"]`)
+	saved := edited + " saved"
+	submitForm(t, form, saved)
+	setSort(t, frame, sortOldestFirst)
+	// a field whose text is being saved takes no typing, so this waits for the new one
+	text := edited + " and written after the sort"
+	editor := form.Locator("textarea")
+	require.NoError(t, editor.Fill(text))
+	release()
+	waitVisible(t, comment(frame, saved))
+	got, err := editor.InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, text, got, "the answer to the first text closed or changed the new editor")
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, text))
+	waitHidden(t, editor, "the editor stayed open after its own text was saved")
+}
+
+// TestComment_AnswerToAReplyLeavesTheNextDraft covers a reply form that is canceled while its text is on the way and
+// opened again under the same comment. Both forms keep their draft in one place: the answer clears what was sent, and
+// not what was written since
+func TestComment_AnswerToAReplyLeavesTheNextDraft(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	parents := []string{"answered twice " + runID, "answered once " + runID}
+	for _, text := range parents {
+		postComment(t, frame, text)
+	}
+	next := "written while the first was on its way " + runID
+	for i, parent := range parents {
+		release := holdRequests(t, page, "**/api/v1/comment?**")
+		require.NoError(t, actions(frame, parent).Locator(`button:text-is("Reply")`).Click())
+		sent := fmt.Sprintf("sent and canceled %d %s", i, runID)
+		submitForm(t, replyForm(t, frame), sent)
+		require.NoError(t, actions(frame, parent).Locator(`button:text-is("Cancel")`).Click())
+		if i == 0 {
+			require.NoError(t, actions(frame, parent).Locator(`button:text-is("Reply")`).Click())
+			require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(next))
+		}
+		release()
+		waitVisible(t, comment(frame, sent))
+	}
+
+	frame = reload(t, page)
+	for i, want := range []string{next, ""} {
+		require.NoError(t, actions(frame, parents[i]).Locator(`button:text-is("Reply")`).Click())
+		got, err := replyForm(t, frame).Locator("textarea").InputValue()
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "the draft of a reply to %q", parents[i])
+		require.NoError(t, actions(frame, parents[i]).Locator(`button:text-is("Cancel")`).Click())
+	}
+}
+
 // TestComment_ClosedPostLeavesDeleteToTheAuthor covers a reader's own comment on a post closed for comments: the server
 // takes no edit there, and still lets them delete it
 func TestComment_ClosedPostLeavesDeleteToTheAuthor(t *testing.T) {
@@ -363,6 +516,38 @@ func TestComment_DraftSurvivesReloadAndClearsAfterPost(t *testing.T) {
 	got, err := frame.Locator(commentFormSel).First().Locator("textarea").InputValue()
 	require.NoError(t, err)
 	assert.Empty(t, got, "a posted draft has to be cleared, or the reader is handed their own comment back")
+}
+
+// TestComment_LimitCountsAsTheServerDoes covers a text longer than the server takes. The server counts characters, and
+// the field counted most emoji twice and could cut one in half; and the draft was saved uncut, so a reload brought back
+// more than the field takes, with a count below zero
+func TestComment_LimitCountsAsTheServerDoes(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	rewritten := configWith(t, page, baseURL, probeURL, map[string]any{"max_comment_size": 10})
+	frame := openThread(t, page)
+	require.True(t, rewritten.Load(), "the widget loaded without asking for the config this case changes")
+	form := frame.Locator(commentFormSel).First()
+	field, left := form.Locator("textarea"), form.Locator(".comment-form-counter")
+	holds := func(want, count, msg string) {
+		t.Helper()
+		eventually(t, waitTimeout, msg, func() bool {
+			got, err := field.InputValue()
+			return err == nil && got == want
+		})
+		waitText(t, left, count, "the number of characters left is not the server's")
+	}
+
+	require.NoError(t, field.Fill("twelve 😀😀"))
+	holds("twelve 😀😀", "1", "a text of nine characters was changed")
+	require.NoError(t, field.Fill("twelve 😀😀😀😀😀"))
+	holds("twelve 😀😀😀", "0", "the text was not cut after its tenth character")
+
+	frame = reload(t, page)
+	form = frame.Locator(commentFormSel).First()
+	field, left = form.Locator("textarea"), form.Locator(".comment-form-counter")
+	holds("twelve 😀😀😀", "0", "the draft that came back is not the text the field held")
 }
 
 // TestComment_PostFailureKeepsTheText covers the path a reader hits when the server refuses the
@@ -1010,9 +1195,7 @@ func TestComment_AdminActionsKeepTheirOrder(t *testing.T) {
 			"the moderation actions are out of order, wanted %v, got %v", want, labels)
 	}
 
-	// the label switches, which is the render branch under test. It says nothing about the clipboard,
-	// since it appears whether the write succeeded or threw: what is written is for
-	// TestComment_CopyWritesTheNameTheTimeAndTheShownText
+	// what is copied is for TestComment_CopyWritesTheNameTheTimeAndTheShownText
 	require.NoError(t, additional.Locator(`button:has-text("Copy")`).Click())
 	waitVisible(t, additional.Locator(`button:has-text("Copied!")`))
 }
@@ -1064,6 +1247,52 @@ func TestComment_CopyWritesTheNameTheTimeAndTheShownText(t *testing.T) {
 	// Copied! turns back to Copy after three seconds
 	waitVisible(t, article.Locator(`.comment-actions-additional button:text-is("Copy")`))
 	copied(article, name+" "+when, "the copy of a folded comment")
+}
+
+// TestComment_CopySaysCopiedOnlyWhenItWas covers a browser that refuses the clipboard to the widget's frame, as Chromium
+// does on every https site: Copied! was shown with nothing copied. The text now goes through a selection, as over plain
+// http, and Copied! waits for it
+func TestComment_CopySaysCopiedOnlyWhenItWas(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	require.NoError(t, page.AddInitScript(playwright.Script{Content: new(`
+		window.ClipboardItem = class {};
+		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+			write: async () => { throw new DOMException('blocked by a permissions policy', 'NotAllowedError'); },
+		} });
+		document.addEventListener('copy', () => { window.copied = getSelection().toString(); });
+	`)}))
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	text := "copied without the clipboard API " + runID
+	postComment(t, frame, text)
+	article := comment(frame, text)
+	button := article.Locator(`.comment-actions-additional button:has-text("Copy")`)
+
+	allow := func(allowed bool) {
+		t.Helper()
+		_, err := article.Evaluate(`(el, allowed) => {
+			const doc = el.ownerDocument;
+			delete doc.execCommand;
+			if (!allowed) doc.execCommand = () => false;
+			doc.defaultView.copied = '';
+		}`, allowed)
+		require.NoError(t, err)
+	}
+
+	allow(false)
+	require.NoError(t, button.Click())
+	n, err := article.Locator(`button:has-text("Copied!")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "the widget says Copied! with nothing copied")
+
+	allow(true)
+	require.NoError(t, button.Click())
+	waitVisible(t, article.Locator(`button:has-text("Copied!")`))
+	got, err := article.Evaluate(`(el) => el.ownerDocument.defaultView.copied`, nil)
+	require.NoError(t, err)
+	assert.Contains(t, fmt.Sprint(got), text, "the comment was not copied")
 }
 
 // TestComment_AdminViewWrapsCleanlyOnAPhone covers #746: on a 320px phone the moderation actions do not

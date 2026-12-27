@@ -29,18 +29,18 @@ const comment = (id: string, user: User) => ({ id, user, score: 0 }) as Comment;
 
 /** the requests sent, as the method, the path and what is asked of it */
 const sent: string[] = [];
-/** what the server answers each path with; a number is the status of a refusal */
+/** what the server answers each path with, or will answer; a number is the status of a refusal */
 let answers: Record<string, unknown> = {};
 
-globalThis.fetch = ((address: string, init: RequestInit) => {
+globalThis.fetch = (async (address: string, init: RequestInit) => {
   const { pathname, searchParams } = new URL(address);
   const path = pathname.replace('/api/v1', '');
   const asked = searchParams.get('block') ?? searchParams.get('verified') ?? '';
   sent.push(`${init.method?.toUpperCase()} ${path} ${asked}`.trim());
-  const answer = path in answers ? answers[path] : {};
+  const answer = path in answers ? await answers[path] : {};
   const status = typeof answer === 'number' ? answer : 200;
   const headers = { 'Content-Type': 'application/json' };
-  return Promise.resolve(new Response(JSON.stringify(status === 200 ? answer : { code: 0 }), { status, headers }));
+  return new Response(JSON.stringify(status === 200 ? answer : { code: 0 }), { status, headers });
 }) as unknown as typeof fetch;
 
 /** the loaded comments with this set, on the comment or on its author */
@@ -123,6 +123,48 @@ describe('what an administrator does with a user', () => {
     answers['/admin/blocked'] = null;
     assert.deepEqual(await fetchBlockedUsers(), []);
     assert.deepEqual(loaded((c) => c.user.block), []);
+  });
+
+  it('takes no list from before a block or an unblock, whichever is asked for and answered first', async () => {
+    const later = () => {
+      let arrive!: (answer: unknown) => void;
+      const answer = new Promise((resolve) => arrive = resolve);
+      return { answer, arrive };
+    };
+    const troll = [{ id: 'troll', name: 'troll', time: '' }];
+    const changes = [
+      { name: 'a block', send: () => blockUser('troll', '1440m'), before: [], after: troll },
+      { name: 'an unblock', send: () => unblockUser('troll'), before: troll, after: [] },
+    ];
+    for (const { name, send, before, after } of changes) {
+      for (const first of ['the list', name]) {
+        for (const answered of ['the list', name]) {
+          answers = { '/admin/blocked': before };
+          await fetchBlockedUsers();
+          const list = later();
+          const change = later();
+          answers = { '/admin/blocked': list.answer, '/admin/user/troll': change.answer };
+          let changed = first === name ? send() : undefined;
+          const listed = fetchBlockedUsers();
+          await settled();
+          changed ??= send();
+          await settled();
+          const take = async () => {
+            answers['/admin/blocked'] = after;
+            change.arrive({});
+            await changed;
+          };
+          if (answered === name) await take();
+          list.arrive(before);
+          await settled();
+          if (answered === 'the list') await take();
+
+          const order = `${name}: ${first} asked for first, ${answered} answered first`;
+          assert.deepEqual(await listed, after, order);
+          assert.deepEqual(loaded((c) => c.user.block), after.length > 0 ? ['c1', 'c3'] : [], order);
+        }
+      }
+    }
   });
 
   it('blocks a user and lets them back, on every comment of theirs', async () => {

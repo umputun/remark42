@@ -6,7 +6,7 @@
 
 import { telegramUnsubcribe } from '../../../common/api.ts';
 import { deadlineTimer } from '../../../common/deadline-timer.ts';
-import { element, placeChildren } from '../../../common/dom.ts';
+import { element, focusInto, focusLost, isUnavailable, placeChildren, setUnavailable } from '../../../common/dom.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
 import { type JsonStore, readJson, writeJson } from '../../../common/json-store.ts';
 import { siteId } from '../../../common/settings.ts';
@@ -100,7 +100,7 @@ function telegramForm(slot: HTMLElement, user: User | null) {
   let link: ReturnType<typeof telegramLink> | null = null;
   const note = element('p');
   const action = buttonElement({ kind: 'primary', size: 'large' });
-  action.addEventListener('click', () => void (step === 'subscribed' ? leave() : rejoin()));
+  action.addEventListener('click', () => isUnavailable(action) || void (step === 'subscribed' ? leave() : rejoin()));
   placeChildren(slot, [root]);
 
   // a stored link that is already too old is never drawn
@@ -232,9 +232,18 @@ function telegramForm(slot: HTMLElement, user: User | null) {
   async function rejoin() {
     error = null;
     render();
-    if (await fetchLink(false)) {
+    setUnavailable(action, true);
+    const linked = await fetchLink(false);
+    setUnavailable(action, false);
+    if (linked) {
+      const doc = root.ownerDocument;
+      const held = root.contains(doc.activeElement);
       setStep('initial');
       render();
+      // the button goes with its step, and the focus it had goes to the link that came
+      if (held && focusLost(doc)) {
+        focusInto(root);
+      }
     }
   }
 

@@ -134,6 +134,10 @@ export async function removeComment(id: Comment['id']): Promise<void> {
     const before = s.comments.allComments[id];
     // the server clears the pin of a deleted comment
     replaceComment(s.comments, { ...before, delete: true, pin: false });
+    // a form open under it goes with it, and stays with its text when the server refuses
+    if (s.comments.activeComment?.id === id) {
+      s.comments.activeComment = null;
+    }
     if (!loaded) {
       recount(s, before, s.comments.allComments[id]);
     }
@@ -148,10 +152,26 @@ export function patchComment(fields: Pick<Comment, 'id'> & Partial<Comment>): vo
   change((s) => patch(s.comments, fields));
 }
 
-/** opens a reply or edit form under a comment, or with nothing given closes the one that is open */
-export function setCommentMode(mode: CommentsState['activeComment'] = null): void {
+/** opens a reply or edit form under a comment, or closes the one open under it; a form under another comment stays */
+export function setCommentMode(mode: NonNullable<CommentsState['activeComment']>): void {
   change((s) => {
-    s.comments.activeComment = mode !== null && mode.state === CommentMode.None ? null : mode;
+    if (mode.state !== CommentMode.None) {
+      s.comments.activeComment = mode;
+    } else if (s.comments.activeComment?.id === mode.id) {
+      s.comments.activeComment = null;
+    }
+  });
+}
+
+/**
+ * closes the reply form that was open when its text was sent. The reader may have closed it before the answer and
+ * opened another, under the same comment too, which stays with the text in it
+ */
+export function closeSentForm(sent: CommentsState['activeComment']): void {
+  change((s) => {
+    if (s.comments.activeComment === sent) {
+      s.comments.activeComment = null;
+    }
   });
 }
 
@@ -169,7 +189,10 @@ export async function updateSorting(sort: Sorting): Promise<void> {
 export async function setCommentsReadOnlyState(readOnly: boolean): Promise<void> {
   await (readOnly ? api.disableComments() : api.enableComments());
   change((s) => {
-    s.comments.activeComment = null;
+    // a closed post takes no reply, whose text is kept as a draft; an admin may still edit, and an edit has no draft
+    if (readOnly && s.comments.activeComment?.state === CommentMode.Reply) {
+      s.comments.activeComment = null;
+    }
     // the info as it is by now, which a load that answered meanwhile has replaced, and the same
     // object when the post is in that state already: every comment draws from it
     // the server leaves the flag out of an open post

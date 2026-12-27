@@ -1,13 +1,18 @@
+/** Puts the text on the clipboard, or throws when the browser takes it in neither way */
 export async function copy(content: string): Promise<void> {
-  // Use new API for modern browsers
   if ('clipboard' in window.navigator) {
-    const blob = new Blob([content], { type: 'text/plain' });
-    return navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+    try {
+      const blob = new Blob([content], { type: 'text/plain' });
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+      return;
+    } catch {
+      // Chromium refuses it to a frame whose server or host page does not allow clipboard-write
+    }
   }
 
-  // No clipboard API: browsers expose it in a secure context only, so a page served over plain
-  // http has none unless it comes from localhost or a loopback address. The text goes into an
-  // off-screen element that is selected and copied
+  // The clipboard API refused, or there is none: browsers expose it in a secure context only, so a
+  // page served over plain http has none unless it comes from localhost or a loopback address. The
+  // text goes into an off-screen element that is selected and copied
   const container = document.createElement('div');
   const previouslyFocusedElement = document.activeElement as HTMLElement;
 
@@ -58,5 +63,7 @@ export async function copy(content: string): Promise<void> {
     previouslyFocusedElement.focus();
   }
 
-  return success ? Promise.resolve() : Promise.reject();
+  if (!success) {
+    throw new Error('the browser refused to copy the text');
+  }
 }
