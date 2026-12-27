@@ -1026,6 +1026,39 @@ func TestComment_PermanentBlockKeepsTheOpenForm(t *testing.T) {
 	waitVisible(t, frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"}))
 }
 
+func TestComment_FoldedCommentKeepsCancelAfterAPermanentBlock(t *testing.T) {
+	t.Parallel()
+
+	text, answer := "folded and blocked "+runID, "the answer that folds "+runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("folded"))
+	postComment(t, authorFrame, text)
+
+	admin := newPage(t)
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	frame := openThread(t, admin)
+	signInDev(t, admin, frame)
+	require.NoError(t, actions(frame, text).Locator(`button:text-is("Reply")`).Click())
+	submitForm(t, replyForm(t, frame), answer)
+	waitVisible(t, comment(frame, answer))
+	id, err := comment(frame, text).GetAttribute("id")
+	require.NoError(t, err)
+	folded := frame.Locator("article#" + id)
+	require.NoError(t, frame.Locator(`[role="listitem"]:has(> article#`+id+`) > button.thread-collapse-button`).Click())
+	waitHidden(t, comment(frame, answer), "the thread did not fold")
+
+	require.NoError(t, folded.Locator(`button:text-is("Reply")`).Click())
+	require.NoError(t, folded.Locator("textarea").Fill("not sent "+runID))
+	_, err = folded.Locator("select").SelectOption(playwright.SelectOptionValues{Values: &[]string{"permanently"}})
+	require.NoError(t, err)
+	waitVisible(t, folded.Locator(`button:text-is("Unblock")`))
+	require.NoError(t, folded.Locator(`button:text-is("Cancel")`).Press("Enter"))
+	waitHidden(t, folded.Locator("textarea"), "Cancel did not close the form")
+	waitHidden(t, folded.Locator(".comment-actions"), "a folded deleted comment shows its actions with no form open")
+	assert.NotEmpty(t, focused(t, frame), "the keyboard lost its place")
+}
+
 // TestComment_BlockedAuthorIsOfferedNoEdit covers a commenter blocked while the edit window is open: the server takes no
 // edit from them and still lets them delete the comment, so Edit goes with the next load and Delete stays
 func TestComment_BlockedAuthorIsOfferedNoEdit(t *testing.T) {
