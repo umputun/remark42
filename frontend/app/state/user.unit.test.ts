@@ -185,7 +185,7 @@ describe('what an administrator does with a user', () => {
       change((s) => {
         setThread(s.comments, [
           {
-            comment: { ...comment('c1', person('troll')), score: 3, controversy: 1.5, pin: true },
+            comment: { ...comment('c1', person('troll')), score: 3, pin: true },
             replies: [{ comment: comment('c2', person('other')) }, { comment: held }, { comment: removed }],
           },
           { comment: comment('c5', person('admin')) },
@@ -200,8 +200,7 @@ describe('what an administrator does with a user', () => {
       assert.deepEqual(sent, ['PUT /admin/user/troll 1']);
       assert.deepEqual(loaded((c) => c.delete), ['c1', 'c3', 'c4']);
       assert.deepEqual(loaded((c) => c.user.block), ['c1', 'c3', 'c4']);
-      const { score, controversy } = state.comments.allComments.c1;
-      assert.deepEqual({ score, controversy }, { score: 0, controversy: 0 });
+      assert.equal(state.comments.allComments.c1.score, 3, 'a lower score can fold the thread over the open form');
       assert.deepEqual(state.comments.pinnedComments, []);
       assert.equal(state.info.count, 4, 'the held one and the deleted one were not counted');
       assert.deepEqual(state.comments.topComments, ['c1', 'c5']);

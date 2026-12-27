@@ -79,7 +79,7 @@ export function insertComment(c: CommentsState, comment: Comment): void {
   c.revision++;
 }
 
-/** a comment as it is after an edit or a change of its pin */
+/** a comment as it is after an edit, a removal or a change of its pin */
 export function replaceComment(c: CommentsState, comment: Comment): void {
   c.allComments[comment.id] = comment;
   const index = c.pinnedComments.indexOf(comment.id);
@@ -88,15 +88,6 @@ export function replaceComment(c: CommentsState, comment: Comment): void {
   } else if (!comment.pin && index !== -1) {
     c.pinnedComments = c.pinnedComments.filter((id) => id !== comment.id);
   }
-  c.revision++;
-}
-
-/** comments as the server leaves them once they are deleted: without the pin and the votes */
-export function markDeleted(c: CommentsState, ids: Comment['id'][]): void {
-  for (const id of ids) {
-    c.allComments[id] = { ...c.allComments[id], delete: true, pin: false, score: 0, controversy: 0 };
-  }
-  c.pinnedComments = cmpRef(c.pinnedComments, c.pinnedComments.filter((id) => ids.indexOf(id) === -1));
   c.revision++;
 }
 
