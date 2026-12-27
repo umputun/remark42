@@ -74,6 +74,7 @@
   "comment.verify-user": "هل تود تحقيق {userName}؟",
   "commentForm.anonymous-uploading-disabled": "لا يمكن للمستخدمين المجهولين رفع الصور. سجّل الدخول بحساب لإرفاق صور.",
   "commentForm.edit-form": "تعديل التعليق",
+  "commentForm.emoji-suggestions": "اقتراحات الرموز التعبيرية",
   "commentForm.exceeded-size": "{fileName} يتجاوز حد الرفع: {maxImageSize}",
   "commentForm.field-label": "تعليقك",
   "commentForm.field-label-reply": "ردّك",

@@ -74,6 +74,7 @@
   "comment.verify-user": "Vill du verifiera {userName}?",
   "commentForm.anonymous-uploading-disabled": "Anonyma användare kan inte ladda upp bilder. Logga in med ett konto för att bifoga bilder.",
   "commentForm.edit-form": "Redigera kommentar",
+  "commentForm.emoji-suggestions": "Emojiförslag",
   "commentForm.exceeded-size": "{fileName} överskrider storleksgränsen på {maxImageSize}",
   "commentForm.field-label": "Din kommentar",
   "commentForm.field-label-reply": "Ditt svar",

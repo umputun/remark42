@@ -74,6 +74,7 @@
   "comment.verify-user": "Opravdu chcete uživatele {userName} ověřit?",
   "commentForm.anonymous-uploading-disabled": "Anonymní uživatelé nemohou nahrávat obrázky. Chcete-li přikládat obrázky, přihlaste se pomocí účtu.",
   "commentForm.edit-form": "Upravit komentář",
+  "commentForm.emoji-suggestions": "Návrhy emoji",
   "commentForm.exceeded-size": "{fileName} překračuje limit velikosti souborů (max. {maxImageSize})",
   "commentForm.field-label": "Váš komentář",
   "commentForm.field-label-reply": "Vaše odpověď",

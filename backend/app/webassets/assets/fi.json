@@ -74,6 +74,7 @@
   "comment.verify-user": "Haluatko vahvistaa käyttäjän {userName}?",
   "commentForm.anonymous-uploading-disabled": "Anonyymit käyttäjät eivät voi ladata kuvia. Kirjaudu sisään rekisteröityneenä käyttäjänä, jotta voit liittää kuvia.",
   "commentForm.edit-form": "Muokkaa kommenttia",
+  "commentForm.emoji-suggestions": "Emojiehdotukset",
   "commentForm.exceeded-size": "{fileName} ylittää {maxImageSize}",
   "commentForm.field-label": "Kommenttisi",
   "commentForm.field-label-reply": "Vastauksesi",

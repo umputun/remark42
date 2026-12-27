@@ -74,6 +74,7 @@
   "comment.verify-user": "{userName} kullanıcısı onaylansın mı?",
   "commentForm.anonymous-uploading-disabled": "Anonim kullanıcılar resim yükleyemez. Resim eklemek için bir hesapla giriş yapın.",
   "commentForm.edit-form": "Yorumu düzenle",
+  "commentForm.emoji-suggestions": "Emoji önerileri",
   "commentForm.exceeded-size": "{fileName} dosyası boyut limitini ({maxImageSize}) aşıyor",
   "commentForm.field-label": "Yorumunuz",
   "commentForm.field-label-reply": "Yanıtınız",

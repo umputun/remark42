@@ -11,9 +11,14 @@
   font-size: 14px;
 }
 
+/* the picker itself is transparent, so the element around it shows the focus */
 .select_focused {
   box-shadow: 0 0 0 2px rgb(var(--primary-color), 0.4);
   outline: none;
+
+  @media (forced-colors: active) {
+    outline: 2px solid Highlight;
+  }
 }
 
 .select-element {

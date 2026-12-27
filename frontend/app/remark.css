@@ -5,7 +5,7 @@
    The order is part of the styles. Where two rules of the same weight set the same property the
    later file wins, and a component that is given a class of another's relies on coming after it:
    the token field of the sign-in form after the input, the form's buttons after the button, a
-   comment's form after the form. The variables come first.
+   comment's form after the form. The variables come first, and the rules for forced colors last.
 
    Every file goes into the remark42 cascade layer. A rule outside any layer wins over every rule
    in one, whatever its selector, so the instance owner's custom.css, which the widget's document
@@ -43,3 +43,4 @@
 @import url('./components/thread/thread.css') layer(remark42);
 @import url('./components/root/root.css') layer(remark42);
 @import url('./components/profile/profile.css') layer(remark42);
+@import url('./styles/forced-colors.css') layer(remark42);

@@ -74,6 +74,7 @@
   "comment.verify-user": "Viltu staðfesta {userName}?",
   "commentForm.anonymous-uploading-disabled": "Nafnlausir notendur geta ekki hlaðið upp myndum. Skráðu þig inn með aðgangi til að bæta við myndum.",
   "commentForm.edit-form": "Breyta athugasemd",
+  "commentForm.emoji-suggestions": "Tillögur að tjáknum",
   "commentForm.exceeded-size": "{fileName} fer yfir stærðarmörkin {maxImageSize}",
   "commentForm.field-label": "Athugasemdin þín",
   "commentForm.field-label-reply": "Svarið þitt",

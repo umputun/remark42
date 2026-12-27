@@ -74,6 +74,7 @@
   "comment.verify-user": "Biztosan ellenőrzi {userName} felhasználót?",
   "commentForm.anonymous-uploading-disabled": "A névtelen felhasználók nem tölthetnek fel képeket. Képek csatolásához jelentkezzen be egy fiókkal.",
   "commentForm.edit-form": "Hozzászólás szerkesztése",
+  "commentForm.emoji-suggestions": "Emodzsijavaslatok",
   "commentForm.exceeded-size": "{fileName} meghaladja a(z) {maxImageSize} méretkorlátot",
   "commentForm.field-label": "Az Ön hozzászólása",
   "commentForm.field-label-reply": "Az Ön válasza",

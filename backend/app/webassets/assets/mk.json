@@ -74,6 +74,7 @@
   "comment.verify-user": "Дали сакате да го означите {userName} како верификуван?",
   "commentForm.anonymous-uploading-disabled": "Анонимните корисници не можат да поставуваат слики. За да прикачите слики, најавете се со сметка.",
   "commentForm.edit-form": "Уреди коментар",
+  "commentForm.emoji-suggestions": "Предлози за емоџи",
   "commentForm.exceeded-size": "{fileName} е поголем од дозволената големина {maxImageSize}",
   "commentForm.field-label": "Вашиот коментар",
   "commentForm.field-label-reply": "Вашиот одговор",

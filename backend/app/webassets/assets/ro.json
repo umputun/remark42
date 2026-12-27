@@ -74,6 +74,7 @@
   "comment.verify-user": "Dorești să verifici pe {userName}?",
   "commentForm.anonymous-uploading-disabled": "Utilizatorii anonimi nu pot încărca imagini. Autentifică-te cu un cont pentru a atașa imagini.",
   "commentForm.edit-form": "Editează comentariul",
+  "commentForm.emoji-suggestions": "Sugestii de emoji",
   "commentForm.exceeded-size": "{fileName} depășește limita de mărime de {maxImageSize}",
   "commentForm.field-label": "Comentariul tău",
   "commentForm.field-label-reply": "Răspunsul tău",

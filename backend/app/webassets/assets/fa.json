@@ -74,6 +74,7 @@
   "comment.verify-user": "آیا می‌خواهید {userName} را تأیید کنید؟",
   "commentForm.anonymous-uploading-disabled": "کاربران ناشناس نمی‌توانند تصویر بارگذاری کنند. برای پیوست کردن تصاویر، با یک حساب کاربری وارد شوید.",
   "commentForm.edit-form": "ویرایش نظر",
+  "commentForm.emoji-suggestions": "پیشنهادهای ایموجی",
   "commentForm.exceeded-size": "{fileName} از حد مجاز اندازه {maxImageSize} فراتر رفته است",
   "commentForm.field-label": "نظر شما",
   "commentForm.field-label-reply": "پاسخ شما",

@@ -74,6 +74,7 @@
   "comment.verify-user": "¿Quieres verificar a {userName}?",
   "commentForm.anonymous-uploading-disabled": "Los usuarios anónimos no pueden subir imágenes. Inicia sesión con una cuenta para adjuntar imágenes.",
   "commentForm.edit-form": "Editar comentario",
+  "commentForm.emoji-suggestions": "Sugerencias de emojis",
   "commentForm.exceeded-size": "{fileName} excede el tamaño máximo de {maxImageSize}",
   "commentForm.field-label": "Tu comentario",
   "commentForm.field-label-reply": "Tu respuesta",

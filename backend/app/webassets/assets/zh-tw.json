@@ -74,6 +74,7 @@
   "comment.verify-user": "確定要驗證 {userName} 嗎？",
   "commentForm.anonymous-uploading-disabled": "匿名使用者無法上傳圖片。請登入帳號以附加圖片。",
   "commentForm.edit-form": "編輯留言",
+  "commentForm.emoji-suggestions": "表情符號建議",
   "commentForm.exceeded-size": "{fileName} 的檔案大小超過上限（{maxImageSize}）",
   "commentForm.field-label": "你的留言",
   "commentForm.field-label-reply": "你的回覆",

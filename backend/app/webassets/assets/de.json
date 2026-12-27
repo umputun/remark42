@@ -74,6 +74,7 @@
   "comment.verify-user": "Möchten Sie den Benutzer {userName} wirklich bestätigen?",
   "commentForm.anonymous-uploading-disabled": "Anonyme Benutzer können keine Bilder hochladen. Melden Sie sich mit einem Konto an, um Bilder anzuhängen.",
   "commentForm.edit-form": "Kommentar bearbeiten",
+  "commentForm.emoji-suggestions": "Emoji-Vorschläge",
   "commentForm.exceeded-size": "Die Datei {fileName} überschreitet das Größenlimit von {maxImageSize}",
   "commentForm.field-label": "Ihr Kommentar",
   "commentForm.field-label-reply": "Ihre Antwort",

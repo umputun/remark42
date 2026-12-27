@@ -74,6 +74,7 @@
   "comment.verify-user": "האם ברצונך לאמת את {userName}?",
   "commentForm.anonymous-uploading-disabled": "משתמשים אנונימיים אינם יכולים להעלות תמונות. יש להתחבר באמצעות חשבון כדי לצרף תמונות.",
   "commentForm.edit-form": "עריכת תגובה",
+  "commentForm.emoji-suggestions": "הצעות לאימוג׳י",
   "commentForm.exceeded-size": "{fileName} חורג ממגבלת הגודל של {maxImageSize}",
   "commentForm.field-label": "התגובה שלך",
   "commentForm.field-label-reply": "המענה שלך",
