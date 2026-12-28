@@ -1,5 +1,4 @@
 import type { Comment, Node } from '../common/types.ts';
-import type { ReadState } from './state.ts';
 
 /** Tree operations over a thread, with nothing browser-shaped in them. */
 
@@ -92,24 +91,6 @@ export function countComments(tree: Node[], fn: (comment: Comment) => boolean = 
     if (fn(comment)) count++;
   });
 
-  return count;
-}
-
-/** whether the server's count of the thread has the comment: an admin and its author receive a held one as well */
-const isPublished = (comment: Comment) => !comment.delete && !comment.pendingApproval;
-
-/**
- * how many of the comments in the thread the server's count of it has, as they are now. A reply posted before the
- * page of its parent came is in the state but not in the thread, so the replies are counted from the top
- */
-export function countPublished(comments: ReadState['comments']): number {
-  let count = 0;
-  const pending = [...comments.topComments];
-  while (pending.length > 0) {
-    const id = pending.pop() as Comment['id'];
-    if (isPublished(comments.allComments[id])) count++;
-    for (const reply of comments.childComments[id] || []) pending.push(reply);
-  }
   return count;
 }
 

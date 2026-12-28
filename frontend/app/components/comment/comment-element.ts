@@ -376,8 +376,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     const under = [
       // only a comment in the thread can be replied to, edited or moderated: a pinned copy and a
       // comment in a reader's profile draw no actions row
-      // an open reply form has its Cancel there
-      actions.place(inThread && !(props.collapsed && o.delete && props.editMode !== CommentMode.Reply)),
+      actions.place(inThread && !(props.collapsed && o.delete)),
       // a question is asked under the actions, or in place of them where the comment shows none, as a pinned copy
       // does, whose verification badge still asks
       question.place(),
