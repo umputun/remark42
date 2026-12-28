@@ -11,6 +11,7 @@ import { type BlockTTL, CommentMode } from '../../common/types.ts';
 import * as comments from '../../state/comments.ts';
 import * as users from '../../state/user.ts';
 import { buttonElement } from '../auth/components/button-element.ts';
+import { getPersistedComment } from '../comment-form/comment-form.persist.ts';
 import { countdown } from '../countdown.ts';
 import { selectElement } from '../select/select-element.ts';
 import type { CommentProps } from './comment-element.ts';
@@ -205,8 +206,8 @@ export function mountActions(root: HTMLElement, initial: ActionsProps, handlers:
     }
 
     const top: Node[] = [];
-    // a reply form that was open when an admin held the comment keeps its Cancel
-    if (!readOnly && (!props.masked || editMode === CommentMode.Reply)) {
+    // the server refuses a reply to a masked comment, but the form is the only way to a reply left unsent
+    if (!readOnly && (!props.masked || editMode === CommentMode.Reply || getPersistedComment(data.id))) {
       top.push(reply);
     }
     if (editable) {

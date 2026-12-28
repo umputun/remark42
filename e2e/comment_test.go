@@ -1531,10 +1531,7 @@ func TestComment_HeldWhileItsReplyFormIsOpen(t *testing.T) {
 	assert.Equal(t, draft, got, "the open form lost its text")
 	require.NoError(t, masked.Locator(".comment-actions").First().Locator(`button:text-is("Cancel")`).Press("Enter"))
 	waitHidden(t, masked.Locator("textarea"), "Cancel did not close the form")
-	assert.Equal(t, "button:Hide user in This comment is pending approval", focused(t, frame), "the keyboard lost its place")
-	n, err := masked.Locator(`button:text-is("Reply")`).Count()
-	require.NoError(t, err)
-	assert.Zero(t, n, "Reply is offered on a held comment")
+	assert.Equal(t, "button:Reply in This comment is pending approval", focused(t, frame), "the keyboard lost its place")
 
 	require.NoError(t, comment(adminFrame, text).Locator(`button:text-is("Delete")`).Click())
 	waitVisible(t, adminFrame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"}))
@@ -1542,9 +1539,20 @@ func TestComment_HeldWhileItsReplyFormIsOpen(t *testing.T) {
 	waitVisible(t, actions(frame, answer).Locator(`button:text-is("Reply")`))
 	deleted := frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"})
 	waitVisible(t, deleted)
-	n, err = deleted.Locator(`button:text-is("Reply")`).Count()
+	require.NoError(t, deleted.Locator(`button:text-is("Reply")`).Click(), "the unsent reply can't be opened")
+	got, err = replyForm(t, frame).Locator("textarea").InputValue()
 	require.NoError(t, err)
-	assert.Zero(t, n, "Reply is offered on a held comment that was deleted")
+	assert.Equal(t, draft, got, "the unsent reply was not restored")
+
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(""))
+	setSort(t, frame, sortNewestFirst)
+	require.NoError(t, deleted.Locator(".comment-actions").First().Locator(`button:text-is("Cancel")`).Press("Enter"),
+		"an open form without a text lost its Cancel")
+	waitHidden(t, deleted.Locator("textarea"), "Cancel did not close the form")
+	assert.Equal(t, "button:Hide user in This comment was deleted", focused(t, frame), "the keyboard lost its place")
+	n, err := deleted.Locator(`button:text-is("Reply")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "Reply is offered on a held comment without an unsent reply")
 }
 
 // assertPendingLabel checks that the label of a held comment stands on a line of its own, under the author and
