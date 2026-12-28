@@ -20,6 +20,7 @@ import (
 	"unsafe"
 
 	"github.com/go-pkgz/auth/v2"
+	"github.com/go-pkgz/auth/v2/avatar"
 	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
 	"github.com/golang-jwt/jwt/v5"
@@ -409,6 +410,71 @@ func TestHandoff_EmbeddedRenewal(t *testing.T) {
 	assert.NotContains(t, set, "JWT")
 	assert.Equal(t, "ordinary", jar["JWT"])
 	assert.Empty(t, resp.Header.Get("X-JWT"), "header mode hands no token to script in an embedded session")
+}
+
+func TestHandoff_SessionPastTheRefreshLimit(t *testing.T) {
+	e := newHandoffEnv(t)
+	tokens := e.srv.Authenticator.TokenService()
+	tooOld := func(user, id string) string {
+		tkn, err := tokens.Token(token.Claims{User: &token.User{ID: user}, ID: id, Audience: []string{"remark42"}, Issuer: "remark42",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-tokens.CookieDuration - time.Minute))})
+		require.NoError(t, err)
+		return tkn
+	}
+
+	t.Run("the frame keeps its own session next to the site's old one", func(t *testing.T) {
+		jar := browserJar{embeddedJWTCookie: e.frameToken(t, "fake_bob", "new"), embeddedXSRFCookie: "new",
+			"JWT": tooOld("fake_bob", "old"), "XSRF-TOKEN": "old"}
+		code, id := e.user(jar, embeddedXSRFCookie)
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, "fake_bob", id)
+		assert.Contains(t, jar, embeddedJWTCookie)
+	})
+
+	t.Run("the frame is given a session next to the site's old one", func(t *testing.T) {
+		verifier, challenge := newVerifier(t)
+		data := e.start(challenge)
+		e.login(data["next"], "bob")
+		jar := browserJar{"JWT": tooOld("fake_bob", "old"), "XSRF-TOKEN": "old"}
+		resp, set, body := e.do(jar, "POST", "/auth/handoff/redeem", handoffRequest{Txn: data["txn"], Verifier: verifier},
+			map[string]string{partitionedCookieHeader: "1"})
+		require.Equal(t, http.StatusNoContent, resp.StatusCode, body)
+		assert.Contains(t, set, embeddedJWTCookie)
+	})
+
+	both := browserJar{embeddedJWTCookie: tooOld("fake_bob", "old"), embeddedXSRFCookie: "old",
+		"JWT": e.frameToken(t, "fake_alice", "a"), "XSRF-TOKEN": "a"}
+
+	t.Run("the frame's old session is not renewed", func(t *testing.T) {
+		jar := maps.Clone(both)
+		code, _ := e.user(jar, embeddedXSRFCookie)
+		assert.Equal(t, http.StatusUnauthorized, code)
+		assert.Equal(t, both["JWT"], jar["JWT"])
+	})
+
+	// the first provider serves every sign-out, and only an OAuth one checks the session
+	e = newHandoffEnv(t, func(srv *Rest) {
+		srv.Authenticator = auth.NewService(auth.Opts{SecretReader: tokens.SecretReader, AvatarStore: avatar.NewNoOp(),
+			DisableJWTQuery: true, AuthRoutePath: "/auth"})
+		srv.Authenticator.AddProvider("github", "cid", "csecret")
+	})
+
+	t.Run("signing the frame out ends both sessions", func(t *testing.T) {
+		jar := maps.Clone(both)
+		resp, set, body := e.do(jar, "GET", "/auth/logout", nil,
+			map[string]string{"X-XSRF-TOKEN": "old", partitionedCookieHeader: "1"})
+		require.Equal(t, http.StatusOK, resp.StatusCode, body)
+		assert.Len(t, set, 4)
+		assert.Empty(t, jar)
+	})
+
+	t.Run("a sign-out with another xsrf token is refused", func(t *testing.T) {
+		jar := maps.Clone(both)
+		resp, set, _ := e.do(jar, "GET", "/auth/logout", nil,
+			map[string]string{"X-XSRF-TOKEN": "a", partitionedCookieHeader: "1"})
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+		assert.Empty(t, set)
+	})
 }
 
 // TestHandoff_RecordsTheCallbacksAccount checks that the account a transaction records is the one

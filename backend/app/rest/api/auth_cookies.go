@@ -1,10 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-pkgz/auth/v2/token"
 )
@@ -137,9 +139,10 @@ func signingOut(r *http.Request) bool {
 //
 // Served from the ordinary session, a sign-in at a provider also gets the embedded pair beside the
 // site's, and the browser keeps whichever it may. Every other response keeps to the ordinary
-// session. A sign-out, framed or not, expires both pairs; a reset of the frame's session by the
-// auth library expires the embedded pair alone. The redeem handler turns the embedded session on
-// for the response that hands it out, through setEmbedded.
+// session. A sign-out, framed or not, expires both pairs, also when the embedded session is past the
+// refresh limit; a reset of the frame's session by the auth library expires the embedded pair alone.
+// The redeem handler turns the embedded session on for the response that hands it out, through
+// setEmbedded.
 func embeddedSession(tokens *token.Service, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st := &frameState{logout: signingOut(r), ordinary: cookieValues(r, authJWTCookie)}
@@ -157,9 +160,9 @@ func embeddedSession(tokens *token.Service, next http.Handler) http.Handler {
 				r = r.Clone(r.Context())
 				r.Header.Set(xsrfHeader, site.ID)
 			}
-		}
-		if st.on {
-			r = asEmbedded(r)
+			if st.on {
+				r = asEmbedded(r, signOutToken(tokens, st, held))
+			}
 		}
 		r = r.WithContext(context.WithValue(r.Context(), embeddedKey{}, st))
 		next.ServeHTTP(&headerHook{ResponseWriter: w, before: func(int) { embedCookies(st, w.Header()) }}, r)
@@ -180,8 +183,29 @@ func embeddedClaims(tokens *token.Service, r *http.Request) (claims token.Claims
 	return claims, true
 }
 
+// pastRefreshLimit reports whether claims expired more than CookieDuration ago, when the auth library refuses
+// the token instead of renewing it
+func pastRefreshLimit(tokens *token.Service, claims token.Claims) bool {
+	return claims.ExpiresAt != nil && time.Since(claims.ExpiresAt.Time) > tokens.CookieDuration
+}
+
+// signOutToken returns the token a sign-out from an embedded session past the refresh limit is served with, and
+// an empty string for any other request. The auth library refuses the session's own token there, and the site's
+// session would stay signed in. The token lasts for that request only: a sign-out sends no session back
+func signOutToken(tokens *token.Service, st *frameState, claims token.Claims) string {
+	if !st.logout || !pastRefreshLimit(tokens, claims) {
+		return ""
+	}
+	claims.ExpiresAt = nil
+	tkn, err := tokens.Token(claims)
+	if err != nil {
+		return ""
+	}
+	return tkn
+}
+
 // seesAccount returns the first of the ordinary JWTs that is a session of the account and site of
-// claims, renewable or not: the frame sees remark42's own session for it
+// claims and that the auth library still takes: the frame sees remark42's own session for it
 func seesAccount(tokens *token.Service, ordinary []string, claims token.Claims) (token.Claims, bool) {
 	if claims.User == nil {
 		return token.Claims{}, false
@@ -189,7 +213,7 @@ func seesAccount(tokens *token.Service, ordinary []string, claims token.Claims) 
 	for _, tkn := range ordinary {
 		got, err := tokens.Parse(tkn)
 		if err == nil && got.Handshake == nil && got.User != nil && got.User.ID == claims.User.ID &&
-			slices.Equal(got.Audience, claims.Audience) {
+			slices.Equal(got.Audience, claims.Audience) && !pastRefreshLimit(tokens, got) {
 			return got, true
 		}
 	}
@@ -202,8 +226,8 @@ func hasCookie(r *http.Request, name string) bool {
 }
 
 // asEmbedded returns r with the embedded pair under the ordinary names and nothing else to
-// authenticate with
-func asEmbedded(r *http.Request) *http.Request {
+// authenticate with. tkn, when not empty, goes in place of the embedded JWT
+func asEmbedded(r *http.Request, tkn string) *http.Request {
 	r = r.Clone(r.Context())
 	kept := make([]string, 0, 4)
 	for _, c := range r.Cookies() {
@@ -211,7 +235,7 @@ func asEmbedded(r *http.Request) *http.Request {
 		case authJWTCookie, authXSRFCookie:
 			continue
 		case embeddedJWTCookie:
-			c.Name = authJWTCookie
+			c.Name, c.Value = authJWTCookie, cmp.Or(tkn, c.Value)
 		case embeddedXSRFCookie:
 			c.Name = authXSRFCookie
 		}

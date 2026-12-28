@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"time"
 
 	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
@@ -109,7 +108,7 @@ func (s *private) hasSession(r *http.Request, userID, userName, siteID string) b
 		if err != nil || claims.User == nil || claims.User.BoolAttr("blocked") {
 			continue
 		}
-		if claims.ExpiresAt != nil && time.Since(claims.ExpiresAt.Time) > tokens.CookieDuration {
+		if pastRefreshLimit(tokens, claims) {
 			continue
 		}
 		if claims.User.ID == userID && claims.User.Name == userName &&
