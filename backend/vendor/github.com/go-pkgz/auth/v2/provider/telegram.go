@@ -5,21 +5,22 @@ package provider
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha1"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math/big"
 	"net/http"
-	neturl "net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/go-pkgz/repeater/v2"
 	"github.com/go-pkgz/rest"
 	"github.com/golang-jwt/jwt/v5"
 
@@ -27,9 +28,6 @@ import (
 	"github.com/go-pkgz/auth/v2/logger"
 	authtoken "github.com/go-pkgz/auth/v2/token"
 )
-
-// TelegramAPIBaseURL is the public Telegram bot API, used unless a caller supplies its own
-const TelegramAPIBaseURL = "https://api.telegram.org"
 
 // TelegramHandler implements login via telegram
 type TelegramHandler struct {
@@ -42,25 +40,128 @@ type TelegramHandler struct {
 	// attribute under this key, so the app can message the user through the bot. Empty leaves it out.
 	ChatIDAttribute string
 
+	// RequireCode makes the bot add a one-time code to SuccessMsg, and the site has to send it as the "code" parameter
+	// of the check. Without it, anyone with the token can sign in as the user who presses START, also when that user
+	// got the link from somebody else.
+	RequireCode bool
+
 	TokenService TokenService
 	AvatarSaver  AvatarSaver
 	Telegram     TelegramAPI
+
+	// IgnoreToken, when set, is called with the token of every private /start message before the login request
+	// is looked up. If it returns true, the handler skips the message without an answer. Set it when the bot also
+	// takes tokens for something else, such as subscriptions to notifications: without it a token the handler
+	// does not know is answered with ErrorMsg. The goroutine of Run, or the caller of ProcessUpdate, waits for it,
+	// so it must be safe for concurrent use and return quickly. Run discards a skipped message. If another part of
+	// the application needs it, receive the updates there and pass them to that part and to ProcessUpdate.
+	IgnoreToken func(token string) bool
 
 	run atomic.Int32 // non-zero if Run goroutine has started
 	bot struct {
 		sync.Mutex
 		username string
 	}
-	requests struct {
-		sync.RWMutex
-		data map[string]tgAuthRequest
-	}
+	requests tgAuthRequests
 }
 
 type tgAuthRequest struct {
-	confirmed bool // whether login request has been confirmed and user info set
-	expires   time.Time
-	user      *authtoken.User
+	expires time.Time
+	user    *authtoken.User // nil until the user confirms the request
+	code    string          // sent to the user by the bot, empty without RequireCode
+	wrong   int             // number of wrong codes received
+}
+
+// tgAuthRequests keeps the login requests by token. It takes none until Run or ProcessUpdate has made the map
+type tgAuthRequests struct {
+	sync.RWMutex
+	data    map[string]tgAuthRequest
+	cleaned time.Time // when removeExpired ran last
+}
+
+func (r *tgAuthRequests) get(token string) (req tgAuthRequest, ok bool) {
+	r.RLock()
+	defer r.RUnlock()
+	req, ok = r.data[token]
+	return req, ok
+}
+
+// set stores the request and reports false if the map is still nil. It removes the expired requests if that was not done
+// for expiredCleanupInterval, as ProcessUpdate does it only when an update comes
+func (r *tgAuthRequests) set(token string, req tgAuthRequest) bool {
+	r.Lock()
+	defer r.Unlock()
+	if r.data == nil {
+		return false
+	}
+	if now := time.Now(); now.Sub(r.cleaned) >= expiredCleanupInterval {
+		r.removeExpiredLocked(now)
+	}
+	r.data[token] = req
+	return true
+}
+
+// confirm marks a waiting request as confirmed by the user and returns the code the site has to send for it.
+// It reports false for a request that is gone: a user who sent the message twice may have logged in while the
+// picture was fetched for the second one, and a request put back then would let the same token log in again.
+// With a code, an expired request counts as gone too.
+func (r *tgAuthRequests) confirm(token string, user *authtoken.User, code string) (validCode string, ok bool) {
+	r.Lock()
+	defer r.Unlock()
+	req, ok := r.data[token]
+	if !ok || (code != "" && time.Now().After(req.expires)) {
+		return code, false
+	}
+	if req.code != "" && req.user.ID == user.ID {
+		code = req.code // the second message must not make the code from the first one invalid
+	}
+	req.user, req.code = user, code
+	r.data[token] = req
+	return code, true
+}
+
+// matchCode compares the code with the one of the request, and removes the request after maxWrongCodes wrong ones
+func (r *tgAuthRequests) matchCode(token, code string) (match, found bool) {
+	r.Lock()
+	defer r.Unlock()
+	req, found := r.data[token]
+	if !found {
+		return false, false
+	}
+	if req.code != "" && subtle.ConstantTimeCompare([]byte(code), []byte(req.code)) == 1 {
+		return true, true
+	}
+	req.wrong++
+	r.data[token] = req
+	if req.wrong >= maxWrongCodes {
+		delete(r.data, token)
+	}
+	return false, true
+}
+
+// take removes the request and returns it, so of simultaneous calls only one gets it
+func (r *tgAuthRequests) take(token string) (req tgAuthRequest, ok bool) {
+	r.Lock()
+	defer r.Unlock()
+	req, ok = r.data[token]
+	delete(r.data, token)
+	return req, ok
+}
+
+func (r *tgAuthRequests) removeExpired() {
+	now := time.Now()
+	r.Lock()
+	defer r.Unlock()
+	r.removeExpiredLocked(now)
+}
+
+func (r *tgAuthRequests) removeExpiredLocked(now time.Time) {
+	r.cleaned = now
+	for token, req := range r.data {
+		if now.After(req.expires) {
+			delete(r.data, token)
+		}
+	}
 }
 
 // TelegramAPI is used for interacting with telegram API
@@ -73,7 +174,7 @@ type TelegramAPI interface {
 
 // changed in tests
 var apiPollInterval = time.Second * 5        // interval to check updates from Telegram API and answer to users
-var expiredCleanupInterval = time.Minute * 5 // interval to check and clean up expired notification requests
+var expiredCleanupInterval = time.Minute * 5 // interval to check and clean up expired login requests
 
 // Run starts processing login requests sent in Telegram
 // Blocks caller
@@ -110,63 +211,9 @@ func (th *TelegramHandler) Run(ctx context.Context) error {
 			}
 			th.processUpdates(ctx, updates)
 		case <-cleanupTicker.C:
-			now := time.Now()
-			th.requests.Lock()
-			for key, req := range th.requests.data {
-				if now.After(req.expires) {
-					delete(th.requests.data, key)
-				}
-			}
-			th.requests.Unlock()
+			th.requests.removeExpired()
 		}
 	}
-}
-
-// telegramUpdate contains update information, which is used from whole telegram API response.
-// A chat ID can need more than 32 bits, so on a 32-bit platform decoding such an update into it fails;
-// the handler reads updates as wideUpdate.
-type telegramUpdate struct {
-	Result []struct {
-		UpdateID int `json:"update_id"`
-		Message  struct {
-			Chat struct {
-				ID   int    `json:"id"`
-				Name string `json:"first_name"`
-				Type string `json:"type"`
-			} `json:"chat"`
-			Text string `json:"text"`
-		} `json:"message"`
-	} `json:"result"`
-}
-
-// wideUpdate is telegramUpdate with the chat ID in an int64, which holds every ID on every platform
-type wideUpdate struct {
-	Result []wideUpdateItem `json:"result"`
-}
-
-type wideUpdateItem struct {
-	UpdateID int `json:"update_id"`
-	Message  struct {
-		Chat struct {
-			ID   int64  `json:"id"`
-			Name string `json:"first_name"`
-			Type string `json:"type"`
-		} `json:"chat"`
-		Text string `json:"text"`
-	} `json:"message"`
-}
-
-// wide returns the updates as wideUpdate
-func (u *telegramUpdate) wide() *wideUpdate {
-	res := &wideUpdate{Result: make([]wideUpdateItem, len(u.Result))}
-	for i, item := range u.Result {
-		res.Result[i].UpdateID = item.UpdateID
-		res.Result[i].Message.Chat.ID = int64(item.Message.Chat.ID)
-		res.Result[i].Message.Chat.Name = item.Message.Chat.Name
-		res.Result[i].Message.Chat.Type = item.Message.Chat.Type
-		res.Result[i].Message.Text = item.Message.Text
-	}
-	return res
 }
 
 // ProcessUpdate is alternative to Run, it processes provided plain text update from Telegram
@@ -175,18 +222,9 @@ func (th *TelegramHandler) ProcessUpdate(ctx context.Context, textUpdate string)
 	if th.run.Load() != 0 {
 		return fmt.Errorf("Run goroutine should not be used with ProcessUpdate")
 	}
-	defer func() {
-		// as Run goroutine is not running, clean up old requests on each update
-		// even if we hit json decode error
-		now := time.Now()
-		th.requests.Lock()
-		for key, req := range th.requests.data {
-			if now.After(req.expires) {
-				delete(th.requests.data, key)
-			}
-		}
-		th.requests.Unlock()
-	}()
+	// as Run goroutine is not running, clean up old requests on each update
+	// even if we hit json decode error
+	defer th.requests.removeExpired()
 	// initialize requests.data as usually it's initialized in Run
 	th.requests.Lock()
 	if th.requests.data == nil {
@@ -214,10 +252,11 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *wideUpda
 		}
 
 		token := strings.TrimPrefix(update.Message.Text, "/start ")
+		if th.IgnoreToken != nil && th.IgnoreToken(token) {
+			continue
+		}
 
-		th.requests.RLock()
-		authRequest, ok := th.requests.data[token]
-		th.requests.RUnlock()
+		authRequest, ok := th.requests.get(token)
 		// an expired request stays in the map until the next cleanup, and the site's check refuses it
 		if !ok || time.Now().After(authRequest.expires) {
 			err := th.send(ctx, update.Message.Chat.ID, th.ErrorMsg)
@@ -252,16 +291,28 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *wideUpda
 			user.SetStrAttr(th.ChatIDAttribute, strconv.FormatInt(update.Message.Chat.ID, 10))
 		}
 
-		authRequest.confirmed = true
-		authRequest.user = user
+		msg, code := th.SuccessMsg, ""
+		if th.RequireCode {
+			if code, err = randCode(); err != nil {
+				th.Logf("[WARN] failed to make a login code: %v", err)
+				continue
+			}
+		}
 
-		th.requests.Lock()
-		th.requests.data[token] = authRequest
-		th.requests.Unlock()
+		code, ok = th.requests.confirm(token, user, code)
+		if th.RequireCode {
+			msg = strings.TrimSpace(msg + "\n" + code)
+			if !ok { // the request ended meanwhile, a code for it is of no use
+				msg = th.ErrorMsg
+			}
+		}
 
-		err = th.send(ctx, update.Message.Chat.ID, th.SuccessMsg)
-		if err != nil {
-			th.Logf("failed to notify telegram peer: %v", err)
+		if err = th.send(ctx, update.Message.Chat.ID, msg); err != nil {
+			reason := err.Error() // of a failed request, it has the address with the text of the message
+			if code != "" {
+				reason = strings.ReplaceAll(reason, code, "<redacted>")
+			}
+			th.Logf("failed to notify telegram peer: %s", reason)
 		}
 	}
 }
@@ -326,41 +377,69 @@ func (th *TelegramHandler) avatar(ctx context.Context, userID int64) (string, er
 
 // addToken adds token
 func (th *TelegramHandler) addToken(token string, expires time.Time) error {
-	th.requests.Lock()
-	if th.requests.data == nil {
-		th.requests.Unlock()
+	if !th.requests.set(token, tgAuthRequest{expires: expires}) {
 		return fmt.Errorf("run goroutine is not running")
 	}
-	th.requests.data[token] = tgAuthRequest{
-		expires: expires,
-	}
-	th.requests.Unlock()
 	return nil
+}
+
+// maxWrongCodes is the number of wrong codes that ends a login request
+const maxWrongCodes = 5
+
+// checkCode compares the code from the site with the one the bot sent. A missing code doesn't count as a wrong one,
+// as the site checks the token without it until the user confirms the login.
+func (th *TelegramHandler) checkCode(token, code string) (status int, err error) {
+	if !th.RequireCode {
+		return http.StatusOK, nil
+	}
+	if code == "" {
+		return http.StatusForbidden, errors.New("code is required")
+	}
+
+	match, found := th.requests.matchCode(token, code)
+	if !found {
+		return http.StatusNotFound, errors.New("request is not found")
+	}
+	if !match {
+		return http.StatusForbidden, errors.New("wrong code")
+	}
+	return http.StatusOK, nil
+}
+
+// randCode makes a code of six digits
+func randCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", fmt.Errorf("can't get random: %w", err)
+	}
+	return fmt.Sprintf("%06d", n), nil
 }
 
 // checkToken returns the confirmed user for a known token, or an error if the
 // request is missing, expired, or has not been verified yet.
 func (th *TelegramHandler) checkToken(token string) (*authtoken.User, error) {
-	th.requests.RLock()
-	authRequest, ok := th.requests.data[token]
-	th.requests.RUnlock()
-
+	authRequest, ok := th.requests.get(token)
 	if !ok {
 		return nil, fmt.Errorf("request is not found")
 	}
 
 	if time.Now().After(authRequest.expires) {
-		th.requests.Lock()
-		delete(th.requests.data, token)
-		th.requests.Unlock()
+		th.requests.take(token)
 		return nil, fmt.Errorf("request expired")
 	}
 
-	if !authRequest.confirmed {
+	if authRequest.user == nil {
 		return nil, fmt.Errorf("request is not verified yet")
 	}
 
 	return authRequest.user, nil
+}
+
+// Logf logs with the handler's logger, a handler built without one logs nothing
+func (th *TelegramHandler) Logf(format string, args ...any) {
+	if th.L != nil {
+		th.L.Logf(format, args...)
+	}
 }
 
 // Name of the provider
@@ -411,6 +490,11 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 		rest.SendErrorJSON(w, r, nil, http.StatusNotFound, err, err.Error())
 		return
 	}
+	status, err := th.checkCode(queryToken, r.URL.Query().Get("code"))
+	if err != nil {
+		rest.SendErrorJSON(w, r, nil, status, err, err.Error())
+		return
+	}
 
 	// when saveTelegramAvatar already populated Picture with a local proxy
 	// URL, skip the URL-fetching avatar pipeline. Letting setAvatar run
@@ -422,7 +506,7 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 	if u.Picture == "" {
 		u, err = setAvatar(r.Context(), th.AvatarSaver, *authUser, &http.Client{Timeout: 5 * time.Second})
 		if err != nil {
-			rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
+			rest.SendErrorJSON(w, withoutQuery(r), th.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 			return
 		}
 	}
@@ -442,17 +526,23 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 		},
 	}
 
+	// remove the request before the sign-in and not after it, so only one of simultaneous calls gets it
+	authRequest, ok := th.requests.take(queryToken)
+	if !ok {
+		err := errors.New("request is not found")
+		rest.SendErrorJSON(w, r, nil, http.StatusNotFound, err, err.Error())
+		return
+	}
+
+	// a failed Set puts the same user back, so ClaimsUpd must not change its attributes in place
+	u.Attributes = maps.Clone(u.Attributes)
 	if _, err := th.TokenService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to set token")
+		th.requests.set(queryToken, authRequest) // the browser can try again
+		rest.SendErrorJSON(w, withoutQuery(r), th.L, http.StatusInternalServerError, err, "failed to set token")
 		return
 	}
 
 	rest.RenderJSON(w, claims.User)
-
-	// delete request
-	th.requests.Lock()
-	defer th.requests.Unlock()
-	delete(th.requests.data, queryToken)
 }
 
 // AuthHandler does nothing since we don't have any callbacks
@@ -463,349 +553,12 @@ func (th *TelegramHandler) LogoutHandler(w http.ResponseWriter, _ *http.Request)
 	th.TokenService.Reset(w)
 }
 
-// tgAPI implements TelegramAPI
-type tgAPI struct {
-	logger.L
-	token   string
-	client  *http.Client
-	baseURL string
-	// avatarClient is set only by NewTelegramAPIWithBaseURL. A caller who supplies a base URL is
-	// pointing the whole API elsewhere, and its TLS material, redirect policy and proxy settings
-	// live on the client it passed, so the avatar download has to use it too. Left nil by
-	// NewTelegramAPI so existing callers keep the transport they have always had there.
-	avatarClient *http.Client
-
-	// identifier of the first update to be requested.
-	// should be equal to LastSeenUpdateID + 1
-	// See https://core.telegram.org/bots/api#getupdates
-	updateOffset int
-}
-
-// NewTelegramAPI returns initialized TelegramAPI implementation
-func NewTelegramAPI(token string, client *http.Client) TelegramAPI {
-	// the default base is a constant and cannot fail validation; a nil client is what the
-	// caller already had before, so this keeps its behavior rather than changing it
-	return &tgAPI{client: client, token: token, baseURL: TelegramAPIBaseURL}
-}
-
-// NewTelegramAPIWithBaseURL makes a Telegram API client talking to baseURL instead of the public
-// API. Intended for a proxy in front of Telegram and for tests that need to answer as Telegram;
-// every request the client makes goes through it, avatar downloads included, so the production
-// path stays the code under test. Both forms are derived from it, as baseURL/bot<token>/<method>
-// and baseURL/file/bot<token>/<path>.
-//
-// An empty baseURL falls back to the public API. Anything else has to be an absolute http or
-// https URL with a host and no userinfo, query, fragment or opaque part, since every request
-// carries the bot token in its path and a malformed base sends it somewhere else. A path prefix
-// is allowed, for a proxy mounted under one.
-//
-// Redirects are refused by default, because Go copies the previous URL into Referer on any hop
-// that is not https-to-http and every URL here carries the token. A client arriving with its own
-// CheckRedirect keeps it: that hook is this caller's policy about a base they chose, and following
-// a redirect under it hands the token to the destination unless the hook strips the header or
-// refuses the hop itself.
-func NewTelegramAPIWithBaseURL(token string, client *http.Client, baseURL string) (TelegramAPI, error) {
-	if client == nil {
-		return nil, fmt.Errorf("nil http client")
-	}
-
-	baseURL = strings.TrimRight(baseURL, "/")
-	if baseURL == "" {
-		baseURL = TelegramAPIBaseURL
-	}
-
-	u, err := validateTelegramBaseURL(baseURL)
-	if err != nil {
-		return nil, err
-	}
-
-	// rebuild from what was validated, so the string checked is the string used. Parsing accepts
-	// shapes the checks below see as empty while fmt.Sprintf does not: a trailing "?" sets
-	// ForceQuery with RawQuery empty, and would push the whole "/bot<token>/method" into the query
-	// string, which is the part logs and referrers capture most eagerly. A trailing "#" is the
-	// mirror image and would bury every request in a fragment that is never sent
-	u.ForceQuery = false
-	u.Path = strings.TrimRight(u.Path, "/")
-
-	return &tgAPI{client: client, token: token, baseURL: u.String(), avatarClient: client}, nil
-}
-
-// validateTelegramBaseURL rejects anything that would send the bot token somewhere other than the
-// host the caller meant. "https://api.telegram.org@evil.tld" parses to host evil.tld, which is the
-// shape this exists for.
-func validateTelegramBaseURL(baseURL string) (*neturl.URL, error) {
-	u, err := neturl.Parse(baseURL)
-	if err != nil {
-		// the parse error is dropped rather than wrapped. *url.Error prints its URL field
-		// verbatim, so a base that is both credentialed and malformed, which never reaches the
-		// userinfo case below, would carry the credentials into the log; and the inner error is
-		// no safer, since "invalid port \":s3cr3t\" after host" and the IPv6 zone path both
-		// quote the input back
-		return nil, errors.New("telegram api base url is not a valid url")
-	}
-	// no rejection echoes the value, here or in the parse branch above: it is configuration that
-	// can carry credentials in its userinfo or a secret in its query or its port, and the error
-	// travels to whatever logs the constructor failure. Naming the property that was wrong tells
-	// the operator what to fix without that
-	switch {
-	case u.Opaque != "":
-		return nil, errors.New("telegram api base url must not be opaque")
-	case u.Scheme != "http" && u.Scheme != "https":
-		// the scheme is not a secret, and knowing which one was read is what makes this fixable
-		return nil, fmt.Errorf("telegram api base url must be http or https, got %q", u.Scheme)
-	case u.Hostname() == "":
-		// u.Host is non-empty for "http://:9000", which resolves to the local machine
-		return nil, errors.New("telegram api base url must have a host")
-	case u.User != nil:
-		return nil, errors.New("telegram api base url must not carry userinfo")
-	case u.RawQuery != "" || u.ForceQuery:
-		return nil, errors.New("telegram api base url must not carry a query")
-	case u.Fragment != "" || strings.HasSuffix(baseURL, "#"):
-		return nil, errors.New("telegram api base url must not carry a fragment")
-	}
-	return u, nil
-}
-
-// GetUpdates fetches incoming updates
-func (tg *tgAPI) GetUpdates(ctx context.Context) (*telegramUpdate, error) {
-	var result telegramUpdate
-	err := fetchUpdates(ctx, tg, &result, func(r *telegramUpdate) []int {
-		ids := make([]int, len(r.Result))
-		for i, u := range r.Result {
-			ids[i] = u.UpdateID
-		}
-		return ids
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
-func (tg *tgAPI) getUpdates64(ctx context.Context) (*wideUpdate, error) {
-	var result wideUpdate
-	err := fetchUpdates(ctx, tg, &result, func(r *wideUpdate) []int {
-		ids := make([]int, len(r.Result))
-		for i, u := range r.Result {
-			ids[i] = u.UpdateID
-		}
-		return ids
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
-// fetchUpdates gets the updates after the last one seen into result, and moves the offset past the updates
-// updateIDs reports
-func fetchUpdates[T any](ctx context.Context, tg *tgAPI, result *T, updateIDs func(*T) []int) error {
-	url := `getUpdates?allowed_updates=["message"]`
-	if tg.updateOffset != 0 {
-		url += fmt.Sprintf("&offset=%d", tg.updateOffset)
-	}
-	if err := tg.request(ctx, url, result); err != nil {
-		return fmt.Errorf("failed to fetch updates: %w", err)
-	}
-	for _, id := range updateIDs(result) {
-		if id >= tg.updateOffset {
-			tg.updateOffset = id + 1
-		}
-	}
-	return nil
-}
-
-// Send sends a message to telegram peer
-func (tg *tgAPI) Send(ctx context.Context, id int, msg string) error {
-	return tg.send64(ctx, int64(id), msg)
-}
-
-func (tg *tgAPI) send64(ctx context.Context, id int64, msg string) error {
-	url := fmt.Sprintf("sendMessage?chat_id=%d&text=%s", id, neturl.QueryEscape(msg))
-	return tg.request(ctx, url, &struct{}{})
-}
-
-// Avatar returns URL to user avatar
-func (tg *tgAPI) Avatar(ctx context.Context, id int) (string, error) {
-	return tg.avatar64(ctx, int64(id))
-}
-
-func (tg *tgAPI) avatar64(ctx context.Context, id int64) (string, error) {
-	// get profile pictures
-	url := fmt.Sprintf(`getUserProfilePhotos?user_id=%d`, id)
-
-	var profilePhotos = struct {
-		Result struct {
-			Photos [][]struct {
-				ID string `json:"file_id"`
-			} `json:"photos"`
-		} `json:"result"`
-	}{}
-
-	if err := tg.request(ctx, url, &profilePhotos); err != nil {
-		return "", err
-	}
-
-	// user does not have profile picture set or it is hidden in privacy settings
-	if len(profilePhotos.Result.Photos) == 0 || len(profilePhotos.Result.Photos[0]) == 0 {
-		return "", nil
-	}
-
-	// get max possible picture size
-	last := len(profilePhotos.Result.Photos[0]) - 1
-	fileID := profilePhotos.Result.Photos[0][last].ID
-	url = fmt.Sprintf(`getFile?file_id=%s`, fileID)
-
-	var fileMetadata = struct {
-		Result struct {
-			Path string `json:"file_path"`
-		} `json:"result"`
-	}{}
-
-	if err := tg.request(ctx, url, &fileMetadata); err != nil {
-		return "", err
-	}
-
-	avatarURL := fmt.Sprintf("%s/file/bot%s/%s", tg.baseURL, tg.token, fileMetadata.Result.Path)
-
-	return avatarURL, nil
-}
-
-// botInfo structure contains information about telegram bot, which is used from whole telegram API response
-type botInfo struct {
-	Username string `json:"username"`
-}
-
-// BotInfo returns info about configured bot
-func (tg *tgAPI) BotInfo(ctx context.Context) (*botInfo, error) {
-	var resp = struct {
-		Result *botInfo `json:"result"`
-	}{}
-
-	err := tg.request(ctx, "getMe", &resp)
-	if err != nil {
-		return nil, err
-	}
-	if resp.Result == nil {
-		return nil, fmt.Errorf("received empty result")
-	}
-	// LoginHandler returns this straight to an unauthenticated caller in its "bot" field, and with
-	// a caller-supplied base the answer comes from whatever host that points at. An upstream free
-	// to choose the string could put the request URI, and so the bot token, into it
-	if !telegramUsername.MatchString(resp.Result.Username) {
-		return nil, fmt.Errorf("telegram api returned an implausible bot username")
-	}
-
-	return resp.Result, nil
-}
-
-func (tg *tgAPI) request(ctx context.Context, method string, data any) error {
-	return repeater.NewFixed(3, time.Millisecond*50).Do(ctx, func() error {
-		url := fmt.Sprintf("%s/bot%s/%s", tg.baseURL, tg.token, method)
-
-		req, err := http.NewRequestWithContext(ctx, "GET", url, http.NoBody)
-		if err != nil {
-			return fmt.Errorf("failed to create request: %w", tg.redactToken(redactBotURLInErr(err)))
-		}
-
-		resp, err := noRedirect(tg.client).Do(req)
-		if err != nil {
-			return fmt.Errorf("failed to send request: %w", tg.redactToken(redactBotURLInErr(err)))
-		}
-		defer resp.Body.Close() //nolint gosec // we don't care about response body
-
-		if resp.StatusCode != http.StatusOK {
-			// the upstream controls this text, and a proxy standing in for the API can echo the
-			// request URI straight back into it. Redaction by URL shape would not catch that, so
-			// the token itself is scrubbed from whatever comes out
-			return tg.redactToken(tg.parseError(resp.Body, resp.StatusCode))
-		}
-
-		if err = json.NewDecoder(resp.Body).Decode(data); err != nil {
-			return fmt.Errorf("failed to decode json response: %w", err)
-		}
-
-		return nil
-	})
-}
-
-// redactToken removes the bot token from an error before it reaches a log. The upstream decides
-// the text of an API error, and a proxy answering for the API can echo the request URI into it,
-// so scrubbing the token is what holds rather than matching a URL shape.
-func (tg *tgAPI) redactToken(err error) error {
-	if err == nil || tg.token == "" {
-		return err
-	}
-	msg := err.Error()
-	for _, form := range []string{tg.token, neturl.QueryEscape(tg.token), neturl.PathEscape(tg.token)} {
-		msg = strings.ReplaceAll(msg, form, "<redacted>")
-	}
-
-	// substitution only catches encodings we thought of, and the upstream picks the encoding. So
-	// the result is checked once more against a decoded, case-folded copy: if the token is still
-	// recoverable from the text by any of those routes, the text goes rather than the token stays.
-	// A proxy echoing "%2Fbot1234%3ASECRET%2FgetMe" defeats every ReplaceAll above and lands here
-	if tokenRecoverable(msg, tg.token) {
-		return fmt.Errorf("unexpected telegram API error, text withheld because it carried the bot token")
-	}
-
-	if msg == err.Error() {
-		return err
-	}
-	return errors.New(msg)
-}
-
-// tokenRecoverable reports whether token can still be read out of msg after undoing the encodings
-// an upstream might have applied to it
-func tokenRecoverable(msg, token string) bool {
-	lowered := strings.ToLower(token)
-	// decode repeatedly, because one pass turns a double-encoded "%253A" into "%3A" and leaves the
-	// token just as recoverable as it was. The cap stops a pathological input looping
-	seen := msg
-	for range 5 {
-		if strings.Contains(strings.ToLower(seen), lowered) {
-			return true
-		}
-		next, err := neturl.QueryUnescape(seen)
-		if err != nil {
-			if next, err = neturl.PathUnescape(seen); err != nil {
-				// malformed escaping, so the text cannot be decoded and the token cannot be shown
-				// absent from it. One stray "%" in whatever the upstream echoed reaches here, and
-				// answering "not recoverable" would release a message that may still carry the
-				// token in an encoding this never got to undo
-				return true
-			}
-		}
-		if next == seen {
-			// decoding has converged and the loop has already examined this form, so the token is
-			// absent from every encoding of the text rather than merely undecided
-			return false
-		}
-		seen = next
-	}
-	// the cap ran out while the text was still changing, so the fully decoded form was never
-	// examined. Same reasoning as the decode failure above: undecided means withhold
-	return true
-}
-
-func (tg *tgAPI) parseError(r io.Reader, statusCode int) error {
-	tgErr := struct {
-		Description string `json:"description"`
-	}{}
-	if err := json.NewDecoder(r).Decode(&tgErr); err != nil {
-		return fmt.Errorf("unexpected telegram API status code %d", statusCode)
-	}
-	return fmt.Errorf("unexpected telegram API status code %d, error: %q", statusCode, tgErr.Description)
-}
-
 // telegramAvatarClientProvider is the optional capability that lets the avatar download reuse the
 // client the API was built with, rather than a default one that would drop custom CA, client
 // certificates, redirect policy and proxy settings.
 type telegramAvatarClientProvider interface {
 	avatarHTTPClient() *http.Client
 }
-
-func (tg *tgAPI) avatarHTTPClient() *http.Client { return tg.avatarClient }
 
 // avatarContentSaver matches the optional method on AvatarSaver implementations
 // that can store already-fetched bytes (avatar.Proxy provides one). Used by the
@@ -893,57 +646,3 @@ func (th *TelegramHandler) saveTelegramAvatar(ctx context.Context, userID, avata
 }
 
 const maxTelegramAvatarSize = 10 << 20
-
-// botTokenInURLPath matches the bot-token segment of a Telegram URL anchored
-// between path slashes ("/botTOKEN/..."). The leading and trailing slashes
-// avoid matching unrelated identifiers that happen to start with "bot" (e.g.
-// the username "botFather" appearing elsewhere in a log line). Replacement
-// preserves the slashes via "/bot<redacted>/" to keep surrounding URL
-// structure intact for diagnostics.
-// noRedirect returns a client that refuses redirects, as the default for a caller who expressed no
-// policy of their own. Every URL here carries the bot token in its path, and Go copies the previous
-// URL into Referer on any hop that is not https-to-http, so following a redirect hands the
-// destination the token, usually into its access log. Telegram's own API does not redirect; a proxy
-// standing in for it can, so refusing is the right default.
-//
-// A client that already carries a CheckRedirect is returned untouched. That hook is the operator's
-// explicit policy about a base URL they chose themselves, and replacing it would override a
-// decision this package is in no position to second-guess. It is their responsibility from there:
-// see NewTelegramAPIWithBaseURL on what a permitted redirect exposes.
-//
-// The refusing copy is shallow, so the caller's client is untouched and its Transport is shared:
-// custom CA, client certificates and proxy settings all survive
-func noRedirect(c *http.Client) *http.Client {
-	if c == nil {
-		return nil
-	}
-	if c.CheckRedirect != nil {
-		return c
-	}
-	cp := *c
-	cp.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-		return errors.New("refusing to follow a telegram api redirect: the bot token travels in the URL")
-	}
-	return &cp
-}
-
-// telegramUsername is the shape Telegram allows: 5 to 32 of [A-Za-z0-9_]
-var telegramUsername = regexp.MustCompile(`^[A-Za-z0-9_]{5,32}$`)
-
-var botTokenInURLPath = regexp.MustCompile(`/bot[A-Za-z0-9:_-]+/`)
-
-// redactBotURLInErr returns the error with any embedded Telegram bot-token
-// segment in URL paths replaced by "bot<redacted>". net/http's *url.Error
-// stringifies as `Op "URL": Err`, so a transport failure on a URL like
-// https://api.telegram.org/file/bot<TOKEN>/... otherwise prints the token
-// verbatim.
-func redactBotURLInErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	redacted := botTokenInURLPath.ReplaceAllString(err.Error(), "/bot<redacted>/")
-	if redacted == err.Error() {
-		return err
-	}
-	return errors.New(redacted)
-}

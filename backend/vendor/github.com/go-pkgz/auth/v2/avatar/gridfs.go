@@ -3,6 +3,7 @@ package avatar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -82,16 +83,35 @@ func (gf *GridFS) removeOlderRevisions(bucket *gridfs.Bucket, fileName string, k
 	return err
 }
 
+// readContext has no deadline for a store without a positive timeout, as an expired one would fail every read.
+func (gf *GridFS) readContext() (context.Context, context.CancelFunc) {
+	if gf.timeout <= 0 {
+		return context.WithCancel(context.Background())
+	}
+	return context.WithTimeout(context.Background(), gf.timeout)
+}
+
+// newestFirst puts the larger _id first for uploads in the same millisecond.
+func (gf *GridFS) newestFirst() bson.D {
+	return bson.D{{Key: "uploadDate", Value: -1}, {Key: "_id", Value: -1}}
+}
+
+// newestRevision finds the latest upload of fileName. It asks for one document, as a cursor over a long history
+// would stay open on the server.
+func (gf *GridFS) newestRevision(ctx context.Context, bucket *gridfs.Bucket, fileName string) *mongo.SingleResult {
+	return bucket.GetFilesCollection().FindOne(ctx, bson.M{"filename": fileName}, options.FindOne().SetSort(gf.newestFirst()))
+}
+
 // revisionIDs returns ids of all gridfs files stored under the given name, newest first
 func (gf *GridFS) revisionIDs(bucket *gridfs.Bucket, fileName string) ([]primitive.ObjectID, error) {
-	sortNewestFirst := options.GridFSFind().SetSort(bson.D{{Key: "uploadDate", Value: -1}, {Key: "_id", Value: -1}})
-	cursor, err := bucket.Find(bson.M{"filename": fileName}, sortNewestFirst)
+	ctx, cancel := gf.readContext()
+	defer cancel()
+
+	cursor, err := bucket.FindContext(ctx, bson.M{"filename": fileName}, options.GridFSFind().SetSort(gf.newestFirst()))
 	if err != nil {
 		return nil, err
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), gf.timeout)
-	defer cancel()
+	defer cursor.Close(ctx)
 
 	var ids []primitive.ObjectID
 	for cursor.Next(ctx) {
@@ -112,10 +132,29 @@ func (gf *GridFS) Get(avatar string) (reader io.ReadCloser, size int, err error)
 	if err != nil {
 		return nil, 0, err
 	}
+
+	ctx, cancel := gf.readContext()
+	defer cancel()
+	deadline, _ := ctx.Deadline() // the zero time of a store without a timeout means no limit for the bucket too
+	if err = bucket.SetReadDeadline(deadline); err != nil {
+		return nil, 0, err
+	}
+
+	file := struct {
+		ID any `bson:"_id"`
+	}{}
+	err = gf.newestRevision(ctx, bucket, avatar).Decode(&file)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		err = gridfs.ErrFileNotFound
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("can't read avatar %s: %w", avatar, err)
+	}
+
 	buf := &bytes.Buffer{}
-	sz, e := bucket.DownloadToStreamByName(avatar, buf)
-	if e != nil {
-		return nil, 0, fmt.Errorf("can't read avatar %s: %w", avatar, e)
+	sz, err := bucket.DownloadToStream(file.ID, buf)
+	if err != nil {
+		return nil, 0, fmt.Errorf("can't read avatar %s: %w", avatar, err)
 	}
 	return io.NopCloser(buf), int(sz), nil
 }
@@ -123,35 +162,22 @@ func (gf *GridFS) Get(avatar string) (reader io.ReadCloser, size int, err error)
 // ID returns the sha1 fingerprint of the avatar content stored in the GridFS file's
 // metadata at Put time, or an encoded fallback id when the file lookup/decode fails.
 func (gf *GridFS) ID(avatar string) (id string) {
-
-	finfo := struct {
-		ID       primitive.ObjectID `bson:"_id"`
-		Len      int                `bson:"length"`
-		FileName string             `bson:"filename"`
-		MetaData struct {
-			Hash string `bson:"hash"`
-		} `bson:"metadata"`
-	}{}
-
 	bucket, err := gridfs.NewBucket(gf.db, &options.BucketOptions{Name: &gf.bucketName})
 	if err != nil {
 		return encodeID(avatar)
 	}
-	sortNewestFirst := options.GridFSFind().SetSort(bson.D{{Key: "uploadDate", Value: -1}, {Key: "_id", Value: -1}})
-	cursor, err := bucket.Find(bson.M{"filename": avatar}, sortNewestFirst)
-	if err != nil {
+
+	ctx, cancel := gf.readContext()
+	defer cancel()
+	finfo := struct {
+		MetaData struct {
+			Hash string `bson:"hash"`
+		} `bson:"metadata"`
+	}{}
+	if err = gf.newestRevision(ctx, bucket, avatar).Decode(&finfo); err != nil {
 		return encodeID(avatar)
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), gf.timeout)
-	defer cancel()
-	if found := cursor.Next(ctx); found {
-		if err = cursor.Decode(&finfo); err != nil {
-			return encodeID(avatar)
-		}
-		return finfo.MetaData.Hash
-	}
-	return encodeID(avatar)
+	return finfo.MetaData.Hash
 }
 
 // Remove avatar from gridfs
@@ -188,19 +214,20 @@ func (gf *GridFS) List() (ids []string, err error) {
 	gfsFile := struct {
 		Filename string `bson:"filename,omitempty"`
 	}{}
-	cursor, err := bucket.Find(bson.M{})
+	ctx, cancel := gf.readContext()
+	defer cancel()
+	cursor, err := bucket.FindContext(ctx, bson.M{})
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), gf.timeout)
-	defer cancel()
+	defer cursor.Close(ctx)
 	for cursor.Next(ctx) {
 		if err := cursor.Decode(&gfsFile); err != nil {
 			return nil, err
 		}
 		ids = append(ids, gfsFile.Filename)
 	}
-	return ids, nil
+	return ids, cursor.Err()
 }
 
 // Close gridfs store

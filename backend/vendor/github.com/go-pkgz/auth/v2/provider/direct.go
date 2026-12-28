@@ -3,13 +3,14 @@ package provider
 import (
 	"crypto/sha1" //nolint
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-pkgz/rest"
-	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/go-pkgz/auth/v2/logger"
 	"github.com/go-pkgz/auth/v2/token"
@@ -78,13 +79,14 @@ func (p DirectHandler) Name() string { return p.ProviderName }
 //	  "aud": "bar"
 //	}
 func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
-	logReq := p.scrubPasswordFromRequest(r)
-	creds, err := p.getCredentials(w, r)
+	logReq := withoutQuery(r)
+	query := r.URL.Query()
+	creds, err := p.getCredentials(w, r, query)
 	if err != nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusBadRequest, err, "failed to parse credentials")
 		return
 	}
-	sessOnly := sessionOnlyFromRequest(r)
+	sessOnly := sessionOnlyFromQuery(query)
 	if p.CredChecker == nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError,
 			fmt.Errorf("no credential checker"), "no credential checker")
@@ -117,24 +119,12 @@ func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cid, err := randToken()
+	claims, err := sessionClaims(&u, p.ProviderName, p.Issuer, []string{creds.Audience})
 	if err != nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "can't make token id")
 		return
 	}
-
-	claims := token.Claims{
-		User: &u,
-		RegisteredClaims: jwt.RegisteredClaims{
-			ID:       cid,
-			Issuer:   p.Issuer,
-			Audience: []string{creds.Audience},
-		},
-		SessionOnly: sessOnly,
-		AuthProvider: &token.AuthProvider{
-			Name: p.ProviderName,
-		},
-	}
+	claims.SessionOnly = sessOnly
 
 	if _, err = p.TokenService.Set(w, claims); err != nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to set token")
@@ -143,30 +133,10 @@ func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	rest.RenderJSON(w, claims.User)
 }
 
-func (p DirectHandler) scrubPasswordFromRequest(r *http.Request) *http.Request {
-	if r == nil || r.URL == nil {
-		return r
-	}
-	if _, ok := r.URL.Query()["passwd"]; !ok {
-		return r
-	}
-	rc := r.Clone(r.Context())
-	q := rc.URL.Query()
-	q.Set("passwd", "<redacted>")
-	rc.URL.RawQuery = q.Encode()
-	return rc
-}
-
 // getCredentials extracts user and password from request
-func (p DirectHandler) getCredentials(w http.ResponseWriter, r *http.Request) (credentials, error) {
-
-	// GET /something?user=name&passwd=xyz&aud=bar
+func (p DirectHandler) getCredentials(w http.ResponseWriter, r *http.Request, query url.Values) (credentials, error) {
 	if r.Method == "GET" {
-		return credentials{
-			User:     r.URL.Query().Get("user"),
-			Password: r.URL.Query().Get("passwd"),
-			Audience: r.URL.Query().Get("aud"),
-		}, nil
+		return credentialsFromValues(query), nil
 	}
 
 	if r.Method != "POST" {
@@ -178,7 +148,7 @@ func (p DirectHandler) getCredentials(w http.ResponseWriter, r *http.Request) (c
 	}
 	contentType := r.Header.Get("Content-Type")
 	if contentType != "" {
-		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		mt, _, err := mime.ParseMediaType(contentType)
 		if err != nil {
 			return credentials{}, err
 		}
@@ -189,21 +159,38 @@ func (p DirectHandler) getCredentials(w http.ResponseWriter, r *http.Request) (c
 	if contentType == "application/json" {
 		var creds credentials
 		if err := json.NewDecoder(r.Body).Decode(&creds); err != nil {
-			return credentials{}, fmt.Errorf("failed to parse request body: %w", err)
+			return credentials{}, fmt.Errorf("failed to parse request body: %w", hideValue(err))
 		}
 		return creds, nil
 	}
 
 	// POST with form
 	if err := r.ParseForm(); err != nil {
-		return credentials{}, fmt.Errorf("failed to parse request: %w", err)
+		return credentials{}, fmt.Errorf("failed to parse request: %w", hideValue(err))
 	}
+	return credentialsFromValues(r.Form), nil
+}
 
+func credentialsFromValues(values url.Values) credentials {
 	return credentials{
-		User:     r.Form.Get("user"),
-		Password: r.Form.Get("passwd"),
-		Audience: r.Form.Get("aud"),
-	}, nil
+		User:     values.Get("user"),
+		Password: values.Get("passwd"),
+		Audience: values.Get("aud"),
+	}
+}
+
+// hideValue replaces the errors that can quote a part of the parsed value, as it may be the password
+func hideValue(err error) error {
+	var escapeErr url.EscapeError
+	var syntaxErr *json.SyntaxError
+	switch {
+	case errors.As(err, &escapeErr):
+		return errors.New("invalid URL escape")
+	case errors.As(err, &syntaxErr):
+		return fmt.Errorf("invalid JSON at offset %d", syntaxErr.Offset)
+	default:
+		return err
+	}
 }
 
 // AuthHandler doesn't do anything for direct login as it has no callbacks

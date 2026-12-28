@@ -22,7 +22,7 @@ type EmailParams struct {
 	Host        string // SMTP host
 	Port        int    // SMTP port
 	HELOHost    string // SMTP HELO/EHLO hostname, defaults to localhost when unset
-	From        string // from email field
+	From        string // from email field, required
 	Subject     string // email subject
 	ContentType string // content type
 

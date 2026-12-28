@@ -2,6 +2,7 @@
 package token
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,11 +47,10 @@ type AuthProvider struct {
 
 const (
 	// default names for cookies and headers
-	defaultJWTCookieName   = "JWT"
-	defaultJWTCookieDomain = ""
-	defaultJWTHeaderKey    = "X-JWT"
-	defaultXSRFCookieName  = "XSRF-TOKEN"
-	defaultXSRFHeaderKey   = "X-XSRF-TOKEN"
+	defaultJWTCookieName  = "JWT"
+	defaultJWTHeaderKey   = "X-JWT"
+	defaultXSRFCookieName = "XSRF-TOKEN"
+	defaultXSRFHeaderKey  = "X-XSRF-TOKEN"
 
 	defaultIssuer = "go-pkgz/auth"
 
@@ -58,10 +58,6 @@ const (
 	defaultCookieDuration = time.Hour * 24 * 31
 
 	defaultTokenQuery = "token"
-)
-
-var (
-	defaultXSRFIgnoreMethods = []string{}
 )
 
 // Opts holds constructor params
@@ -103,40 +99,26 @@ type Opts struct {
 	// still allowed. Making OAuth work in a frame needs document.requestStorageAccess, or the
 	// popup handing a one-shot code to the frame to exchange so Set runs under the embedder's
 	// partition; both are application-side work.
+	//
+	// Turning this off later leaves the partitioned cookies already in browsers until they expire.
+	// Reset does not clear them then, so a user can stay signed in after logout.
 	PartitionedCookies bool
 }
 
 // NewService makes JWT service
 func NewService(opts Opts) *Service {
-	res := Service{Opts: opts}
-
-	setDefault := func(fld *string, def string) {
-		if *fld == "" {
-			*fld = def
-		}
-	}
-
-	setDefault(&res.JWTCookieName, defaultJWTCookieName)
-	setDefault(&res.JWTHeaderKey, defaultJWTHeaderKey)
-	setDefault(&res.XSRFCookieName, defaultXSRFCookieName)
-	setDefault(&res.XSRFHeaderKey, defaultXSRFHeaderKey)
-	setDefault(&res.JWTQuery, defaultTokenQuery)
-	setDefault(&res.Issuer, defaultIssuer)
-	setDefault(&res.JWTCookieDomain, defaultJWTCookieDomain)
-
+	opts.JWTCookieName = cmp.Or(opts.JWTCookieName, defaultJWTCookieName)
+	opts.JWTHeaderKey = cmp.Or(opts.JWTHeaderKey, defaultJWTHeaderKey)
+	opts.XSRFCookieName = cmp.Or(opts.XSRFCookieName, defaultXSRFCookieName)
+	opts.XSRFHeaderKey = cmp.Or(opts.XSRFHeaderKey, defaultXSRFHeaderKey)
+	opts.JWTQuery = cmp.Or(opts.JWTQuery, defaultTokenQuery)
+	opts.Issuer = cmp.Or(opts.Issuer, defaultIssuer)
+	opts.TokenDuration = cmp.Or(opts.TokenDuration, defaultTokenDuration)
+	opts.CookieDuration = cmp.Or(opts.CookieDuration, defaultCookieDuration)
 	if opts.XSRFIgnoreMethods == nil {
-		res.XSRFIgnoreMethods = defaultXSRFIgnoreMethods
+		opts.XSRFIgnoreMethods = []string{}
 	}
-
-	if opts.TokenDuration == 0 {
-		res.TokenDuration = defaultTokenDuration
-	}
-
-	if opts.CookieDuration == 0 {
-		res.CookieDuration = defaultCookieDuration
-	}
-
-	return &res
+	return &Service{Opts: opts}
 }
 
 // Token makes token with claims
@@ -168,17 +150,33 @@ func (j *Service) token(claims Claims) (string, Claims, error) {
 	if len(claims.Audience) == 0 {
 		return "", Claims{}, fmt.Errorf("aud rejected: no audience provided")
 	}
-
-	secret, err := j.SecretReader.Get(claims.Audience[0]) // get secret via consumer defined SecretReader
-	if err != nil {
-		return "", Claims{}, fmt.Errorf("can't get secret: %w", err)
+	if j.AudSecrets && strings.TrimSpace(claims.Audience[0]) == "" { // Parse refuses such a token
+		return "", Claims{}, errors.New("aud rejected: empty aud")
 	}
 
-	tokenString, err := token.SignedString([]byte(secret))
+	secret, err := j.secret(claims.Audience[0])
+	if err != nil {
+		return "", Claims{}, err
+	}
+
+	tokenString, err := token.SignedString(secret)
 	if err != nil {
 		return "", Claims{}, fmt.Errorf("can't sign token: %w", err)
 	}
 	return tokenString, claims, nil
+}
+
+// secret gets the key for aud from the SecretReader defined by the consumer. Anyone can sign a token with an empty
+// key, so it is an error. A reader can return one for an unset environment variable or for an aud it doesn't know.
+func (j *Service) secret(aud string) ([]byte, error) {
+	secret, err := j.SecretReader.Get(aud)
+	if err != nil {
+		return nil, fmt.Errorf("can't get secret: %w", err)
+	}
+	if secret == "" {
+		return nil, errors.New("can't get secret: it is empty")
+	}
+	return []byte(secret), nil
 }
 
 // Parse token string and verify. Not checking for expiration
@@ -198,16 +196,16 @@ func (j *Service) Parse(tokenString string) (Claims, error) {
 		}
 	}
 
-	secret, err := j.SecretReader.Get(aud)
+	secret, err := j.secret(aud)
 	if err != nil {
-		return Claims{}, fmt.Errorf("can't get secret: %w", err)
+		return Claims{}, err
 	}
 
 	token, err := parser.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (any, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(secret), nil
+		return secret, nil
 	})
 	if err != nil {
 		return Claims{}, fmt.Errorf("can't parse token: %w", err)
@@ -311,26 +309,25 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 		// legacy cookie runs out its CookieDuration. Expiring it moves the session over on the first
 		// refresh. The expiry goes before the live pair: a browser without CHIPS ignores Partitioned,
 		// so both address the same cookie there and the later header wins
-		j.expireLegacyCookies(w)
+		j.expireCookies(w, false)
 	}
 
-	jwtCookie := http.Cookie{Name: j.JWTCookieName, Value: tokenString, HttpOnly: true, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // Secure and SameSite come from service config
-		MaxAge: cookieExpiration, Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: j.PartitionedCookies}
-	http.SetCookie(w, &jwtCookie)
-
-	xsrfCookie := http.Cookie{Name: j.XSRFCookieName, Value: claims.ID, HttpOnly: false, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // HttpOnly false by design, JS reads it for the X-XSRF-Token header
-		MaxAge: cookieExpiration, Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: j.PartitionedCookies}
-	http.SetCookie(w, &xsrfCookie)
+	for _, c := range j.cookiePair(tokenString, claims.ID, j.PartitionedCookies) {
+		c.MaxAge = cookieExpiration
+		http.SetCookie(w, c)
+	}
 
 	return claims, nil
 }
 
 // Get token from url, header or cookie, in that order; the url is skipped with DisableJWTQuery.
+// An expired token is refused, except one from a cookie, which the caller can refresh. A user token
+// from a cookie is refused too when it expired more than CookieDuration ago.
 // When a user token is read from a cookie, XSRF protection requires the request header to match
 // the token claim ID (the value Set also writes to the XSRF cookie), unless DisableXSRF is set,
 // the request method is in XSRFIgnoreMethods, or the claims carry no user.
 // With several JWT cookies, Get uses the one whose claim ID equals the XSRF header, or else the
-// first that parses, out of the first eight.
+// first that parses and is not refused for its age, out of the first eight.
 func (j *Service) Get(r *http.Request) (Claims, string, error) {
 
 	fromCookie := false
@@ -374,6 +371,9 @@ func (j *Service) Get(r *http.Request) (Claims, string, error) {
 	if !fromCookie && j.IsExpired(claims) {
 		return Claims{}, "", fmt.Errorf("token expired")
 	}
+	if fromCookie && j.pastRefreshLimit(claims) {
+		return Claims{}, "", fmt.Errorf("token expired too long ago to be refreshed")
+	}
 
 	if j.DisableXSRF || slices.Contains(j.XSRFIgnoreMethods, r.Method) {
 		return claims, tokenString, nil
@@ -396,8 +396,9 @@ const maxJWTCookies = 8
 // it holds, so a cookie the site sets on its parent domain, or one a sibling subdomain sets there,
 // can come before the one this service set. With more than one, jwtCookie parses the first
 // maxJWTCookies and takes the one whose claim ID equals the XSRF header, or else the first that
-// parses, so the XSRF check in Get still compares the header with the token it uses. When none
-// parses it returns the first value, and Get reports its parse error as for a single cookie
+// parses and is not past the refresh limit, so the XSRF check in Get still compares the header with
+// the token it uses. When there is none it returns the first value, and Get reports its error as for
+// a single cookie
 func (j *Service) jwtCookie(r *http.Request) (string, error) {
 	cookies := r.CookiesNamed(j.JWTCookieName)
 	if len(cookies) == 0 {
@@ -417,7 +418,7 @@ func (j *Service) jwtCookie(r *http.Request) (string, error) {
 		if xsrf != "" && claims.ID == xsrf {
 			return c.Value, nil
 		}
-		if parsed == "" {
+		if parsed == "" && !j.pastRefreshLimit(claims) {
 			parsed = c.Value
 			if xsrf == "" {
 				break
@@ -430,6 +431,15 @@ func (j *Service) jwtCookie(r *http.Request) (string, error) {
 	return cookies[0].Value, nil
 }
 
+// pastRefreshLimit reports whether a user token expired more than CookieDuration ago. The age of a
+// token without exp is unknown, so it is never past the limit
+func (j *Service) pastRefreshLimit(claims Claims) bool {
+	if claims.User == nil || claims.ExpiresAt == nil || claims.ExpiresAt.Unix() == 0 || !j.IsExpired(claims) {
+		return false
+	}
+	return time.Since(claims.ExpiresAt.Time) > j.CookieDuration
+}
+
 // IsExpired returns true if claims expired
 func (j *Service) IsExpired(claims Claims) bool {
 	validator := jwt.NewValidator(jwt.WithExpirationRequired())
@@ -439,14 +449,7 @@ func (j *Service) IsExpired(claims Claims) bool {
 
 // Reset token's cookies
 func (j *Service) Reset(w http.ResponseWriter) {
-	// HttpOnly as on the live cookie: a browser rejects an expiry for a __Http- prefixed name without it
-	jwtCookie := http.Cookie{Name: j.JWTCookieName, Value: "", HttpOnly: true, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // Secure and SameSite come from service config
-		MaxAge: -1, Expires: time.Unix(0, 0), Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: j.PartitionedCookies}
-	http.SetCookie(w, &jwtCookie)
-
-	xsrfCookie := http.Cookie{Name: j.XSRFCookieName, Value: "", HttpOnly: false, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // expired removal cookie, carries no value
-		MaxAge: -1, Expires: time.Unix(0, 0), Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: j.PartitionedCookies}
-	http.SetCookie(w, &xsrfCookie)
+	j.expireCookies(w, j.PartitionedCookies)
 
 	if j.PartitionedCookies {
 		// a partitioned expiry does not match an unpartitioned cookie, so any pair written before
@@ -454,29 +457,36 @@ func (j *Service) Reset(w http.ResponseWriter) {
 		// first, and Get can read the legacy one, which is expired but still validly signed, and
 		// the refresh in middleware turns it back into a live session. Clearing both forms is what
 		// actually signs the reader out
-		j.expireLegacyCookies(w)
+		j.expireCookies(w, false)
 	}
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 }
 
-// expireLegacyCookies clears the unpartitioned JWT and XSRF cookies a browser may still hold from
-// before PartitionedCookies was turned on. In a blocked third-party context the unpartitioned
-// header is dropped, so it costs nothing there
-func (j *Service) expireLegacyCookies(w http.ResponseWriter) {
-	// HttpOnly as on the live cookie: a browser rejects an expiry for a __Http- prefixed name without it
-	legacyJWT := http.Cookie{Name: j.JWTCookieName, Value: "", HttpOnly: true, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // Secure and SameSite come from service config
-		MaxAge: -1, Expires: time.Unix(0, 0), Secure: j.SecureCookies, SameSite: j.SameSite}
-	http.SetCookie(w, &legacyJWT)
+// expireCookies clears the JWT and XSRF cookies. A browser keeps the partitioned and the unpartitioned cookie
+// of one name apart, so each form takes an expiry of its own. In a blocked third-party context the
+// unpartitioned header is dropped, so it costs nothing there
+func (j *Service) expireCookies(w http.ResponseWriter, partitioned bool) {
+	for _, c := range j.cookiePair("", "", partitioned) {
+		c.MaxAge, c.Expires = -1, time.Unix(0, 0)
+		http.SetCookie(w, c)
+	}
+}
 
-	legacyXSRF := http.Cookie{Name: j.XSRFCookieName, Value: "", HttpOnly: false, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // expired removal cookie, carries no value
-		MaxAge: -1, Expires: time.Unix(0, 0), Secure: j.SecureCookies, SameSite: j.SameSite}
-	http.SetCookie(w, &legacyXSRF)
+// cookiePair returns the JWT cookie and the XSRF cookie with everything but a lifetime. An expiry repeats the
+// attributes of the live cookie, as browsers reject a cookie with SameSite=None and no Secure, and one with a
+// __Http- prefixed name and no HttpOnly
+func (j *Service) cookiePair(tokenString, xsrfID string, partitioned bool) []*http.Cookie {
+	return []*http.Cookie{
+		{Name: j.JWTCookieName, Value: tokenString, HttpOnly: true, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // Secure and SameSite come from service config
+			Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: partitioned},
+		{Name: j.XSRFCookieName, Value: xsrfID, HttpOnly: false, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // HttpOnly false by design, JS reads it for the X-XSRF-Token header
+			Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: partitioned},
+	}
 }
 
 // checkAuds verifies if claims.Audience in the list of allowed by audReader
 func (j *Service) checkAuds(claims *Claims, audReader Audience) error {
-	// marshal the audience.
 	if audReader == nil { // lack of any allowed means any
 		return nil
 	}
@@ -548,16 +558,16 @@ func (c Claims) String() string {
 	return string(b)
 }
 
-// Secret defines interface returning secret key for given id (aud)
+// Secret defines interface returning secret key for given id (aud). An empty key is refused.
 type Secret interface {
 	Get(aud string) (string, error) // aud matching is optional. Implementation may decide if supported or ignored
 }
 
 // SecretFunc type is an adapter to allow the use of ordinary functions as Secret. If f is a function
-// with the appropriate signature, SecretFunc(f) is a Handler that calls f.
+// with the appropriate signature, SecretFunc(f) is a Secret that calls f.
 type SecretFunc func(aud string) (string, error)
 
-// Get calls f()
+// Get calls f(aud)
 func (f SecretFunc) Get(aud string) (string, error) {
 	return f(aud)
 }
@@ -568,7 +578,7 @@ type ClaimsUpdater interface {
 }
 
 // ClaimsUpdFunc type is an adapter to allow the use of ordinary functions as ClaimsUpdater. If f is a function
-// with the appropriate signature, ClaimsUpdFunc(f) is a Handler that calls f.
+// with the appropriate signature, ClaimsUpdFunc(f) is a ClaimsUpdater that calls f.
 type ClaimsUpdFunc func(claims Claims) Claims
 
 // Update calls f(claims).

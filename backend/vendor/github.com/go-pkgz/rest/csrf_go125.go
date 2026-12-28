@@ -2,12 +2,7 @@
 
 package rest
 
-import (
-	"fmt"
-	"net/http"
-	"net/url"
-	"strings"
-)
+import "net/http"
 
 // CrossOriginProtection provides CSRF protection using modern browser Fetch metadata.
 // It validates requests using Sec-Fetch-Site and Origin headers, rejecting cross-origin
@@ -30,22 +25,10 @@ func NewCrossOriginProtection() *CrossOriginProtection {
 // The origin must be in the format "scheme://host" or "scheme://host:port".
 // Returns an error if the origin format is invalid.
 func (c *CrossOriginProtection) AddTrustedOrigin(origin string) error {
-	u, err := url.Parse(origin)
+	normalized, err := parseTrustedOrigin(origin)
 	if err != nil {
-		return fmt.Errorf("invalid origin: %w", err)
+		return err
 	}
-	if u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("origin must have scheme and host: %s", origin)
-	}
-	if u.Path != "" && u.Path != "/" {
-		return fmt.Errorf("origin must not have path: %s", origin)
-	}
-	if u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("origin must not have query or fragment: %s", origin)
-	}
-
-	// normalize to lowercase for consistent case-insensitive matching
-	normalized := strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 	return c.stdlib.AddTrustedOrigin(normalized)
 }
 

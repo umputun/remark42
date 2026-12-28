@@ -6,8 +6,10 @@ import (
 	"crypto/sha1"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -90,20 +92,12 @@ func (p Service) Handler(w http.ResponseWriter, r *http.Request) {
 }
 
 func userDataLogSummary(data UserData) string {
-	keys := make([]string, 0, len(data))
-	for k := range data {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
+	keys := slices.Sorted(maps.Keys(data))
 	return fmt.Sprintf("keys=%v", keys)
 }
 
 func userLogSummary(u token.User) string {
-	attrs := make([]string, 0, len(u.Attributes))
-	for k := range u.Attributes {
-		attrs = append(attrs, k)
-	}
-	slices.Sort(attrs)
+	attrs := slices.Sorted(maps.Keys(u.Attributes))
 	return fmt.Sprintf("id=%q name=%q picture=%t email=%t attrs=%v role=%t audience=%t",
 		u.ID, u.Name, u.Picture != "", u.Email != "", attrs, u.Role != "", u.Audience != "")
 }
@@ -133,19 +127,21 @@ func setAvatar(ctx context.Context, ava AvatarSaver, u token.User, client *http.
 	return u, nil
 }
 
-// sessionOnlyFromRequest reads the session-only flag from the request. Both "session",
-// as documented in README, and "sess", accepted by the direct and verify providers since
-// the beginning, are honored.
 func sessionOnlyFromRequest(r *http.Request) bool {
+	return sessionOnlyFromQuery(r.URL.Query())
+}
+
+// sessionOnlyFromQuery honors both "session" and its legacy alias "sess".
+func sessionOnlyFromQuery(query url.Values) bool {
 	for _, name := range []string{"session", "sess"} {
-		if v := r.URL.Query().Get(name); v != "" {
+		if v := query.Get(name); v != "" {
 			return v != "0"
 		}
 	}
 	return false
 }
 
-// withoutQuery returns a copy of r without the query, to log a request whose query can carry a token
+// withoutQuery returns a copy of r without the query, to log a request whose query can carry credentials
 func withoutQuery(r *http.Request) *http.Request {
 	cr := *r
 	u := *r.URL
@@ -169,6 +165,12 @@ func handshakeFromCookie(svc TokenService, r *http.Request) (token.Claims, error
 		return token.Claims{}, errors.New("handshake token expired")
 	}
 	return claims, nil
+}
+
+// isHandshakeFor reports whether claims carry a handshake started by the named provider. The state does not prove
+// it: the provider that got the state can send the browser to the callback of another one.
+func isHandshakeFor(claims token.Claims, name string) bool {
+	return name != "" && claims.Handshake != nil && claims.AuthProvider != nil && claims.AuthProvider.Name == name
 }
 
 func randToken() (string, error) {

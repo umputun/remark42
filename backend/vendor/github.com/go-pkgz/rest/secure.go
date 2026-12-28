@@ -9,9 +9,9 @@ import (
 // SecureConfig defines security headers configuration.
 // Use SecOpt functions to customize.
 type SecureConfig struct {
-	// xFrameOptions sets X-Frame-Options header. Default: DENY
+	// XFrameOptions sets X-Frame-Options header. Default: DENY
 	XFrameOptions string
-	// xContentTypeOptions sets X-Content-Type-Options. Default: nosniff
+	// XContentTypeOptions sets X-Content-Type-Options. Default: nosniff
 	XContentTypeOptions string
 	// ReferrerPolicy sets Referrer-Policy header. Default: strict-origin-when-cross-origin
 	ReferrerPolicy string
@@ -19,14 +19,14 @@ type SecureConfig struct {
 	ContentSecurityPolicy string
 	// PermissionsPolicy sets Permissions-Policy header. Default: empty (not set)
 	PermissionsPolicy string
-	// sTSSeconds sets max-age for Strict-Transport-Security. 0 disables.
+	// STSSeconds sets max-age for Strict-Transport-Security. 0 disables.
 	// only sent when request uses HTTPS. Default: 31536000 (1 year)
 	STSSeconds int
-	// sTSIncludeSubdomains adds includeSubDomains to HSTS. Default: true
+	// STSIncludeSubdomains adds includeSubDomains to HSTS. Default: true
 	STSIncludeSubdomains bool
-	// sTSPreload adds preload flag to HSTS. Default: false
+	// STSPreload adds preload flag to HSTS. Default: false
 	STSPreload bool
-	// xSSProtection sets X-XSS-Protection header. Default: 1; mode=block
+	// XSSProtection sets X-XSS-Protection header. Default: 1; mode=block
 	// note: this header is deprecated in modern browsers but still useful for older ones
 	XSSProtection string
 }

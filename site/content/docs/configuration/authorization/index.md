@@ -6,7 +6,7 @@ title: Authorization
 
 Users can sign in through external providers, [email](https://remark42.com/docs/configuration/email/) or [anonymous login](#anonymous). Configure at least one method to allow commenting; OAuth2 is optional when email or anonymous login is enabled.
 
-The email and anonymous sign-in forms have a "Stay signed in on this device" checkbox, which is clear each time the form opens. Left clear, the sign-in uses session cookies, which the browser drops when its session ends. Ticked, the cookies last for `AUTH_TTL_COOKIE` after the last visit, as they do for a sign-in through an external provider.
+The email and anonymous sign-in forms have a "Stay signed in on this device" checkbox, which is clear each time the form opens. Left clear, the sign-in uses session cookies, which the browser drops when its session ends. If the browser keeps them, users still have to sign in again about `AUTH_TTL_COOKIE` after their last visit. Ticked, the cookies last for `AUTH_TTL_COOKIE` after the last visit, as they do for a sign-in through an external provider.
 
 ### Apple
 

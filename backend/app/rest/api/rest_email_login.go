@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/go-pkgz/auth/v2/provider"
 	"github.com/go-pkgz/auth/v2/token"
@@ -90,21 +91,25 @@ type emailLoginPage struct {
 // for. The cookie is read directly: TokenService().Get wants the XSRF header the page has no way to send, and
 // that header guards actions taken with a session, while this only tells the reader they are signed in already.
 // A token past its short expiry still counts: the cookie outlives it, and the next request of the
-// comments renews it. That token may be older than a block, so the block is read from the store.
+// comments renews it, unless it expired more than CookieDuration ago, when auth refuses it. That token
+// may be older than a block, so the block is read from the store.
 // A site that sets a cookie of the same name on its parent domain gives the request several, so each
 // is tried, up to maxXSRFCandidates of them
 func (s *private) hasSession(r *http.Request, userID, userName, siteID string) bool {
-	name, seen := s.authenticator.TokenService().JWTCookieName, 0
+	tokens, seen := s.authenticator.TokenService(), 0
 	for _, c := range r.Cookies() {
-		if c.Name != name {
+		if c.Name != tokens.JWTCookieName {
 			continue
 		}
 		seen++
 		if seen > maxXSRFCandidates {
 			break
 		}
-		claims, err := s.authenticator.TokenService().Parse(c.Value)
+		claims, err := tokens.Parse(c.Value)
 		if err != nil || claims.User == nil || claims.User.BoolAttr("blocked") {
+			continue
+		}
+		if claims.ExpiresAt != nil && time.Since(claims.ExpiresAt.Time) > tokens.CookieDuration {
 			continue
 		}
 		if claims.User.ID == userID && claims.User.Name == userName &&

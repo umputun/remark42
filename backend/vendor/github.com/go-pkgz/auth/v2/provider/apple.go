@@ -15,7 +15,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -74,12 +73,12 @@ type AppleConfig struct {
 	ClientID     string // the identifier Services ID for your app created in Apple developer account.
 	TeamID       string // developer Team ID (10 characters), required for create JWT. It available, after signed in at developer account, by link: https://developer.apple.com/account/#/membership
 	KeyID        string // private key ID  assigned to private key obtain in Apple developer account
-	ResponseMode string // method of receiving data in callback. Only "form_post", the default, is accepted: the provider requests the name scope, which Apple allows with form_post only (https://developer.apple.com/documentation/sign_in_with_apple/request_an_authorization_to_the_sign_in_with_apple_server?changes=_1_2#4066168)
+	ResponseMode string // method of receiving data in callback. Only "form_post", the default, is accepted: the provider requests the name scope, which Apple allows with form_post only (https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server%2E)
 
 	scopes       []string         // for this package allow only username scope and UID in token claims. Apple service API provide only "email" and "name" scope values (https://developer.apple.com/documentation/sign_in_with_apple/clientconfigi/3230955-scope)
-	privateKey   any              // private key from Apple obtained in developer account (the keys section). Required for create the Client Secret (https://developer.apple.com/documentation/sign_in_with_apple/generate_and_validate_tokens#3262048)
+	privateKey   any              // private key from Apple obtained in developer account (the keys section). Required for create the Client Secret (https://developer.apple.com/documentation/accountorganizationaldatasharing/creating-a-client-secret)
 	publicKey    crypto.PublicKey // need for validate sign of token
-	clientSecret string           // is the JWT client secret will create after first call and then used until expired
+	clientSecret string           // the JWT client secret, created by NewApple; once it has expired, each login creates its own
 	jwkURL       string           // URL for fetch JWK Apple keys, need redefine for tests
 }
 
@@ -92,7 +91,7 @@ type AppleHandler struct {
 	// infoURL  string not implemented at Apple side
 	endpoint oauth2.Endpoint
 
-	mapUser  func(jwt.MapClaims) token.User // map info from InfoURL to User
+	mapUser  func(jwt.MapClaims) token.User // map id_token claims to User
 	conf     AppleConfig                    // main config for Apple auth provider
 	jwkCache *appleJWKCache                 // shared cache of Apple public keys
 
@@ -124,16 +123,7 @@ func (lf LoadFromFileFunc) LoadPrivateKey() ([]byte, error) {
 		return nil, fmt.Errorf("empty private key path not allowed")
 	}
 
-	keyFile, err := os.Open(lf.Path)
-	if err != nil {
-		return nil, err
-	}
-	keyValue, err := io.ReadAll(keyFile)
-	if err != nil {
-		return nil, err
-	}
-	err = keyFile.Close()
-	return keyValue, err
+	return os.ReadFile(lf.Path)
 }
 
 // NewApple create new AppleProvider instance with a user parameters
@@ -254,37 +244,8 @@ func (ah *AppleHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cid, err := randToken()
-	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to make claim's id")
-		return
-	}
-
-	aud := r.URL.Query().Get("site") // legacy, for back compat
-	if aud == "" {
-		aud = r.URL.Query().Get("aud")
-	}
-
-	claims := token.Claims{
-		Handshake: &token.Handshake{
-			State: state,
-			From:  r.URL.Query().Get("from"),
-		},
-		SessionOnly: sessionOnlyFromRequest(r),
-		RegisteredClaims: jwt.RegisteredClaims{
-			ID:        cid,
-			Audience:  jwt.ClaimStrings{aud},
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
-			NotBefore: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-		},
-		NoAva: r.URL.Query().Get("noava") == "1",
-		AuthProvider: &token.AuthProvider{
-			Name: ah.name,
-		},
-	}
-
-	if _, err = ah.JwtService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to set token")
+	claims, ok := ah.saveHandshake(w, r, ah.name, token.Handshake{State: state})
+	if !ok {
 		return
 	}
 
@@ -304,10 +265,11 @@ func (ah *AppleHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 // AuthHandler fills user info and redirects to "from" url. This is callback url redirected locally by browser.
 // POST /callback, as Apple's form_post response mode sends it
 func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
+	logReq := withoutQuery(r)
 
 	// read response form data
 	if err := r.ParseForm(); err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "read callback response from data failed")
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusInternalServerError, err, "read callback response from data failed")
 		return
 	}
 
@@ -319,34 +281,24 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	// example response: {"name":{"firstName":"Chan","lastName":"Lu"},"email":"user@email.com"}
 	jUser := r.FormValue("user") // json string with user name
 
-	oauthClaims, err := handshakeFromCookie(ah.JwtService, r)
-	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to get token")
-		return
-	}
-
-	if oauthClaims.Handshake == nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusForbidden, nil, "invalid handshake token")
+	oauthClaims, ok := ah.loadHandshake(w, r, ah.name)
+	if !ok {
 		return
 	}
 
 	retrievedState := oauthClaims.Handshake.State
 	if retrievedState == "" || retrievedState != state {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusForbidden, nil, "unexpected state")
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusForbidden, nil, "unexpected state")
 		return
 	}
 
 	var resp appleVerificationResponse
-	err = ah.exchange(r.Context(), code, ah.makeRedirURL(r.URL.Path), &resp)
+	err := ah.exchange(r.Context(), code, ah.makeRedirURL(r.URL.Path), &resp)
 	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "exchange failed")
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusInternalServerError, err, "exchange failed")
 		return
 	}
 	ah.Logf("[DEBUG] apple exchange response: %s", appleVerificationResponseLogSummary(resp))
-	if resp.Error != "" {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, nil, fmt.Sprintf("fetch IDtoken response error: %s", resp.Error))
-		return
-	}
 
 	// get token claims for extract uid (and email or name if they exist in scope).
 	// the signature is verified with Apple public keys (JWK), served from the handler cache,
@@ -362,89 +314,42 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 		// before for the security-relevant case.
 		if errors.Is(err, jwt.ErrTokenInvalidIssuer) || errors.Is(err, jwt.ErrTokenInvalidAudience) {
 			ah.Logf("[WARN] apple id_token rejected: %s", err.Error())
-			rest.SendErrorJSON(w, r, ah.L, http.StatusForbidden, nil, "invalid id_token")
+			rest.SendErrorJSON(w, logReq, ah.L, http.StatusForbidden, nil, "invalid id_token")
 			return
 		}
 		ah.Logf("[ERROR] failed to get claims: " + err.Error())
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, nil, fmt.Sprintf("failed to token validation, key is invalid: %s", resp.Error))
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusInternalServerError, nil, fmt.Sprintf("failed to token validation, key is invalid: %s", resp.Error))
 		return
 	}
 
 	if err = validateAppleIDSubject(tokenClaims); err != nil {
 		ah.Logf("[WARN] apple id_token rejected: %s", err.Error())
-		rest.SendErrorJSON(w, r, ah.L, http.StatusForbidden, nil, "invalid id_token")
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusForbidden, nil, "invalid id_token")
 		return
 	}
 
 	u := ah.mapUser(tokenClaims)
-	if oauthClaims.NoAva {
-		u.Picture = "" // reset picture on no avatar request
-	}
-
-	u, err = setAvatar(r.Context(), ah.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second})
-	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
+	if !ah.saveAvatar(w, r, &u, oauthClaims.NoAva, &http.Client{Timeout: 5 * time.Second}) {
 		return
 	}
 
 	// try parse username if one exist at response or noname assign
 	ah.parseUserData(&u, jUser)
 
-	cid, err := randToken()
-	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to make claim's id")
-		return
-	}
-
-	claims := token.Claims{
-		User: &u,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:   ah.Issuer,
-			ID:       cid,
-			Audience: oauthClaims.Audience,
-		},
-		SessionOnly: oauthClaims.SessionOnly,
-		NoAva:       oauthClaims.NoAva,
-		AuthProvider: &token.AuthProvider{
-			Name: ah.name,
-		},
-	}
-
-	if _, err = ah.JwtService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to set token")
+	if !ah.startSession(w, r, ah.name, &u, oauthClaims) {
 		return
 	}
 
 	ah.Logf("[DEBUG] user info %s", userLogSummary(u))
 
-	// redirect to back url if presented in login query params
-	if oauthClaims.Handshake != nil && oauthClaims.Handshake.From != "" {
-		if !isAllowedRedirect(oauthClaims.Handshake.From, ah.URL, ah.AllowedRedirectHosts) {
-			ah.Logf("[WARN] rejected redirect to disallowed host: %s", redirectHostForLog(oauthClaims.Handshake.From))
-			rest.RenderJSON(w, &u)
-			return
-		}
-		// see-other makes the browser retrieve the target with GET, so apple's form_post
-		// callback is not replayed as a POST onto the "from" page
-		http.Redirect(w, r, oauthClaims.Handshake.From, http.StatusSeeOther)
-		return
-	}
-	rest.RenderJSON(w, &u)
-
+	ah.redirectBack(w, r, &u, oauthClaims.Handshake.From)
 }
 
 // LogoutHandler - GET /logout
-func (ah AppleHandler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
-	if _, _, err := ah.JwtService.Get(r); err != nil {
-		// the query can carry a token, which Get leaves unread with DisableJWTQuery
-		rest.SendErrorJSON(w, withoutQuery(r), ah.L, http.StatusForbidden, err, "logout not allowed")
-		return
-	}
-	ah.JwtService.Reset(w)
-}
+func (ah AppleHandler) LogoutHandler(w http.ResponseWriter, r *http.Request) { ah.logout(w, r) }
 
 // exchange sends the validation token request and gets access token and user claims
-// (e.g. https://developer.apple.com/documentation/sign_in_with_apple/generate_and_validate_tokens)
+// (e.g. https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens)
 func (ah *AppleHandler) exchange(ctx context.Context, code, redirectURI string, result *appleVerificationResponse) error {
 
 	// check client_secret for valid and recreate new (client_secret JWT) if required
@@ -498,7 +403,7 @@ func (ah *AppleHandler) exchange(ctx context.Context, code, redirectURI string, 
 }
 
 // createClientSecret use for create the JWT client secret required to make requests to the Apple validation server.
-// for more details go to link: https://developer.apple.com/documentation/sign_in_with_apple/generate_and_validate_tokens#3262048
+// for more details go to link: https://developer.apple.com/documentation/accountorganizationaldatasharing/creating-a-client-secret
 func (ah *AppleHandler) createClientSecret() (string, error) {
 
 	if ah.conf.privateKey == nil {
@@ -572,6 +477,7 @@ func (ah *AppleHandler) prepareLoginURL(state, path string) (string, error) {
 
 }
 
+// makeRedirURL is used in place of the one of Params, as it drops every slash at the end of URL and not the last one only
 func (ah AppleHandler) makeRedirURL(path string) string {
 	elems := strings.Split(path, "/")
 	newPath := strings.Join(elems[:len(elems)-1], "/")

@@ -33,7 +33,7 @@ type CORSConfig struct {
 	// default: false
 	UnsafeAnyOriginWithCredentials bool
 	// MaxAge indicates how long (in seconds) the results of a preflight can be cached.
-	// default: 0 (no caching)
+	// default: 0, the Access-Control-Max-Age header is not sent, and browsers use their default of 5 seconds
 	MaxAge int
 }
 
