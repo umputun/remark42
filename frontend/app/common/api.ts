@@ -46,7 +46,8 @@ export const putCommentVote = ({
 }: {
   id: Comment['id'];
   vote: number;
-}): Promise<Pick<Comment, 'id' | 'score' | 'vote'>> => apiFetcher.put(`/vote/${encodeURIComponent(id)}`, { url, vote });
+}): Promise<Pick<Comment, 'id' | 'score'> & Partial<Pick<Comment, 'vote'>>> =>
+  apiFetcher.put(`/vote/${encodeURIComponent(id)}`, { url, vote });
 
 export const addComment = ({
   title,
