@@ -109,15 +109,10 @@ export default Comments;
 
 ## React component written in Typescript
 
+Save the [Remark42 types](/docs/configuration/frontend/#typescript) in your project as `src/remark42.d.ts`: the component below uses them.
+
 ```tsx
 import { Fragment, useEffect } from "react";
-
-declare global {
-  interface Window {
-    REMARK42: any;
-    remark_config: any;
-  }
-}
 
 // This function will insert the usual <script> tag of
 // Remark42 into the specified DOM location (parentElement)
