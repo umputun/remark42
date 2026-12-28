@@ -112,6 +112,7 @@ export default Comments;
 Save the [Remark42 types](/docs/configuration/frontend/#typescript) in your project as `src/remark42.d.ts`: the component below uses them.
 
 ```tsx
+import * as React from "react";
 import { Fragment, useEffect } from "react";
 
 // This function will insert the usual <script> tag of
