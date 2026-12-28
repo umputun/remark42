@@ -443,8 +443,13 @@ export function mountCommentForm(
       // not saved as a draft: a placeholder found there after a reload would stand for no upload
       setState({ text: state.text.substring(0, selection[0]) + placeholder + state.text.substring(selection[1]) });
 
-      if (i !== 0) {
+      if (i !== 0 && canUpload()) {
         await wait(UPLOAD_DELAY);
+      }
+      // the reader's session ended after the previous image
+      if (!canUpload()) {
+        setState({ text: originalText });
+        break;
       }
 
       const result = await uploadImage(file);
@@ -601,7 +606,7 @@ export function mountCommentForm(
   return {
     /**
      * The props of a new render of the form's parent: a new starting text replaces the old one while the reader has
-     * not changed it, and a signed-in reader's error goes unless the form edits a comment.
+     * not changed it, and a signed-in reader's error goes, in the edit of a comment only as the reader signs in.
      */
     update(next: CommentFormProps) {
       const previous = props;
@@ -609,7 +614,7 @@ export function mountCommentForm(
       if (next.value !== previous.value && state.text === (previous.value ?? '')) {
         state.text = next.value ?? '';
       }
-      if (next.user && !previous.value) {
+      if (next.user && (!previous.value || !previous.user)) {
         state.isErrorShown = false;
         state.errorMessage = null;
       }

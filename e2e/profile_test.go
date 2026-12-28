@@ -486,6 +486,24 @@ func TestProfile_FailedDeletionRequestSaysSo(t *testing.T) {
 	assert.Zero(t, logouts, "a failed deletion request signed the reader out")
 }
 
+// TestProfile_ClosesOnceTheSessionEnds refuses the deletion request as the server does once the session has ended.
+// The browser may still hold a session of another account, and a second press would ask to delete that one's data
+func TestProfile_ClosesOnceTheSessionEnds(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	require.NoError(t, page.Route("**/api/v1/deleteme**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusUnauthorized, `{"error":"Unauthorized"}`)
+	}))
+
+	overlay := profileFrame(t, page, frame)
+	require.NoError(t, overlay.Locator(`button:has-text("Request deletion of my data")`).Click())
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the profile of a reader whose session ended stayed open")
+	waitVisible(t, frame.Locator(".auth-button"))
+}
+
 // TestProfile_CloseButtonWaitsForTheSlide covers the close button, whose own transition used to
 // end inside the profile before the profile's slide did. The profile asks the page to close it
 // when the slide ends, and the page then fades the overlay out and removes the frame, so a message

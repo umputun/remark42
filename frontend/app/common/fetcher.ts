@@ -15,6 +15,13 @@ type Methods = {
   delete: BodylessMethod;
 };
 
+let sessionEnded: () => void = () => undefined;
+
+/** `fn` runs when a refused request has ended the session, before the request rejects */
+export function onSessionEnd(fn: () => void): void {
+  sessionEnded = fn;
+}
+
 const createFetcher = (baseUrl: string = ''): Methods => {
   /**
    * Fetcher is abstraction on top of fetch
@@ -52,6 +59,7 @@ const createFetcher = (baseUrl: string = ''): Methods => {
     // clearing on it signs the reader out of every site sharing these cookies
     if (res.status === 401) {
       dropSession(false, session);
+      sessionEnded();
     }
 
     if (res.status >= 400) {

@@ -6,7 +6,8 @@
 
 import type { User } from '../common/types.ts';
 
-export type ReaderNotice = 'signin' | 'signout';
+/** 'expired' is a session the server refused, after which the browser may still hold another one */
+export type ReaderNotice = 'signin' | 'signout' | 'expired';
 
 /** what following the reader across frames needs from outside */
 export interface ReaderSyncDeps {
@@ -20,8 +21,8 @@ export interface ReaderSyncDeps {
   dropSession: () => void;
   /** the reader this frame shows */
   shown: () => User | null;
-  /** shows a reader, and says whether it is another one than before */
-  show: (user: User | null, changed: boolean) => void;
+  /** shows a reader, and says whether it is another one than before and which notice it follows */
+  show: (user: User | null, changed: boolean, notice: ReaderNotice) => void;
 }
 
 /** Opens the channel the frames tell each other about the reader on, or gives null where there is none */
@@ -66,7 +67,7 @@ export function createReaderSync({ channel, getUser, takeSignin, dropSession, sh
         if (probe !== readerProbe) {
           return;
         }
-        show(user, user?.id !== shown()?.id);
+        show(user, user?.id !== shown()?.id, event.data);
       };
       lookUp().catch(() => undefined);
     };

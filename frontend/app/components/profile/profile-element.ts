@@ -4,6 +4,7 @@
 // lives as long as its frame: the page closes the profile by removing the frame.
 
 import { getUserComments } from '../../common/api.ts';
+import { onSessionEnd } from '../../common/fetcher.ts';
 import { classes, element, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
@@ -385,15 +386,21 @@ export function mountProfile(anchor: Node) {
   fetchComments();
 
   // what the profile sends goes out as whoever the browser is signed in as. After a sign-in or a sign-out in
-  // another tab that is not the reader it was opened for, whose name it still shows
+  // another tab, or once the server refused their session, that is not the reader it was opened for, whose name it
+  // still shows
   const readerChannel = openReaderChannel(globalThis.BroadcastChannel);
+  const readerGone = () => {
+    if ((isCurrent || isAdmin) && !isSigningOut) {
+      postMessageToParent({ profile: null });
+    }
+  };
   if (readerChannel) {
-    readerChannel.onmessage = () => {
-      if ((isCurrent || isAdmin) && !isSigningOut) {
-        postMessageToParent({ profile: null });
-      }
-    };
+    readerChannel.onmessage = readerGone;
   }
+  onSessionEnd(() => {
+    readerChannel?.postMessage('expired');
+    readerGone();
+  });
 
   if (query.token) {
     askReader(query.token).then((reader) => {

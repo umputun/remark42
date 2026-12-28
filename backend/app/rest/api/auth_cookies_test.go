@@ -299,6 +299,14 @@ func TestRest_XSRFTokenList(t *testing.T) {
 				return resp.StatusCode
 			}
 
+			past := func(id string) string {
+				tooOld := claims
+				tooOld.ID, tooOld.ExpiresAt = id, jwt.NewNumericDate(time.Now().Add(-srv.Authenticator.TokenService().CookieDuration-time.Minute))
+				tkn, err := srv.Authenticator.TokenService().Token(tooOld)
+				require.NoError(t, err)
+				return "JWT=" + tkn
+			}
+
 			ours := "JWT=" + devToken
 			for _, tc := range []struct {
 				name, cookie, xsrf string
@@ -311,6 +319,9 @@ func TestRest_XSRFTokenList(t *testing.T) {
 				{"a list without the session's", ours, "site, other", http.StatusUnauthorized},
 				{"a foreign token alone", ours, "site", http.StatusUnauthorized},
 				{"commas only", ours, ", ,", http.StatusUnauthorized},
+				{"after an older copy of the session past the refresh limit", past(id) + "; " + ours, id, http.StatusCreated},
+				{"after an older session past the refresh limit", past("old") + "; " + ours, "old, " + id, http.StatusCreated},
+				{"a session past the refresh limit alone", past(id), id, http.StatusUnauthorized},
 			} {
 				assert.Equal(t, tc.want, post(tc.cookie, tc.xsrf), tc.name)
 			}
@@ -321,12 +332,13 @@ func TestRest_XSRFTokenList(t *testing.T) {
 func TestPickXSRFToken(t *testing.T) {
 	tokens := token.NewService(token.Opts{SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
 		TokenDuration: time.Hour, CookieDuration: time.Hour})
-	sign := func(id string) string {
+	signUntil := func(id string, exp time.Time) string {
 		tkn, err := tokens.Token(token.Claims{ID: id, Audience: jwt.ClaimStrings{"remark42"},
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)), User: &token.User{ID: "u1", Name: "u"}})
+			ExpiresAt: jwt.NewNumericDate(exp), User: &token.User{ID: "u1", Name: "u"}})
 		require.NoError(t, err)
 		return tkn
 	}
+	sign := func(id string) string { return signUntil(id, time.Now().Add(time.Hour)) }
 
 	var got []string
 	h := pickXSRFToken(tokens)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -352,6 +364,10 @@ func TestPickXSRFToken(t *testing.T) {
 		"the embedded session's token counts as well")
 	assert.Equal(t, []string{"id-ours"}, run("JWT=garbage; JWT="+ours, "site, id-ours"),
 		"a JWT cookie that does not parse is passed over")
+	old := signUntil("id-old", time.Now().Add(-2*time.Hour))
+	assert.Equal(t, []string{"id-ours"}, run("JWT="+old+"; JWT="+ours, "id-old, id-ours"),
+		"a session past the refresh limit gives way to a live one")
+	assert.Equal(t, []string{"id-old"}, run("JWT="+old, "site, id-old"), "with no live session it still counts")
 	assert.Equal(t, []string{"site"}, run("JWT="+ours, "site, other"), "with no match the first is kept")
 	assert.Equal(t, []string{"site"}, run("", "site, id-ours"), "with no session the first is kept")
 	assert.Nil(t, run("JWT="+ours, " , "), "a list of nothing leaves no header")

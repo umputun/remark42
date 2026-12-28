@@ -680,6 +680,44 @@ func TestAuth_SessionSurvivesATransientStatusFailure(t *testing.T) {
 	assertSignedIn(t, page, frame)
 }
 
+// TestAuth_RefusedSessionShowsNobody has the server refuse an edit as it does once the session has ended. The
+// browser may still hold a session of another account, so a reader left on screen, here or in another tab, would
+// have the next comment posted under that account. The edit waits for its author to sign in again
+func TestAuth_RefusedSessionShowsNobody(t *testing.T) {
+	t.Parallel()
+
+	thread, name := threadURL(t), anonName("refused")
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	signInAnon(t, page, frame, name)
+	posted, edited := "posted "+runID, "edited "+runID
+	postComment(t, frame, posted)
+	other := newPageInContextOf(t, page)
+	otherFrame := openURL(t, other, thread)
+	assertSignedIn(t, other, otherFrame)
+
+	require.NoError(t, page.Route("**/api/v1/comment/**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusUnauthorized, `{"error":"Unauthorized"}`)
+	}))
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
+	edit := replyForm(t, frame)
+	submitForm(t, edit, edited)
+
+	refusal := edit.Locator(`p[role="alert"]`)
+	waitText(t, refusal, "Please sign in to do this.", "the edit does not say why it was refused")
+	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the widget still shows the reader")
+	waitVisible(t, actions(frame, posted).Locator(`button:has-text("Cancel")`))
+	waitVisible(t, otherFrame.Locator(".auth-button"))
+	waitHidden(t, otherFrame.Locator(`[title="Sign out"]`), "the other tab still shows the reader")
+
+	require.NoError(t, page.Unroute("**/api/v1/comment/**"))
+	signInAnon(t, other, otherFrame, name)
+	assertSignedIn(t, page, frame)
+	waitHidden(t, refusal, "the edit still asks a signed-in reader to sign in")
+	require.NoError(t, edit.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, edited))
+}
+
 // TestAuth_TokenStepGoesBackAndCloses covers the two ways out of the token step, which no other
 // case takes. Back returns to the email form with what the reader typed still in it, and the step
 // it leads to again starts with an empty token field; the cross closes the dropdown, and the next

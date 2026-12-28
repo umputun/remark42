@@ -933,6 +933,27 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 			return jerr == nil && ok && n > 0
 		})
 	})
+
+	t.Run("no image is sent once the session has ended", func(t *testing.T) {
+		var uploads atomic.Int32
+		require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {
+			uploads.Add(1)
+			fulfillJSON(t, route, http.StatusUnauthorized, `{"error":"Unauthorized"}`)
+		}))
+		written := "signed out during the upload " + runID
+		require.NoError(t, textarea.Fill(written))
+		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles([]string{path, path}))
+
+		waitVisible(t, form.Locator(`p[role="alert"]`))
+		eventually(t, waitTimeout, "the field stayed read-only after the refusal", func() bool {
+			editable, eerr := textarea.IsEditable(playwright.LocatorIsEditableOptions{
+				Timeout: new(float64(pollTimeout.Milliseconds())),
+			})
+			return eerr == nil && editable
+		})
+		waitValue(t, textarea, written, "the text after the refusal")
+		assert.EqualValues(t, 1, uploads.Load(), "the second image could go out on another account's session")
+	})
 }
 
 // TestComment_BlockedAuthorCannotPost covers the refusal a blocked author meets. The backend

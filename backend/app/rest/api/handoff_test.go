@@ -475,6 +475,29 @@ func TestHandoff_SessionPastTheRefreshLimit(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 		assert.Empty(t, set)
 	})
+
+	own := browserJar{"JWT": tooOld("fake_bob", "old"), "XSRF-TOKEN": "old",
+		embeddedJWTCookie: e.frameToken(t, "fake_alice", "a"), embeddedXSRFCookie: "a"}
+
+	t.Run("signing out on remark42's own page ends both sessions", func(t *testing.T) {
+		jar := maps.Clone(own)
+		resp, _, body := e.do(jar, "GET", "/auth/logout", nil, map[string]string{"X-XSRF-TOKEN": "old"})
+		require.Equal(t, http.StatusOK, resp.StatusCode, body)
+		assert.Empty(t, jar)
+	})
+
+	t.Run("a sign-out on remark42's own page needs the session's xsrf token", func(t *testing.T) {
+		noID := maps.Clone(own)
+		noID["JWT"] = tooOld("fake_bob", "")
+		for _, tc := range []struct {
+			jar  browserJar
+			xsrf string
+		}{{own, "a"}, {own, ""}, {noID, ""}} {
+			resp, set, _ := e.do(maps.Clone(tc.jar), "GET", "/auth/logout", nil, map[string]string{"X-XSRF-TOKEN": tc.xsrf})
+			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+			assert.Empty(t, set)
+		}
+	})
 }
 
 // TestHandoff_RecordsTheCallbacksAccount checks that the account a transaction records is the one

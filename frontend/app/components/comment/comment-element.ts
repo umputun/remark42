@@ -189,7 +189,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         mode: 'edit',
         isReply: Boolean(o.pid),
         mix: 'comment-input',
-        errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
+        errorMessage: props.user && editDeadline === undefined ? say('expiredTime') : undefined,
         autofocus: Boolean(opened?.focusField),
       };
   }

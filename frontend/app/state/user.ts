@@ -4,8 +4,9 @@
 import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { setJsonItem } from '../common/local-storage.ts';
+import { onSessionEnd } from '../common/fetcher.ts';
 import { dropSession } from '../common/session.ts';
-import type { BlockDuration, BlockedUser, Theme, User } from '../common/types.ts';
+import { type BlockDuration, type BlockedUser, CommentMode, type Theme, type User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
@@ -13,25 +14,54 @@ import { reloadComments } from './comments.ts';
 import { patchAuthor, patchComments } from './comments-data.ts';
 import { noteReader } from './visits.ts';
 import { createReaderSync } from './reader-sync.ts';
-import { change, state } from './state.ts';
+import { change, type CommentsPage, state } from './state.ts';
 import { addHidden, removeHidden, setSubscribed } from './user-data.ts';
 import { takeSignin } from './waiting-signins.ts';
+
+/** the page loaded last as the session of the reader shown ended: every load of comments puts another in its place */
+let pageAtEnd: CommentsPage | undefined;
 
 /**
  * Shows another reader. The comments are loaded again, since votes and the actions offered on a
  * comment depend on who reads them. Nothing waits for that: the reader has changed either way, and
- * a failed request leaves the comments loaded before it on screen
+ * a failed request leaves the comments loaded before it on screen.
+ *
+ * An edit left open when its author's session ended goes on once they sign in again, over the comments
+ * already loaded for them, unless a guest's were loaded since. Loaded again, the comments can leave the
+ * edited one out of those shown first
  */
 function showReader(user: User | null, closeForm: boolean) {
   noteReader(user);
+  const form = state.comments.activeComment;
+  const isEdit = form?.state === CommentMode.Edit;
+  const goesOn = isEdit && !closeForm && state.comments.allComments[form.id]?.user.id === user?.id;
   change((s) => {
     s.user = user;
-    if (closeForm) s.comments.activeComment = null;
+    if (closeForm || (isEdit && !goesOn)) s.comments.activeComment = null;
     // the offer was made to the reader who posted the comment
     s.subscriptionOffer = null;
   });
+  if (goesOn && state.comments.page === pageAtEnd) {
+    return;
+  }
   reloadComments().catch((e: unknown) => {
     console.error('Remark42: failed to reload comments', e);
+  });
+}
+
+/**
+ * Shows nobody once the reader's session has ended. The open form keeps its text for when they sign in again, and so
+ * the comments are not loaded for a guest: the edit of a comment held for a moderator would go with the comment
+ */
+function showSessionEnded() {
+  // told once more, it would take a guest's comments for the reader's
+  if (state.user) {
+    pageAtEnd = state.comments.page;
+  }
+  noteReader(null);
+  change((s) => {
+    s.user = null;
+    s.subscriptionOffer = null;
   });
 }
 
@@ -41,9 +71,12 @@ const readerSync = createReaderSync({
   takeSignin,
   dropSession: () => dropSession(),
   shown: () => state.user,
-  show(user, changed) {
-    if (changed) {
-      showReader(user, true);
+  show(user, changed, notice) {
+    if (user === null && notice === 'expired') {
+      showSessionEnded();
+    } else if (changed) {
+      // with nobody shown, a form waits for a sign-in
+      showReader(user, state.user !== null);
     } else {
       noteReader(user);
       change((s) => {
@@ -55,6 +88,19 @@ const readerSync = createReaderSync({
 
 /** Makes this frame show the reader that signed in or out in another one, and tell the others */
 export const followReaderAcrossFrames = readerSync.follow;
+
+/**
+ * Shows nobody once the server refuses the reader's session. The browser may hold another one, of another account,
+ * and the next request would go out on it
+ */
+export function followSessionEnd(): void {
+  onSessionEnd(() => {
+    if (state.user) {
+      showSessionEnded();
+      readerSync.announce('expired');
+    }
+  });
+}
 
 export async function fetchUser(): Promise<User | null> {
   const user = await api.getUser();

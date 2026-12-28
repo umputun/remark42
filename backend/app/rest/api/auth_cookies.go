@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -29,18 +28,18 @@ const (
 
 // authCookies wraps the groups where the auth library reads and writes its cookies: sign-in and sign-out under
 // /auth, renewal and reset by the auth middleware under /api/v1, and the handoff's redeem. A request's xsrf
-// tokens are narrowed to one first. Over https a framed widget gets a session of its own too; over http it has
-// none, as a partitioned cookie has to be Secure. That holds with AUTH_SEND_JWT_HEADER on or off: the header only
-// adds a copy of the token for script. The cookie names are the auth library's defaults, which the server does
-// not override
+// tokens are narrowed to one first, see pickXSRFToken, and JWTs too old to renew are left out, see dropPastLimit.
+// Over https a framed widget gets a session of its own too; over http it has none, as a partitioned cookie has to
+// be Secure. That holds with AUTH_SEND_JWT_HEADER on or off: the header only adds a copy of the token for script.
+// The cookie names are the auth library's defaults, which the server does not override
 func authCookies(tokens *token.Service, https bool) func(http.Handler) http.Handler {
-	pickXSRF := pickXSRFToken(tokens)
+	pickSession := func(next http.Handler) http.Handler { return pickXSRFToken(tokens)(dropPastLimit(tokens, next)) }
 	if !https {
-		return pickXSRF
+		return pickSession
 	}
 	expirePartitioned := partitionedAuthCookies(authJWTCookie, authXSRFCookie)
 	return func(next http.Handler) http.Handler {
-		return pickXSRF(expirePartitioned(embeddedSession(tokens, next)))
+		return pickSession(expirePartitioned(embeddedSession(tokens, next)))
 	}
 }
 
@@ -139,10 +138,9 @@ func signingOut(r *http.Request) bool {
 //
 // Served from the ordinary session, a sign-in at a provider also gets the embedded pair beside the
 // site's, and the browser keeps whichever it may. Every other response keeps to the ordinary
-// session. A sign-out, framed or not, expires both pairs, also when the embedded session is past the
-// refresh limit; a reset of the frame's session by the auth library expires the embedded pair alone.
-// The redeem handler turns the embedded session on for the response that hands it out, through
-// setEmbedded.
+// session. A sign-out, framed or not, expires both pairs; a reset of the frame's session by the
+// auth library expires the embedded pair alone. The redeem handler turns the embedded session on
+// for the response that hands it out, through setEmbedded.
 func embeddedSession(tokens *token.Service, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st := &frameState{logout: signingOut(r), ordinary: cookieValues(r, authJWTCookie)}
@@ -160,9 +158,9 @@ func embeddedSession(tokens *token.Service, next http.Handler) http.Handler {
 				r = r.Clone(r.Context())
 				r.Header.Set(xsrfHeader, site.ID)
 			}
-			if st.on {
-				r = asEmbedded(r, signOutToken(tokens, st, held))
-			}
+		}
+		if st.on {
+			r = asEmbedded(r)
 		}
 		r = r.WithContext(context.WithValue(r.Context(), embeddedKey{}, st))
 		next.ServeHTTP(&headerHook{ResponseWriter: w, before: func(int) { embedCookies(st, w.Header()) }}, r)
@@ -183,25 +181,63 @@ func embeddedClaims(tokens *token.Service, r *http.Request) (claims token.Claims
 	return claims, true
 }
 
-// pastRefreshLimit reports whether claims expired more than CookieDuration ago, when the auth library refuses
-// the token instead of renewing it
+// pastRefreshLimit reports whether claims are a user's and expired more than CookieDuration ago, when the auth
+// library refuses the token instead of renewing it
 func pastRefreshLimit(tokens *token.Service, claims token.Claims) bool {
-	return claims.ExpiresAt != nil && time.Since(claims.ExpiresAt.Time) > tokens.CookieDuration
+	return claims.User != nil && claims.ExpiresAt != nil && time.Since(claims.ExpiresAt.Time) > tokens.CookieDuration
 }
 
-// signOutToken returns the token a sign-out from an embedded session past the refresh limit is served with, and
-// an empty string for any other request. The auth library refuses the session's own token there, and the site's
-// session would stay signed in. The token lasts for that request only: a sign-out sends no session back
-func signOutToken(tokens *token.Service, st *frameState, claims token.Claims) string {
-	if !st.logout || !pastRefreshLimit(tokens, claims) {
-		return ""
+// dropPastLimit takes the site's JWTs past the refresh limit out of a request that carries other JWTs. A site that
+// keeps a JWT on its parent domain leaves an old one there, sent ahead of the one this server renewed under the
+// same id, and the auth library would read and refuse it. A single JWT is left for the library to refuse.
+//
+// A sign-out has to end a session past the limit too, or a later request is served from another one the browser
+// holds. So on a sign-out the JWT whose id is the request's xsrf token goes on without its expiry, which the
+// library accepts. That token never leaves the server
+func dropPastLimit(tokens *token.Service, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		logout, xsrf := signingOut(r), r.Header.Get(xsrfHeader)
+		jwts := len(cookieValues(r, authJWTCookie)) + len(cookieValues(r, embeddedJWTCookie))
+		if jwts == 0 || (jwts == 1 && !logout) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		cookies := r.Cookies()
+		kept := make([]string, 0, len(cookies))
+		seen, changed := 0, false
+		for _, c := range cookies {
+			if (c.Name == authJWTCookie || c.Name == embeddedJWTCookie) && seen < maxXSRFCandidates {
+				seen++
+				claims, err := tokens.Parse(c.Value)
+				switch {
+				case err != nil || !pastRefreshLimit(tokens, claims):
+				case logout && xsrf != "" && claims.ID == xsrf:
+					claims.ExpiresAt = nil
+					if tkn, err := tokens.Token(claims); err == nil {
+						c.Value, changed = tkn, true
+					}
+				case c.Name == authJWTCookie:
+					changed = true
+					continue
+				}
+			}
+			kept = append(kept, c.Name+"="+c.Value)
+		}
+		if changed {
+			r = withCookies(r, kept)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// withCookies returns r with the given cookies, each written as name=value, in place of its own
+func withCookies(r *http.Request, cookies []string) *http.Request {
+	r = r.Clone(r.Context())
+	r.Header.Del("Cookie")
+	if len(cookies) > 0 {
+		r.Header.Set("Cookie", strings.Join(cookies, "; "))
 	}
-	claims.ExpiresAt = nil
-	tkn, err := tokens.Token(claims)
-	if err != nil {
-		return ""
-	}
-	return tkn
+	return r
 }
 
 // seesAccount returns the first of the ordinary JWTs that is a session of the account and site of
@@ -226,25 +262,21 @@ func hasCookie(r *http.Request, name string) bool {
 }
 
 // asEmbedded returns r with the embedded pair under the ordinary names and nothing else to
-// authenticate with. tkn, when not empty, goes in place of the embedded JWT
-func asEmbedded(r *http.Request, tkn string) *http.Request {
-	r = r.Clone(r.Context())
+// authenticate with
+func asEmbedded(r *http.Request) *http.Request {
 	kept := make([]string, 0, 4)
 	for _, c := range r.Cookies() {
 		switch c.Name {
 		case authJWTCookie, authXSRFCookie:
 			continue
 		case embeddedJWTCookie:
-			c.Name, c.Value = authJWTCookie, cmp.Or(tkn, c.Value)
+			c.Name = authJWTCookie
 		case embeddedXSRFCookie:
 			c.Name = authXSRFCookie
 		}
 		kept = append(kept, c.Name+"="+c.Value)
 	}
-	r.Header.Del("Cookie")
-	if len(kept) > 0 {
-		r.Header.Set("Cookie", strings.Join(kept, "; "))
-	}
+	r = withCookies(r, kept)
 	r.Header.Del(authJWTHeader)
 	return r
 }
@@ -356,9 +388,10 @@ const maxXSRFCandidates = 8
 // domain gives a widget on a subdomain two of them, with nothing to tell which one is remark42's. It
 // sends them all then, joined with commas, and this keeps the one that is the id of a JWT cookie the
 // request carries, under the ordinary name or the embedded one, so everything after it sees a single
-// token as before. The token is the id of a session this server signed, which a page on another site
-// cannot read, so a list proves no less than a single token does. With no match the first is kept,
-// which fails the check as the widget's first pick used to.
+// token as before. A session past the refresh limit counts only when no other matches. The token is
+// the id of a session this server signed, which a page on another site cannot read, so a list proves
+// no less than a single token does. With no match the first is kept, which fails the check as the
+// widget's first pick used to.
 func pickXSRFToken(tokens *token.Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -380,10 +413,10 @@ func pickXSRFToken(tokens *token.Service) func(http.Handler) http.Handler {
 			if len(candidates) > 0 {
 				pick = candidates[0]
 			}
-			ids := sessionIDs(r, tokens)
-			for _, c := range candidates {
-				if slices.Contains(ids, c) {
-					pick = c
+			live, old := sessionIDs(r, tokens)
+			for _, ids := range [][]string{live, old} {
+				if i := slices.IndexFunc(candidates, func(c string) bool { return slices.Contains(ids, c) }); i >= 0 {
+					pick = candidates[i]
 					break
 				}
 			}
@@ -397,9 +430,9 @@ func pickXSRFToken(tokens *token.Service) func(http.Handler) http.Handler {
 	}
 }
 
-// sessionIDs returns the ids of the JWT cookies r carries that tokens accepts, ordinary and embedded
-func sessionIDs(r *http.Request, tokens *token.Service) []string {
-	var ids []string
+// sessionIDs returns the ids of the correctly signed JWT cookies r carries, ordinary and embedded. Those past the
+// refresh limit are in old
+func sessionIDs(r *http.Request, tokens *token.Service) (live, old []string) {
 	seen := 0
 	for _, c := range r.Cookies() {
 		if c.Name != authJWTCookie && c.Name != embeddedJWTCookie {
@@ -409,11 +442,16 @@ func sessionIDs(r *http.Request, tokens *token.Service) []string {
 		if seen > maxXSRFCandidates {
 			break
 		}
-		if claims, err := tokens.Parse(c.Value); err == nil && claims.ID != "" {
-			ids = append(ids, claims.ID)
+		claims, err := tokens.Parse(c.Value)
+		switch {
+		case err != nil || claims.ID == "":
+		case pastRefreshLimit(tokens, claims):
+			old = append(old, claims.ID)
+		default:
+			live = append(live, claims.ID)
 		}
 	}
-	return ids
+	return live, old
 }
 
 // headerHook runs before once, just before the headers of a response are sent, with the status they go out with

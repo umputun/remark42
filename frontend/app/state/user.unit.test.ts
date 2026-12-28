@@ -3,8 +3,10 @@ import { beforeEach, describe, it } from 'node:test';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
+import { addComment } from '../common/api.ts';
 import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { type Comment, CommentMode, type User } from '../common/types.ts';
+import { fetchComments } from './comments.ts';
 import { setThread } from './comments-data.ts';
 import { change, createState, state } from './state.ts';
 import {
@@ -13,6 +15,8 @@ import {
   fetchHiddenUsers,
   fetchUser,
   followHiddenUsersAcrossFrames,
+  followReaderAcrossFrames,
+  followSessionEnd,
   hideUser,
   setVerifiedStatus,
   signin,
@@ -42,6 +46,20 @@ globalThis.fetch = (async (address: string, init: RequestInit) => {
   const headers = { 'Content-Type': 'application/json' };
   return new Response(JSON.stringify(status === 200 ? answer : { code: 0 }), { status, headers });
 }) as unknown as typeof fetch;
+
+/** the notices this frame posted to the others, and what takes one of theirs */
+const posted: string[] = [];
+let listener: (event: MessageEvent) => void;
+Object.assign(globalThis, {
+  BroadcastChannel: class {
+    postMessage(notice: string) {
+      posted.push(notice);
+    }
+    set onmessage(fn: typeof listener) {
+      listener = fn;
+    }
+  },
+});
 
 /** the loaded comments with this set, on the comment or on its author */
 const loaded = (has: (c: Comment) => unknown) => Object.values(state.comments.allComments).filter(has).map((c) => c.id);
@@ -92,6 +110,70 @@ describe('the reader', () => {
     assert.equal(state.user, null);
     assert.equal(state.comments.activeComment, null);
     assert.equal(localStorage.getItem(LS_EMAIL_KEY), '');
+  });
+
+  it('is nobody once the server refuses the session, with the open form kept', async () => {
+    followReaderAcrossFrames();
+    followSessionEnd();
+    await signin(person('reader'));
+    posted.length = 0;
+    answers['/comment'] = 403;
+    await assert.rejects(addComment({ title: '', text: 'draft' }));
+    assert.equal(state.user?.id, 'reader', 'a request refused to a live session');
+
+    answers['/comment'] = 401;
+    await assert.rejects(addComment({ title: '', text: 'draft' }));
+    assert.equal(state.user, null);
+    assert.deepEqual(state.comments.activeComment, { id: 'c1', state: CommentMode.Reply });
+    assert.deepEqual(posted, ['expired']);
+  });
+
+  it('keeps an open edit for its author when the session ends in another frame', async () => {
+    const [author, form] = [person('troll'), { id: 'c1', state: CommentMode.Edit }];
+    const receive = async (data: string, user?: User) => {
+      Object.assign(answers, { '/auth/status': { status: user ? 'logged in' : 'not logged in' }, '/user': user });
+      listener({ data } as MessageEvent);
+      await settled();
+      return state.user?.id;
+    };
+    const open = async (mode: CommentMode) => {
+      await signin(author);
+      await settled();
+      change((s) => {
+        s.comments.activeComment = { ...form, state: mode };
+      });
+      sent.length = 0;
+    };
+    const nodes = [{ comment: comment('c1', author) }, { comment: comment('c2', person('other')) }];
+    answers['/find'] = { comments: nodes, info: { url: '', count: 2 } };
+    followReaderAcrossFrames();
+
+    await open(CommentMode.Edit);
+    assert.equal(await receive('expired'), undefined);
+    hideUser(person('other'));
+    assert.deepEqual(state.comments.activeComment, form);
+    assert.equal(await receive('signin', author), 'troll');
+    assert.deepEqual(state.comments.activeComment, form);
+    assert.ok(!sent.includes('GET /find'), 'the comments loaded for the author stay');
+    assert.equal(await receive('signout'), undefined);
+    assert.equal(state.comments.activeComment, null, 'the form after a sign-out');
+
+    await open(CommentMode.Edit);
+    await receive('expired');
+    await fetchComments();
+    sent.length = 0;
+    await receive('expired');
+    await receive('signin', author);
+    assert.ok(sent.includes('GET /find'), 'the comments loaded for a guest go');
+
+    await open(CommentMode.Reply);
+    assert.equal(await receive('expired', person('other')), 'other');
+    assert.equal(state.comments.activeComment, null, "another reader's session");
+
+    await open(CommentMode.Edit);
+    await receive('expired');
+    await signin(person('other'));
+    assert.equal(state.comments.activeComment, null, 'a sign-in of another reader');
   });
 
   it('changes even when the comments cannot be loaded again', async (t) => {

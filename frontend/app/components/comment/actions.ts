@@ -180,9 +180,9 @@ export function mountActions(root: HTMLElement, initial: ActionsProps, handlers:
     // the server takes no edit of a deleted comment nor from a blocked commenter, and a commenter's neither
     // on a read-only post nor under a reply; an admin edits an answered comment where the site lets admins
     // edit. An editor already open keeps its Cancel
-    const editable = editDeadline !== undefined && (editing || (!data.delete && !isUserBanned &&
+    const editable = editing || (editDeadline !== undefined && !data.delete && !isUserBanned &&
       (props.repliesCount === 0 || (admin && StaticStore.config.admin_edit)) &&
-      (!readOnly || admin)));
+      (!readOnly || admin));
     // a read-only post still lets commenters delete what they may no longer edit. The button outlives
     // the comment, so the keyboard focus stays on it
     const deletable = admin || (own && editDeadline !== undefined && props.repliesCount === 0);
