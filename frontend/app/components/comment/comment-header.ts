@@ -19,6 +19,7 @@ import { mountVotes } from './votes.ts';
 /** @param onToggleVerify  an admin pressed the badge beside the author's name */
 export function commentHeader(initial: CommentProps, onToggleVerify: () => void) {
   let props = initial;
+  let masked = false;
 
   const say = (name: keyof typeof messages) => intl.formatMessage(messages[name], {}) as string;
 
@@ -106,6 +107,7 @@ export function commentHeader(initial: CommentProps, onToggleVerify: () => void)
       props.view !== 'main' ||
         props.post_info?.read_only ||
         data.delete ||
+        masked ||
         reader === null ||
         data.user.id === reader.id ||
         (!StaticStore.config.anon_vote && isUserAnonymous(reader)),
@@ -158,11 +160,14 @@ export function commentHeader(initial: CommentProps, onToggleVerify: () => void)
   return {
     root,
     /**
-     * @param held  the comment waits for approval, and the reader is one of those who see that
-     * @param described  the comment is described with schema.org microdata: here its author, time and address
+     * @param state  held: the comment waits for approval, and the reader is one of those who see that; masked: it
+     *   waits for approval, and the reader may not see it yet, so the server takes no vote from them; described:
+     *   the comment is described with schema.org microdata: here its author, time and address
      */
-    update(next: CommentProps, { held, described }: { held: boolean; described: boolean }) {
+    update(next: CommentProps, state: { held: boolean; masked: boolean; described: boolean }) {
       props = next;
+      masked = state.masked;
+      const { held, described } = state;
       const { data, view } = props;
       const admin = Boolean(props.user?.admin);
       const parts: Node[] = [];

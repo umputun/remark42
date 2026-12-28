@@ -323,7 +323,8 @@ export function emojiCompletion(textarea: HTMLTextAreaElement) {
   async function onInput() {
     // the selection goes on every input while the list is open, as the combobox cleared it
     clearSelection();
-    if (inserting) {
+    // Undo fires the event in a read-only field too, where a pick would change a text that is being sent
+    if (inserting || textarea.readOnly) {
       return;
     }
     if (justPasted) {

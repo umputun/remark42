@@ -854,6 +854,47 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 		assert.Equal(t, during, draft(t), "the draft and the text differ after the second upload failed")
 	})
 
+	t.Run("undo during an upload leaves the draft and the errors as they were", func(t *testing.T) {
+		unblock := refuseUploads(t, 0)
+		tooBig := filepath.Join(t.TempDir(), "big.png")
+		require.NoError(t, os.WriteFile(tooBig, make([]byte, 6*1024*1024), 0o600))
+		written := "undone during the upload " + runID
+		require.NoError(t, textarea.Fill(""))
+		require.NoError(t, textarea.PressSequentially(written))
+		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles([]string{tooBig, path}))
+
+		alerts := form.Locator(`p[role="alert"]`)
+		waitVisible(t, alerts.Filter(playwright.LocatorFilterOptions{HasText: "big.png"}))
+		eventually(t, waitTimeout, "the second image never started", func() bool {
+			v, verr := textarea.InputValue()
+			return verr == nil && strings.Contains(v, "]()")
+		})
+		during, err := textarea.InputValue()
+		require.NoError(t, err)
+
+		require.NoError(t, textarea.Press("ControlOrMeta+z"))
+		after, err := textarea.InputValue()
+		require.NoError(t, err)
+		assert.Equal(t, during, after, "undo changed the text the placeholder waits in")
+		assert.Equal(t, written, draft(t), "the draft saved during an upload holds its placeholder")
+		n, err := alerts.Count()
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "the error of the image that was refused went before the reader changed the text")
+
+		unblock()
+		waitVisible(t, alerts.Filter(playwright.LocatorFilterOptions{HasText: "pixel.png"}))
+		eventually(t, waitTimeout, "the field stayed read-only after the upload", func() bool {
+			editable, eerr := textarea.IsEditable(playwright.LocatorIsEditableOptions{
+				Timeout: new(float64(pollTimeout.Milliseconds())),
+			})
+			return eerr == nil && editable
+		})
+		n, err = alerts.Count()
+		require.NoError(t, err)
+		assert.Equal(t, 2, n, "the errors of both images have to stay until the reader changes the text")
+		waitValue(t, textarea, written, "the text after the second image was refused")
+	})
+
 	t.Run("a reload during an upload brings back what was written", func(t *testing.T) {
 		holdRequests(t, page, "**/api/v1/picture**")
 		written := "left during the upload " + runID
@@ -1434,6 +1475,17 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, marks, "a guest sees the pending label")
 
+	reader := newPage(t)
+	configWith(t, reader, baseURL, probeURL, off)
+	readerFrame := openThread(t, reader)
+	signInEmail(t, reader, readerFrame, anonName("heldreader"), "heldreader"+strings.ToLower(runID)+"@example.com")
+	waitVisible(t, actions(readerFrame, approved).Locator(`button:has-text("Reply")`))
+	masked := readerFrame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment is pending approval"})
+	waitVisible(t, masked.Locator(".comment-votes_disabled"))
+	n, err := masked.Locator(`button:has-text("Reply")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "Reply is offered on a comment the reader may not see")
+
 	require.NoError(t, approve.Click())
 	waitHidden(t, approve, "Approve stayed on the comment it approved")
 	waitHidden(t, comment(adminFrame, held).GetByText("Comment pending approval"),
@@ -1441,6 +1493,66 @@ func TestComment_HeldCommentWithPremoderationOff(t *testing.T) {
 
 	guestFrame = openThread(t, guest)
 	waitVisible(t, comment(guestFrame, held))
+}
+
+// the server takes no reply to a held comment from a reader who may not see it, and deleting it leaves it held
+func TestComment_HeldWhileItsReplyFormIsOpen(t *testing.T) {
+	t.Parallel()
+
+	text, answer := "held later "+runID, "the answer that keeps it "+runID
+	author := newPage(t)
+	authorFrame := openThread(t, author)
+	signInAnon(t, author, authorFrame, anonName("heldlater"))
+	postComment(t, authorFrame, text)
+
+	admin := newPage(t)
+	admin.OnDialog(func(d playwright.Dialog) { _ = d.Accept() })
+	adminFrame := openThread(t, admin)
+	signInDev(t, admin, adminFrame)
+	require.NoError(t, actions(adminFrame, text).Locator(`button:text-is("Reply")`).Click())
+	submitForm(t, replyForm(t, adminFrame), answer)
+	waitVisible(t, comment(adminFrame, answer))
+
+	reader := newPage(t)
+	frame := openThread(t, reader)
+	signInEmail(t, reader, frame, anonName("replying"), "replying"+strings.ToLower(runID)+"@example.com")
+	require.NoError(t, actions(frame, text).Locator(`button:text-is("Reply")`).Click())
+	draft := "not sent yet " + runID
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(draft))
+
+	require.NoError(t, comment(adminFrame, text).Locator(`button:text-is("Disapprove")`).Click())
+	waitVisible(t, comment(adminFrame, text).Locator(`button:text-is("Approve")`))
+
+	setSort(t, frame, "+time")
+	masked := frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment is pending approval"})
+	waitVisible(t, masked)
+	got, err := replyForm(t, frame).Locator("textarea").InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, draft, got, "the open form lost its text")
+	require.NoError(t, masked.Locator(".comment-actions").First().Locator(`button:text-is("Cancel")`).Press("Enter"))
+	waitHidden(t, masked.Locator("textarea"), "Cancel did not close the form")
+	assert.Equal(t, "button:Reply in This comment is pending approval", focused(t, frame), "the keyboard lost its place")
+
+	require.NoError(t, comment(adminFrame, text).Locator(`button:text-is("Delete")`).Click())
+	waitVisible(t, adminFrame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"}))
+	frame = reload(t, reader)
+	waitVisible(t, actions(frame, answer).Locator(`button:text-is("Reply")`))
+	deleted := frame.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: "This comment was deleted"})
+	waitVisible(t, deleted)
+	require.NoError(t, deleted.Locator(`button:text-is("Reply")`).Click(), "the unsent reply can't be opened")
+	got, err = replyForm(t, frame).Locator("textarea").InputValue()
+	require.NoError(t, err)
+	assert.Equal(t, draft, got, "the unsent reply was not restored")
+
+	require.NoError(t, replyForm(t, frame).Locator("textarea").Fill(""))
+	setSort(t, frame, sortNewestFirst)
+	require.NoError(t, deleted.Locator(".comment-actions").First().Locator(`button:text-is("Cancel")`).Press("Enter"),
+		"an open form without a text lost its Cancel")
+	waitHidden(t, deleted.Locator("textarea"), "Cancel did not close the form")
+	assert.Equal(t, "button:Hide user in This comment was deleted", focused(t, frame), "the keyboard lost its place")
+	n, err := deleted.Locator(`button:text-is("Reply")`).Count()
+	require.NoError(t, err)
+	assert.Zero(t, n, "Reply is offered on a held comment without an unsent reply")
 }
 
 // assertPendingLabel checks that the label of a held comment stands on a line of its own, under the author and

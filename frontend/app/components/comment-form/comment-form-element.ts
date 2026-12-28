@@ -218,6 +218,11 @@ export function mountCommentForm(
   }
 
   function onInput() {
+    // Undo fires the event in a read-only field too, where it changes no text: a draft saved then would hold
+    // the placeholder of the image that uploads
+    if (state.isDisabled) {
+      return;
+    }
     const { value } = field;
     const text = cutToLimit(value, StaticStore.config.max_comment_size);
     updatePersistedComments(draftId, text);

@@ -64,8 +64,10 @@ export function mountVotes(root: HTMLElement, initial: VotesProps) {
     loading = { vote: was + increment, votes: votes + increment };
     render();
     try {
-      const result = await putCommentVote({ id, vote: increment });
-      patchComment({ ...result, vote: (was + increment) as 0 | -1 | 1 });
+      const answer = await putCommentVote({ id, vote: increment });
+      // another tab can have voted since this one loaded, so the vote in the answer wins. A server older than
+      // the widget sends none
+      patchComment({ vote: (was + increment) as 0 | -1 | 1, ...answer });
       if (destroyed) {
         return;
       }

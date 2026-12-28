@@ -1940,13 +1940,15 @@ func TestRest_Vote(t *testing.T) {
 	id1 := addComment(t, c1, ts)
 	addComment(t, c2, ts)
 
-	vote := func(val int) int {
-		_, code := call(t, http.MethodPut,
+	var body string
+	vote := func(val int) (code int) {
+		body, code = call(t, http.MethodPut,
 			fmt.Sprintf("%s/api/v1/vote/%s?site=remark42&url=https://radio-t.com/blah&vote=%d", ts.URL, id1, val), "", dev2Token)
 		return code
 	}
 
 	assert.Equal(t, http.StatusOK, vote(1), "first vote allowed")
+	assert.JSONEq(t, fmt.Sprintf(`{"id": %q, "score": 1, "vote": 1}`, id1), body)
 	assert.Equal(t, http.StatusBadRequest, vote(1), "second vote rejected")
 	cr := callJSON[store.Comment](t, http.MethodGet,
 		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1), "", dev2Token)
@@ -1956,12 +1958,14 @@ func TestRest_Vote(t *testing.T) {
 	assert.Equal(t, map[string]store.VotedIPInfo(nil), cr.VotedIPs, "hidden")
 
 	assert.Equal(t, http.StatusOK, vote(-1), "opposite vote allowed")
+	assert.JSONEq(t, fmt.Sprintf(`{"id": %q, "score": 0, "vote": 0}`, id1), body)
 	cr = callJSON[store.Comment](t, http.MethodGet,
 		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1), "", dev2Token)
 	assert.Equal(t, 0, cr.Score)
 	assert.Equal(t, 0, cr.Vote)
 
 	assert.Equal(t, http.StatusOK, vote(-1), "opposite vote allowed one more time")
+	assert.JSONEq(t, fmt.Sprintf(`{"id": %q, "score": -1, "vote": -1}`, id1), body)
 	cr = callJSON[store.Comment](t, http.MethodGet,
 		fmt.Sprintf("%s/api/v1/id/%s?site=remark42&url=https://radio-t.com/blah", ts.URL, id1), "", dev2Token)
 	assert.Equal(t, -1, cr.Score)

@@ -473,7 +473,7 @@ func (s *private) voteCtrl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flushVoted(s.cache, comment)
-	R.RenderJSON(w, R.JSON{"id": comment.ID, "score": comment.Score})
+	R.RenderJSON(w, R.JSON{"id": comment.ID, "score": comment.Score, "vote": comment.Vote})
 }
 
 // telegramSubscribeCtrl generates and verifies telegram notification request
