@@ -718,6 +718,32 @@ func TestAuth_RefusedSessionShowsNobody(t *testing.T) {
 	waitVisible(t, comment(frame, edited))
 }
 
+// TestAuth_SessionEndedByAnotherTab opens a second tab once the session has ended. No request is refused: the status the
+// tab asks for as it loads says nobody is signed in, and the tab drops the session cookie both of them read. The first
+// one has to stop showing the reader, or its next comment could go out on a session of another account
+func TestAuth_SessionEndedByAnotherTab(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	signInAnon(t, page, frame, anonName("ended"))
+	draft := "not sent yet " + runID
+	textarea := frame.Locator(commentFormSel).First().Locator("textarea")
+	require.NoError(t, textarea.Fill(draft))
+
+	other := newPageInContextOf(t, page)
+	require.NoError(t, other.Route("**/auth/status**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusOK, `{"status":"not logged in"}`)
+	}))
+	otherFrame := openURL(t, other, thread)
+	waitVisible(t, otherFrame.Locator(".auth-button"))
+
+	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the first tab still shows the reader")
+	waitVisible(t, frame.Locator(".auth-button"))
+	waitValue(t, textarea, draft, "the text of the first tab's comment")
+}
+
 // TestAuth_TokenStepGoesBackAndCloses covers the two ways out of the token step, which no other
 // case takes. Back returns to the email form with what the reader typed still in it, and the step
 // it leads to again starts with an empty token field; the cross closes the dropdown, and the next

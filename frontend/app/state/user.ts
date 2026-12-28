@@ -5,7 +5,7 @@ import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { setJsonItem } from '../common/local-storage.ts';
 import { onSessionEnd } from '../common/fetcher.ts';
-import { dropSession } from '../common/session.ts';
+import { currentSession, dropSession, type SessionKind, sessionXsrf } from '../common/session.ts';
 import { type BlockDuration, type BlockedUser, CommentMode, type Theme, type User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
@@ -89,11 +89,17 @@ const readerSync = createReaderSync({
 /** Makes this frame show the reader that signed in or out in another one, and tell the others */
 export const followReaderAcrossFrames = readerSync.follow;
 
+/** the session this frame loaded with, and its xsrf token */
+let loadedWith: { session: SessionKind; xsrf: string | undefined } | undefined;
+
 /**
  * Shows nobody once the server refuses the reader's session. The browser may hold another one, of another account,
- * and the next request would go out on it
+ * and the next request would go out on it. Called before the configuration is asked for, as the answer to that may
+ * already end the session
  */
 export function followSessionEnd(): void {
+  const session = currentSession();
+  loadedWith = { session, xsrf: sessionXsrf(session) };
   onSessionEnd(() => {
     if (state.user) {
       showSessionEnded();
@@ -102,8 +108,15 @@ export function followSessionEnd(): void {
   });
 }
 
+/**
+ * Finds out who is signed in as the widget loads. When the session it loaded with is gone by then, a tab that still
+ * shows its reader has to know: its next request would go out on another session the browser holds
+ */
 export async function fetchUser(): Promise<User | null> {
   const user = await api.getUser();
+  if (loadedWith?.xsrf && sessionXsrf(loadedWith.session) !== loadedWith.xsrf) {
+    readerSync.announce('expired');
+  }
   noteReader(user);
   change((s) => {
     s.user = user;

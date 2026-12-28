@@ -128,6 +128,26 @@ describe('the reader', () => {
     assert.deepEqual(posted, ['expired']);
   });
 
+  it('tells the other frames when a load finds the session ended', async () => {
+    const load = async (cookie: string, status: unknown, cookieAfterConfig = cookie) => {
+      posted.length = 0;
+      document.cookie = cookie;
+      followSessionEnd();
+      document.cookie = cookieAfterConfig;
+      answers['/auth/status'] = status;
+      await fetchUser();
+      return posted;
+    };
+    const ended = { status: 'not logged in' };
+    followReaderAcrossFrames();
+    assert.deepEqual(await load('XSRF-TOKEN=id', ended), ['expired']);
+    assert.deepEqual(await load('XSRF-TOKEN=id', ended, ''), ['expired'], 'ended by the first request');
+    assert.deepEqual(await load('', ended), [], 'a guest');
+    assert.deepEqual(await load('XSRF-TOKEN=id', 500), [], 'an answer that says nothing of the session');
+    assert.deepEqual(await load('XSRF-TOKEN=id', { status: 'logged in' }), [], 'a live session');
+    document.cookie = '';
+  });
+
   it('keeps an open edit for its author when the session ends in another frame', async () => {
     const [author, form] = [person('troll'), { id: 'c1', state: CommentMode.Edit }];
     const receive = async (data: string, user?: User) => {

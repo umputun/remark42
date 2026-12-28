@@ -126,6 +126,8 @@ function loadConfig(node: HTMLElement): Promise<Config> {
         }
         showConfigError(node, err, focus, (held) => {
           placeChildren(node, [preloaderElement('preloader_view_iframe')]);
+          // the reader can have signed in again in another tab since the first attempt
+          followSessionEnd();
           attempt(held);
         });
       });
