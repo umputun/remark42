@@ -335,6 +335,65 @@ func TestSubscribe_PanelGoesWithItsReader(t *testing.T) {
 	assert.Empty(t, held, "the panel offers the address of the reader before")
 }
 
+func TestSubscribe_TypedAddressOutlivesTheSession(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	id, name := "dev_address"+runID, "address "+runID
+	sessionFor(t, page, id, name)
+	frame := openThread(t, page)
+	require.NoError(t, page.Route("**/api/v1/email/subscribe**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusUnauthorized, `{"error":"Unauthorized"}`)
+	}))
+	signedIn, panel := frame.Locator(`[title="Sign out"]`), frame.Locator(`[title="Subscribe by email"]`).First()
+
+	notifySignin := func() {
+		t.Helper()
+		_, err := frame.Locator("body").Evaluate(`() => new BroadcastChannel('remark42-reader').postMessage('signin')`, nil)
+		require.NoError(t, err)
+	}
+	submitRefused := func(form playwright.Locator, address string) {
+		t.Helper()
+		require.NoError(t, form.Locator("input").Fill(address))
+		require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+		waitHidden(t, signedIn, "the widget still shows the reader")
+
+		sessionFor(t, page, id, name)
+		notifySignin()
+		waitVisible(t, signedIn)
+		require.NoError(t, panel.Click())
+		waitValue(t, frame.Locator(".subscribe-by-email input"), address, "the panel lost the address")
+	}
+
+	posted := "posted " + runID
+	box := postCommentMatching(t, frame, posted, posted).Locator(offerSel)
+	require.NoError(t, box.Locator("input").Fill("earlier@example.com"))
+	require.NoError(t, panel.Click())
+	submitRefused(frame.Locator(".subscribe-by-email"), fmt.Sprintf("panel-%s@example.com", runID))
+
+	frame = reload(t, page)
+	signedIn, panel = frame.Locator(`[title="Sign out"]`), frame.Locator(`[title="Subscribe by email"]`).First()
+	posted = "posted again " + runID
+	submitRefused(postCommentMatching(t, frame, posted, posted).Locator(offerSel), fmt.Sprintf("box-%s@example.com", runID))
+
+	// subscribed on another device, then unsubscribed there
+	user := func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusOK, fmt.Sprintf(`{"id":%q,"name":%q,"email_subscription":true}`, id, name))
+	}
+	require.NoError(t, page.Route("**/api/v1/user?**", user))
+	notifySignin()
+	subscribed := frame.Locator("text=You have subscribed to email updates")
+	waitVisible(t, subscribed)
+	require.NoError(t, panel.Click())
+	waitHidden(t, subscribed, "the panel did not close")
+	require.NoError(t, page.Unroute("**/api/v1/user?**", user))
+	notifySignin()
+	waitText(t, frame.Locator(".comment-form-replies").First(), "Get replies to your comments by Email",
+		"the widget still shows the reader as subscribed")
+	require.NoError(t, panel.Click())
+	waitValue(t, frame.Locator(".subscribe-by-email input"), "", "the panel kept an address after its reader had subscribed")
+}
+
 // TestSubscribe_LateAnswerLeavesTheNextReaderAlone covers an account that replaces another while a subscription is
 // under way: the answer is about the reader who asked, and must not show the one who is there by then as subscribed
 func TestSubscribe_LateAnswerLeavesTheNextReaderAlone(t *testing.T) {

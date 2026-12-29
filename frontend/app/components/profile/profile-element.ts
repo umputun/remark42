@@ -71,6 +71,9 @@ export function mountProfile(anchor: Node) {
   let commentsAmount = 0;
   let skip = 0;
   let isSigningOut = false;
+  // the browser is no longer signed in as the reader: the actions of the profile, which stays for an address typed in
+  // it or is about to close, would go out as somebody else
+  let readerLeft = false;
   // the request to delete the reader's data failed; its own flag, since the list's error comes
   // with a Retry that loads comments
   let deletionFailed = false;
@@ -195,7 +198,7 @@ export function mountProfile(anchor: Node) {
   }
 
   function handleClickLogout() {
-    if (isSigningOut) {
+    if (isSigningOut || readerLeft) {
       return;
     }
     isSigningOut = true;
@@ -204,6 +207,9 @@ export function mountProfile(anchor: Node) {
   }
 
   async function handleClickRequestRemoveData() {
+    if (isSigningOut || readerLeft) {
+      return;
+    }
     deletionFailed = false;
     render();
     try {
@@ -212,6 +218,10 @@ export function mountProfile(anchor: Node) {
       // the reader stays signed in, so the request can be made again
       deletionFailed = true;
       render();
+      return;
+    }
+    // it would end the session of whoever the browser is signed in as by now
+    if (isSigningOut || readerLeft) {
       return;
     }
     isSigningOut = true;
@@ -266,7 +276,7 @@ export function mountProfile(anchor: Node) {
     const headerParts: Node[] = [avatarBox, info];
     if (isCurrent) {
       // the button keeps the focus until the profile closes and gives it back to the widget
-      setUnavailable(signoutButton, isSigningOut);
+      setUnavailable(signoutButton, isSigningOut || readerLeft);
       placeChildren(signoutButton, [isSigningOut ? (signoutSpinner ??= spinnerElement()) : signoutIcon]);
       headerParts.push(signoutButton);
     }
@@ -322,6 +332,7 @@ export function mountProfile(anchor: Node) {
     sidebarParts.push(content);
 
     if (isCurrent && !isUserAnonymous(user as unknown as User)) {
+      setUnavailable(removeData, readerLeft);
       placeChildren(footer, deletionFailed ? [deletionError, removeData] : [removeData]);
       sidebarParts.push(footer);
     }
@@ -391,7 +402,13 @@ export function mountProfile(anchor: Node) {
   // still shows
   const readerChannel = openReaderChannel(globalThis.BroadcastChannel);
   const readerGone = () => {
-    if ((isCurrent || isAdmin) && !isSigningOut) {
+    if (!(isCurrent || isAdmin) || isSigningOut || readerLeft) {
+      return;
+    }
+    readerLeft = true;
+    if (website?.keepAddress()) {
+      render();
+    } else {
       postMessageToParent({ profile: null });
     }
   };

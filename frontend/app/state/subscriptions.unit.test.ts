@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import '../tests/browser-globals.ts';
 import { CONFIRMATION_POLL_INTERVAL } from './confirmation-watch.ts';
 import { change, state } from './state.ts';
-import { checkTelegramLink, requestTelegramLink, subscribeByEmail } from './subscriptions.ts';
+import { checkTelegramLink, keepAddress, keptAddress, requestTelegramLink, subscribeByEmail } from './subscriptions.ts';
 import type { User } from '../common/types.ts';
 
 const NOW = Date.UTC(2026, 0, 1);
@@ -44,18 +44,25 @@ afterEach(() => mock.timers.reset());
 
 describe('subscribeByEmail', () => {
   it('marks the reader the server subscribes at once', async () => {
+    keepAddress('reader', 'a@b.cc');
     answer(200, { updated: true, address: 'a@b.cc' });
     assert.equal(await subscribeByEmail('a@b.cc'), 'subscribed');
     assert.equal(state.user?.email_subscription, true);
+    assert.equal(keptAddress('reader'), '');
   });
 
   it('marks the reader once the link sent to the address is opened, and for no other address', async () => {
+    keepAddress('reader', 'a@b.cc');
     answer(200, { updated: false, address: 'a@b.cc' });
     assert.equal(await subscribeByEmail('a@b.cc'), 'unconfirmed');
     await linkOpened('reader', 'earlier@b.cc');
     assert.ok(!state.user?.email_subscription);
+    keepAddress('another', '');
+    assert.equal(keptAddress('another'), '');
+    assert.equal(keptAddress('reader'), 'a@b.cc');
     await linkOpened('reader', 'A@b.cc');
     assert.equal(state.user?.email_subscription, true);
+    assert.equal(keptAddress('reader'), '');
   });
 
   it('takes a 409 for a subscription the reader has, and passes any other refusal on', async () => {
