@@ -446,6 +446,58 @@ func TestPickXSRFToken(t *testing.T) {
 	assert.Equal(t, []string{"site"}, run(many, "site, id-ours"), "a JWT cookie past the bound is not read")
 }
 
+func TestEndPastLimit(t *testing.T) {
+	keys := 0
+	tokens := token.NewService(token.Opts{TokenDuration: time.Hour, CookieDuration: time.Hour,
+		SecretReader: token.SecretFunc(func(string) (string, error) { keys++; return "secret", nil })})
+	var sent string
+	h := endPastLimit(tokens, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { sent = r.Header.Get("Cookie") }))
+
+	for _, tc := range []struct {
+		name    string
+		expired time.Duration
+		xsrf    string
+		renewed bool
+	}{
+		{name: "live", expired: -time.Hour, xsrf: "id"},
+		{name: "expired within the limit", expired: 30 * time.Minute, xsrf: "id"},
+		{name: "past the limit", expired: 2 * time.Hour, xsrf: "id", renewed: true},
+		{name: "past the limit, another id", expired: 2 * time.Hour, xsrf: "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tkn, err := tokens.Token(token.Claims{ID: "id", Audience: jwt.ClaimStrings{"remark42"},
+				ExpiresAt: jwt.NewNumericDate(time.Now().Add(-tc.expired)), User: &token.User{ID: "u1", Name: "u"}})
+			require.NoError(t, err)
+			for _, name := range []string{authJWTCookie, embeddedJWTCookie} {
+				keys = 0
+				req := httptest.NewRequest(http.MethodGet, "/auth/logout", http.NoBody)
+				req.Header.Set("Cookie", name+"="+tkn)
+				req.Header.Set("X-XSRF-TOKEN", tc.xsrf)
+				h.ServeHTTP(httptest.NewRecorder(), req)
+				if !tc.renewed {
+					assert.Equal(t, name+"="+tkn, sent)
+					assert.Zero(t, keys, "the key was asked for")
+					continue
+				}
+				claims, err := tokens.Parse(strings.TrimPrefix(sent, name+"="))
+				require.NoError(t, err)
+				assert.Nil(t, claims.ExpiresAt)
+				assert.Equal(t, "u1", claims.User.ID)
+			}
+		})
+	}
+
+	forged := token.NewService(token.Opts{SecretReader: token.SecretFunc(func(string) (string, error) { return "forged", nil })})
+	tkn, err := forged.Token(token.Claims{ID: "id", Audience: jwt.ClaimStrings{"remark42"},
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-2 * time.Hour)), User: &token.User{ID: "u1", Name: "u"}})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodGet, "/auth/logout", http.NoBody)
+	req.Header.Set("Cookie", "JWT="+tkn)
+	req.Header.Set("X-XSRF-TOKEN", "id")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	assert.Equal(t, "JWT="+tkn, sent, "a token signed with another key is left as it is")
+}
+
 // TestEmbedCookies_ResetKeepsTheSitesSession covers the expiries of a response: a reset by the
 // auth library expires the session it was served from alone, a sign-out both
 func TestEmbedCookies_ResetKeepsTheSitesSession(t *testing.T) {

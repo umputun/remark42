@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-pkgz/auth/v2/token"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // Cookies of a frame's embedded session, the session of a widget framed by another host that does
@@ -206,12 +207,8 @@ func endPastLimit(tokens *token.Service, next http.Handler) http.Handler {
 		for _, c := range cookies {
 			if (c.Name == authJWTCookie || c.Name == embeddedJWTCookie) && seen < maxXSRFCandidates {
 				seen++
-				claims, err := tokens.Parse(c.Value)
-				if err == nil && claims.ID == xsrf && pastRefreshLimit(tokens, claims) {
-					claims.ExpiresAt = nil
-					if tkn, err := signer.Token(claims); err == nil {
-						c.Value, changed = tkn, true
-					}
+				if tkn, ok := withoutExpiry(tokens, signer, c.Value, xsrf); ok {
+					c.Value, changed = tkn, true
 				}
 			}
 			kept = append(kept, c.Name+"="+c.Value)
@@ -221,6 +218,22 @@ func endPastLimit(tokens *token.Service, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// withoutExpiry returns the JWT without its expiry when its id is xsrf and it is past the refresh limit. Both are read
+// before the signature is checked, as the key can come from a remote store, which a live session has no need to wait for
+func withoutExpiry(tokens, signer *token.Service, tkn, xsrf string) (string, bool) {
+	var read token.Claims
+	if _, _, err := jwt.NewParser().ParseUnverified(tkn, &read); err != nil || read.ID != xsrf || !pastRefreshLimit(tokens, read) {
+		return "", false
+	}
+	claims, err := tokens.Parse(tkn)
+	if err != nil {
+		return "", false
+	}
+	claims.ExpiresAt = nil
+	tkn, err = signer.Token(claims)
+	return tkn, err == nil
 }
 
 // withCookies returns r with the given cookies, each written as name=value, in place of its own
