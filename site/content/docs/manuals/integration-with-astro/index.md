@@ -141,16 +141,10 @@ This example demonstrates how to integrate the Remark42 commenting system using 
 
 ### Comment.tsx
 
+Save the [Remark42 types](/docs/configuration/frontend/#typescript) in your project as `src/remark42.d.ts`: the component below uses them.
+
 ```tsx
 import { useEffect, useState } from "preact/hooks";
-
-declare global {
-  // Declare the global types for REMARK42 and remark_config so they can be used in this module.
-  interface Window {
-    REMARK42: any;
-    remark_config: any;
-  }
-}
 
 // Function to insert the Remark42 script into the DOM.
 const insertScript = (id: string, parentElement: HTMLElement) => {
@@ -215,7 +209,7 @@ const manageScript = () => {
 
 export function Comments() {
   // State for tracking the current theme.
-  const [theme, setTheme] = useState("dark");
+  const [theme, setTheme] = useState<RemarkTheme>("dark");
 
   // Use effect to manage the Remark42 script.
   useEffect(manageScript, []);

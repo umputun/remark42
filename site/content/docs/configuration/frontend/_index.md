@@ -33,6 +33,8 @@ aliases:
 - **`custom_properties`** `: object` (optional) – CSS custom properties for the widget, see [Matching your site's font](#matching-your-sites-font) and [Changing the widget's colors](#changing-the-widgets-colors)
 - **`custom_properties_dark`** `: object` (optional) – CSS custom properties for the dark theme only, see [Changing the widget's colors](#changing-the-widgets-colors)
 
+For a site written in TypeScript, there are [types to copy](#typescript).
+
 Configuration example:
 
 ```html
@@ -276,3 +278,54 @@ And then add a node like this in the place where you want to see a number of com
 You can use as many nodes like this as you need to. The script will find all of them by the class `remark42__counter`, and it will use the `data-url` attribute to define the page with comments.
 
 Also, the script can use `url` property from `remark_config` object or `window.location.origin + window.location.pathname` if nothing else is defined.
+
+## TypeScript
+
+These types describe `window.remark_config` and `window.REMARK42`. Save them in your project as `remark42.d.ts`, in a folder your `tsconfig.json` includes, such as `src`. Keep the file free of imports and exports, so that every file of the project can use the types.
+
+```ts
+type RemarkTheme = "light" | "dark" | "auto";
+
+interface RemarkConfig {
+  host?: string;
+  site_id: string;
+  url?: string;
+  components?: ("embed" | "last-comments" | "counter")[];
+  node?: HTMLElement;
+  max_shown_comments?: number;
+  max_last_comments?: number;
+  default_sort?: "-score" | "+score" | "-time" | "+time" | "-active" | "+active" | "-controversy" | "+controversy";
+  theme?: RemarkTheme;
+  page_title?: string;
+  locale?: string;
+  show_email_subscription?: boolean;
+  show_telegram_subscription?: boolean;
+  show_subscription_offer?: boolean;
+  show_rss_subscription?: boolean;
+  show_user_website?: boolean;
+  simple_view?: boolean;
+  no_footer?: boolean;
+  inline_confirm?: boolean;
+  custom_properties?: Record<string, string>;
+  custom_properties_dark?: Record<string, string>;
+}
+
+interface RemarkInstance {
+  changeTheme: (theme: RemarkTheme) => void;
+  destroy: () => void;
+}
+
+interface Window {
+  remark_config: RemarkConfig;
+  /** Missing until the widget script has run */
+  REMARK42?: {
+    createInstance: (config: RemarkConfig) => RemarkInstance;
+    /** Missing before the first widget is mounted and after `window.REMARK42.destroy()` */
+    changeTheme?: (theme: RemarkTheme) => void;
+    /** Missing before the first widget is mounted and after `window.REMARK42.destroy()` */
+    destroy?: () => void;
+  };
+}
+```
+
+[Configuration](#configuration) describes the options, and [API for Single-Page Application](/docs/configuration/frontend/spa/) describes the methods.
