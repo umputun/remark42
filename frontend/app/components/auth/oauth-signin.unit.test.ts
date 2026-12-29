@@ -13,7 +13,7 @@ import {
   HANDOFF_SETTLE_POLL_MS,
   prepareHandoff,
 } from './auth.handoff.ts';
-import { oauthSignin, POPUP_BLOCKED } from './oauth-signin.ts';
+import { oauthSignin, POPUP_BLOCKED, SIGNED_IN_MESSAGE } from './oauth-signin.ts';
 import { PARTITIONED_COOKIE_HEADER } from '../../common/fetcher-core.ts';
 
 /**
@@ -630,6 +630,19 @@ describe('oauthSignin with the handoff', () => {
     assert.deepEqual((await ended(first)).value, user);
     assert.equal(first.made, false);
     assert.equal(calls('/auth/status'), 1);
+  });
+
+  it('tells a login completed in the window from a session found once it closed', async () => {
+    serve({ '/auth/status': () => ({ body: { status: 'logged in' } }), '/api/v1/user': () => ({ body: user }) });
+    for (const [from, made] of [[origin, true], ['https://example.com', false]] as const) {
+      popupClosed = false;
+      const pending = signin();
+      popupClosed = true;
+      window.dispatchEvent(new MessageEvent('message', { data: { type: SIGNED_IN_MESSAGE }, origin: from }));
+      window.dispatchEvent(new Event('focus'));
+      assert.deepEqual((await ended(pending)).value, user);
+      assert.equal(pending.made, made, from);
+    }
   });
 
   it('asks again a minute after a closed window that signed nobody in', async () => {

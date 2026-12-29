@@ -18,7 +18,12 @@
     <title>Comments</title>
     <base target="_blank" />
     <script>
+    // a login in a window of its own ends here once it is completed. The widget that opened the window is told, as it
+    // cannot tell a completed login from a window the reader closed; the provider may have cut the two apart
     if (window.location.search === "?selfClose") {
+      if (window.opener) {
+        window.opener.postMessage({ type: "remark42-signed-in" }, window.location.origin);
+      }
       window.close();
     }
     // remark.css keys the colors of each theme on these classes, the preloader's included. The scheme

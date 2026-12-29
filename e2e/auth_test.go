@@ -804,6 +804,41 @@ func TestAuth_EditOutlivesASignInWithAnotherAccount(t *testing.T) {
 	waitVisible(t, comment(frame, posted))
 }
 
+func TestAuth_EditTellsOtherTabsOfASignInWithAnotherAccount(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("edittells"))
+	posted, edited := "posted "+runID, "edited "+runID
+	postComment(t, frame, posted)
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
+	require.NoError(t, page.Context().ClearCookies())
+	other := newPageInContextOf(t, page)
+	otherFrame := openThread(t, other)
+	waitVisible(t, otherFrame.Locator(".auth-button"))
+
+	edit := replyForm(t, frame)
+	submitForm(t, edit, edited)
+	pauseForAuthLimit()
+	require.NoError(t, edit.Locator(".auth-button").Click())
+	popup, err := page.ExpectPopup(func() error {
+		return edit.Locator(".oauth-button").First().Click()
+	})
+	require.NoError(t, err)
+	pauseForAuthLimit()
+	require.NoError(t, popup.Locator("text=Authorize").Click())
+	pauseForAuthLimit()
+	host := page.Locator("#remark42 iframe")
+	require.NoError(t, host.Blur())
+	require.NoError(t, host.Focus())
+
+	waitText(t, edit.Locator(".auth-error"), "This browser is now signed in with another account. Please check it and try again.",
+		"the form does not say how the sign-in ended")
+	waitVisible(t, otherFrame.Locator(`[title="Sign out"]`))
+	waitValue(t, edit.Locator("textarea").First(), edited, "the text of the edit")
+}
+
 func TestAuth_ShowMoreKeepsTheEditOfAHeldComment(t *testing.T) {
 	t.Parallel()
 

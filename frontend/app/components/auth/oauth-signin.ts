@@ -35,7 +35,10 @@ let attempt: Attempt | null = null;
 /** whether a click is waited for already: that wait then goes on with the newest attempt */
 let waiting = false;
 
-/** who a window ended with, and whether it handed the sign-in over or the browser was found signed in once it closed */
+/** what the page a completed login ends on, iframe.html?selfClose, tells the frame that opened its window */
+export const SIGNED_IN_MESSAGE = 'remark42-signed-in';
+
+/** who the sign-in ended with, and whether a window signed them in or the browser was found signed in once it closed */
 export type OauthResult = { user: User; made: boolean };
 
 /** Opens the provider's login and gives the user it ended with, or null when an earlier click's promise will */
@@ -61,6 +64,7 @@ function waitForUser(): Promise<OauthResult> {
     // of this wait alone: another can start while a request of this one is still on its way
     let stopped = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let signedIn = false;
 
     function stop() {
       stopped = true;
@@ -73,6 +77,11 @@ function waitForUser(): Promise<OauthResult> {
     }
 
     function handleMessage(evt: MessageEvent) {
+      // the source is not checked, since the window is closing: it can be gone, and only a window opened here says this
+      if (evt.origin === window.location.origin && evt.data?.type === SIGNED_IN_MESSAGE) {
+        signedIn = true;
+        return;
+      }
       const a = attempt;
       if (!a?.verifier || a.txn || evt.source !== a.popup || evt.origin !== window.location.origin) {
         return;
@@ -132,7 +141,7 @@ function waitForUser(): Promise<OauthResult> {
         retry = setTimeout(lookAtWindow, RETRY_MS);
         return;
       }
-      resolve({ user, made: false });
+      resolve({ user, made: signedIn });
       stop();
     }
 
