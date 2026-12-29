@@ -338,8 +338,7 @@ func TestRest_ShownUser(t *testing.T) {
 	tokens := srv.Authenticator.TokenService()
 	session := func(id, xsrf string, expires time.Duration) string {
 		tkn, err := tokens.Token(token.Claims{ID: xsrf, Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expires)), User: &token.User{ID: id, Name: "name",
-				Attributes: map[string]any{"admin": id == "provider1_admin"}}})
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expires)), User: &token.User{ID: id, Name: "name"}})
 		require.NoError(t, err)
 		return "JWT=" + tkn
 	}
@@ -378,20 +377,21 @@ func TestRest_ShownUser(t *testing.T) {
 	code, _ = comment("provider1_%zz")
 	assert.Equal(t, http.StatusForbidden, code)
 
-	admin := session("provider1_admin", "admin", time.Hour)
-	for _, tc := range []struct {
-		method, path string
-		want         int
-	}{
-		{"PUT", "/vote/1?site=remark42&url=https://radio-t.com/shown&vote=1", http.StatusForbidden},
-		{"POST", "/picture?site=remark42", http.StatusForbidden},
-		{"POST", "/deleteme?site=remark42", http.StatusForbidden},
-		{"PUT", "/admin/readonly?site=remark42&url=https://radio-t.com/shown&ro=1", http.StatusForbidden},
-		{"GET", "/user?site=remark42", http.StatusOK},
+	for _, tc := range []struct{ method, path string }{
+		{"PUT", "/vote/1?site=remark42&url=https://radio-t.com/shown&vote=1"},
+		{"POST", "/picture?site=remark42"},
+		{"POST", "/deleteme?site=remark42"},
+		{"PUT", "/admin/readonly?site=remark42&url=https://radio-t.com/shown&ro=1"},
 	} {
-		code, body = send(tc.method, tc.path, "", admin, "admin", "provider1_bob")
-		assert.Equal(t, tc.want, code, "%s %s: %s", tc.method, tc.path, body)
+		code, body = send(tc.method, tc.path, "", both, "bob, alice", "provider1_bob")
+		assert.Equal(t, http.StatusForbidden, code, "%s %s: %s", tc.method, tc.path, body)
+		assert.Contains(t, body, `"code":23`, "%s %s", tc.method, tc.path)
 	}
+	code, body = send("PUT", "/admin/readonly?site=remark42&url=https://radio-t.com/shown&ro=1", "", both, "bob, alice", "")
+	assert.Equal(t, http.StatusForbidden, code)
+	assert.Equal(t, "Access denied\n", body)
+	code, body = send("GET", "/user?site=remark42", "", both, "bob, alice", "provider1_bob")
+	assert.Equal(t, http.StatusOK, code, body)
 }
 
 func TestPickXSRFToken(t *testing.T) {

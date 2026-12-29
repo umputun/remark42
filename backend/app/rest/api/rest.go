@@ -547,7 +547,7 @@ func (s *Rest) routes() http.Handler {
 	// admin routes, require auth and admin users only
 	rapi.Mount("/admin").Route(func(radmin *routegroup.Bundle) {
 		radmin.Use(rateLimiter(10))
-		radmin.Use(authMiddleware.AdminOnly, matchShownUser, matchSiteID) // AdminOnly authenticates the request itself
+		radmin.Use(authMiddleware.Auth, matchShownUser, adminOnly, matchSiteID)
 		radmin.Use(R.NoCache, logInfoWithBody)
 
 		// bounded admin operations return small responses and get the enforcing request timeout

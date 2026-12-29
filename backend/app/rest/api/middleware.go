@@ -146,6 +146,24 @@ func matchShownUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(fn)
 }
 
+// adminOnly is a middleware refusing everybody but admins. It runs after matchShownUser, which tells a client that still
+// shows an admin that somebody else is signed in, so it can't authenticate the request as Authenticator.AdminOnly does
+func adminOnly(next http.Handler) http.Handler {
+	fn := func(w http.ResponseWriter, r *http.Request) {
+		user, err := rest.GetUserInfo(r)
+		if err != nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if !user.Admin {
+			http.Error(w, "Access denied", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
+	return http.HandlerFunc(fn)
+}
+
 // matchSiteID is a middleware rejecting users with mismatch between site param and and User.SiteID
 func matchSiteID(next http.Handler) http.Handler {
 	fn := func(w http.ResponseWriter, r *http.Request) {
