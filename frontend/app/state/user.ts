@@ -6,7 +6,14 @@ import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { setJsonItem } from '../common/local-storage.ts';
 import { watchReader } from '../common/fetcher.ts';
 import { currentSession, dropSession, type SessionKind, sessionXsrf } from '../common/session.ts';
-import { type BlockDuration, type BlockedUser, CommentMode, type Theme, type User } from '../common/types.ts';
+import {
+  type BlockDuration,
+  type BlockedUser,
+  type Comment,
+  CommentMode,
+  type Theme,
+  type User,
+} from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
 import { RequestError, USER_MISMATCH } from '../utils/errorUtils.ts';
@@ -15,43 +22,86 @@ import { reloadComments } from './comments.ts';
 import { patchAuthor, patchComments } from './comments-data.ts';
 import { noteReader } from './visits.ts';
 import { createReaderSync } from './reader-sync.ts';
-import { change, type CommentsPage, state } from './state.ts';
+import { change, state } from './state.ts';
 import { addHidden, removeHidden, setSubscribed } from './user-data.ts';
 import { takeSignin } from './waiting-signins.ts';
 
-/** the page loaded last as the session of the reader shown ended: every load of comments puts another in its place */
-let pageAtEnd: CommentsPage | undefined;
-
-/** whether the browser is signed in as a reader who is not shown, as an edit of another one is open */
-let keptBack = false;
+/** the edit form on the page, if any. The text in it is kept nowhere else */
+let openEdit: { id: Comment['id'] } | null = null;
 
 /**
- * Shows another reader. The comments are loaded again, since votes and the actions offered on a
- * comment depend on who reads them. Nothing waits for that: the reader has changed either way, and
- * a failed request leaves the comments loaded before it on screen.
- *
- * An edit left open when its author's session ended goes on once they sign in again, over the comments
- * already loaded for them, unless a guest's were loaded since. Loaded again, the comments can leave the
- * edited one out of those shown first
+ * Set while the browser is signed in as a reader who is not shown, as an edit of another one is open. `told` is the
+ * reader once the other frames know of the sign-in from this one
  */
-function showReader(user: User | null, closeForm: boolean) {
-  keptBack = false;
-  noteReader(user);
-  const form = state.comments.activeComment;
-  const isEdit = form?.state === CommentMode.Edit;
-  const goesOn = isEdit && !closeForm && state.comments.allComments[form.id]?.user.id === user?.id;
-  change((s) => {
-    s.user = user;
-    if (closeForm || (isEdit && !goesOn)) s.comments.activeComment = null;
-    // the offer was made to the reader who posted the comment
-    s.subscriptionOffer = null;
-  });
-  if (goesOn && state.comments.page === pageAtEnd) {
+let keptBack: { told?: User['id'] } | null = null;
+
+/** whether the comments are to be loaded again for the reader shown once their edit is closed */
+let reloadWaits = false;
+
+/** A comment says that its edit form is on the page. Returns what the comment calls once the form is off it */
+export function editOpened(id: Comment['id']): () => void {
+  const form = { id };
+  openEdit = form;
+  return () => {
+    if (openEdit === form) {
+      openEdit = null;
+      // the form goes while the widget is being drawn
+      queueMicrotask(editClosed);
+    }
+  };
+}
+
+/** Does what waited for the edit: shows the reader kept back for it, or loads the comments again */
+function editClosed(): void {
+  if (openEdit) {
     return;
   }
+  if (keptBack) {
+    const { told } = keptBack;
+    keptBack = null;
+    readerSync.lookUp('expired').then(() => {
+      if (state.user && state.user.id !== told) {
+        readerSync.announce('signin');
+      }
+    }).catch(() => undefined);
+  } else if (reloadWaits && !state.comments.isFetching) {
+    reloadForReader();
+  }
+}
+
+/** Nothing waits for the comments: the reader has changed either way, and a failed request leaves the loaded ones on screen */
+function reloadForReader(): void {
+  reloadWaits = false;
   reloadComments().catch((e: unknown) => {
     console.error('Remark42: failed to reload comments', e);
   });
+}
+
+/** the author of the comment whose edit form is on the page */
+function editAuthor(): User['id'] | undefined {
+  return openEdit ? state.comments.allComments[openEdit.id]?.user.id : undefined;
+}
+
+/**
+ * Shows another reader. The comments are loaded again, since votes and the actions offered on a comment depend on who
+ * reads them. An edit left open when its author's session ended goes on once they sign in again, and the comments are
+ * loaded after it is closed: loaded again, they can leave the edited one out of those shown first
+ */
+function showReader(user: User | null, closeForm: boolean) {
+  keptBack = null;
+  noteReader(user);
+  const goesOn = !closeForm && user !== null && editAuthor() === user.id;
+  change((s) => {
+    s.user = user;
+    if (closeForm || (s.comments.activeComment?.state === CommentMode.Edit && !goesOn)) s.comments.activeComment = null;
+    // the offer was made to the reader who posted the comment
+    s.subscriptionOffer = null;
+  });
+  if (goesOn) {
+    reloadWaits = true;
+  } else {
+    reloadForReader();
+  }
 }
 
 /**
@@ -59,10 +109,6 @@ function showReader(user: User | null, closeForm: boolean) {
  * the comments are not loaded for a guest: the edit of a comment held for a moderator would go with the comment
  */
 function showSessionEnded() {
-  // told once more, it would take a guest's comments for the reader's
-  if (state.user) {
-    pageAtEnd = state.comments.page;
-  }
   noteReader(null);
   change((s) => {
     s.user = null;
@@ -71,44 +117,19 @@ function showSessionEnded() {
 }
 
 /**
- * Whether an edit is open whose author is not this reader. A comment held for a moderator leaves the thread once it is
- * loaded for a guest, and the form goes with it
- */
-function othersEditOpen(user: User | null): boolean {
-  const { activeComment: form, allComments, topComments, childComments } = state.comments;
-  const edited = form?.state === CommentMode.Edit ? allComments[form.id] : undefined;
-  if (!edited || edited.user.id === user?.id) {
-    return false;
-  }
-  return Boolean((edited.pid ? childComments[edited.pid] : topComments)?.includes(edited.id));
-}
-
-/**
- * Leaves an open edit to its author when the browser turns out to be signed in as another reader: the text of an edit
- * is kept nowhere else. Nobody is shown until the author signs in or the edit is closed. Says whether it did that
+ * Leaves an open edit to its author when the browser turns out to be signed in as another reader. Nobody is shown until
+ * the author signs in or the edit is closed. Says whether it did that
  */
 function keepOthersEdit(user: User | null): boolean {
-  if (!othersEditOpen(user)) {
+  const author = editAuthor();
+  if (author === undefined || author === user?.id) {
     return false;
   }
   if (state.user) {
     showSessionEnded();
   }
-  keptBack = user !== null;
+  keptBack = user && { told: keptBack?.told === user.id ? user.id : undefined };
   return true;
-}
-
-/** Shows the reader kept back for an edit of another one, here and in the other frames, if the edit is closed by now */
-export function showKeptBack(): void {
-  if (!keptBack) {
-    return;
-  }
-  keptBack = false;
-  readerSync.lookUp('expired').then(() => {
-    if (state.user) {
-      readerSync.announce('signin');
-    }
-  }).catch(() => undefined);
 }
 
 const readerSync = createReaderSync({
@@ -122,18 +143,11 @@ const readerSync = createReaderSync({
     if (reason !== 'signout' && keepOthersEdit(user)) {
       return;
     }
-    const same = user?.id === before?.id;
-    if (same && (state.user?.id === user?.id || state.comments.page === pageAtEnd)) {
-      noteReader(user);
-      change((s) => {
-        s.user = user;
-      });
-      return;
-    }
     // an open form waits for a sign-in
-    if (user === null && (reason === 'expired' || reason === 'replaced')) {
+    if (user === null && (before === null || reason === 'expired' || reason === 'replaced')) {
       return;
     }
+    const same = user?.id === before?.id;
     // with nobody shown before, a form waits for a sign-in, and the one whose request was refused says why
     showReader(user, !same && before !== null && reason !== 'replaced');
   },
@@ -188,9 +202,18 @@ export function signInsCompletedHere(): number {
   return signInsHere;
 }
 
-/** Shows the reader a sign-in here ended with. Rejects when an edit of another one is open, which stays for its author */
-export async function signin(user: User): Promise<void> {
+/**
+ * Shows the reader a sign-in here ended with. Rejects when an edit of another one is open, which stays for its author
+ *
+ * @param made  whether this frame signed the browser in, and did not just find it signed in
+ */
+export async function signin(user: User, made = true): Promise<void> {
   if (keepOthersEdit(user)) {
+    // only for a sign-in made here: two frames with an edit open would go on telling each other
+    if (made) {
+      keptBack = { told: user.id };
+      readerSync.announce('signin');
+    }
     throw new RequestError(USER_MISMATCH);
   }
   signInsHere += 1;

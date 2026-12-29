@@ -121,7 +121,17 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
     }
     | undefined;
   const form = optionalPart(
-    (node) => mountCommentForm(node, formProps(), formHandlers()),
+    (node) => {
+      const part = mountCommentForm(node, formProps(), formHandlers());
+      const editGone = opened?.mode === CommentMode.Edit ? users.editOpened(props.data.id) : undefined;
+      return {
+        update: part.update,
+        destroy() {
+          part.destroy();
+          editGone?.();
+        },
+      };
+    },
     (part) => part.update(formProps()),
   );
   /**
@@ -137,7 +147,6 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
   function setReplyEditState(mode: CommentMode) {
     comments.setCommentMode({ id: props.data.id, state: mode });
-    users.showKeptBack();
   }
 
   function toggleForm(mode: CommentMode) {

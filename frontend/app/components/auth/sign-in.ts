@@ -438,11 +438,11 @@ export function mountSignIn(root: HTMLElement) {
     }
 
     try {
-      const user = await oauthSignin(href);
-      if (user === null) {
+      const ended = await oauthSignin(href);
+      if (ended === null) {
         return;
       }
-      await signin(user);
+      await signin(ended.user, ended.made);
     } catch (e) {
       refuseProvider(e);
     }

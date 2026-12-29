@@ -804,6 +804,31 @@ func TestAuth_EditOutlivesASignInWithAnotherAccount(t *testing.T) {
 	waitVisible(t, comment(frame, posted))
 }
 
+func TestAuth_FoldingAnEditShowsWhoIsSignedIn(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("folded"))
+	posted, reply := "posted "+runID, "reply "+runID
+	postComment(t, frame, posted)
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Reply")`).Click())
+	submitForm(t, replyForm(t, frame), reply)
+	waitVisible(t, comment(frame, reply))
+	require.NoError(t, actions(frame, reply).Locator(`button:has-text("Edit")`).Click())
+	another := "another reader " + runID
+	sessionFor(t, page, "dev_folded"+runID, another)
+
+	edit := replyForm(t, frame)
+	submitForm(t, edit, "edited "+runID)
+	waitText(t, edit.Locator(`p[role="alert"]`), "This browser is now signed in with another account. Please check it and try again.",
+		"the edit does not say why it was refused")
+	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the widget shows a reader over the edit of another one")
+
+	require.NoError(t, frame.Locator(".thread-collapse-button").First().Click())
+	waitText(t, frame.Locator(`[title="Open your profile"]`), another, "the widget does not show who is signed in")
+}
+
 // TestAuth_SessionEndedByAnotherTab opens a second tab once the session has ended. No request is refused: the status the
 // tab asks for as it loads says nobody is signed in, and the tab drops the session cookie both of them read. The first
 // one has to stop showing the reader, or its next comment could go out on a session of another account

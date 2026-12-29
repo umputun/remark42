@@ -35,8 +35,11 @@ let attempt: Attempt | null = null;
 /** whether a click is waited for already: that wait then goes on with the newest attempt */
 let waiting = false;
 
-/** Opens the provider's login and gives the user it signed in, or null when an earlier click's promise will */
-export function oauthSignin(url: string): Promise<User | null> {
+/** who a window ended with, and whether it handed the sign-in over or the browser was found signed in once it closed */
+export type OauthResult = { user: User; made: boolean };
+
+/** Opens the provider's login and gives the user it ended with, or null when an earlier click's promise will */
+export function oauthSignin(url: string): Promise<OauthResult | null> {
   const pair = takeHandoff();
   const start = pair ? handoffStartURL(url, pair.challenge) : null;
   const popup = window.open(start ?? url);
@@ -51,7 +54,7 @@ export function oauthSignin(url: string): Promise<User | null> {
 }
 
 /** Waits for the newest attempt to end, however many clicks that takes, and gives up after GIVE_UP_MS */
-function waitForUser(): Promise<User> {
+function waitForUser(): Promise<OauthResult> {
   waiting = true;
 
   return new Promise((resolve, reject) => {
@@ -94,7 +97,7 @@ function waitForUser(): Promise<User> {
         // only now: the popup may still be storing the callback's cookies until the sign-in
         // is through, and the done page closes itself anyway
         closePopup(a.popup);
-        resolve(user);
+        resolve({ user, made: true });
         stop();
       } catch (e) {
         if (!live()) {
@@ -129,7 +132,7 @@ function waitForUser(): Promise<User> {
         retry = setTimeout(lookAtWindow, RETRY_MS);
         return;
       }
-      resolve(user);
+      resolve({ user, made: false });
       stop();
     }
 

@@ -192,3 +192,8 @@ export class RequestError extends Error {
     this.body = body;
   }
 }
+
+/** whether the server refused a request for the session it came with, before it did anything */
+export function isSessionRefusal(e: unknown): boolean {
+  return e instanceof RequestError && (e.status === 401 || e.code === USER_MISMATCH);
+}

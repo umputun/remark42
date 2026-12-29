@@ -147,13 +147,13 @@ async function advance(ms: number) {
   }
 }
 
-type Outcome = { value?: unknown; error?: unknown };
+type Outcome = { value?: unknown; made?: boolean; error?: unknown };
 /** starts a sign-in, and records how it ends without leaving the rejection unhandled */
 function signin(url = '/auth/github/login') {
   const outcome: Outcome & { done: boolean } = { done: false };
   const pending = oauthSignin(url);
   pending.then(
-    (value) => Object.assign(outcome, { done: true, value }),
+    (result) => Object.assign(outcome, { done: true, value: result && result.user, made: result?.made }),
     (error) => Object.assign(outcome, { done: true, error }),
   );
   return outcome;
@@ -239,6 +239,7 @@ describe('oauthSignin with the handoff', () => {
     postFromPopup({ type: HANDOFF_MESSAGE, txn });
 
     assert.deepEqual((await ended(pending)).value, user);
+    assert.equal(pending.made, true);
     assert.equal(calls('/handoff/redeem'), 1);
     assert.equal(popupCloses, 1);
     // a 401 on the way must not clear the cookies the sign-in has just set
@@ -627,6 +628,7 @@ describe('oauthSignin with the handoff', () => {
     popupClosed = true;
     window.dispatchEvent(new Event('focus'));
     assert.deepEqual((await ended(first)).value, user);
+    assert.equal(first.made, false);
     assert.equal(calls('/auth/status'), 1);
   });
 

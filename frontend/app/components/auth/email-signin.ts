@@ -15,10 +15,13 @@ import { persistEmail, tokenStaysSignedIn } from './auth.utils.ts';
 export const LINK_POLL_MS = 1000;
 
 /**
- * The email sign-in of one form; `signin` shows the reader it signed in, or rejects when they can't be shown. After
- * the link, which nothing in the form waits for, `refused` is told why
+ * The email sign-in of one form; `signin` shows the reader and is told whether this form signed them in, or rejects when
+ * they can't be shown. After the link, which nothing in the form waits for, `refused` is told why
  */
-export function createEmailSignin(signin: (user: User) => void | Promise<void>, refused: (reason: unknown) => void) {
+export function createEmailSignin(
+  signin: (user: User, made: boolean) => void | Promise<void>,
+  refused: (reason: unknown) => void,
+) {
   /** the address the last email went to */
   let sentTo = '';
   /** a request that may sign the reader in is on its way: a token signs in once */
@@ -46,7 +49,7 @@ export function createEmailSignin(signin: (user: User) => void | Promise<void>, 
     try {
       const { user, refusal } = await confirmedUser(token);
       try {
-        await signin(user);
+        await signin(user, refusal === undefined);
       } catch (e) {
         throw refusal ?? e;
       }
@@ -115,7 +118,7 @@ export function createEmailSignin(signin: (user: User) => void | Promise<void>, 
         if (sentTo && user.id === `email_${sha1Hex(sentTo)}`) {
           persistEmail(sentTo);
         }
-        await signin(user);
+        await signin(user, false);
         signedIn = true;
         return true;
       } catch (e) {

@@ -50,9 +50,12 @@ async function look() {
 
 /** the reader the widget shows */
 let shownId: string | undefined;
+/** whether the form said it signed them in itself */
+let madeHere: boolean | undefined;
 const shown = () => shownId;
-const signin = (user: User) => {
+const signin = (user: User, made: boolean) => {
   shownId = user.id;
+  madeHere = made;
 };
 
 /** why the link did not show the reader it signed in */
@@ -87,6 +90,7 @@ describe('the token from the email', () => {
     await byEmail.confirm(token);
 
     assert.equal(shown(), reader.id);
+    assert.equal(madeHere, true);
     assert.equal(getPersistedEmail(), address);
   });
 
@@ -108,6 +112,7 @@ describe('the token from the email', () => {
     await byEmail.confirm(token);
 
     assert.equal(shown(), 'github_1');
+    assert.equal(madeHere, false);
     assert.equal(getPersistedEmail(), '');
   });
 
@@ -122,7 +127,10 @@ describe('the token from the email', () => {
   });
 
   it('rejects when its account cannot be shown, with the refusal of the token if there was one', async () => {
-    byEmail = createEmailSignin((user) => user.id === reader.id ? signin(user) : Promise.reject(mismatch), refused);
+    byEmail = createEmailSignin(
+      (user, made) => user.id === reader.id ? signin(user, made) : Promise.reject(mismatch),
+      refused,
+    );
     answers['/auth/status'] = () => ({ body: { status: 'logged in' } });
     answers['/user'] = () => ({ body: { id: 'github_1' } });
     await assert.rejects(byEmail.confirm(token), { code: USER_MISMATCH });
@@ -150,6 +158,7 @@ describe('the link from the email', () => {
     page.cookie = 'XSRF-TOKEN=after';
     await look();
     assert.equal(shown(), reader.id);
+    assert.equal(madeHere, false, "the link's own page signed them in");
     assert.equal(getPersistedEmail(), address);
 
     page.cookie = 'XSRF-TOKEN=later';

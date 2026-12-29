@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import '../tests/browser-globals.ts';
 import { LS_SORT_KEY } from '../common/constants.ts';
 import { type Comment, CommentMode } from '../common/types.ts';
+import { USER_MISMATCH } from '../utils/errorUtils.ts';
 import {
   addComment,
   approveComment,
@@ -210,6 +211,20 @@ describe('approving a comment', () => {
       'the thread is read again',
     );
     assert.equal(state.comments.allComments.c6.pendingApproval, false);
+  });
+
+  it('reads nothing again when the approval is refused for its session', async () => {
+    for (const [status, code] of [[401, 0], [403, USER_MISMATCH]]) {
+      const urls: string[] = [];
+      answer = (url) => {
+        urls.push(url);
+        return new Response(JSON.stringify({ code }), { status, ...jsonInit });
+      };
+
+      await assert.rejects(approveComment('c6', 'held', true));
+
+      assert.equal(urls.length, 1, `${status}: only the approval is asked for`);
+    }
   });
 
   it('reads nothing again when no other comment of the author is held', async () => {

@@ -6,6 +6,7 @@ import { LS_SORT_KEY } from '../common/constants.ts';
 import { setItem } from '../common/local-storage.ts';
 import type { Comment, Sorting, Tree } from '../common/types.ts';
 import { CommentMode } from '../common/types.ts';
+import { isSessionRefusal } from '../utils/errorUtils.ts';
 import { insertComment, patchComment as patch, replaceComment } from './comments-data.ts';
 import { createThreadLoading } from './loading.ts';
 import { change, state } from './state.ts';
@@ -107,7 +108,10 @@ export async function approveComment(id: Comment['id'], text: string, approved: 
   try {
     res = await api.approveComment({ id, text, approved: Number(approved) });
   } catch (e) {
-    await reloadComments().catch(() => undefined);
+    // refused for its session, the approval has not run, and comments loaded for a guest can lack one being edited
+    if (!isSessionRefusal(e)) {
+      await reloadComments().catch(() => undefined);
+    }
     throw e;
   }
   const author = state.comments.allComments[res.id]?.user?.id;
