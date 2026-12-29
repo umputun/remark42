@@ -5,7 +5,7 @@ import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { setJsonItem } from '../common/local-storage.ts';
 import { watchReader } from '../common/fetcher.ts';
-import { currentSession, dropSession, type SessionKind, sessionXsrf } from '../common/session.ts';
+import { countXsrfCookies, currentSession, dropSession, type SessionKind } from '../common/session.ts';
 import {
   type BlockDuration,
   type BlockedUser,
@@ -156,8 +156,8 @@ const readerSync = createReaderSync({
 /** Makes this frame show the reader that signed in or out in another one, and tell the others */
 export const followReaderAcrossFrames = readerSync.follow;
 
-/** the session this frame loaded with, and its xsrf token */
-let loadedWith: { session: SessionKind; xsrf: string | undefined } | undefined;
+/** the session this frame loaded with, and how many xsrf cookies it had */
+let loadedWith: { session: SessionKind; cookies: number } | undefined;
 
 /**
  * Shows nobody once the server refuses the reader's session. The browser may hold another one, of another account,
@@ -166,7 +166,7 @@ let loadedWith: { session: SessionKind; xsrf: string | undefined } | undefined;
  */
 export function followSessionEnd(): void {
   const session = currentSession();
-  loadedWith = { session, xsrf: sessionXsrf(session) };
+  loadedWith = { session, cookies: countXsrfCookies(session) };
   watchReader({
     shown: () => state.user?.id,
     ended() {
@@ -185,7 +185,7 @@ export function followSessionEnd(): void {
  */
 export async function fetchUser(): Promise<User | null> {
   const user = await api.getUser();
-  if (loadedWith?.xsrf && sessionXsrf(loadedWith.session) !== loadedWith.xsrf) {
+  if (loadedWith && countXsrfCookies(loadedWith.session) < loadedWith.cookies) {
     readerSync.announce('expired');
   }
   noteReader(user);

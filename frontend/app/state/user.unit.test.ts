@@ -192,7 +192,16 @@ describe('the reader', () => {
     assert.deepEqual(await load('XSRF-TOKEN=id', ended, ''), ['expired'], 'ended by the first request');
     assert.deepEqual(await load('', ended), [], 'a guest');
     assert.deepEqual(await load('XSRF-TOKEN=id', 500), [], 'an answer that says nothing of the session');
-    assert.deepEqual(await load('XSRF-TOKEN=id', { status: 'logged in' }), [], 'a live session');
+    const live = { status: 'logged in' };
+    assert.deepEqual(await load('XSRF-TOKEN=id', live), [], 'a live session');
+    const site = 'a cookie of the site by that name';
+    assert.deepEqual(
+      await load('XSRF-TOKEN=a; XSRF-TOKEN=id', live, 'XSRF-TOKEN=b; XSRF-TOKEN=id'),
+      [],
+      `${site} changes`,
+    );
+    assert.deepEqual(await load('XSRF-TOKEN=id', live, 'XSRF-TOKEN=b; XSRF-TOKEN=id'), [], `${site} is new`);
+    assert.deepEqual(await load('XSRF-TOKEN=a; XSRF-TOKEN=id', live, 'XSRF-TOKEN=b'), ['expired'], `${site} is left`);
     document.cookie = '';
   });
 
