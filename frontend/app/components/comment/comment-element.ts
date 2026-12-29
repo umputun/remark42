@@ -137,6 +137,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
 
   function setReplyEditState(mode: CommentMode) {
     comments.setCommentMode({ id: props.data.id, state: mode });
+    users.showKeptBack();
   }
 
   function toggleForm(mode: CommentMode) {

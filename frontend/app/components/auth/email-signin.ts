@@ -7,15 +7,18 @@ import { readXsrfToken, XSRF_COOKIE } from '../../common/session.ts';
 import { sha1Hex } from '../../common/sha1.ts';
 import type { User } from '../../common/types.ts';
 import { takeSigninFirst } from '../../state/waiting-signins.ts';
-import { RequestError } from '../../utils/errorUtils.ts';
+import { RequestError, USER_MISMATCH } from '../../utils/errorUtils.ts';
 import { emailSignin, verifyEmailSignin } from './auth.api.ts';
 import { persistEmail, tokenStaysSignedIn } from './auth.utils.ts';
 
 /** how often the cookie the link sets is looked for */
 export const LINK_POLL_MS = 1000;
 
-/** The email sign-in of one form; `signin` shows the reader it signed in */
-export function createEmailSignin(signin: (user: User) => void) {
+/**
+ * The email sign-in of one form; `signin` shows the reader it signed in, or rejects when they can't be shown. After
+ * the link, which nothing in the form waits for, `refused` is told why
+ */
+export function createEmailSignin(signin: (user: User) => void | Promise<void>, refused: (reason: unknown) => void) {
   /** the address the last email went to */
   let sentTo = '';
   /** a request that may sign the reader in is on its way: a token signs in once */
@@ -41,19 +44,24 @@ export function createEmailSignin(signin: (user: User) => void) {
     confirming = true;
 
     try {
-      const user = await confirmedUser(token);
+      const { user, refusal } = await confirmedUser(token);
+      try {
+        await signin(user);
+      } catch (e) {
+        throw refusal ?? e;
+      }
       signedIn = true;
-      signin(user);
     } finally {
       confirming = false;
     }
   }
 
-  async function confirmedUser(token: string): Promise<User> {
+  /** the reader signed in, and why the token was refused when the session is from before it */
+  async function confirmedUser(token: string): Promise<{ user: User; refusal?: unknown }> {
     try {
       const user = await verifyEmailSignin(token, tokenStaysSignedIn(token));
       persistEmail(sentTo);
-      return user;
+      return { user };
     } catch (e) {
       // a token refused as used may be the one that signed this browser in: its first request
       // went through and the user was not loaded after it. The session is what tells. It can
@@ -63,7 +71,7 @@ export function createEmailSignin(signin: (user: User) => void) {
       if (user === null) {
         throw e;
       }
-      return user;
+      return { user, refusal: e };
     }
   }
 
@@ -102,19 +110,21 @@ export function createEmailSignin(signin: (user: User) => void) {
 
       try {
         const user = await getSignedInUser();
-        signedIn = true;
         // the link in the email signed in the account of the address typed here; a session from
         // another tab is another account, and the address is not kept for it
         if (sentTo && user.id === `email_${sha1Hex(sentTo)}`) {
           persistEmail(sentTo);
         }
-        signin(user);
+        await signin(user);
+        signedIn = true;
         return true;
       } catch (e) {
         // a refusal is the answer for this cookie, and the token from the email still works. A
         // request that did not get through, on the network or at the rate limit, is made again on
         // the next check
-        if (!(e instanceof RequestError && (e.code === 401 || e.code === 403))) {
+        if (e instanceof RequestError && e.code === USER_MISMATCH) {
+          refused(e);
+        } else if (!(e instanceof RequestError && (e.code === 401 || e.code === 403))) {
           seen = previous;
         }
         return false;

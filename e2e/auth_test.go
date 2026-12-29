@@ -752,6 +752,58 @@ func TestAuth_AnotherReadersSessionStoresNothing(t *testing.T) {
 	assert.Equal(t, 2, articleCount(t, frame), "the refused comment was stored as well")
 }
 
+func TestAuth_EditOutlivesASignInWithAnotherAccount(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("editkept"))
+	posted, edited := "posted "+runID, "edited "+runID
+	postComment(t, frame, posted)
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
+	another := "another editor " + runID
+	sessionFor(t, page, "dev_editor"+runID, another)
+
+	edit := replyForm(t, frame)
+	submitForm(t, edit, edited)
+	pauseForAuthLimit()
+	require.NoError(t, edit.Locator(".auth-button").Click())
+	popup, err := page.ExpectPopup(func() error {
+		return edit.Locator(".oauth-button").First().Click()
+	})
+	require.NoError(t, err)
+	pauseForAuthLimit()
+	require.NoError(t, popup.Close())
+	// the login the window started took the place of the session's cookie, which one of the parent domain would outlive
+	sessionFor(t, page, "dev_editor"+runID, another)
+	host := page.Locator("#remark42 iframe")
+	require.NoError(t, host.Blur())
+	require.NoError(t, host.Focus())
+
+	const mismatch = "This browser is now signed in with another account. Please check it and try again."
+	reason := edit.Locator(".auth-error")
+	waitText(t, reason, mismatch, "the form does not say how the sign-in in a window ended")
+	text := edit.Locator("textarea").First()
+	waitValue(t, text, edited, "the text of the edit after a sign-in in a window")
+	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the widget shows a reader over the edit of another one")
+
+	name, address := "editlink", fmt.Sprintf("edit-link-%s@example.com", runID)
+	require.NoError(t, edit.Locator(`label[for="form-provider-email"]`).Click())
+	require.NoError(t, edit.Locator(".auth-input-username").Fill(name))
+	require.NoError(t, edit.Locator(".auth-input-email").Fill(address))
+	pauseForAuthLimit()
+	require.NoError(t, edit.Locator(".auth-submit").Click())
+	waitVisible(t, edit.Locator(".auth-token-textarea"))
+	waitHidden(t, reason, "the token step shows why the sign-in before it ended")
+	pressSignIn(t, openAsMailClient(t, page.Context(), signInLink(t, mailpitMessage(t, address), baseURL)))
+	waitText(t, reason, mismatch, "the form does not say how the sign-in by the link ended")
+	waitValue(t, text, edited, "the text of the edit after a sign-in by the link")
+
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Cancel")`).Click())
+	waitText(t, frame.Locator(`[title="Open your profile"]`), name, "the widget does not show who is signed in")
+	waitVisible(t, comment(frame, posted))
+}
+
 // TestAuth_SessionEndedByAnotherTab opens a second tab once the session has ended. No request is refused: the status the
 // tab asks for as it loads says nobody is signed in, and the tab drops the session cookie both of them read. The first
 // one has to stop showing the reader, or its next comment could go out on a session of another account

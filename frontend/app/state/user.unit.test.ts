@@ -20,6 +20,7 @@ import {
   followSessionEnd,
   hideUser,
   setVerifiedStatus,
+  showKeptBack,
   signin,
   signInsCompletedHere,
   signout,
@@ -234,9 +235,68 @@ describe('the reader', () => {
     assert.deepEqual(state.comments.activeComment, form);
 
     await open(CommentMode.Edit);
-    await receive('expired');
-    await signin(person('other'));
-    assert.equal(state.comments.activeComment, null, 'a sign-in of another reader');
+    assert.equal(await receive('signin', person('other')), undefined, 'a sign-in of another reader elsewhere');
+    assert.deepEqual(state.comments.activeComment, form);
+  });
+
+  it('keeps an open edit through a sign-in that ends with another account', async () => {
+    const [author, other, form] = [person('troll'), person('other'), { id: 'c1', state: CommentMode.Edit }];
+    const shown = () => state.user?.id;
+    const close = () =>
+      change((s) => {
+        s.comments.activeComment = null;
+      });
+    followReaderAcrossFrames();
+    Object.assign(answers, { '/auth/status': { status: 'logged in' }, '/user': other });
+    const signedIn = signInsCompletedHere();
+    change((s) => {
+      s.comments.activeComment = form;
+    });
+
+    posted.length = 0;
+    await assert.rejects(signin(other), { code: USER_MISMATCH });
+    assert.equal(shown(), undefined);
+    assert.deepEqual(state.comments.activeComment, form);
+    assert.equal(signInsCompletedHere(), signedIn);
+    assert.deepEqual(posted, []);
+    showKeptBack();
+    await settled();
+    assert.equal(shown(), undefined, 'the edit is still open');
+
+    close();
+    showKeptBack();
+    await settled();
+    assert.equal(shown(), 'other', 'once the edit is closed');
+    assert.deepEqual(posted, ['signin']);
+
+    const waitingFor = (...thread: Comment[]) =>
+      change((s) => {
+        s.user = null;
+        s.comments.activeComment = form;
+        setThread(s.comments, thread.map((c) => ({ comment: c })));
+      });
+    waitingFor(comment('c2', other));
+    await signin(other);
+    assert.equal(shown(), 'other', 'the edited comment left the thread');
+
+    change((s) => {
+      const reply = { ...comment('c1', author), pid: 'c2' };
+      s.user = null;
+      s.comments.activeComment = form;
+      setThread(s.comments, [{ comment: comment('c2', other), replies: [{ comment: reply }] }]);
+    });
+    await assert.rejects(signin(other), 'the edit of a reply');
+
+    waitingFor(comment('c1', author));
+    await assert.rejects(signin(other));
+    await signin(author);
+    assert.equal(shown(), 'troll');
+    assert.deepEqual(state.comments.activeComment, form);
+    sent.length = 0;
+    close();
+    showKeptBack();
+    await settled();
+    assert.ok(!sent.includes('GET /auth/status'), 'nobody was kept back from the author');
   });
 
   it('changes even when the comments cannot be loaded again', async (t) => {

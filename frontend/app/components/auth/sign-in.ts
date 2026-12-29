@@ -65,7 +65,10 @@ export function mountSignIn(root: HTMLElement) {
   // opening, and nothing stores it. The token step reads the choice from the token instead
   let stay = false;
   let destroyed = false;
-  const byEmail = createEmailSignin(signin);
+  const byEmail = createEmailSignin(signin, (e) => {
+    reason = e;
+    render();
+  });
 
   root.className = 'auth';
   const toggle = buttonElement({ className: 'auth-button' });
@@ -222,7 +225,7 @@ export function mountSignIn(root: HTMLElement) {
             // of a provider's button pressed meanwhile
             reason = null;
           } else {
-            signin(await anonymousSignin(name, stay));
+            await signin(await anonymousSignin(name, stay));
           }
         });
       },
@@ -439,7 +442,7 @@ export function mountSignIn(root: HTMLElement) {
       if (user === null) {
         return;
       }
-      signin(user);
+      await signin(user);
     } catch (e) {
       refuseProvider(e);
     }
