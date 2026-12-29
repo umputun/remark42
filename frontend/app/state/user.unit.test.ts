@@ -525,4 +525,27 @@ describe('the users a reader hides', () => {
     changed({ key: null });
     assert.deepEqual(state.hiddenUsers, {});
   });
+
+  it('are followed in the comments once an open edit of a held comment is closed', async () => {
+    let changed: (event: { key: string | null }) => void = () => assert.fail('nobody listens');
+    Object.assign(window, { addEventListener: (_: string, listener: typeof changed) => (changed = listener) });
+    followHiddenUsersAcrossFrames();
+    const loads = () => sent.filter((request) => request === 'GET /find').length;
+
+    for (const pendingApproval of [true, false]) {
+      answers['/find'] = {
+        comments: [{ comment: { ...comment('c1', person('troll')), pendingApproval } }],
+        info: { url: '', count: 1 },
+      };
+      await fetchComments();
+      setCommentMode({ id: 'c1', state: CommentMode.Edit });
+      sent.length = 0;
+      changed({ key: LS_HIDDEN_USERS_KEY });
+      await settled();
+      assert.equal(loads(), pendingApproval ? 0 : 1, `held: ${pendingApproval}`);
+      setCommentMode({ id: 'c1', state: CommentMode.None });
+      await settled();
+      assert.equal(loads(), 1, `held: ${pendingApproval}, after the edit`);
+    }
+  });
 });

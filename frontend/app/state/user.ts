@@ -314,9 +314,12 @@ export function followHiddenUsersAcrossFrames(): void {
       return;
     }
     fetchHiddenUsers();
-    reloadComments().catch((e: unknown) => {
-      console.error('Remark42: failed to reload comments', e);
-    });
+    // once the session has ended, a comment held for a moderator is missing from what is loaded, and its edit goes with it
+    if (openEdit && state.comments.allComments[openEdit.id]?.pendingApproval) {
+      reloadWaits = true;
+      return;
+    }
+    reloadForReader();
   });
 }
 
