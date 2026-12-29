@@ -804,6 +804,54 @@ func TestAuth_EditOutlivesASignInWithAnotherAccount(t *testing.T) {
 	waitVisible(t, comment(frame, posted))
 }
 
+func TestAuth_ShowMoreKeepsTheEditOfAHeldComment(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("heldedit"))
+	held, edited := "held "+runID, "edited "+runID
+	postCommentMatching(t, frame, held+" [a link](https://example.com)", held)
+	resp, err := page.ExpectResponse("**/api/v1/find**", func() error {
+		reload(t, page)
+		return nil
+	})
+	require.NoError(t, err)
+	var tree struct {
+		Comments json.RawMessage `json:"comments"`
+		Info     map[string]any  `json:"info"`
+	}
+	require.NoError(t, resp.JSON(&tree))
+	tree.Info["count_left"] = 1
+	unfinished, err := json.Marshal(map[string]any{"comments": tree.Comments, "info": tree.Info})
+	require.NoError(t, err)
+	var asGuest atomic.Bool
+	require.NoError(t, page.Route("**/api/v1/find**", func(route playwright.Route) {
+		if asGuest.Load() {
+			fulfillJSON(t, route, http.StatusOK, `{"comments":[],"info":{"url":"","count":1,"count_left":1}}`)
+			return
+		}
+		fulfillJSON(t, route, http.StatusOK, string(unfinished))
+	}))
+	frame = reload(t, page)
+	require.NoError(t, actions(frame, held).Locator(`button:has-text("Edit")`).Click())
+	text := replyForm(t, frame).Locator("textarea").First()
+	require.NoError(t, text.Fill(edited))
+
+	asGuest.Store(true)
+	more := frame.GetByRole(*playwright.AriaRoleButton, playwright.FrameLocatorGetByRoleOptions{Name: "Show more"})
+	_, err = page.ExpectResponse("**/api/v1/find**", func() error { return more.Click() })
+	require.NoError(t, err)
+	eventually(t, waitTimeout, "Show more is still loading", func() bool {
+		disabled, err := more.GetAttribute("aria-disabled")
+		return err == nil && disabled != "true"
+	})
+	waitValue(t, text, edited, "the text of the edit")
+
+	require.NoError(t, actions(frame, held).Locator(`button:has-text("Cancel")`).Click())
+	waitHidden(t, comment(frame, held), "the comments were not loaded again after the edit")
+}
+
 func TestAuth_FoldingAnEditShowsWhoIsSignedIn(t *testing.T) {
 	t.Parallel()
 

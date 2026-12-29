@@ -86,6 +86,7 @@ function setup() {
   let drawn = 0;
   /** the orders the thread was shown in after the first one */
   const shown: Sorting[] = [];
+  let editing = false;
   const loading = createThreadLoading({
     getPostComments: request.fn,
     pageSize: 100,
@@ -95,7 +96,11 @@ function setup() {
       drawn++;
     },
     onSortShown: (sort) => shown.push(sort),
+    isEditing: () => editing,
   });
+  const edit = (open: boolean) => {
+    editing = open;
+  };
   const comments = () => state.comments;
   /** how many times the widget was drawn since the last call */
   const draws = () => {
@@ -118,7 +123,7 @@ function setup() {
     return loading.fetchComments();
   };
 
-  return { state, request, loading, comments, hide, sortBy, draws, shown };
+  return { state, request, loading, comments, hide, sortBy, draws, shown, edit };
 }
 
 describe('a load the reader got ahead of', () => {
@@ -673,6 +678,130 @@ describe('a thread loaded in pages', () => {
 
     assert.deepEqual(request.last(), ['-active', { limit: 0 }]);
     assert.deepEqual(comments().topComments, ['c3', 'c1', 'c2', 'c4']);
+  });
+
+  it('puts the reloads of an open edit off until it is closed, and makes them as one', async () => {
+    const start = async () => {
+      const s = setup();
+      s.request.resolveOnce(tree([node('c1'), node('held')], { count_left: 2, last_comment: 'held', count: 4 }));
+      await s.loading.fetchComments();
+      s.edit(true);
+      return s;
+    };
+    const closed = async ({ request, loading, comments, edit }: Awaited<ReturnType<typeof start>>, limit: number) => {
+      assert.deepEqual(comments().topComments.slice(0, 2), ['c1', 'held'], 'the thread during the edit');
+      const { length } = request.calls;
+      await loading.reloadAfterEdit();
+      assert.equal(request.calls.length, length, 'a reload during the edit');
+      edit(false);
+      request.resolveOnce(tree([node('c1'), node('c5')], { count: 2 }));
+      await loading.reloadAfterEdit();
+      assert.deepEqual(request.calls.slice(length), [['-active', { limit }]]);
+      assert.deepEqual(comments().topComments, ['c1', 'c5']);
+      await loading.reloadAfterEdit();
+      assert.equal(request.calls.length, length + 1, 'nothing is left to wait');
+    };
+
+    const reloaded = await start();
+    assert.equal(await reloaded.loading.reloadComments(), null);
+    await closed(reloaded, 100);
+
+    const fromTheTop = await start();
+    await fromTheTop.loading.reloadComments();
+    fromTheTop.request.resolveOnce(tree([node('c1')], { count_left: 1, last_comment: 'c1' }));
+    assert.equal(await fromTheTop.loading.loadMoreComments(), false, 'the page added nothing');
+    await fromTheTop.loading.reloadComments();
+    await closed(fromTheTop, 102);
+
+    const oneMissed = await start();
+    oneMissed.request.resolveOnce(tree([node('c4')], { count_left: 0, last_comment: 'c4', count: 5 }));
+    assert.equal(await oneMissed.loading.loadMoreComments(), true);
+    assert.deepEqual(oneMissed.comments().topComments, ['c1', 'held', 'c4']);
+    await closed(oneMissed, 0);
+  });
+
+  it('keeps the thread for an edit opened while a reload is on its way', async () => {
+    const { request, loading, comments, edit } = setup();
+    request.resolveOnce(tree([node('c1'), node('held')]));
+    await loading.fetchComments();
+    const answer = deferred<Tree>();
+    request.returnOnce(answer.promise);
+    const reload = loading.reloadComments();
+    edit(true);
+    answer.resolve(tree([node('c1')]));
+    assert.equal(await reload, null);
+    assert.deepEqual(comments().topComments, ['c1', 'held']);
+
+    edit(false);
+    const again = deferred<Tree>();
+    request.returnOnce(again.promise);
+    const afterEdit = loading.reloadAfterEdit();
+    await until(() => request.calls.length === 3, 'the reload after the edit');
+    edit(true);
+    again.resolve(tree([node('c1')]));
+    assert.equal(await afterEdit, null);
+    assert.deepEqual(comments().topComments, ['c1', 'held'], 'the thread during the second edit');
+
+    edit(false);
+    const last = tree([node('c1')]);
+    request.resolveOnce(last);
+    assert.equal(await loading.reloadAfterEdit(), last);
+    assert.deepEqual(comments().topComments, ['c1']);
+  });
+
+  it('makes a reload put off once a request made before it has answered', async () => {
+    const { request, loading, comments, edit, sortBy } = setup();
+    request.resolveOnce(tree([node('c1')]));
+    await loading.fetchComments();
+    edit(true);
+    const answer = deferred<Tree>();
+    request.returnOnce(answer.promise);
+    const sorted = sortBy('+time');
+    await loading.reloadComments();
+    edit(false);
+    const reloads = Promise.all([loading.reloadAfterEdit(), loading.reloadAfterEdit()]);
+    answer.resolve(tree([node('c1')]));
+    await sorted;
+    request.resolveOnce(tree([node('c1'), node('held')]));
+    await reloads;
+    assert.deepEqual(comments().topComments, ['c1', 'held']);
+    assert.equal(request.calls.length, 3);
+  });
+
+  it('reloads during an edit when the session is known to be live, or the reader changes the order', async () => {
+    const { request, loading, comments, edit, sortBy } = setup();
+    request.resolveOnce(tree([node('c1')]));
+    await loading.fetchComments();
+    edit(true);
+    request.resolveOnce(tree([node('c1'), node('c2')]));
+    await loading.reloadComments({ whileEditing: true });
+    assert.deepEqual(comments().topComments, ['c1', 'c2']);
+    await loading.reloadComments();
+    request.resolveOnce(tree([node('c2'), node('c1')]));
+    await sortBy('+time');
+    assert.deepEqual(comments().topComments, ['c2', 'c1']);
+
+    edit(false);
+    await loading.reloadAfterEdit();
+    assert.equal(request.calls.length, 3, 'the change of order brought what the reload waited for');
+  });
+
+  it('makes a reload that waited for an edit once a change of order that closed it fails', async () => {
+    const { request, loading, comments, edit, sortBy } = setup();
+    request.resolveOnce(tree([node('c1')]));
+    await loading.fetchComments();
+    edit(true);
+    await loading.reloadComments();
+    const answer = deferred<Tree>();
+    request.returnOnce(answer.promise);
+    const sorted = sortBy('+time');
+    edit(false);
+    const reload = loading.reloadAfterEdit();
+    request.resolveOnce(tree([node('c1'), node('c2')]));
+    answer.reject(new Error('no answer'));
+    await assert.rejects(sorted);
+    await reload;
+    assert.deepEqual(comments().topComments, ['c1', 'c2']);
   });
 
   it('adds a page that holds only threads of hidden users, each comment marked', async () => {

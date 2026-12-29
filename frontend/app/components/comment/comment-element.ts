@@ -14,6 +14,7 @@ import { type Comment as CommentData, CommentMode, type PostInfo, type User } fr
 import * as comments from '../../state/comments.ts';
 import { state } from '../../state/state.ts';
 import { setCollapse } from '../../state/thread.ts';
+import { editOpened } from '../../state/open-edit.ts';
 import * as users from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { type CommentFormProps, mountCommentForm } from '../comment-form/comment-form-element.ts';
@@ -123,7 +124,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   const form = optionalPart(
     (node) => {
       const part = mountCommentForm(node, formProps(), formHandlers());
-      const editGone = opened?.mode === CommentMode.Edit ? users.editOpened(props.data.id) : undefined;
+      const editGone = opened?.mode === CommentMode.Edit ? editOpened(props.data.id) : undefined;
       return {
         update: part.update,
         destroy() {

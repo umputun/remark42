@@ -4,16 +4,17 @@ import { beforeEach, describe, it } from 'node:test';
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
 import { addComment } from '../common/api.ts';
-import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
+import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY, LS_LAST_VISIT_KEY } from '../common/constants.ts';
 import { type Comment, CommentMode, type User } from '../common/types.ts';
 import { type RequestError, USER_MISMATCH } from '../utils/errorUtils.ts';
 import { fetchComments, setCommentMode, updateComment } from './comments.ts';
 import { setThread } from './comments-data.ts';
+import { editOpened } from './open-edit.ts';
 import { change, createState, setRedraw, state } from './state.ts';
 import { isThreadCollapsed, setCollapse } from './thread.ts';
+import { startVisit } from './visits.ts';
 import {
   blockUser,
-  editOpened,
   fetchBlockedUsers,
   fetchHiddenUsers,
   fetchUser,
@@ -526,26 +527,45 @@ describe('the users a reader hides', () => {
     assert.deepEqual(state.hiddenUsers, {});
   });
 
-  it('are followed in the comments once an open edit of a held comment is closed', async () => {
+  it('are marked at once and loaded again once an open edit is closed', async () => {
     let changed: (event: { key: string | null }) => void = () => assert.fail('nobody listens');
     Object.assign(window, { addEventListener: (_: string, listener: typeof changed) => (changed = listener) });
     followHiddenUsersAcrossFrames();
+    followReaderAcrossFrames();
+    startVisit();
     const loads = () => sent.filter((request) => request === 'GET /find').length;
+    const author = person('troll');
+    const info = { url: '', count: 2, last_time: '' };
+    answers['/find'] = {
+      comments: [{ comment: comment('c1', author) }, { comment: comment('c2', person('other')) }],
+      info,
+    };
 
-    for (const pendingApproval of [true, false]) {
-      answers['/find'] = {
-        comments: [{ comment: { ...comment('c1', person('troll')), pendingApproval } }],
-        info: { url: '', count: 1 },
-      };
-      await fetchComments();
+    for (const kept of [false, true]) {
+      localStorage.removeItem(LS_HIDDEN_USERS_KEY);
+      fetchHiddenUsers();
+      Object.assign(answers, { '/auth/status': { status: 'logged in' }, '/user': author });
+      await signin(author);
+      await settled();
       setCommentMode({ id: 'c1', state: CommentMode.Edit });
+      if (kept) {
+        answers['/user'] = person('other');
+        listener({ data: 'signin' } as MessageEvent);
+        await settled();
+        answers['/auth/status'] = { status: 'not logged in' };
+      }
       sent.length = 0;
+      info.last_time = `2026-12-29T10:00:0${Number(kept)}Z`;
+      localStorage.setItem(LS_HIDDEN_USERS_KEY, JSON.stringify({ other: person('other') }));
       changed({ key: LS_HIDDEN_USERS_KEY });
       await settled();
-      assert.equal(loads(), pendingApproval ? 0 : 1, `held: ${pendingApproval}`);
+      assert.deepEqual(loaded((c) => c.hidden), ['c2']);
+      assert.equal(loads(), 0, `another reader kept back: ${kept}`);
       setCommentMode({ id: 'c1', state: CommentMode.None });
       await settled();
-      assert.equal(loads(), 1, `held: ${pendingApproval}, after the edit`);
+      await settled();
+      assert.equal(loads(), 1, `another reader kept back: ${kept}, after the edit`);
+      assert.ok(localStorage.getItem(LS_LAST_VISIT_KEY)?.includes(info.last_time), 'the visit');
     }
   });
 });
