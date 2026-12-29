@@ -25,7 +25,7 @@ type Notifier interface {
 }
 ```
 
-`notify.Send` passes the destination to the first notifier whose scheme matches the scheme of the destination, compared case-insensitively, and returns its error; the other notifiers are not tried. A notifier with the `http` scheme also takes `https` destinations. A notifier whose `Schema()` is empty takes every destination that no other notifier matches, one without a scheme included; the first such notifier is used. With no match, `notify.Send` returns an `unsupported destination schema: <scheme>` error. Example on how to use it:
+`notify.Send` passes the destination to the first notifier whose scheme matches the scheme of the destination, compared case-insensitively, and returns its error; the other notifiers are not tried. A notifier with the `http` scheme also takes `https` destinations. A notifier whose `Schema()` is empty takes every destination that no other notifier matches, one without a scheme included; the first such notifier is used. With no match, `notify.Send` returns an `unsupported destination schema: <scheme>` error, or `unsupported destination schema: no scheme in destination` when the destination has no scheme. Example on how to use it:
 
 ```go
 package main
@@ -61,7 +61,21 @@ A runnable version of the same flow, sending to a local test server instead of a
 
 `mailto:` [scheme](https://datatracker.ietf.org/doc/html/rfc6068) is supported. The `subject`, `from` and `unsubscribeLink` query parameters are used; `unsubscribeLink` adds one-click `List-Unsubscribe` headers. Other parameters, such as `cc` and `body`, are ignored. The `from` parameter is required: without it, `Send` returns an error and sends nothing.
 
-**Note:** Query parameter values must be URL-encoded. In particular, email addresses containing `+` (e.g. `noreply+tag@example.com`) must use `%2B`, otherwise `+` is interpreted as a space. Use `url.QueryEscape` for all parameter values. Percent-encoded recipients before `?` are decoded, as RFC 6068 has it, so `a%2Btag@example.org` and `a+tag@example.org` reach the same address. A recipient that does not decode to one plain address, such as one with an encoded comma or an encoded quoted local part, is an error, and one that is not valid percent-encoding, such as `user%host@example.org`, is used as written.
+`Mailto` makes such a destination from its parts and escapes them, so a program that has the recipient and the subject at hand has nothing to encode:
+
+```go
+destination, err := notify.Mailto{
+	To:      []string{"John Wayne <john+news@example.org>"}, // each entry is one address, with or without a name
+	From:    "Notifier <notify+news@example.org>",
+	Subject: "50% off & more",
+}.Destination()
+if err != nil {
+	return err // To or From is empty, a recipient is not one plain address, or its name has "?", "#" or a control character
+}
+err = notify.Send(ctx, notifiers, destination, "Hello, World!")
+```
+
+A destination written by hand, in a configuration file for example, needs its query parameter values URL-encoded. In particular, a `+` in an email address (e.g. `noreply+tag@example.com`) has to be `%2B`, otherwise it is read as a space. Percent-encoded recipients before `?` are decoded, as RFC 6068 has it, so `a%2Btag@example.org` and `a+tag@example.org` reach the same address. A recipient that does not decode to one plain address, such as one with an encoded comma or an encoded quoted local part, is an error, and one that is not valid percent-encoding, such as `user%host@example.org`, is used as written.
 
 Examples:
 
@@ -151,13 +165,13 @@ func main() {
 
 `NewTelegram` calls the `getMe` method of the API to learn the bot's name, so it fails without network access or with a bad token, within 30 seconds at most. `APIURL` points the client at a proxy or a test double instead of the public API; it must be an `http` or `https` URL with a host and without userinfo, a query or a fragment. Redirects from the API are refused, as every request URL carries the bot token.
 
-Each call to the Telegram API is tried up to three times, 250 milliseconds apart, when the API answers with status 429 or the TCP connection to it can't be opened, as when it is refused or the name does not resolve. A method that only reads, one whose name starts with `get` such as `getMe` and `getUpdates`, is also tried again after any other transport failure, including a timeout and one while the answer is read, and after a 5xx answer. Anything else is returned at once, so a message that may have reached Telegram, as after a timeout or a 5xx answer, is not sent twice. A failed connection through a proxy, or one that takes longer than `Timeout`, counts as such a case and is not tried again. An answer whose JSON decodes in full counts as a success even when the connection breaks after it, before the body ends. `Request` sends a body as JSON in a `POST`. Without a body, a `get` method goes as `GET` and any other method as a `POST` with its parameters in the query, because net/http itself sends a `GET` again when a reused connection closes before the answer arrives.
+Each call to the Telegram API is tried up to three times, 250 milliseconds apart, when the API answers with status 429 or the TCP connection to it can't be opened, as when it is refused or the name does not resolve. A method that only reads, one whose name starts with `get` such as `getMe` and `getUpdates`, is also tried again after any other transport failure, including a timeout and one while the answer is read, and after a 5xx answer. Anything else is returned at once, so a message that may have reached Telegram, as after a timeout or a 5xx answer, is not sent twice. A failed connection through a proxy, or one that takes longer than `Timeout`, counts as such a case and is not tried again. For an answer with status 200, `Request` returns successfully as soon as it decodes the JSON, without waiting for the end of the body. `Request` sends a body as JSON in a `POST`. Without a body, a `get` method goes as `GET` and any other method as a `POST` with its parameters in the query, because net/http itself sends a `GET` again when a reused connection closes before the answer arrives.
 
 Text over 4096 characters after entity parsing is rejected by Telegram; split it before calling `Send`.
 
 #### HTML Formatting
 
-parseMode `HTML` supports [limited set of tags](https://core.telegram.org/bots/api#html-style), so the package provides the `TelegramSupportedHTML` function, which strips all unsupported tags and replaces `h1-h3` with `<b>` and `h4-h6` with `<i><b>` to preserve formatting. The end of a paragraph or a list item and a line break become a newline, unless the HTML already has one there, and trailing newlines are removed.
+parseMode `HTML` supports [limited set of tags](https://core.telegram.org/bots/api#html-style), so the package provides the `TelegramSupportedHTML` function, which strips all unsupported tags and replaces `h1-h3` with `<b>`, `h4-h6` with `<i><b>` and `<span class="tg-spoiler">` with `<tg-spoiler>` to preserve formatting. The end of a paragraph or a list item and a line break become a newline, unless the HTML already has one there, and trailing newlines are removed.
 
 If you want to post text into HTML tag like `<a>text</a>`, you can use `EscapeTelegramText` method to escape it (by replacing symbols `&`, `<`, `>` with `&amp;`, `&lt;`, `&gt;`).
 
@@ -171,11 +185,11 @@ Normal flow is following:
 3. user clicks on the link `https://t.me/<BOT_USERNAME>/?start=<TOKEN>`
 4. you call `CheckToken` to verify that the user clicked the link, and if so you will receive user's UserID
 
-Alternative flow is the same, but instead of running the `Run` goroutine, you set up process update flow separately (to use with [auth](https://github.com/go-pkgz/auth/blob/master/provider/telegram.go) as well, for example) and run `ProcessUpdate` when update is received. Example of such a setup can be seen [in Remark42](https://github.com/umputun/remark42/blob/c027dcd/backend/app/providers/telegram.go).
+Alternative flow is the same, but instead of running the `Run` goroutine, you set up process update flow separately (to use with [auth](https://github.com/go-pkgz/auth/blob/master/provider/telegram.go) as well, for example) and run `ProcessUpdate` with the answer of `getUpdates` when it is received. Example of such a setup can be seen [in Remark42](https://github.com/umputun/remark42/blob/c027dcd/backend/app/providers/telegram.go).
 
 ### Slack
 
-`slack:` scheme akin to `mailto:` is supported. The `title`, `titleLink` and `attachmentText` query parameters add a [text attachment](https://api.slack.com/reference/messaging/attachments) when `title` or `attachmentText` is set; `titleLink` makes the title a link. A destination that is a Slack ID, an upper-case `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits, is used as it is; anything else is a channel name, looked up with `conversations.list` on every `Send`. The lookup needs the `channels:read` scope and finds public channels only. Examples:
+`slack:` scheme akin to `mailto:` is supported. The `title`, `titleLink` and `attachmentText` query parameters add a [text attachment](https://docs.slack.dev/legacy/legacy-messaging/legacy-secondary-message-attachments/) when `title` or `attachmentText` is set; `titleLink` makes the title a link. A destination that is a Slack ID, an upper-case `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits, is used as it is; anything else is a channel name, looked up with `conversations.list` on every `Send`. The lookup needs the `channels:read` scope and finds public channels only. Examples:
 
 - `slack:channel`
 - `slack:channelID`

@@ -853,5 +853,6 @@ func TestPanicLog_LeavesStackTraceAlone(t *testing.T) {
 	// a module path holds a run the mask would take for an address
 	const stack = "goroutine 1 [running]:\n/go/pkg/mod/github.com/foo/bar@v1.2.3/x.go:12 +0x1d"
 	panicLog{l: l}.Logf(stack)
-	assert.Equal(t, []string{stack}, lines)
+	panicLog{l: l}.Logf("%s", []byte(stack))
+	assert.Equal(t, []string{stack, stack}, lines, "as a bare string and as an argument")
 }

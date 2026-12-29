@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	neturl "net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,14 +63,6 @@ type Telegram struct {
 type telegramMsg struct {
 	Text      string `json:"text"`
 	ParseMode string `json:"parse_mode,omitempty"`
-}
-
-type tgAuthRequest struct {
-	confirmed  bool // whether login request has been confirmed and user info set
-	expires    time.Time
-	telegramID string
-	user       string
-	site       string
 }
 
 // TelegramBotInfo structure contains information about telegram bot, which is used from whole telegram API response
@@ -152,7 +146,8 @@ func (t *Telegram) Send(ctx context.Context, destination, text string) error {
 }
 
 // TelegramSupportedHTML returns HTML with only tags allowed in Telegram HTML message payload, also trims ending newlines.
-// The end of a paragraph or a list item and a line break become a newline, h1-h3 become <b> and h4-h6 become <i><b>.
+// The end of a paragraph or a list item and a line break become a newline, h1-h3 become <b>, h4-h6 become <i><b> and
+// <span class="tg-spoiler"> becomes <tg-spoiler>.
 //
 // https://core.telegram.org/bots/api#html-style, https://core.telegram.org/api/entities#allowed-entities
 func TelegramSupportedHTML(htmlText string) string {
@@ -162,6 +157,7 @@ func TelegramSupportedHTML(htmlText string) string {
 	p.AllowAttrs("href").OnElements("a")
 	p.AllowAttrs("class").OnElements("code")
 	p.AllowAttrs("title").OnElements("tg-spoiler")
+	p.AllowNoAttrs().OnElements("tg-spoiler")
 	p.AllowAttrs("emoji-id").OnElements("tg-emoji")
 	p.AllowAttrs("language").OnElements("pre")
 	return strings.TrimRight(p.Sanitize(adjustedHTMLText), "\n")
@@ -193,11 +189,22 @@ func adjustHTMLTags(htmlText string) string {
 	buff := strings.Builder{}
 	tokenizer := html.NewTokenizer(strings.NewReader(htmlText))
 	newlinePending := false // a block ended, the next text or opening tag starts on a new line
+	var spans []string      // names of the tags for the open spans, tg-spoiler or span
 	for {
 		if tokenizer.Next() == html.ErrorToken {
 			return buff.String()
 		}
 		token := tokenizer.Token()
+		// the sanitizer can't keep <span class="tg-spoiler"> and drop other spans, so use the other tag of telegram for it
+		if token.Data == "span" && token.Type == html.StartTagToken {
+			if slices.Contains(token.Attr, html.Attribute{Key: "class", Val: "tg-spoiler"}) {
+				token = html.Token{Type: html.StartTagToken, Data: "tg-spoiler"}
+			}
+			spans = append(spans, token.Data)
+		}
+		if token.Data == "span" && token.Type == html.EndTagToken && len(spans) > 0 {
+			token.Data, spans = spans[len(spans)-1], spans[:len(spans)-1]
+		}
 		switch token.Type {
 		case html.TextToken:
 			// the tokenizer has already turned "\r\n" into "\n"
@@ -238,160 +245,9 @@ func telegramTag(token html.Token) string {
 	}
 }
 
-// TelegramUpdate contains update information, which is used from whole telegram API response.
-// A chat ID can need more than 32 bits, so on a 32-bit platform, where int has 32, decoding an update with
-// such an ID into this type fails. The client decodes updates into its own type with a 64-bit ID.
-type TelegramUpdate struct {
-	Result []struct {
-		UpdateID int `json:"update_id"`
-		Message  struct {
-			Chat struct {
-				ID   int    `json:"id"`
-				Name string `json:"first_name"`
-				Type string `json:"type"`
-			} `json:"chat"`
-			Text string `json:"text"`
-		} `json:"message"`
-	} `json:"result"`
-}
-
-// telegramUpdate is TelegramUpdate with the chat ID held in an int64, which fits every ID on every platform
-type telegramUpdate struct {
-	Result []struct {
-		UpdateID int `json:"update_id"`
-		Message  struct {
-			Chat struct {
-				ID   int64  `json:"id"`
-				Name string `json:"first_name"`
-				Type string `json:"type"`
-			} `json:"chat"`
-			Text string `json:"text"`
-		} `json:"message"`
-	} `json:"result"`
-}
-
 // GetBotUsername returns bot username
 func (t *Telegram) GetBotUsername() string {
 	return t.username
-}
-
-// AddToken adds token
-func (t *Telegram) AddToken(token, user, site string, expires time.Time) {
-	t.requests.Lock()
-	t.requests.data[token] = tgAuthRequest{
-		expires: expires,
-		user:    user,
-		site:    site,
-	}
-	t.requests.Unlock()
-}
-
-// CheckToken returns the Telegram chat ID and the site of a confirmed token, and consumes it;
-// otherwise it returns an error
-func (t *Telegram) CheckToken(token, user string) (telegram, site string, err error) {
-	// lookup and consumption are a single transaction, so the one-time token can't be used twice
-	t.requests.Lock()
-	defer t.requests.Unlock()
-
-	authRequest, ok := t.requests.data[token]
-	if !ok {
-		return "", "", errors.New("request is not found")
-	}
-
-	if time.Now().After(authRequest.expires) {
-		delete(t.requests.data, token)
-		return "", "", errors.New("request expired")
-	}
-
-	if !authRequest.confirmed {
-		return "", "", errors.New("request is not verified yet")
-	}
-
-	if authRequest.user != user {
-		return "", "", errors.New("user does not match original requester")
-	}
-
-	delete(t.requests.data, token)
-
-	return authRequest.telegramID, authRequest.site, nil
-}
-
-// Run starts processing login requests sent in Telegram, required for users to subscribe through the bot;
-// not needed for Send. Blocks caller
-func (t *Telegram) Run(ctx context.Context) {
-	t.updates.Lock()
-	if t.updates.running {
-		t.updates.Unlock()
-		log.Print("[WARN] telegram updates processing is already running, ignoring the call")
-		return
-	}
-	t.updates.running = true
-	t.updates.Unlock()
-
-	defer func() {
-		t.updates.Lock()
-		t.updates.running = false
-		t.updates.Unlock()
-	}()
-
-	processUpdatedTicker := time.NewTicker(t.apiPollInterval)
-	cleanupTicker := time.NewTicker(t.expiredCleanupInterval)
-
-	for {
-		select {
-		case <-ctx.Done():
-			processUpdatedTicker.Stop()
-			cleanupTicker.Stop()
-			return
-		case <-processUpdatedTicker.C:
-			updates, err := t.getUpdates(ctx)
-			if err != nil {
-				log.Printf("[WARN] Error while getting telegram updates: %v", err)
-				continue
-			}
-			t.processUpdates(ctx, updates)
-		case <-cleanupTicker.C:
-			now := time.Now()
-			t.requests.Lock()
-			for key, req := range t.requests.data {
-				if now.After(req.expires) {
-					delete(t.requests.data, key)
-				}
-			}
-			t.requests.Unlock()
-		}
-	}
-}
-
-// ProcessUpdate is alternative to Run, it processes provided plain text update from Telegram
-// so that caller could get updates and send it not only there but to multiple sources
-func (t *Telegram) ProcessUpdate(ctx context.Context, textUpdate string) error {
-	// read lock is held for the whole call, so Run can't start in the middle of it,
-	// while parallel ProcessUpdate calls are still allowed
-	t.updates.RLock()
-	defer t.updates.RUnlock()
-
-	if t.updates.running {
-		return errors.New("the Run goroutine should not be used with ProcessUpdate")
-	}
-	defer func() {
-		// as Run goroutine is not running, clean up old requests on each update
-		// even if we hit json decode error
-		now := time.Now()
-		t.requests.Lock()
-		for key, req := range t.requests.data {
-			if now.After(req.expires) {
-				delete(t.requests.data, key)
-			}
-		}
-		t.requests.Unlock()
-	}()
-	var updates telegramUpdate
-	if err := json.Unmarshal([]byte(textUpdate), &updates); err != nil {
-		return fmt.Errorf("failed to decode provided telegram update: %w", err)
-	}
-	t.processUpdates(ctx, &updates)
-	return nil
 }
 
 // Schema returns the scheme supported by this client, without the colon
@@ -406,13 +262,9 @@ func (t *Telegram) String() string {
 // parses "telegram:" in a manner "mailto:" URL is parsed url and returns chatID and parseMode.
 // if chatID is channel name and not a numerical ID, `@` will be	added to it
 func (t *Telegram) parseDestination(destination string) (chatID, parseMode string, err error) {
-	// parse URL
-	u, err := neturl.Parse(destination)
+	u, err := destinationURL(destination, t.Schema())
 	if err != nil {
 		return "", "", err
-	}
-	if u.Scheme != "telegram" {
-		return "", "", fmt.Errorf("unsupported scheme %s, should be telegram", u.Scheme)
 	}
 
 	chatID = u.Opaque
@@ -430,80 +282,6 @@ func (t *Telegram) parseDestination(destination string) (chatID, parseMode strin
 	}
 
 	return chatID, parseMode, nil
-}
-
-// getUpdates fetches incoming updates
-func (t *Telegram) getUpdates(ctx context.Context) (*telegramUpdate, error) {
-	url := `getUpdates?allowed_updates=["message"]`
-	if t.updateOffset != 0 {
-		url += fmt.Sprintf("&offset=%d", t.updateOffset)
-	}
-
-	var result telegramUpdate
-
-	err := t.Request(ctx, url, nil, &result)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch updates: %w", err)
-	}
-
-	for _, u := range result.Result {
-		if u.UpdateID >= t.updateOffset {
-			t.updateOffset = u.UpdateID + 1
-		}
-	}
-
-	return &result, nil
-}
-
-// processUpdates processes a batch of updates from telegram servers
-func (t *Telegram) processUpdates(ctx context.Context, updates *telegramUpdate) {
-	for _, update := range updates.Result {
-		if update.Message.Chat.Type != "private" {
-			continue
-		}
-
-		if !strings.HasPrefix(update.Message.Text, "/start ") {
-			continue
-		}
-
-		token := strings.TrimPrefix(update.Message.Text, "/start ")
-
-		// confirmation is a single transaction, otherwise a request consumed by CheckToken
-		// in the middle of it would be restored from the stale copy
-		t.requests.Lock()
-		authRequest, ok := t.requests.data[token]
-		if ok && time.Now().After(authRequest.expires) { // CheckToken would refuse it, so it is answered as missing
-			delete(t.requests.data, token)
-			ok = false
-		}
-		if ok {
-			authRequest.confirmed = true
-			authRequest.telegramID = strconv.FormatInt(update.Message.Chat.ID, 10)
-			t.requests.data[token] = authRequest
-		}
-		t.requests.Unlock()
-
-		if !ok { // no such token, or it expired
-			if t.ErrorMsg != "" {
-				if err := t.sendText(ctx, update.Message.Chat.ID, t.ErrorMsg); err != nil {
-					log.Printf("[WARN] failed to notify telegram peer: %v", err)
-				}
-			}
-			continue
-		}
-
-		if err := t.sendText(ctx, update.Message.Chat.ID, t.SuccessMsg); err != nil {
-			log.Printf("[ERROR] failed to notify telegram peer: %v", err)
-		}
-	}
-}
-
-// sendText sends a plain text message to telegram peer
-// It is a POST, as in Send: net/http itself sends a GET again when a reused connection closes without
-// an answer, and a repeated sendMessage delivers the message twice.
-func (t *Telegram) sendText(ctx context.Context, recipientID int64, msg string) error {
-	b, _ := json.Marshal(telegramMsg{Text: msg}) // a struct of strings always marshals
-	return t.Request(ctx, fmt.Sprintf("sendMessage?chat_id=%d", recipientID), b, &struct{}{})
 }
 
 // botInfo returns info about configured bot
@@ -580,8 +358,8 @@ var errTelegramRedirect = errors.New("refusing to follow a telegram api redirect
 // twice. A failed connection through a proxy, or one cut short by Timeout, is not told apart from such
 // a case.
 //
-// An answer whose JSON decodes in full is a success even when the connection breaks after it, before
-// the body ends.
+// For an answer with status 200, it returns successfully as soon as it decodes the JSON, without
+// waiting for the end of the body.
 func (t *Telegram) Request(ctx context.Context, method string, b []byte, data any) error {
 	methodName, _, _ := strings.Cut(method, "?")
 	// telegram method names are case-insensitive, and the read-only ones are named get...
@@ -639,19 +417,31 @@ func (t *Telegram) Request(ctx context.Context, method string, b []byte, data an
 			return t.redactToken(t.parseError(resp.Body, resp.StatusCode))
 		}
 
-		// read in full before decoding, so a read failure is told apart from JSON that is not valid, which
-		// another attempt would not change; an answer that decodes is a success even if reading the rest
-		// of the body failed
-		body, readErr := io.ReadAll(resp.Body)
-		if err = json.NewDecoder(bytes.NewReader(body)).Decode(data); err == nil {
+		// a read failure is told apart from JSON that is not valid, which another attempt would not change
+		body := &readErrKeeper{r: resp.Body}
+		if err = json.NewDecoder(body).Decode(data); err == nil {
 			return nil
 		}
-		if readErr != nil {
+		if body.err != nil {
 			retry = readOnly
-			return fmt.Errorf("failed to decode json response: %w", readErr)
+			return fmt.Errorf("failed to decode json response: %w", t.redactToken(body.err))
 		}
-		return fmt.Errorf("failed to decode json response: %w", err)
+		return fmt.Errorf("failed to decode json response: %w", t.redactToken(err))
 	})
+}
+
+// readErrKeeper keeps the error that ended the reading of r, unless it is the regular io.EOF
+type readErrKeeper struct {
+	r   io.Reader
+	err error
+}
+
+func (k *readErrKeeper) Read(p []byte) (n int, err error) {
+	n, err = k.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		k.err = err
+	}
+	return n, err
 }
 
 // connectFailed reports whether a request failed because the direct connection to the server could not
@@ -662,64 +452,88 @@ func (t *Telegram) connectFailed(err error) bool {
 	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
+// botTokenRe finds a bot token as Telegram issues it, "<bot id>:<secret>", in the configured value, which can
+// have a space, a quote or a comment next to it. None of its characters are escaped in the path of a URL.
+var botTokenRe = regexp.MustCompile(`\d+:[A-Za-z0-9_-]{8,}`)
+
 // redactToken removes the bot token from an error before it reaches a caller's log.
 //
-// Two routes, and the second only exists once APIURL can point somewhere the operator chose. The
-// token is part of every API URL, so a transport failure carries it in *url.Error's URL field. And
-// the upstream decides the text of an API error: something standing in for Telegram can echo the
-// request URI into its description, in whatever encoding it likes, so scrubbing the token itself is
-// what holds rather than matching a URL shape.
+// The token is part of every API URL, so it is in the URL field of a transport error. The server has a say in
+// the rest: the cause of a transport error can quote its answer, a redirect URL is the Location header as sent,
+// and an API error, a failed read of the body or a failed decode of it can have its text in it. Something
+// standing in for Telegram can echo the request there in whatever encoding it likes, so these texts are scrubbed
+// of the token itself, and withheld if it may still be in them. See redactText.
+//
+// Returned unchanged are errors that quote nothing of the answer: network errors, errors wrapping
+// context.Canceled and an invalid escape in the configured token or URL.
 func (t *Telegram) redactToken(err error) error {
 	if err == nil || t.Token == "" {
 		return err
 	}
 
-	var urlErr *neturl.Error
-	if errors.As(err, &urlErr) && strings.Contains(urlErr.URL, t.Token) {
-		return &neturl.Error{
-			Op: urlErr.Op, URL: strings.ReplaceAll(urlErr.URL, t.Token, "<redacted>"), Err: urlErr.Err,
+	// not errors.As: one deeper in the cause is of another request of the caller
+	if urlErr, ok := err.(*neturl.Error); ok {
+		shown := strings.ReplaceAll(urlErr.URL, t.Token, "<redacted>")
+		if token := botTokenRe.FindString(t.Token); token != "" {
+			shown = strings.ReplaceAll(shown, token, "<redacted>")
 		}
+		if errors.Is(err, errTelegramRedirect) {
+			// the URL is the Location header as the server sent it, the token can be in it in another spelling
+			var ok bool
+			if shown, ok = t.redactText(shown); !ok {
+				shown = "<redacted>"
+			}
+		}
+		// the cause can quote the answer, as when its Location header or its status line is malformed
+		return &neturl.Error{Op: urlErr.Op, URL: shown, Err: t.redactToken(urlErr.Err)}
 	}
 
-	// the text scrub is for something that could actually be a bot token. Telegram issues them as
-	// "<bot id>:<secret>", and blanking a short arbitrary string out of a diagnostic corrupts more
-	// than it protects: a token of "404" would turn every "status code 404" into "status code
-	// <redacted>". The URL-field redaction above stays unconditional, since there the token is
-	// whatever the caller configured and the field is nothing else
-	if !looksLikeBotToken(t.Token) {
+	// these come from the local network stack or from the caller and quote nothing of the answer, and a percent
+	// sign in them, as in the zone of an IPv6 address, is not an escape
+	var opErr *net.OpError
+	if errors.As(err, &opErr) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	// three characters of the request URL at most, and nothing was sent
+	if _, ok := err.(neturl.EscapeError); ok {
 		return err
 	}
 
-	msg := err.Error()
-	for _, form := range []string{t.Token, neturl.QueryEscape(t.Token), neturl.PathEscape(t.Token)} {
-		msg = strings.ReplaceAll(msg, form, "<redacted>")
+	msg, ok := t.redactText(err.Error())
+	if !ok {
+		msg = "unexpected telegram API error, text withheld: the bot token could not be ruled out of it"
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%s: %w", msg, context.DeadlineExceeded)
+		}
+		return errors.New(msg)
 	}
-
-	// substitution only catches encodings we thought of, and the upstream picks the encoding, so the
-	// result is checked once more against a decoded copy. If the token is still recoverable by any
-	// of those routes the text goes rather than the token stays
-	if tokenRecoverable(msg, t.Token) {
-		return errors.New("unexpected telegram API error, text withheld: the bot token could not be ruled out of it")
-	}
-
 	if msg == err.Error() {
 		return err
 	}
 	return errors.New(msg)
 }
 
-// looksLikeBotToken reports whether token has the shape Telegram issues, "<bot id>:<secret>". Used
-// to keep the text scrub off values that cannot be one, where it would damage diagnostics for
-// nothing
-func looksLikeBotToken(token string) bool {
-	id, secret, found := strings.Cut(token, ":")
-	if !found || len(secret) < 8 {
-		return false
+// redactText replaces the bot token in a text the upstream has a say in. It returns false if the token can still
+// be recovered from the result.
+func (t *Telegram) redactText(msg string) (string, bool) {
+	// the text scrub is for something that could actually be a bot token: blanking a short arbitrary
+	// string out of a diagnostic corrupts more than it protects, a token of "404" would turn every
+	// "status code 404" into "status code <redacted>". The URL-field redaction in redactToken stays
+	// unconditional, since there the token is whatever the caller configured and the field is nothing
+	// else
+	token := botTokenRe.FindString(t.Token)
+	if token == "" {
+		return msg, true
 	}
-	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
-		return false
+
+	for _, form := range []string{token, neturl.QueryEscape(token)} {
+		msg = strings.ReplaceAll(msg, form, "<redacted>")
 	}
-	return true
+
+	// substitution only catches encodings we thought of, and the upstream picks the encoding, so the
+	// result is checked once more against a decoded copy. If the token is still recoverable by any
+	// of those routes the text goes rather than the token stays
+	return msg, !t.tokenRecoverable(msg, token)
 }
 
 // tokenRecoverable reports whether token can still be read out of msg after undoing the encodings
@@ -728,7 +542,7 @@ func looksLikeBotToken(token string) bool {
 // Fails closed: after a decode error, or after the cap runs out while the text is still changing,
 // absence was never established, and withholding is the only answer that cannot leak. One stray "%"
 // in whatever the upstream echoed is enough to reach that.
-func tokenRecoverable(msg, token string) bool {
+func (t *Telegram) tokenRecoverable(msg, token string) bool {
 	lowered := strings.ToLower(token)
 	seen := msg
 	for range 5 {

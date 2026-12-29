@@ -528,16 +528,21 @@ func recoverer(l log.L) func(http.Handler) http.Handler {
 	return R.Recoverer(panicLog{l: l})
 }
 
-// panicLog masks the recovery line and leaves the stack trace, logged as a bare string, as it is:
-// operators paste it into bug reports, and module paths in it can look like addresses
+// panicLog masks the recovery line and leaves the stack trace as it is: operators paste it into bug
+// reports, and module paths in it can look like addresses. R.Recoverer logs the stack either as a bare
+// string or as the only argument of "%s"
 type panicLog struct {
 	l log.L
 }
 
-// Logf writes the line to l, masked when it is formatted from arguments
+// Logf writes the line to l, masked unless it is the stack trace
 func (p panicLog) Logf(format string, args ...any) {
 	if len(args) == 0 {
 		p.l.Logf("%s", format)
+		return
+	}
+	if format == "%s" {
+		p.l.Logf(format, args...)
 		return
 	}
 	rest.MaskedLog{L: p.l}.Logf(format, args...)

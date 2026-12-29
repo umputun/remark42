@@ -52,7 +52,7 @@ github.com/go-pkgz/auth/v2/middleware
 github.com/go-pkgz/auth/v2/provider
 github.com/go-pkgz/auth/v2/provider/sender
 github.com/go-pkgz/auth/v2/token
-# github.com/go-pkgz/email v0.9.0
+# github.com/go-pkgz/email v0.9.1
 ## explicit; go 1.19
 github.com/go-pkgz/email
 # github.com/go-pkgz/expirable-cache/v3 v3.2.1
@@ -61,26 +61,28 @@ github.com/go-pkgz/expirable-cache/v3
 # github.com/go-pkgz/jrpc v0.5.1
 ## explicit; go 1.25.0
 github.com/go-pkgz/jrpc
-# github.com/go-pkgz/lcw/v2 v2.1.4
+# github.com/go-pkgz/lcw/v2 v2.1.5
 ## explicit; go 1.21
 github.com/go-pkgz/lcw/v2
 github.com/go-pkgz/lcw/v2/eventbus
-# github.com/go-pkgz/lgr v0.14.1
+# github.com/go-pkgz/lgr v0.14.2
 ## explicit; go 1.21
 github.com/go-pkgz/lgr
-# github.com/go-pkgz/notify v1.6.2
+# github.com/go-pkgz/notify v1.7.0
 ## explicit; go 1.26.0
 github.com/go-pkgz/notify
 # github.com/go-pkgz/repeater/v2 v2.3.0
 ## explicit; go 1.23
 github.com/go-pkgz/repeater/v2
-# github.com/go-pkgz/rest v1.26.1
+# github.com/go-pkgz/rest v1.26.2
 ## explicit; go 1.24.0
 github.com/go-pkgz/rest
+github.com/go-pkgz/rest/internal/logtext
 github.com/go-pkgz/rest/internal/requestid
+github.com/go-pkgz/rest/internal/urlmask
 github.com/go-pkgz/rest/logger
 github.com/go-pkgz/rest/realip
-# github.com/go-pkgz/routegroup v1.6.3
+# github.com/go-pkgz/routegroup v1.6.4
 ## explicit; go 1.23
 github.com/go-pkgz/routegroup
 # github.com/golang-jwt/jwt/v5 v5.4.0

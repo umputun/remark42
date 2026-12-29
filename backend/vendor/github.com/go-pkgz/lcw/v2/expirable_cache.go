@@ -27,7 +27,12 @@ type ExpirableCache[V any] struct {
 	storing     atomic.Pointer[string] // key whose expired entry store is removing, keeps the callback from publishing it
 }
 
+// minExpirableTTL is the shortest TTL the backend takes. It removes expired entries every 1/100 of the TTL, and
+// the interval of its ticker has to be at least one nanosecond, or it panics in a goroutine of its own.
+const minExpirableTTL = 100 * time.Nanosecond
+
 // NewExpirableCache makes expirable LoadingCache implementation, 1000 max keys by default and 5m TTL.
+// A TTL from 1 to 99 nanoseconds is an error, TTL(0) makes entries never expire.
 // Note that the underlying hashicorp/golang-lru expirable backend calls eviction callbacks while
 // holding its own lock, so an OnEvicted handler must not call back into the same cache, it would deadlock.
 // The same handler is safe to use with LruCache and with the v1 ExpirableCache.
@@ -43,10 +48,11 @@ func NewExpirableCache[V any](opts ...Option[V]) (*ExpirableCache[V], error) {
 		id: uuid.New().String(),
 	}
 
-	for _, opt := range opts {
-		if err := opt(&res.Workers); err != nil {
-			return nil, fmt.Errorf("failed to set cache option: %w", err)
-		}
+	if err := res.applyOptions(opts); err != nil {
+		return nil, err
+	}
+	if res.ttl > 0 && res.ttl < minExpirableTTL {
+		return nil, fmt.Errorf("ttl %v is too short, the minimum is %v", res.ttl, minExpirableTTL)
 	}
 
 	res.backend = expirable.NewLRU[string, V](res.maxKeys, func(key string, value V) {
@@ -202,7 +208,6 @@ func (c *ExpirableCache[V]) String() string {
 func (c *ExpirableCache[V]) Close() error {
 	c.closed.Store(true)
 	c.backend.Purge()
-	c.currentSize.Store(0)
 	return nil
 }
 
@@ -237,13 +242,5 @@ func (c *ExpirableCache[V]) allowed(key string, data V) bool {
 	if c.maxKeys > 0 && c.backend.Len() >= c.maxKeys {
 		return false
 	}
-	if c.maxKeySize > 0 && len(key) > c.maxKeySize {
-		return false
-	}
-	if size, ok := sizeOf(data); ok {
-		if c.maxValueSize > 0 && size > c.maxValueSize {
-			return false
-		}
-	}
-	return true
+	return c.fits(key, data)
 }

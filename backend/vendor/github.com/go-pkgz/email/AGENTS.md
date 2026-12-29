@@ -13,7 +13,7 @@ tests. Not designed for high-volume/low-latency bulk sending. Go 1.19.
 - Test: `go test -race ./...` — CI runs with `TZ=America/Chicago`; the Date header uses RFC1123Z with an
   injectable clock, so timezone can affect assertions. Match CI: `TZ=America/Chicago go test -race ./...`.
 - Single test: `go test -run TestEmail_Send`
-- Lint: `golangci-lint run` from repo root (config is golangci-lint **v2** format; CI pins v2.15.0)
+- Lint: `golangci-lint run` from repo root (config is golangci-lint **v2** format; CI pins v2.16.0)
 - Regenerate mocks: `go generate ./...` (requires `moq`; do not hand-edit files under `mocks/`)
 
 ## Architecture
@@ -39,7 +39,11 @@ Key design points that span files:
 - **`em.client()` handles the two transport modes:** plain (dial + optional STARTTLS, port 587), and implicit
   `TLS` (dial over TLS, port 465), where `STARTTLS` is ignored. `InsecureSkipVerify` feeds the `tls.Config`.
 
-- **Context binding.** `SendContext` and `SendBatch` hand `ctx` to `em.client()`, which dials with it, sets the
+- **`session` is the connection of one call.** `SendContext` and `SendBatch` each make one and defer `session.close`
+  before their checks, so an injected client is closed even if a check fails before `session.open`. After a successful
+  `QUIT`, `session.close` doesn't call `Close`.
+
+- **Context binding.** `session.open` hands `ctx` to `em.client()`, which dials with it, sets the
   ctx deadline on the connection and starts a goroutine closing the connection as soon as `ctx` is done: net/smtp
   calls take no context, so closing the connection is the only way to interrupt them. The returned `stop` func
   releases that goroutine. A client injected with `SMTP()` owns its connection, so `ctx` can't interrupt a call on
@@ -72,11 +76,14 @@ Key design points that span files:
   are empty.
 
 - **Envelope vs. headers.** `extractEmailAddress` (via `net/mail`) strips a display name so `MAIL FROM` /
-  `RCPT TO` get a bare address, while the `From`/`To` *headers* keep the `"Name" <addr>` form, with the name
-  RFC 2047 encoded by `formatAddress`, and `joinAddresses` joins the `To` addresses, trimmed, with ", ", folding
-  before an address only when it would take the line past the 998 octets RFC 5322 allows. `foldWords` folds
-  `From`, `Subject` and a `To` address too long for a line of its own between their words.
-  `extractEmailAddress` and `formatAddress` fall back to the raw string if parsing fails.
+  `RCPT TO` get a bare address, with the quotes of a local part that needs them, while the `From`/`To` *headers*
+  keep the `"Name" <addr>` form, with the name RFC 2047 encoded by `formatAddress`, and `joinAddresses` joins the
+  `To` addresses, trimmed, with ", ", folding before an address only when it would take the line past the 998 octets
+  RFC 5322 allows. `foldWords` folds `From`, `Subject` and a `To` address too long for a line of its own between
+  their words.
+  `extractEmailAddress` and `formatAddress` fall back to the raw string if parsing fails; `validateHeaders` rejects
+  such a string when it has a `>` before its end, since it can't go between the `<` and `>` of the SMTP command.
+  Commas, semicolons and spaces left after the `>` don't count, servers accept `John <john@example.org>,`.
 
 - **`timeNow` field** is an injectable clock (`func() time.Time`, defaults to `time.Now`) so tests can pin the
   Date header deterministically — set `s.timeNow` directly in tests.
