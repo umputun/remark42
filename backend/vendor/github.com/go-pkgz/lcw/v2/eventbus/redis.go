@@ -13,8 +13,7 @@ import (
 // NewRedisPubSub creates new RedisPubSub with given parameters.
 // Returns an error in case of problems with creating PubSub client for specified channel.
 func NewRedisPubSub(addr, channel string) (*RedisPubSub, error) {
-	// RESP2, because with RESP3 go-redis before v9.20.1 drops a message if its first bytes arrive in two reads
-	client := redis.NewClient(&redis.Options{Addr: addr, Protocol: 2})
+	client := redis.NewClient(&redis.Options{Addr: addr})
 	pubSub := client.Subscribe(context.Background(), channel)
 	// wait for subscription to be created and ignore the message
 	if _, err := pubSub.Receive(context.Background()); err != nil {
@@ -45,18 +44,13 @@ func (m *RedisPubSub) Subscribe(fn func(fromID, key string)) error {
 			}
 			msg, err := pubsub.ReceiveTimeout(context.Background(), time.Second*10)
 			if err != nil {
-				// with redis unreachable every read dials it and fails at once, the pause limits the dials
-				select {
-				case <-done:
-					return
-				case <-time.After(100 * time.Millisecond):
-				}
 				continue
 			}
 
+			// Process the message
 			if msg, ok := msg.(*redis.Message); ok {
-				fromID, key, _ := strings.Cut(msg.Payload, "$")
-				fn(fromID, key)
+				payload := strings.Split(msg.Payload, "$")
+				fn(payload[0], strings.Join(payload[1:], "$"))
 			}
 		}
 	}(m.done, m.pubSub)
@@ -69,7 +63,7 @@ func (m *RedisPubSub) Publish(fromID, key string) error {
 	return m.client.Publish(context.Background(), m.channel, fromID+"$"+key).Err()
 }
 
-// Close cleans up running goroutines and closes Redis clients. Should not be called more than once.
+// Close cleans up running goroutines and closes Redis clients
 func (m *RedisPubSub) Close() error {
 	close(m.done)
 

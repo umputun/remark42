@@ -3,8 +3,8 @@
 package eventbus
 
 // PubSub interface is used for distributed cache invalidation.
-// Publish sends an invalidation to the subscribers, LruCache does not publish again a key it received from the bus.
-// Subscribe sets the func that receives the invalidations.
+// Publish is called on each entry invalidation,
+// Subscribe is used for subscription for these events.
 type PubSub interface {
 	Publish(fromID, key string) error
 	Subscribe(fn func(fromID, key string)) error
