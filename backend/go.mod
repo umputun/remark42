@@ -11,7 +11,7 @@ require (
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/alecthomas/chroma/v3 v3.1.1
 	github.com/didip/tollbooth/v8 v8.2.5
-	github.com/go-pkgz/auth/v2 v2.8.1
+	github.com/go-pkgz/auth/v2 v2.8.2-0.20261228191527-e50e54c75f9d
 	github.com/go-pkgz/jrpc v0.5.1
 	github.com/go-pkgz/lcw/v2 v2.1.5
 	github.com/go-pkgz/lgr v0.14.2

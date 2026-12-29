@@ -28,12 +28,12 @@ const (
 
 // authCookies wraps the groups where the auth library reads and writes its cookies: sign-in and sign-out under
 // /auth, renewal and reset by the auth middleware under /api/v1, and the handoff's redeem. A request's xsrf
-// tokens are narrowed to one first, see pickXSRFToken, and JWTs too old to renew are left out, see dropPastLimit.
+// tokens are narrowed to one first, see pickXSRFToken, and a sign-out ends a session too old to renew, see endPastLimit.
 // Over https a framed widget gets a session of its own too; over http it has none, as a partitioned cookie has to
 // be Secure. That holds with AUTH_SEND_JWT_HEADER on or off: the header only adds a copy of the token for script.
 // The cookie names are the auth library's defaults, which the server does not override
 func authCookies(tokens *token.Service, https bool) func(http.Handler) http.Handler {
-	pickSession := func(next http.Handler) http.Handler { return pickXSRFToken(tokens)(dropPastLimit(tokens, next)) }
+	pickSession := func(next http.Handler) http.Handler { return pickXSRFToken(tokens)(endPastLimit(tokens, next)) }
 	if !https {
 		return pickSession
 	}
@@ -187,18 +187,13 @@ func pastRefreshLimit(tokens *token.Service, claims token.Claims) bool {
 	return claims.User != nil && claims.ExpiresAt != nil && time.Since(claims.ExpiresAt.Time) > tokens.CookieDuration
 }
 
-// dropPastLimit takes the site's JWTs past the refresh limit out of a request that carries other JWTs. A site that
-// keeps a JWT on its parent domain leaves an old one there, sent ahead of the one this server renewed under the
-// same id, and the auth library would read and refuse it. A single JWT is left for the library to refuse.
-//
-// A sign-out has to end a session past the limit too, or a later request is served from another one the browser
-// holds. So on a sign-out the JWT whose id is the request's xsrf token goes on without its expiry, which the
-// library accepts. That token never leaves the server
-func dropPastLimit(tokens *token.Service, next http.Handler) http.Handler {
+// endPastLimit lets a sign-out end a session past the refresh limit, or a later request is served from another one
+// the browser holds. The JWT whose id is the request's xsrf token goes on without its expiry, which the auth library
+// accepts. That token never leaves the server
+func endPastLimit(tokens *token.Service, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		logout, xsrf := signingOut(r), r.Header.Get(xsrfHeader)
-		jwts := len(cookieValues(r, authJWTCookie)) + len(cookieValues(r, embeddedJWTCookie))
-		if jwts == 0 || (jwts == 1 && !logout) {
+		xsrf := r.Header.Get(xsrfHeader)
+		if !signingOut(r) || xsrf == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -209,16 +204,11 @@ func dropPastLimit(tokens *token.Service, next http.Handler) http.Handler {
 			if (c.Name == authJWTCookie || c.Name == embeddedJWTCookie) && seen < maxXSRFCandidates {
 				seen++
 				claims, err := tokens.Parse(c.Value)
-				switch {
-				case err != nil || !pastRefreshLimit(tokens, claims):
-				case logout && xsrf != "" && claims.ID == xsrf:
+				if err == nil && claims.ID == xsrf && pastRefreshLimit(tokens, claims) {
 					claims.ExpiresAt = nil
 					if tkn, err := tokens.Token(claims); err == nil {
 						c.Value, changed = tkn, true
 					}
-				case c.Name == authJWTCookie:
-					changed = true
-					continue
 				}
 			}
 			kept = append(kept, c.Name+"="+c.Value)

@@ -150,14 +150,42 @@ func withoutQuery(r *http.Request) *http.Request {
 	return &cr
 }
 
+// maxHandshakeCookies caps how many JWT cookies handshakeFromCookie reads one by one in one request
+const maxHandshakeCookies = 8
+
 // handshakeFromCookie reads the handshake token from the JWT cookie only, ignoring the JWT query
-// parameter and header that TokenService.Get would otherwise prefer. Get skips the expiry check for
-// cookies, so an expired token is rejected here; a token without exp is accepted.
-func handshakeFromCookie(svc TokenService, r *http.Request) (token.Claims, error) {
+// parameter and header that TokenService.Get would otherwise prefer. With several JWT cookies Get can
+// return a session that hides the handshake of the named provider behind it, so token.Service, whose
+// cookie name is known, is then asked for each cookie alone. Without such a handshake the first answer
+// of Get stands, and the caller has to check the claims with isHandshakeFor
+func handshakeFromCookie(svc TokenService, r *http.Request, provider string) (token.Claims, error) {
 	cr := r.Clone(r.Context())
 	cr.URL.RawQuery = ""
 	cr.Header = http.Header{"Cookie": r.Header.Values("Cookie")}
-	claims, _, err := svc.Get(cr)
+	claims, err := unexpiredClaims(svc, cr)
+	if err == nil && isHandshakeFor(claims, provider) {
+		return claims, nil
+	}
+
+	ts, ok := svc.(*token.Service)
+	if !ok {
+		return claims, err
+	}
+	cookies := r.CookiesNamed(ts.JWTCookieName)
+	for _, c := range cookies[:min(len(cookies), maxHandshakeCookies)] {
+		cr.Header = http.Header{}
+		cr.AddCookie(c)
+		if single, e := unexpiredClaims(ts, cr); e == nil && isHandshakeFor(single, provider) {
+			return single, nil
+		}
+	}
+	return claims, err
+}
+
+// unexpiredClaims returns the claims of Get. Get accepts an expired handshake from a cookie, so an
+// expired token is rejected here; a token without exp is accepted
+func unexpiredClaims(svc TokenService, r *http.Request) (token.Claims, error) {
+	claims, _, err := svc.Get(r)
 	if err != nil {
 		return token.Claims{}, err
 	}

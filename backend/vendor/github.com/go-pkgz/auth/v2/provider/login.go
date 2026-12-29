@@ -50,7 +50,7 @@ func (p Params) saveHandshake(w http.ResponseWriter, r *http.Request, provider s
 // loadHandshake returns the claims saveHandshake left for the callback, only when the same provider started the login
 func (p Params) loadHandshake(w http.ResponseWriter, r *http.Request, provider string) (token.Claims, bool) {
 	logReq := withoutQuery(r)
-	claims, err := handshakeFromCookie(p.JwtService, r)
+	claims, err := handshakeFromCookie(p.JwtService, r, provider)
 	if err != nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to get token")
 		return token.Claims{}, false
