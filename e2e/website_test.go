@@ -222,11 +222,14 @@ func TestWebsite_TypedAddressStaysWhenTheSessionEnds(t *testing.T) {
 			frame := widget(t, page)
 			owner := websiteReader(fmt.Sprintf("stays%t", elsewhere))
 			signInEmail(t, page, frame, owner, owner+"@example.com")
+			postComment(t, frame, "listed "+runID)
 			other := newPageInContextOf(t, page)
 			signout := openThread(t, other).Locator(`[title="Sign out"]`)
 			waitVisible(t, signout)
 
 			profile := profileFrame(t, page, frame)
+			listed := profile.Locator("article")
+			waitVisible(t, listed)
 			require.NoError(t, profile.Locator(websiteToggle).Click())
 			input, address := profile.Locator(websiteForm+" input"), "typed.example.com"
 			require.NoError(t, input.Fill(address))
@@ -243,6 +246,7 @@ func TestWebsite_TypedAddressStaysWhenTheSessionEnds(t *testing.T) {
 			waitText(t, profile.Locator(".profile-website-error"), "Please sign in to do this.", "the form does not say why")
 			waitVisible(t, frame.Locator(".auth-button").First())
 			waitHidden(t, signout, "the other tab still shows the reader")
+			waitHidden(t, listed, "the profile still lists the reader's comments")
 			waitValue(t, input, address, "the typed address")
 
 			var sent atomic.Int32

@@ -288,13 +288,14 @@ export function mountProfile(anchor: Node) {
     }
 
     const contentParts: Node[] = [];
-    if (error) {
+    if (error && !readerLeft) {
       contentParts.push(errorContent);
     }
-    if (comments === null && isCommentsLoading) {
+    if (comments === null && isCommentsLoading && !readerLeft) {
       contentParts.push(preloader);
     }
-    if (comments !== null) {
+    // held comments are among those loaded for the reader, and whoever is at the browser now may be somebody else
+    if (comments !== null && !readerLeft) {
       if (comments.length) {
         title.textContent = say(isCurrent ? 'myComments' : 'comments');
         placeChildren(titleWrapper, commentsAmount > 0 ? [title, counterWrapper] : [title]);
