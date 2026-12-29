@@ -189,7 +189,8 @@ func pastRefreshLimit(tokens *token.Service, claims token.Claims) bool {
 
 // endPastLimit lets a sign-out end a session past the refresh limit, or a later request is served from another one
 // the browser holds. The JWT whose id is the request's xsrf token goes on without its expiry, which the auth library
-// accepts. That token never leaves the server
+// accepts. That token never leaves the server, so it is signed without ClaimsUpd, which asks the store about the user
+// and would hold the sign-out for as long as a remote store does not answer
 func endPastLimit(tokens *token.Service, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		xsrf := r.Header.Get(xsrfHeader)
@@ -197,6 +198,8 @@ func endPastLimit(tokens *token.Service, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		signer := &token.Service{Opts: tokens.Opts}
+		signer.ClaimsUpd = nil
 		cookies := r.Cookies()
 		kept := make([]string, 0, len(cookies))
 		seen, changed := 0, false
@@ -206,7 +209,7 @@ func endPastLimit(tokens *token.Service, next http.Handler) http.Handler {
 				claims, err := tokens.Parse(c.Value)
 				if err == nil && claims.ID == xsrf && pastRefreshLimit(tokens, claims) {
 					claims.ExpiresAt = nil
-					if tkn, err := tokens.Token(claims); err == nil {
+					if tkn, err := signer.Token(claims); err == nil {
 						c.Value, changed = tkn, true
 					}
 				}

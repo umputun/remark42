@@ -459,6 +459,14 @@ func TestHandoff_SessionPastTheRefreshLimit(t *testing.T) {
 		srv.Authenticator.AddProvider("github", "cid", "csecret")
 	})
 
+	own := browserJar{"JWT": tooOld("fake_bob", "old"), "XSRF-TOKEN": "old",
+		embeddedJWTCookie: e.frameToken(t, "fake_alice", "a"), embeddedXSRFCookie: "a"}
+
+	e.srv.Authenticator.TokenService().ClaimsUpd = token.ClaimsUpdFunc(func(c token.Claims) token.Claims {
+		t.Error("a sign-out asked the store about the user")
+		return c
+	})
+
 	t.Run("signing the frame out ends both sessions", func(t *testing.T) {
 		jar := maps.Clone(both)
 		resp, set, body := e.do(jar, "GET", "/auth/logout", nil,
@@ -475,9 +483,6 @@ func TestHandoff_SessionPastTheRefreshLimit(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 		assert.Empty(t, set)
 	})
-
-	own := browserJar{"JWT": tooOld("fake_bob", "old"), "XSRF-TOKEN": "old",
-		embeddedJWTCookie: e.frameToken(t, "fake_alice", "a"), embeddedXSRFCookie: "a"}
 
 	t.Run("signing out on remark42's own page ends both sessions", func(t *testing.T) {
 		jar := maps.Clone(own)
