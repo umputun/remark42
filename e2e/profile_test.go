@@ -504,6 +504,27 @@ func TestProfile_ClosesOnceTheSessionEnds(t *testing.T) {
 	waitVisible(t, frame.Locator(".auth-button"))
 }
 
+// TestProfile_AsksForNoDeletionOfAnotherReader presses the deletion request after the browser's session became another
+// reader's, which neither the profile nor the widget was told of
+func TestProfile_AsksForNoDeletionOfAnotherReader(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInDev(t, page, frame)
+	overlay := profileFrame(t, page, frame)
+	other := "another profile " + runID
+	sessionFor(t, page, "dev_profile"+runID, other)
+
+	answer, err := page.ExpectResponse("**/api/v1/deleteme**", func() error {
+		return overlay.Locator(`button:has-text("Request deletion of my data")`).Click()
+	}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, answer.Status())
+	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the profile of the reader before stayed open")
+	waitText(t, frame.Locator(`[title="Open your profile"]`), other, "the widget does not show whose session it is")
+}
+
 // TestProfile_CloseButtonWaitsForTheSlide covers the close button, whose own transition used to
 // end inside the profile before the profile's slide did. The profile asks the page to close it
 // when the slide ends, and the page then fades the overlay out and removes the frame, so a message

@@ -289,7 +289,7 @@ export function mountCommentForm(
     }
     // the field keeps the focus while the comment is sent, so no blur closes the emoji list
     completion?.close();
-    setState({ isDisabled: true, isErrorShown: false, text });
+    setState({ isDisabled: true, isErrorShown: false, errorMessage: null, text });
     // a string only: until iframe.html sets the global, the name resolves to an element of the
     // document with that id, which a comment's markup can carry
     const hostPageTitle = typeof window.remark42HostPageTitle === 'string' ? window.remark42HostPageTitle : '';
@@ -308,7 +308,8 @@ export function mountCommentForm(
     if (getPersistedComment(draftId) === text) {
       removePersistedComment(draftId);
     }
-    setState({ isDisabled: false, preview: null, text: '' });
+    // a preview asked for before may have failed while the comment was sent
+    setState({ isDisabled: false, isErrorShown: false, errorMessage: null, preview: null, text: '' });
     // the comment appears where the reader is not looking, and a reply's form goes with the reply
     const held = Boolean(sent && sent.pendingApproval);
     if (props.mode === 'edit') {
@@ -412,6 +413,8 @@ export function mountCommentForm(
     if (!canUpload() || state.isDisabled) {
       return;
     }
+    const uploader = props.user?.id;
+    const goesOn = () => canUpload() && props.user?.id === uploader;
     // a human-readable size limit, such as 5.00MB
     const maxImageSize = `${(StaticStore.config.max_image_size / 1024 / 1024).toFixed(2)}MB`;
 
@@ -443,11 +446,11 @@ export function mountCommentForm(
       // not saved as a draft: a placeholder found there after a reload would stand for no upload
       setState({ text: state.text.substring(0, selection[0]) + placeholder + state.text.substring(selection[1]) });
 
-      if (i !== 0 && canUpload()) {
+      if (i !== 0 && goesOn()) {
         await wait(UPLOAD_DELAY);
       }
       // the reader's session ended after the previous image
-      if (!canUpload()) {
+      if (!goesOn()) {
         setState({ text: originalText });
         break;
       }
@@ -606,7 +609,7 @@ export function mountCommentForm(
   return {
     /**
      * The props of a new render of the form's parent: a new starting text replaces the old one while the reader has
-     * not changed it, and a signed-in reader's error goes, in the edit of a comment only as the reader signs in.
+     * not changed it, and an error goes as another reader signs in.
      */
     update(next: CommentFormProps) {
       const previous = props;
@@ -614,7 +617,7 @@ export function mountCommentForm(
       if (next.value !== previous.value && state.text === (previous.value ?? '')) {
         state.text = next.value ?? '';
       }
-      if (next.user && (!previous.value || !previous.user)) {
+      if (next.user && next.user.id !== previous.user?.id) {
         state.isErrorShown = false;
         state.errorMessage = null;
       }

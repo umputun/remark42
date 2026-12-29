@@ -4,7 +4,7 @@
 // lives as long as its frame: the page closes the profile by removing the frame.
 
 import { getUserComments } from '../../common/api.ts';
-import { onSessionEnd } from '../../common/fetcher.ts';
+import { watchReader } from '../../common/fetcher.ts';
 import { classes, element, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
@@ -62,6 +62,7 @@ export function mountProfile(anchor: Node) {
   // frame answers is signed in
   let user: ProfileUser | null = query.id ? { id: query.id, name: query.name, picture: query.picture } : null;
   // only the widget frame knows whether the reader is the one shown; the page never says
+  let readerId: string | undefined;
   let isCurrent = false;
   let isAdmin = false;
   let isCommentsLoading = false;
@@ -397,13 +398,15 @@ export function mountProfile(anchor: Node) {
   if (readerChannel) {
     readerChannel.onmessage = readerGone;
   }
-  onSessionEnd(() => {
+  const sessionGone = () => {
     readerChannel?.postMessage('expired');
     readerGone();
-  });
+  };
+  watchReader({ shown: () => readerId, ended: sessionGone, replaced: sessionGone });
 
   if (query.token) {
     askReader(query.token).then((reader) => {
+      readerId = reader?.id;
       isAdmin = Boolean(reader?.admin);
       if (!query.id) {
         if (reader) {

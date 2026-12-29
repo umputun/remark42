@@ -175,10 +175,20 @@ func TestEmailLink_SignsInTheOtherOpenTabs(t *testing.T) {
 			require.NoError(t, asking.Close())
 			// somebody else reads there by then, so the tab has a reader to replace and not only nobody
 			signInAnon(t, open, frame, anonName("before"))
+			require.NoError(t, open.Route("**/api/v1/comment?**", func(route playwright.Route) {
+				_ = route.Fulfill(playwright.RouteFulfillOptions{
+					Status: new(http.StatusBadRequest), Body: `{"code":0}`, ContentType: new("application/json"),
+				})
+			}))
+			form := frame.Locator(commentFormSel).First()
+			submitForm(t, form, "refused to the reader before")
+			refusal := form.Locator(`p[role="alert"]`)
+			waitVisible(t, refusal)
 
 			pressSignIn(t, openAsMailClient(t, open.Context(), link))
 
 			waitText(t, frame.Locator(`[title="Open your profile"]`), name, "the open tab still shows the reader before")
+			waitHidden(t, refusal, "the error of the reader before stayed")
 		})
 	}
 }

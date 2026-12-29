@@ -12,6 +12,8 @@ A request is authenticated in one of three ways:
 
 Calls marked _auth required_ and all admin calls need `site` in the query, and it has to be the site the user signed in to; otherwise the answer is 403. Basic-auth requests are exempt from this check. Under `/api/v1`, a Basic-auth request that the browser marks as cross-site, or that carries an `Origin` other than the `REMARK_URL` origin, is rejected with 403.
 
+A client can name the user it shows as signed in by sending their percent-encoded id in the `X-Remark42-User` header, as the widget does. A comment change, preview, vote, picture upload, change of an email or Telegram subscription, `PUT /api/v1/website`, `POST /api/v1/deleteme` or admin call authenticated as another user then changes nothing and gets 403 with error code 23.
+
 Anonymous users get 403 from the email and Telegram subscription calls, `PUT /api/v1/website`, `POST /api/v1/deleteme` and `POST /api/v1/picture`, and from `PUT /api/v1/vote/{id}` unless both `ANON_VOTE` and `VOTES_IP` are set.
 
 With `SUBSCRIBERS_ONLY` set, creating, editing and previewing comments, voting, uploading a picture, `PUT /api/v1/website`, `POST /api/v1/deleteme` and the email and Telegram subscription calls get 403 for anyone who is not a paid Patreon subscriber, the Basic-auth admin included. The paid status counts for two weeks from the sign-in with Patreon.
@@ -58,6 +60,7 @@ const (
     ErrImgNotFound          = 20 // posted image not found in the storage
     ErrPremoderationFailure = 21 // unable to promote comment
     ErrImgTooManyPixels     = 22 // uploaded image exceeds the pixel limit
+    ErrUserMismatch         = 23 // signed in as another user than the client shows
 )
 ```
 

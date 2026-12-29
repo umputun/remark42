@@ -6,6 +6,7 @@ import '../tests/browser-globals.ts';
 import { addComment } from '../common/api.ts';
 import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { type Comment, CommentMode, type User } from '../common/types.ts';
+import { type RequestError, USER_MISMATCH } from '../utils/errorUtils.ts';
 import { fetchComments } from './comments.ts';
 import { setThread } from './comments-data.ts';
 import { change, createState, state } from './state.ts';
@@ -44,6 +45,9 @@ globalThis.fetch = (async (address: string, init: RequestInit) => {
   const answer = path in answers ? await answers[path] : {};
   const status = typeof answer === 'number' ? answer : 200;
   const headers = { 'Content-Type': 'application/json' };
+  if (answer instanceof Response) {
+    return answer.clone();
+  }
   return new Response(JSON.stringify(status === 200 ? answer : { code: 0 }), { status, headers });
 }) as unknown as typeof fetch;
 
@@ -128,6 +132,30 @@ describe('the reader', () => {
     assert.deepEqual(posted, ['expired']);
   });
 
+  it('is looked up again when the server refuses a request for another one', async () => {
+    const serve = (user?: User) =>
+      Object.assign(answers, { '/auth/status': { status: user ? 'logged in' : 'not logged in' }, '/user': user });
+    const refused = () =>
+      assert.rejects(addComment({ title: '', text: 'draft' }), (e: RequestError) => e.code === USER_MISMATCH);
+    const form = { id: 'c1', state: CommentMode.Reply };
+    followSessionEnd();
+    await signin(person('reader'));
+    answers['/comment'] = new Response(JSON.stringify({ code: USER_MISMATCH }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    serve(person('other'));
+    await refused();
+    assert.equal(state.user?.id, 'other', 'the request rejects once the reader is known');
+    assert.deepEqual(state.comments.activeComment, form);
+
+    serve();
+    await refused();
+    assert.equal(state.user, null);
+    assert.deepEqual(state.comments.activeComment, form);
+  });
+
   it('tells the other frames when a load finds the session ended', async () => {
     const load = async (cookie: string, status: unknown, cookieAfterConfig = cookie) => {
       posted.length = 0;
@@ -186,9 +214,24 @@ describe('the reader', () => {
     await receive('signin', author);
     assert.ok(sent.includes('GET /find'), 'the comments loaded for a guest go');
 
+    for (const mode of [CommentMode.Edit, CommentMode.Reply]) {
+      await open(mode);
+      const received = receive('expired', author);
+      assert.equal(state.user, null, 'nobody is shown until the answer');
+      assert.equal(await received, 'troll');
+      assert.deepEqual(state.comments.activeComment, { ...form, state: mode });
+      assert.ok(!sent.includes('GET /find'), 'the comments stay for the same reader');
+    }
+
     await open(CommentMode.Reply);
     assert.equal(await receive('expired', person('other')), 'other');
     assert.equal(state.comments.activeComment, null, "another reader's session");
+
+    await open(CommentMode.Edit);
+    assert.equal(await receive('expired', person('other')), undefined, "another reader's session under an edit");
+    assert.deepEqual(state.comments.activeComment, form);
+    assert.equal(await receive('signin', author), 'troll');
+    assert.deepEqual(state.comments.activeComment, form);
 
     await open(CommentMode.Edit);
     await receive('expired');

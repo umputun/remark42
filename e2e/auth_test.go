@@ -718,6 +718,40 @@ func TestAuth_RefusedSessionShowsNobody(t *testing.T) {
 	waitVisible(t, comment(frame, edited))
 }
 
+// TestAuth_AnotherReadersSessionStoresNothing sends a comment after the browser's session became another reader's, which
+// the widget was not told of
+func TestAuth_AnotherReadersSessionStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("replaced"))
+	reloaded, text := "posted since the page loaded "+runID, "sent under another name "+runID
+	status, body := pageFetch(t, page, http.MethodPost, baseURL+"/api/v1/comment?site=remark", map[string]any{
+		"text": reloaded, "locator": map[string]string{"site": "remark", "url": threadURL(t)},
+	})
+	require.Equal(t, http.StatusCreated, status, body)
+	other := "another reader " + runID
+	sessionFor(t, page, "dev_читатель"+runID, other)
+
+	form := frame.Locator(commentFormSel).First()
+	submitForm(t, form, text)
+	// drawn once the comments are loaded again for the other reader
+	waitVisible(t, comment(frame, reloaded))
+	refusal := form.Locator(`p[role="alert"]`)
+	waitText(t, refusal, "This browser is now signed in with another account. Please check it and try again.",
+		"the form does not say why the comment was refused")
+	waitText(t, frame.Locator(`[title="Open your profile"]`), other, "the widget does not show whose session it is")
+	waitValue(t, form.Locator("textarea"), text, "the text of the refused comment")
+
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, text))
+	waitHidden(t, refusal, "the refusal stayed after the comment was posted")
+	frame = reload(t, page)
+	waitText(t, comment(frame, text).Locator(".comment-username"), other, "the comment is not the other reader's")
+	assert.Equal(t, 2, articleCount(t, frame), "the refused comment was stored as well")
+}
+
 // TestAuth_SessionEndedByAnotherTab opens a second tab once the session has ended. No request is refused: the status the
 // tab asks for as it loads says nobody is signed in, and the tab drops the session cookie both of them read. The first
 // one has to stop showing the reader, or its next comment could go out on a session of another account

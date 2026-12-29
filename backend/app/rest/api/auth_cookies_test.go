@@ -1,8 +1,10 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +15,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/umputun/remark42/backend/app/store"
 )
 
 // TestPartitionedAuthCookies covers the middleware on its own: an expiry of one of the named
@@ -326,6 +330,67 @@ func TestRest_XSRFTokenList(t *testing.T) {
 				assert.Equal(t, tc.want, post(tc.cookie, tc.xsrf), tc.name)
 			}
 		})
+	}
+}
+
+func TestRest_ShownUser(t *testing.T) {
+	ts, srv := startupT(t)
+	tokens := srv.Authenticator.TokenService()
+	session := func(id, xsrf string, expires time.Duration) string {
+		tkn, err := tokens.Token(token.Claims{ID: xsrf, Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expires)), User: &token.User{ID: id, Name: "name",
+				Attributes: map[string]any{"admin": id == "provider1_admin"}}})
+		require.NoError(t, err)
+		return "JWT=" + tkn
+	}
+	client := http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	send := func(method, path, body, cookie, xsrf, shown string) (code int, resp string) {
+		req, err := http.NewRequest(method, ts.URL+"/api/v1"+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set("X-XSRF-TOKEN", xsrf)
+		req.Header.Set("X-Remark42-User", shown)
+		res, err := client.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		return res.StatusCode, string(data)
+	}
+	both := session("provider1_bob", "bob", -tokens.CookieDuration-time.Minute) + "; " + session("provider1_алиса", "alice", time.Hour)
+	comment := func(shown string) (code int, resp string) {
+		return send("POST", "/comment?site=remark42",
+			`{"text": "test", "locator": {"url": "https://radio-t.com/shown", "site": "remark42"}}`, both, "bob, alice", shown)
+	}
+
+	code, body := comment("provider1_bob")
+	assert.Equal(t, http.StatusForbidden, code)
+	assert.JSONEq(t, `{"error": "another user is signed in", "details": "request rejected", "code": 23}`, body)
+	count, err := srv.DataService.Count(store.Locator{URL: "https://radio-t.com/shown", SiteID: "remark42"})
+	require.NoError(t, err)
+	assert.Zero(t, count)
+
+	for _, shown := range []string{url.PathEscape("provider1_алиса"), ""} {
+		code, body = comment(shown)
+		assert.Equal(t, http.StatusCreated, code, "%q: %s", shown, body)
+	}
+	code, _ = comment("provider1_%zz")
+	assert.Equal(t, http.StatusForbidden, code)
+
+	admin := session("provider1_admin", "admin", time.Hour)
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{"PUT", "/vote/1?site=remark42&url=https://radio-t.com/shown&vote=1", http.StatusForbidden},
+		{"POST", "/picture?site=remark42", http.StatusForbidden},
+		{"POST", "/deleteme?site=remark42", http.StatusForbidden},
+		{"PUT", "/admin/readonly?site=remark42&url=https://radio-t.com/shown&ro=1", http.StatusForbidden},
+		{"GET", "/user?site=remark42", http.StatusOK},
+	} {
+		code, body = send(tc.method, tc.path, "", admin, "admin", "provider1_bob")
+		assert.Equal(t, tc.want, code, "%s %s: %s", tc.method, tc.path, body)
 	}
 }
 

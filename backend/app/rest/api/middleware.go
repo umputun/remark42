@@ -119,6 +119,33 @@ func rejectAnonUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(fn)
 }
 
+// shownUserHeader is what the widget sends with the id of the user it shows as signed in, percent-encoded
+const shownUserHeader = "X-Remark42-User"
+
+// matchShownUser is a middleware refusing a request authenticated as another user than the one its client shows.
+// A browser can hold sessions of two accounts, and once one of them ends, a request of a tab that still shows its
+// user is authenticated by the other. A client that sends no header is not checked
+func matchShownUser(next http.Handler) http.Handler {
+	fn := func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get(shownUserHeader)
+		if header == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		user, err := rest.GetUserInfo(r)
+		if err != nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if shown, err := url.PathUnescape(header); err != nil || user.ID != shown {
+			rest.SendErrorJSON(w, r, http.StatusForbidden, errors.New("another user is signed in"), "request rejected", rest.ErrUserMismatch)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
+	return http.HandlerFunc(fn)
+}
+
 // matchSiteID is a middleware rejecting users with mismatch between site param and and User.SiteID
 func matchSiteID(next http.Handler) http.Handler {
 	fn := func(w http.ResponseWriter, r *http.Request) {

@@ -129,6 +129,7 @@
   "errors.2": "Nie udało się odczytać żądania. Odśwież stronę i spróbuj ponownie.",
   "errors.20": "Nie znaleziono przesłanego obrazu. Spróbuj przesłać go ponownie.",
   "errors.22": "Obraz ma zbyt wiele pikseli. Zmniejsz go i spróbuj przesłać ponownie.",
+  "errors.23": "W tej przeglądarce zalogowane jest teraz inne konto. Sprawdź je i spróbuj ponownie.",
   "errors.3": "Nie masz wystarczających uprawnień by wykonać te operację.",
   "errors.4": "Niepoprawne dane komentarza.",
   "errors.5": "Nie udało się załadować komentarzy do tej strony. Odśwież stronę i spróbuj ponownie.",

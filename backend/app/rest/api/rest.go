@@ -547,7 +547,7 @@ func (s *Rest) routes() http.Handler {
 	// admin routes, require auth and admin users only
 	rapi.Mount("/admin").Route(func(radmin *routegroup.Bundle) {
 		radmin.Use(rateLimiter(10))
-		radmin.Use(authMiddleware.AdminOnly, matchSiteID) // AdminOnly authenticates the request itself
+		radmin.Use(authMiddleware.AdminOnly, matchShownUser, matchSiteID) // AdminOnly authenticates the request itself
 		radmin.Use(R.NoCache, logInfoWithBody)
 
 		// bounded admin operations return small responses and get the enforcing request timeout
@@ -583,7 +583,7 @@ func (s *Rest) routes() http.Handler {
 	rapi.Group().Route(func(rauth *routegroup.Bundle) {
 		rauth.Use(s.timeout(10 * time.Second))
 		rauth.Use(rateLimiter(s.updateLimiter()))
-		rauth.Use(authMiddleware.Auth, matchSiteID, subscribersOnly(s.SubscribersOnly))
+		rauth.Use(authMiddleware.Auth, matchShownUser, matchSiteID, subscribersOnly(s.SubscribersOnly))
 		rauth.Use(R.NoCache, logInfoWithBody)
 
 		rauth.HandleFunc("PUT /comment/{id}", s.privRest.updateCommentCtrl)
@@ -607,7 +607,7 @@ func (s *Rest) routes() http.Handler {
 	rapi.Group().Route(func(rauth *routegroup.Bundle) {
 		rauth.Use(s.timeout(10 * time.Second))
 		rauth.Use(rateLimiter(s.updateLimiter()))
-		rauth.Use(authMiddleware.Auth, rejectAnonUser, matchSiteID, subscribersOnly(s.SubscribersOnly))
+		rauth.Use(authMiddleware.Auth, matchShownUser, rejectAnonUser, matchSiteID, subscribersOnly(s.SubscribersOnly))
 		rauth.Use(logRequests(logger.Prefix("[DEBUG]")))
 		rauth.HandleFunc("POST /picture", s.privRest.savePictureCtrl)
 	})

@@ -2,6 +2,9 @@ import type { IntlShape } from '../common/intl.ts';
 import { defineMessages } from '../common/intl.ts';
 import type { ApiError } from '../common/types.ts';
 
+/** the backend's code for a request made on the session of another reader than the one the widget shows */
+export const USER_MISMATCH = 23;
+
 export const errorMessages = defineMessages<string | number>({
   'fetch-error': {
     id: 'errors.failed-fetch',
@@ -98,6 +101,10 @@ export const errorMessages = defineMessages<string | number>({
   22: {
     id: 'errors.22',
     defaultMessage: 'The image has too many pixels. Please make it smaller and try to upload it again.',
+  },
+  [USER_MISMATCH]: {
+    id: 'errors.23',
+    defaultMessage: 'This browser is now signed in with another account. Please check it and try again.',
   },
   401: {
     id: 'errors.not-authorized',

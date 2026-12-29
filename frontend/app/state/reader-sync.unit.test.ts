@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { User } from '../common/types.ts';
-import { createReaderSync } from './reader-sync.ts';
+import { createReaderSync, type ReaderNotice } from './reader-sync.ts';
 
 /** a channel that records what this frame posts, and lets a test post as another frame */
 class FakeChannel {
@@ -21,7 +21,7 @@ class FakeChannel {
   }
 
   /** a message from another frame, which the channel never delivers to the one that posted it */
-  receive(data: 'signin' | 'signout' = 'signin') {
+  receive(data: ReaderNotice = 'signin') {
     this.onmessage?.({ data } as MessageEvent);
   }
 }
@@ -50,15 +50,19 @@ function frame(
       dropped++;
     },
     shown: () => user,
-    show: (u, another) => {
+    end: () => {
+      user = null;
+    },
+    show: (u, before) => {
       readers.push(u);
       user = u;
-      if (another) changed++;
+      if (u?.id !== before?.id) changed++;
     },
   });
   return {
     follow: sync.follow,
     announce: sync.announce,
+    shown: () => user,
     readers,
     dropped: () => dropped,
     changed: () => changed,
@@ -203,6 +207,36 @@ describe('the reader across widget frames', () => {
 
     assert.equal(offered, 0);
     assert.deepEqual(f.readers, [null]);
+  });
+
+  it('shows nobody until the server says who is signed in after a session ended', async () => {
+    const answers: Array<(user: User | null) => void> = [];
+    const f = frame({ id: '1' } as User, () => new Promise((resolve) => answers.push(resolve)));
+
+    f.follow();
+    FakeChannel.last!.receive('expired');
+    FakeChannel.last!.receive('expired');
+    await settled();
+    assert.equal(f.shown(), null);
+    answers[1]({ id: '1' } as User);
+    await settled();
+
+    assert.deepEqual(f.shown(), { id: '1' });
+    assert.equal(f.changed(), 0);
+  });
+
+  it('keeps a sign-in made here while the server is asked', async () => {
+    let answer: (user: User | null) => void = () => undefined;
+    const f = frame({ id: '1' } as User, () => new Promise((resolve) => (answer = resolve)));
+
+    f.follow();
+    FakeChannel.last!.receive('expired');
+    await settled();
+    f.announce('signin');
+    answer(null);
+    await settled();
+
+    assert.deepEqual(f.readers, []);
   });
 
   it('shows the reader of the latest notice when an earlier answer comes back last', async () => {

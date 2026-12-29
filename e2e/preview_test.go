@@ -95,3 +95,37 @@ func TestPreview_LateAnswerIsDropped(t *testing.T) {
 		})
 	}
 }
+
+func TestPreview_FailureWhileSendingGoesWithTheComment(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("previewsending"))
+	form := frame.Locator(commentFormSel).First()
+
+	release := make(chan struct{})
+	answer := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(answer)
+	require.NoError(t, page.Route("**/api/v1/preview**", func(route playwright.Route) {
+		go func() {
+			<-release
+			_ = route.Fulfill(playwright.RouteFulfillOptions{
+				Status: new(http.StatusBadRequest), Body: `{"code":0}`, ContentType: new("application/json"),
+			})
+		}()
+	}))
+	post := holdRequests(t, page, "**/api/v1/comment?**")
+
+	text := "sent before its preview " + runID
+	require.NoError(t, form.Locator("textarea").Fill(text))
+	require.NoError(t, form.Locator(`button:has-text("Preview")`).Click())
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	answer()
+	failure := form.Locator(`p[role="alert"]`)
+	waitVisible(t, failure)
+
+	post()
+	waitVisible(t, comment(frame, text))
+	waitHidden(t, failure, "the failure of the preview stayed after the comment was posted")
+}

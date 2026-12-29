@@ -934,6 +934,27 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 		})
 	})
 
+	t.Run("no image is sent on the session of another reader", func(t *testing.T) {
+		var uploads atomic.Int32
+		require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {
+			uploads.Add(1)
+			require.NoError(t, route.Fallback())
+		}))
+		other := "another uploader " + runID
+		sessionFor(t, page, "dev_uploader"+runID, other)
+		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles([]string{path, path}))
+
+		waitText(t, frame.Locator(`[title="Open your profile"]`), other, "the widget does not show whose session it is")
+		eventually(t, waitTimeout, "the field stayed read-only after the refusal", func() bool {
+			editable, eerr := textarea.IsEditable(playwright.LocatorIsEditableOptions{
+				Timeout: new(float64(pollTimeout.Milliseconds())),
+			})
+			return eerr == nil && editable
+		})
+		assert.EqualValues(t, 1, uploads.Load(), "the second image went out on another reader's session")
+		require.NoError(t, page.Unroute("**/api/v1/picture**"))
+	})
+
 	t.Run("no image is sent once the session has ended", func(t *testing.T) {
 		var uploads atomic.Int32
 		require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {

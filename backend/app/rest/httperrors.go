@@ -42,6 +42,7 @@ const (
 	ErrImgNotFound          = 20 // posted image not found in the storage
 	ErrPremoderationFailure = 21 // unable to promote comment
 	ErrImgTooManyPixels     = 22 // uploaded image exceeds the pixel limit
+	ErrUserMismatch         = 23 // signed in as another user than the client shows
 )
 
 // errTmplData store data for error message

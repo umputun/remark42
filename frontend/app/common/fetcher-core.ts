@@ -16,6 +16,8 @@ export type Payload = BodyInit | Record<string, unknown> | null;
 export const JWT_HEADER = 'X-JWT';
 /** Header name for XSRF token */
 export const XSRF_HEADER = 'X-XSRF-TOKEN';
+/** Header with the percent-encoded id of the reader shown: the server makes no change on another reader's session */
+export const SHOWN_USER_HEADER = 'X-Remark42-User';
 /** Header marking a framed widget's request for the backend's embedded-session handling; see frameHeaders */
 export const PARTITIONED_COOKIE_HEADER = 'X-Remark42-Partitioned-Cookie';
 

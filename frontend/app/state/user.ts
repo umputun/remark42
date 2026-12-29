@@ -4,7 +4,7 @@
 import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { setJsonItem } from '../common/local-storage.ts';
-import { onSessionEnd } from '../common/fetcher.ts';
+import { watchReader } from '../common/fetcher.ts';
 import { currentSession, dropSession, type SessionKind, sessionXsrf } from '../common/session.ts';
 import { type BlockDuration, type BlockedUser, CommentMode, type Theme, type User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
@@ -71,18 +71,24 @@ const readerSync = createReaderSync({
   takeSignin,
   dropSession: () => dropSession(),
   shown: () => state.user,
-  show(user, changed, notice) {
-    if (user === null && notice === 'expired') {
-      showSessionEnded();
-    } else if (changed) {
-      // with nobody shown, a form waits for a sign-in
-      showReader(user, state.user !== null);
-    } else {
+  end: showSessionEnded,
+  show(user, before, reason) {
+    const same = user?.id === before?.id;
+    if (same && (state.user?.id === user?.id || state.comments.page === pageAtEnd)) {
       noteReader(user);
       change((s) => {
         s.user = user;
       });
+      return;
     }
+    const { activeComment: form, allComments } = state.comments;
+    const othersEdit = form?.state === CommentMode.Edit && allComments[form.id]?.user.id !== user?.id;
+    // the text of an edit is kept nowhere else, so once its author's session ended it waits for them
+    if ((reason === 'expired' || reason === 'replaced') && (user === null || othersEdit)) {
+      return;
+    }
+    // with nobody shown before, a form waits for a sign-in, and the one whose request was refused says why
+    showReader(user, !same && before !== null && reason !== 'replaced');
   },
 });
 
@@ -94,17 +100,21 @@ let loadedWith: { session: SessionKind; xsrf: string | undefined } | undefined;
 
 /**
  * Shows nobody once the server refuses the reader's session. The browser may hold another one, of another account,
- * and the next request would go out on it. Called before the configuration is asked for, as the answer to that may
- * already end the session
+ * and the next request would go out on it; a request refused for that has the reader looked up. Called before the
+ * configuration is asked for, as the answer to that may already end the session
  */
 export function followSessionEnd(): void {
   const session = currentSession();
   loadedWith = { session, xsrf: sessionXsrf(session) };
-  onSessionEnd(() => {
-    if (state.user) {
-      showSessionEnded();
-      readerSync.announce('expired');
-    }
+  watchReader({
+    shown: () => state.user?.id,
+    ended() {
+      if (state.user) {
+        showSessionEnded();
+        readerSync.announce('expired');
+      }
+    },
+    replaced: () => readerSync.lookUp('replaced'),
   });
 }
 

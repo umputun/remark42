@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
 import { RequestError } from '../utils/errorUtils.ts';
-import { apiFetcher, probeSignedInUser } from './fetcher.ts';
-import { JWT_HEADER, PARTITIONED_COOKIE_HEADER, XSRF_HEADER } from './fetcher-core.ts';
+import { apiFetcher, probeSignedInUser, watchReader } from './fetcher.ts';
+import { JWT_HEADER, PARTITIONED_COOKIE_HEADER, SHOWN_USER_HEADER, XSRF_HEADER } from './fetcher-core.ts';
 import { dropSession, EMBEDDED_XSRF_COOKIE, JWT_HEADER_MARGIN_MS, XSRF_COOKIE } from './session.ts';
 
 /** a token whose payload holds the claims given, which is all the fetcher reads of it */
@@ -314,6 +314,20 @@ describe('a page that is not framed', () => {
     // it never reads that cookie, and clearing it would take it from every frame on another site
     dropSession(true);
     assert.deepEqual(cleared(), ['JWT', XSRF_COOKIE]);
+  });
+});
+
+describe('a request of a widget', () => {
+  it('names the reader shown, in characters a header can carry', async () => {
+    let shown: string | undefined = 'dev_команда/1';
+    watchReader({ shown: () => shown, ended: () => {}, replaced: () => {} });
+    answer();
+    await apiFetcher.get('/anything');
+    assert.equal(decodeURIComponent(new Headers(lastHeaders()).get(SHOWN_USER_HEADER) ?? ''), shown);
+
+    shown = undefined;
+    await apiFetcher.get('/anything');
+    assert.equal(SHOWN_USER_HEADER in lastHeaders(), false);
   });
 });
 
