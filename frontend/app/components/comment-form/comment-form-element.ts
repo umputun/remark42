@@ -18,7 +18,14 @@ import { textareaElement } from '../textarea-element.ts';
 import { announce } from '../../utils/announce.ts';
 import { signInsCompletedHere } from '../../state/user.ts';
 import { messages } from './comment-form.messages.ts';
-import { getPersistedComment, removePersistedComment, updatePersistedComments } from './comment-form.persist.ts';
+import {
+  dropEdit,
+  editText,
+  getPersistedComment,
+  keepEdit,
+  removePersistedComment,
+  updatePersistedComments,
+} from './comment-form.persist.ts';
 import { emojiCompletion } from './emoji-completion.ts';
 import { markdownToolbar } from './markdown-toolbar-element.ts';
 import { subscriptionLines } from './subscription-lines.ts';
@@ -39,7 +46,7 @@ export interface CommentFormProps {
   id: string;
   user: User | null;
   errorMessage?: string;
-  /** the text to start from, as when editing */
+  /** the published text of the comment being edited */
   value?: string;
   mix?: string | string[];
   mode?: 'main' | 'edit' | 'reply';
@@ -97,8 +104,16 @@ export function mountCommentForm(
     });
   }
 
-  /** what the text is kept under while it is a draft; an edit starts from the comment's text and keeps none */
+  /** what the text is kept under while it is a draft; the text of an edit is kept apart from the drafts */
   const draftId = props.mode === 'edit' ? undefined : props.id;
+
+  function keepText(text: string) {
+    if (props.mode === 'edit') {
+      keepEdit(props.id, props.value, text);
+    } else {
+      updatePersistedComments(draftId, text);
+    }
+  }
 
   const state: FormState = {
     preview: null,
@@ -106,7 +121,7 @@ export function mountCommentForm(
     errorMessage: null,
     errorLock: false,
     isDisabled: false,
-    text: props.value ?? getPersistedComment(draftId) ?? '',
+    text: (props.mode === 'edit' ? editText(props.id, props.value) : getPersistedComment(draftId)) ?? '',
     buttonText: null,
   };
 
@@ -225,7 +240,7 @@ export function mountCommentForm(
     }
     const { value } = field;
     const text = cutToLimit(value, StaticStore.config.max_comment_size);
-    updatePersistedComments(draftId, text);
+    keepText(text);
     if (text !== value) {
       // text cut at the limit goes back into the field once the event is over: an insert that fired
       // the event checks the field's text when the
@@ -473,7 +488,7 @@ export function mountCommentForm(
         text: state.text.substring(0, selection[0]) + markdown +
           state.text.substring(selection[0] + placeholder.length),
       });
-      updatePersistedComments(draftId, state.text);
+      keepText(state.text);
       await wait(SETTLE_DELAY);
       const caret = selection[0] + markdown.length;
       setSelection([caret, caret]);
@@ -616,6 +631,7 @@ export function mountCommentForm(
       props = next;
       if (next.value !== previous.value && state.text === (previous.value ?? '')) {
         state.text = next.value ?? '';
+        dropEdit(props.id);
       }
       if (next.user && next.user.id !== previous.user?.id) {
         state.isErrorShown = false;

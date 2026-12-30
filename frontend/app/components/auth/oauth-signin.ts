@@ -35,14 +35,8 @@ let attempt: Attempt | null = null;
 /** whether a click is waited for already: that wait then goes on with the newest attempt */
 let waiting = false;
 
-/** what the page a completed login ends on, iframe.html?selfClose, tells the frame that opened its window */
-export const SIGNED_IN_MESSAGE = 'remark42-signed-in';
-
-/** who the sign-in ended with, and whether a window signed them in or the browser was found signed in once it closed */
-export type OauthResult = { user: User; made: boolean };
-
-/** Opens the provider's login and gives the user it ended with, or null when an earlier click's promise will */
-export function oauthSignin(url: string): Promise<OauthResult | null> {
+/** Opens the provider's login and gives the user it signed in, or null when an earlier click's promise will */
+export function oauthSignin(url: string): Promise<User | null> {
   const pair = takeHandoff();
   const start = pair ? handoffStartURL(url, pair.challenge) : null;
   const popup = window.open(start ?? url);
@@ -57,14 +51,13 @@ export function oauthSignin(url: string): Promise<OauthResult | null> {
 }
 
 /** Waits for the newest attempt to end, however many clicks that takes, and gives up after GIVE_UP_MS */
-function waitForUser(): Promise<OauthResult> {
+function waitForUser(): Promise<User> {
   waiting = true;
 
   return new Promise((resolve, reject) => {
     // of this wait alone: another can start while a request of this one is still on its way
     let stopped = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let signedIn = false;
 
     function stop() {
       stopped = true;
@@ -77,11 +70,6 @@ function waitForUser(): Promise<OauthResult> {
     }
 
     function handleMessage(evt: MessageEvent) {
-      // the source is not checked, since the window is closing: it can be gone, and only a window opened here says this
-      if (evt.origin === window.location.origin && evt.data?.type === SIGNED_IN_MESSAGE) {
-        signedIn = true;
-        return;
-      }
       const a = attempt;
       if (!a?.verifier || a.txn || evt.source !== a.popup || evt.origin !== window.location.origin) {
         return;
@@ -106,7 +94,7 @@ function waitForUser(): Promise<OauthResult> {
         // only now: the popup may still be storing the callback's cookies until the sign-in
         // is through, and the done page closes itself anyway
         closePopup(a.popup);
-        resolve({ user, made: true });
+        resolve(user);
         stop();
       } catch (e) {
         if (!live()) {
@@ -141,7 +129,7 @@ function waitForUser(): Promise<OauthResult> {
         retry = setTimeout(lookAtWindow, RETRY_MS);
         return;
       }
-      resolve({ user, made: signedIn });
+      resolve(user);
       stop();
     }
 

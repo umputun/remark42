@@ -9,7 +9,6 @@ import { CommentMode } from '../common/types.ts';
 import { isSessionRefusal } from '../utils/errorUtils.ts';
 import { insertComment, patchComment as patch, replaceComment } from './comments-data.ts';
 import { createThreadLoading } from './loading.ts';
-import { editedComment } from './open-edit.ts';
 import { change, state } from './state.ts';
 import type { CommentsState, State } from './state.ts';
 import { rememberVisit } from './visits.ts';
@@ -34,25 +33,19 @@ const loading = createThreadLoading({
   change,
   // a reload can bring the thread in the order the reader chose when the request of the choice itself fails
   onSortShown: rememberSort,
-  isEditing: () => editedComment() !== undefined,
 });
 
-/** a thread loaded from its start moves the reader's visit to the post's info it brought, unless it was put off */
-function seen<T extends Tree | null>(data: T): T {
-  if (data) {
-    rememberVisit(data.info.last_time);
-  }
+/** a load of fetchComments or reloadComments that succeeded moves the reader's visit to the post's info it brought */
+function seen(data: Tree): Tree {
+  rememberVisit(data.info.last_time);
   return data;
 }
 
 /** the first page; a preloader takes the place of the list until it arrives. With `keepLoaded`, the part of the thread that is loaded already */
 export const fetchComments: typeof loading.fetchComments = (options) => loading.fetchComments(options).then(seen);
 
-/** the loaded part again, kept on screen until the new tree replaces it. An open edit puts it off, see reloadAfterEdit */
-export const reloadComments: typeof loading.reloadComments = (options) => loading.reloadComments(options).then(seen);
-
-/** the reload an open edit put off, once the edit is closed */
-export const reloadAfterEdit: typeof loading.reloadAfterEdit = () => loading.reloadAfterEdit().then(seen);
+/** the loaded part again, kept on screen until the new tree replaces it */
+export const reloadComments: typeof loading.reloadComments = () => loading.reloadComments().then(seen);
 
 /** the threads after the loaded ones: a page of them, or with `rest` all that are left */
 export const { loadMoreComments, threadSettled } = loading;
@@ -131,7 +124,7 @@ export async function approveComment(id: Comment['id'], text: string, approved: 
     (c) => c.id !== res.id && c.pendingApproval && !c.delete && author !== undefined && c.user?.id === author,
   );
   if (res.approved && othersHeld) {
-    await reloadComments({ whileEditing: true });
+    await reloadComments();
   }
 }
 
@@ -154,7 +147,7 @@ export async function removeComment(id: Comment['id']): Promise<void> {
     }
   });
   if (loaded) {
-    await reloadComments({ whileEditing: true }).catch(() => undefined);
+    await reloadComments().catch(() => undefined);
   }
 }
 
@@ -200,7 +193,7 @@ export async function updateSorting(sort: Sorting): Promise<void> {
 export async function setCommentsReadOnlyState(readOnly: boolean): Promise<void> {
   await (readOnly ? api.disableComments() : api.enableComments());
   change((s) => {
-    // a closed post takes no reply, whose text is kept as a draft; an admin may still edit, and an edit has no draft
+    // a closed post takes no reply, and an admin may still edit
     if (readOnly && s.comments.activeComment?.state === CommentMode.Reply) {
       s.comments.activeComment = null;
     }

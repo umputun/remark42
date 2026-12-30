@@ -757,86 +757,30 @@ func TestAuth_EditOutlivesASignInWithAnotherAccount(t *testing.T) {
 
 	page := newPage(t)
 	frame := openThread(t, page)
-	signInAnon(t, page, frame, anonName("editkept"))
+	name := anonName("editkept")
+	signInAnon(t, page, frame, name)
 	posted, edited := "posted "+runID, "edited "+runID
 	postComment(t, frame, posted)
 	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
 	another := "another editor " + runID
 	sessionFor(t, page, "dev_editor"+runID, another)
 
-	edit := replyForm(t, frame)
+	edit := frame.Locator(`form[aria-label="Edit comment"]`)
 	submitForm(t, edit, edited)
-	pauseForAuthLimit()
-	require.NoError(t, edit.Locator(".auth-button").Click())
-	popup, err := page.ExpectPopup(func() error {
-		return edit.Locator(".oauth-button").First().Click()
-	})
-	require.NoError(t, err)
-	pauseForAuthLimit()
-	require.NoError(t, popup.Close())
-	// the login the window started took the place of the session's cookie, which one of the parent domain would outlive
-	sessionFor(t, page, "dev_editor"+runID, another)
-	host := page.Locator("#remark42 iframe")
-	require.NoError(t, host.Blur())
-	require.NoError(t, host.Focus())
-
-	const mismatch = "This browser is now signed in with another account. Please check it and try again."
-	reason := edit.Locator(".auth-error")
-	waitText(t, reason, mismatch, "the form does not say how the sign-in in a window ended")
-	text := edit.Locator("textarea").First()
-	waitValue(t, text, edited, "the text of the edit after a sign-in in a window")
-	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the widget shows a reader over the edit of another one")
-
-	name, address := "editlink", fmt.Sprintf("edit-link-%s@example.com", runID)
-	require.NoError(t, edit.Locator(`label[for="form-provider-email"]`).Click())
-	require.NoError(t, edit.Locator(".auth-input-username").Fill(name))
-	require.NoError(t, edit.Locator(".auth-input-email").Fill(address))
-	pauseForAuthLimit()
-	require.NoError(t, edit.Locator(".auth-submit").Click())
-	waitVisible(t, edit.Locator(".auth-token-textarea"))
-	waitHidden(t, reason, "the token step shows why the sign-in before it ended")
-	pressSignIn(t, openAsMailClient(t, page.Context(), signInLink(t, mailpitMessage(t, address), baseURL)))
-	waitText(t, reason, mismatch, "the form does not say how the sign-in by the link ended")
-	waitValue(t, text, edited, "the text of the edit after a sign-in by the link")
-
-	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Cancel")`).Click())
-	waitText(t, frame.Locator(`[title="Open your profile"]`), name, "the widget does not show who is signed in")
-	waitVisible(t, comment(frame, posted))
-}
-
-func TestAuth_EditTellsOtherTabsOfASignInWithAnotherAccount(t *testing.T) {
-	t.Parallel()
-
-	page := newPage(t)
-	frame := openThread(t, page)
-	signInAnon(t, page, frame, anonName("edittells"))
-	posted, edited := "posted "+runID, "edited "+runID
-	postComment(t, frame, posted)
-	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
-	require.NoError(t, page.Context().ClearCookies())
-	other := newPageInContextOf(t, page)
-	otherFrame := openThread(t, other)
-	waitVisible(t, otherFrame.Locator(".auth-button"))
-
-	edit := replyForm(t, frame)
-	submitForm(t, edit, edited)
-	pauseForAuthLimit()
-	require.NoError(t, edit.Locator(".auth-button").Click())
-	popup, err := page.ExpectPopup(func() error {
-		return edit.Locator(".oauth-button").First().Click()
-	})
-	require.NoError(t, err)
-	pauseForAuthLimit()
-	require.NoError(t, popup.Locator("text=Authorize").Click())
-	pauseForAuthLimit()
-	host := page.Locator("#remark42 iframe")
-	require.NoError(t, host.Blur())
-	require.NoError(t, host.Focus())
-
-	waitText(t, edit.Locator(".auth-error"), "This browser is now signed in with another account. Please check it and try again.",
-		"the form does not say how the sign-in ended")
-	waitVisible(t, otherFrame.Locator(`[title="Sign out"]`))
+	waitText(t, edit.Locator(`p[role="alert"]`), "This browser is now signed in with another account. Please check it and try again.",
+		"the edit does not say why it was refused")
+	waitText(t, frame.Locator(`[title="Open your profile"]`), another, "the widget does not show who is signed in")
 	waitValue(t, edit.Locator("textarea").First(), edited, "the text of the edit")
+
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitHidden(t, edit, "the edit stays open after a sign-out")
+	pauseForAuthLimit()
+	signInAnon(t, page, frame, name)
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
+	waitValue(t, edit.Locator("textarea").First(), edited, "the text of the edit once its author is back")
+	require.NoError(t, edit.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, edited))
 }
 
 func TestAuth_ShowMoreKeepsTheEditOfAHeldComment(t *testing.T) {
@@ -875,41 +819,13 @@ func TestAuth_ShowMoreKeepsTheEditOfAHeldComment(t *testing.T) {
 
 	asGuest.Store(true)
 	more := frame.GetByRole(*playwright.AriaRoleButton, playwright.FrameLocatorGetByRoleOptions{Name: "Show more"})
-	_, err = page.ExpectResponse("**/api/v1/find**", func() error { return more.Click() })
-	require.NoError(t, err)
-	eventually(t, waitTimeout, "Show more is still loading", func() bool {
-		disabled, err := more.GetAttribute("aria-disabled")
-		return err == nil && disabled != "true"
-	})
+	require.NoError(t, more.Click())
+	waitHidden(t, comment(frame, held), "the comments were not loaded again as for a guest")
+
+	asGuest.Store(false)
+	setSort(t, frame, sortOldestFirst)
+	waitVisible(t, comment(frame, held))
 	waitValue(t, text, edited, "the text of the edit")
-
-	require.NoError(t, actions(frame, held).Locator(`button:has-text("Cancel")`).Click())
-	waitHidden(t, comment(frame, held), "the comments were not loaded again after the edit")
-}
-
-func TestAuth_FoldingAnEditShowsWhoIsSignedIn(t *testing.T) {
-	t.Parallel()
-
-	page := newPage(t)
-	frame := openThread(t, page)
-	signInAnon(t, page, frame, anonName("folded"))
-	posted, reply := "posted "+runID, "reply "+runID
-	postComment(t, frame, posted)
-	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Reply")`).Click())
-	submitForm(t, replyForm(t, frame), reply)
-	waitVisible(t, comment(frame, reply))
-	require.NoError(t, actions(frame, reply).Locator(`button:has-text("Edit")`).Click())
-	another := "another reader " + runID
-	sessionFor(t, page, "dev_folded"+runID, another)
-
-	edit := replyForm(t, frame)
-	submitForm(t, edit, "edited "+runID)
-	waitText(t, edit.Locator(`p[role="alert"]`), "This browser is now signed in with another account. Please check it and try again.",
-		"the edit does not say why it was refused")
-	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the widget shows a reader over the edit of another one")
-
-	require.NoError(t, frame.Locator(".thread-collapse-button").First().Click())
-	waitText(t, frame.Locator(`[title="Open your profile"]`), another, "the widget does not show who is signed in")
 }
 
 // TestAuth_SessionEndedByAnotherTab opens a second tab once the session has ended. No request is refused: the status the

@@ -6,14 +6,12 @@ import '../../tests/browser-globals.ts';
 import { sha1Hex } from '../../common/sha1.ts';
 import type { User } from '../../common/types.ts';
 import { takeSignin } from '../../state/waiting-signins.ts';
-import { RequestError, USER_MISMATCH } from '../../utils/errorUtils.ts';
 import { getPersistedEmail, resetPersistedEmail } from './auth.utils.ts';
 import { createEmailSignin, LINK_POLL_MS } from './email-signin.ts';
 
 const address = 'reader@example.com';
 const reader = { id: `email_${sha1Hex(address)}`, name: 'reader' };
 const token = `e30.${btoa('{}')}.signature`;
-const mismatch = new RequestError(USER_MISMATCH);
 
 const page = Object.assign(new EventTarget(), { cookie: '' });
 const events = new EventTarget();
@@ -50,17 +48,10 @@ async function look() {
 
 /** the reader the widget shows */
 let shownId: string | undefined;
-/** whether the form said it signed them in itself */
-let madeHere: boolean | undefined;
 const shown = () => shownId;
-const signin = (user: User, made: boolean) => {
+const signin = (user: User) => {
   shownId = user.id;
-  madeHere = made;
 };
-
-/** why the link did not show the reader it signed in */
-let refusals: unknown[] = [];
-const refused = (reason: unknown) => refusals.push(reason);
 
 let byEmail: ReturnType<typeof createEmailSignin>;
 
@@ -75,8 +66,7 @@ beforeEach(() => {
   page.cookie = 'XSRF-TOKEN=before';
   resetPersistedEmail();
   shownId = undefined;
-  refusals = [];
-  byEmail = createEmailSignin(signin, refused);
+  byEmail = createEmailSignin(signin);
 });
 
 afterEach(() => {
@@ -90,7 +80,6 @@ describe('the token from the email', () => {
     await byEmail.confirm(token);
 
     assert.equal(shown(), reader.id);
-    assert.equal(madeHere, true);
     assert.equal(getPersistedEmail(), address);
   });
 
@@ -112,7 +101,6 @@ describe('the token from the email', () => {
     await byEmail.confirm(token);
 
     assert.equal(shown(), 'github_1');
-    assert.equal(madeHere, false);
     assert.equal(getPersistedEmail(), '');
   });
 
@@ -122,23 +110,6 @@ describe('the token from the email', () => {
     assert.equal(shown(), undefined);
 
     answers['/auth/email/login'] = () => ({});
-    await byEmail.confirm(token);
-    assert.equal(shown(), reader.id);
-  });
-
-  it('rejects when its account cannot be shown, with the refusal of the token if there was one', async () => {
-    byEmail = createEmailSignin(
-      (user, made) => user.id === reader.id ? signin(user, made) : Promise.reject(mismatch),
-      refused,
-    );
-    answers['/auth/status'] = () => ({ body: { status: 'logged in' } });
-    answers['/user'] = () => ({ body: { id: 'github_1' } });
-    await assert.rejects(byEmail.confirm(token), { code: USER_MISMATCH });
-
-    answers['/auth/email/login'] = () => ({ status: 403 });
-    await assert.rejects(byEmail.confirm(token), { code: 403 });
-
-    Object.assign(answers, { '/auth/email/login': () => ({}), '/user': () => ({ body: reader }) });
     await byEmail.confirm(token);
     assert.equal(shown(), reader.id);
   });
@@ -158,7 +129,6 @@ describe('the link from the email', () => {
     page.cookie = 'XSRF-TOKEN=after';
     await look();
     assert.equal(shown(), reader.id);
-    assert.equal(madeHere, false, "the link's own page signed them in");
     assert.equal(getPersistedEmail(), address);
 
     page.cookie = 'XSRF-TOKEN=later';
@@ -188,7 +158,7 @@ describe('the link from the email', () => {
     assert.equal(shown(), reader.id);
     assert.equal(getPersistedEmail(), address);
 
-    byEmail = createEmailSignin(signin, refused);
+    byEmail = createEmailSignin(signin);
     byEmail.watchLink(true);
     byEmail.watchLink(false);
     assert.equal(await takeSignin(), false);
@@ -203,19 +173,6 @@ describe('the link from the email', () => {
     await look();
 
     assert.equal(asked('/user'), 1);
-  });
-
-  it('says why its account cannot be shown, and is not asked about again with the same cookie', async () => {
-    byEmail.watchLink(false);
-    byEmail = createEmailSignin(() => Promise.reject(mismatch), refused);
-    byEmail.watchLink(true);
-    page.cookie = 'XSRF-TOKEN=after';
-    await look();
-    await look();
-
-    assert.equal(asked('/user'), 1);
-    assert.deepEqual(refusals, [mismatch]);
-    assert.equal(await takeSignin(), false);
   });
 
   it('is asked about again after a request that did not get through', async () => {

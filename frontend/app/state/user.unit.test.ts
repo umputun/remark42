@@ -4,15 +4,12 @@ import { beforeEach, describe, it } from 'node:test';
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
 import { addComment } from '../common/api.ts';
-import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY, LS_LAST_VISIT_KEY } from '../common/constants.ts';
+import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { type Comment, CommentMode, type User } from '../common/types.ts';
 import { type RequestError, USER_MISMATCH } from '../utils/errorUtils.ts';
-import { fetchComments, setCommentMode, updateComment } from './comments.ts';
+import { setCommentMode } from './comments.ts';
 import { setThread } from './comments-data.ts';
-import { editOpened } from './open-edit.ts';
-import { change, createState, setRedraw, state } from './state.ts';
-import { isThreadCollapsed, setCollapse } from './thread.ts';
-import { startVisit } from './visits.ts';
+import { change, createState, state } from './state.ts';
 import {
   blockUser,
   fetchBlockedUsers,
@@ -66,24 +63,6 @@ Object.assign(globalThis, {
       listener = fn;
     }
   },
-});
-
-/** the comment whose edit form is on the page, drawn from the state as the widget draws it */
-let drawn: { id: string; gone: () => void } | undefined;
-const unfolded = (id: string): boolean => {
-  const { allComments, topComments } = state.comments;
-  const parent = Object.keys(state.comments.childComments).find((key) =>
-    state.comments.childComments[key].includes(id)
-  );
-  return parent ? !isThreadCollapsed(state, allComments[parent]) && unfolded(parent) : topComments.includes(id);
-};
-setRedraw(() => {
-  const { activeComment: form, isFetching } = state.comments;
-  const id = form?.state === CommentMode.Edit && !isFetching && unfolded(form.id) ? form.id : undefined;
-  if (id !== drawn?.id) {
-    drawn?.gone();
-    drawn = id ? { id, gone: editOpened(id) } : undefined;
-  }
 });
 
 /** the loaded comments with this set, on the comment or on its author */
@@ -206,7 +185,7 @@ describe('the reader', () => {
     document.cookie = '';
   });
 
-  it('keeps an open edit for its author when the session ends in another frame', async () => {
+  it('keeps the open form when the session ends in another frame, unless another reader has one', async () => {
     const [author, form] = [person('troll'), { id: 'c1', state: CommentMode.Edit }];
     const receive = async (data: string, user?: User) => {
       Object.assign(answers, { '/auth/status': { status: user ? 'logged in' : 'not logged in' }, '/user': user });
@@ -214,184 +193,58 @@ describe('the reader', () => {
       await settled();
       return state.user?.id;
     };
-    const open = async (mode: CommentMode) => {
+    const open = async () => {
       await signin(author);
       await settled();
-      setCommentMode({ ...form, state: mode });
-      sent.length = 0;
+      setCommentMode(form);
     };
-    const nodes = [{ comment: comment('c1', author) }, { comment: comment('c2', person('other')) }];
-    answers['/find'] = { comments: nodes, info: { url: '', count: 2 } };
+    answers['/find'] = { comments: [{ comment: comment('c1', author) }], info: { url: '', count: 1 } };
     followReaderAcrossFrames();
 
-    await open(CommentMode.Edit);
+    await open();
     assert.equal(await receive('expired'), undefined);
-    hideUser(person('other'));
     assert.deepEqual(state.comments.activeComment, form);
     assert.equal(await receive('signin', author), 'troll');
     assert.deepEqual(state.comments.activeComment, form);
     assert.equal(await receive('signout'), undefined);
     assert.equal(state.comments.activeComment, null, 'the form after a sign-out');
 
-    await open(CommentMode.Edit);
-    assert.equal(await receive('expired', author), 'troll');
-    assert.deepEqual(state.comments.activeComment, form);
-
-    await open(CommentMode.Reply);
+    await open();
     const received = receive('expired', author);
     assert.equal(state.user, null, 'nobody is shown until the answer');
     assert.equal(await received, 'troll');
-    assert.deepEqual(state.comments.activeComment, { ...form, state: CommentMode.Reply });
+    assert.deepEqual(state.comments.activeComment, form);
 
-    await open(CommentMode.Reply);
     assert.equal(await receive('expired', person('other')), 'other');
     assert.equal(state.comments.activeComment, null, "another reader's session");
-
-    await open(CommentMode.Edit);
-    assert.equal(await receive('expired', person('other')), undefined, "another reader's session under an edit");
-    assert.deepEqual(state.comments.activeComment, form);
-    assert.equal(await receive('signin', author), 'troll');
-    assert.deepEqual(state.comments.activeComment, form);
-
-    await open(CommentMode.Edit);
-    assert.equal(await receive('signin', person('other')), undefined, 'a sign-in of another reader elsewhere');
-    assert.deepEqual(state.comments.activeComment, form);
   });
 
-  it('gets the comments loaded again after a guest had them, once an open edit is closed', async () => {
-    const [author, form] = [person('troll'), { id: 'c1', state: CommentMode.Edit }];
+  it('gets the comments loaded again after a guest had them', async () => {
+    const reader = person('reader');
     const loads = () => sent.filter((request) => request === 'GET /find').length;
     const notice = async (data: string) => {
       listener({ data } as MessageEvent);
       await settled();
     };
-    answers['/find'] = { comments: [{ comment: comment('c1', author) }], info: { url: '', count: 1 } };
-    Object.assign(answers, { '/auth/status': { status: 'logged in' }, '/user': author });
+    Object.assign(answers, { '/auth/status': { status: 'logged in' }, '/user': reader, '/comment': 401 });
     followReaderAcrossFrames();
     followSessionEnd();
-    await signin(author);
-    await settled();
 
     const back = {
-      'a sign-in here': () => signin(author),
+      'a sign-in here': () => signin(reader),
       'a sign-in elsewhere': () => notice('signin'),
       'the same reader found again': () => notice('expired'),
     };
     for (const [how, signInAgain] of Object.entries(back)) {
-      for (const mode of [CommentMode.None, CommentMode.Reply]) {
-        await fetchComments();
-        setCommentMode(form);
-        answers['/comment/c1'] = 401;
-        await assert.rejects(updateComment('c1', 'edited'));
-        sent.length = 0;
-        await signInAgain();
-        await settled();
-        assert.equal(state.user?.id, 'troll', how);
-        assert.deepEqual(state.comments.activeComment, form, how);
-        assert.equal(loads(), 0, `${how}, while the edit is open`);
-        setCommentMode({ id: 'c1', state: mode });
-        await settled();
-        assert.equal(loads(), 1, `${how}, after the edit`);
-      }
-    }
-
-    await notice('signin');
-    assert.equal(loads(), 2, 'with no edit open, for a reader who was shown all along');
-  });
-
-  it('keeps an open edit through a sign-in that ends with another account', async () => {
-    const [author, other, form] = [person('troll'), person('other'), { id: 'c1', state: CommentMode.Edit }];
-    const shown = () => state.user?.id;
-    const close = async () => {
-      setCommentMode({ id: 'c1', state: CommentMode.None });
+      await signin(reader);
       await settled();
-    };
-    answers['/find'] = { comments: [{ comment: comment('c1', author) }], info: { url: '', count: 1 } };
-    followReaderAcrossFrames();
-    Object.assign(answers, { '/auth/status': { status: 'logged in' }, '/user': other });
-    const signedIn = signInsCompletedHere();
-
-    for (const made of [true, false]) {
-      change((s) => {
-        s.user = null;
-      });
-      setCommentMode(form);
-      posted.length = 0;
-      await assert.rejects(signin(other, made), { code: USER_MISMATCH });
-      assert.equal(shown(), undefined);
-      assert.deepEqual(state.comments.activeComment, form);
-      assert.equal(signInsCompletedHere(), signedIn);
-      assert.deepEqual(posted, made ? ['signin'] : [], 'the other frames are told of a sign-in made here');
-      listener({ data: 'signin' } as MessageEvent);
+      await assert.rejects(addComment({ title: '', text: 'draft' }));
+      sent.length = 0;
+      await signInAgain();
       await settled();
-      assert.equal(shown(), undefined, 'the edit is still open');
-      assert.equal(posted.length, made ? 1 : 0, 'a notice is not passed on');
-
-      await close();
-      assert.equal(shown(), 'other', 'once the edit is closed');
-      assert.deepEqual(posted, ['signin']);
+      assert.equal(state.user?.id, 'reader', how);
+      assert.equal(loads(), 1, how);
     }
-
-    change((s) => {
-      s.user = null;
-    });
-    setCommentMode(form);
-    posted.length = 0;
-    await assert.rejects(signin(person('first')));
-    await assert.rejects(signin(other, false));
-    await close();
-    assert.equal(shown(), 'other');
-    assert.deepEqual(posted, ['signin', 'signin'], 'the other frames were told of the first account only');
-
-    change((s) => {
-      s.user = null;
-    });
-    setCommentMode(form);
-    await assert.rejects(signin(other));
-    await signin(author);
-    assert.equal(shown(), 'troll');
-    assert.deepEqual(state.comments.activeComment, form);
-    sent.length = 0;
-    await close();
-    assert.ok(!sent.includes('GET /auth/status'), 'nobody was kept back from the author');
-  });
-
-  it('is not kept back by an edit whose form is off the page', async () => {
-    const [author, other] = [person('troll'), person('other')];
-    const edit = (id: string) => {
-      change((s) => {
-        s.user = author;
-        setThread(s.comments, [{
-          comment: comment('c1', author),
-          replies: [{ comment: comment('c2', other), replies: [{ comment: comment('c3', author) }] }],
-        }]);
-      });
-      ['c1', 'c2'].forEach((parent) => setCollapse(parent, false));
-      setCommentMode({ id, state: CommentMode.Edit });
-    };
-    Object.assign(answers, { '/auth/status': { status: 'logged in' }, '/user': other });
-
-    edit('c3');
-    setCollapse('c1', true);
-    await signin(other);
-    assert.equal(state.user?.id, 'other', 'folded away before the sign-in');
-
-    edit('c3');
-    await assert.rejects(signin(other));
-    setCollapse('c1', true);
-    await settled();
-    assert.equal(state.user?.id, 'other', 'folded away after it');
-
-    edit('c3');
-    await assert.rejects(signin(other));
-    await fetchComments();
-    await settled();
-    assert.equal(state.user?.id, 'other', 'gone from the thread after a load');
-
-    edit('c1');
-    setCollapse('c1', true);
-    await assert.rejects(signin(other), 'the folded comment keeps its own form');
-    setCollapse('c1', false);
   });
 
   it('changes even when the comments cannot be loaded again', async (t) => {
@@ -525,47 +378,5 @@ describe('the users a reader hides', () => {
     // the whole storage cleared
     changed({ key: null });
     assert.deepEqual(state.hiddenUsers, {});
-  });
-
-  it('are marked at once and loaded again once an open edit is closed', async () => {
-    let changed: (event: { key: string | null }) => void = () => assert.fail('nobody listens');
-    Object.assign(window, { addEventListener: (_: string, listener: typeof changed) => (changed = listener) });
-    followHiddenUsersAcrossFrames();
-    followReaderAcrossFrames();
-    startVisit();
-    const loads = () => sent.filter((request) => request === 'GET /find').length;
-    const author = person('troll');
-    const info = { url: '', count: 2, last_time: '' };
-    answers['/find'] = {
-      comments: [{ comment: comment('c1', author) }, { comment: comment('c2', person('other')) }],
-      info,
-    };
-
-    for (const kept of [false, true]) {
-      localStorage.removeItem(LS_HIDDEN_USERS_KEY);
-      fetchHiddenUsers();
-      Object.assign(answers, { '/auth/status': { status: 'logged in' }, '/user': author });
-      await signin(author);
-      await settled();
-      setCommentMode({ id: 'c1', state: CommentMode.Edit });
-      if (kept) {
-        answers['/user'] = person('other');
-        listener({ data: 'signin' } as MessageEvent);
-        await settled();
-        answers['/auth/status'] = { status: 'not logged in' };
-      }
-      sent.length = 0;
-      info.last_time = `2026-12-29T10:00:0${Number(kept)}Z`;
-      localStorage.setItem(LS_HIDDEN_USERS_KEY, JSON.stringify({ other: person('other') }));
-      changed({ key: LS_HIDDEN_USERS_KEY });
-      await settled();
-      assert.deepEqual(loaded((c) => c.hidden), ['c2']);
-      assert.equal(loads(), 0, `another reader kept back: ${kept}`);
-      setCommentMode({ id: 'c1', state: CommentMode.None });
-      await settled();
-      await settled();
-      assert.equal(loads(), 1, `another reader kept back: ${kept}, after the edit`);
-      assert.ok(localStorage.getItem(LS_LAST_VISIT_KEY)?.includes(info.last_time), 'the visit');
-    }
   });
 });

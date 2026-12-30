@@ -275,9 +275,8 @@ func TestComment_OpenEditorKeepsCancel(t *testing.T) {
 }
 
 // TestComment_OpenEditorStaysWhileAnotherCommentChanges covers an editor that is open while a reply sent before it is
-// answered, while another comment is deleted and while the post is closed. Each of them closed whatever form was open,
-// and an edit keeps no draft, so its text was lost. An editor opened again while its first text is on the way keeps the
-// second one too
+// answered, while another comment is deleted and while the post is closed. Each of them closed whatever form was open.
+// An editor opened again while its first text is on the way keeps the second one too
 func TestComment_OpenEditorStaysWhileAnotherCommentChanges(t *testing.T) {
 	t.Parallel()
 
@@ -516,6 +515,43 @@ func TestComment_DraftSurvivesReloadAndClearsAfterPost(t *testing.T) {
 	got, err := frame.Locator(commentFormSel).First().Locator("textarea").InputValue()
 	require.NoError(t, err)
 	assert.Empty(t, got, "a posted draft has to be cleared, or the reader is handed their own comment back")
+}
+
+func TestComment_EditKeepsItsTextUntilCancelOrSave(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	name := anonName("unsaved")
+	signInAnon(t, page, frame, name)
+	posted, unsaved := "posted "+runID, "not saved yet "+runID
+	postComment(t, frame, posted)
+	form := frame.Locator(`form[aria-label="Edit comment"]`)
+	text := form.Locator("textarea")
+	openEdit := func(shown, want, when string) {
+		t.Helper()
+		require.NoError(t, actions(frame, shown).Locator(`button:text-is("Edit")`).Click())
+		waitValue(t, text, want, "the text of the edit "+when)
+	}
+
+	openEdit(posted, posted, "of a new comment")
+	require.NoError(t, text.Fill(unsaved))
+	setSort(t, frame, sortOldestFirst)
+	waitValue(t, text, unsaved, "the text of the edit after a change of sort")
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitHidden(t, form, "the edit stays open after a sign-out")
+	pauseForAuthLimit()
+	signInAnon(t, page, frame, name)
+	openEdit(posted, unsaved, "closed by a sign-out")
+
+	require.NoError(t, actions(frame, posted).Locator(`button:text-is("Cancel")`).Click())
+	openEdit(posted, posted, "after Cancel")
+
+	require.NoError(t, text.Fill(unsaved))
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, unsaved))
+	openEdit(unsaved, unsaved, "after it was saved")
 }
 
 // TestComment_LimitCountsAsTheServerDoes covers a text longer than the server takes. The server counts characters, and

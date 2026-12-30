@@ -6,67 +6,34 @@ import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { setJsonItem } from '../common/local-storage.ts';
 import { watchReader } from '../common/fetcher.ts';
 import { countXsrfCookies, currentSession, dropSession, type SessionKind } from '../common/session.ts';
-import { type BlockDuration, type BlockedUser, CommentMode, type Theme, type User } from '../common/types.ts';
+import type { BlockDuration, BlockedUser, Theme, User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
-import { RequestError, USER_MISMATCH } from '../utils/errorUtils.ts';
 import { getHiddenUsers } from '../utils/hidden-users.ts';
-import { reloadAfterEdit, reloadComments } from './comments.ts';
+import { reloadComments } from './comments.ts';
 import { patchAuthor, patchComments } from './comments-data.ts';
 import { noteReader } from './visits.ts';
-import { editedComment, onEditClosed } from './open-edit.ts';
 import { createReaderSync } from './reader-sync.ts';
-import { change, type State, state } from './state.ts';
+import { change, state } from './state.ts';
 import { addHidden, removeHidden, setSubscribed } from './user-data.ts';
 import { takeSignin } from './waiting-signins.ts';
 
 /**
- * Set while the browser is signed in as a reader who is not shown, as an edit of another one is open. `told` is the
- * reader once the other frames know of the sign-in from this one
- */
-let keptBack: { told?: User['id'] } | null = null;
-
-/** Does what waited for the edit: shows the reader kept back for it, and loads the comments again */
-async function editClosed(): Promise<void> {
-  if (keptBack) {
-    const { told } = keptBack;
-    keptBack = null;
-    await readerSync.lookUp('expired').then(() => {
-      if (state.user && state.user.id !== told) {
-        readerSync.announce('signin');
-      }
-    }).catch(() => undefined);
-  }
-  await reloadAfterEdit().catch(reloadFailed);
-}
-onEditClosed(editClosed);
-
-/** Nothing waits for a reload: what it was made for has happened either way, and the loaded comments stay on screen */
-function reloadFailed(e: unknown): void {
-  console.error('Remark42: failed to reload comments', e);
-}
-
-/** the author of the comment whose edit form is on the page */
-function editAuthor(): User['id'] | undefined {
-  const id = editedComment();
-  return id === undefined ? undefined : state.comments.allComments[id]?.user.id;
-}
-
-/**
- * Shows another reader. The comments are loaded again, since votes and the actions offered on a comment depend on who
- * reads them. An edit left open when its author's session ended goes on once they sign in again
+ * Shows another reader. The comments are loaded again, since votes and the actions offered on a
+ * comment depend on who reads them. Nothing waits for that: the reader has changed either way, and
+ * a failed request leaves the comments loaded before it on screen
  */
 function showReader(user: User | null, closeForm: boolean) {
-  keptBack = null;
   noteReader(user);
-  const goesOn = !closeForm && user !== null && editAuthor() === user.id;
   change((s) => {
     s.user = user;
-    if (closeForm || (s.comments.activeComment?.state === CommentMode.Edit && !goesOn)) s.comments.activeComment = null;
+    if (closeForm) s.comments.activeComment = null;
     // the offer was made to the reader who posted the comment
     s.subscriptionOffer = null;
   });
-  reloadComments().catch(reloadFailed);
+  reloadComments().catch((e: unknown) => {
+    console.error('Remark42: failed to reload comments', e);
+  });
 }
 
 /**
@@ -81,22 +48,6 @@ function showSessionEnded() {
   });
 }
 
-/**
- * Leaves an open edit to its author when the browser turns out to be signed in as another reader. Nobody is shown until
- * the author signs in or the edit is closed. Says whether it did that
- */
-function keepOthersEdit(user: User | null): boolean {
-  const author = editAuthor();
-  if (author === undefined || author === user?.id) {
-    return false;
-  }
-  if (state.user) {
-    showSessionEnded();
-  }
-  keptBack = user && { told: keptBack?.told === user.id ? user.id : undefined };
-  return true;
-}
-
 const readerSync = createReaderSync({
   channel: () => (typeof BroadcastChannel === 'function' ? BroadcastChannel : undefined),
   getUser: () => api.getUser(),
@@ -105,9 +56,6 @@ const readerSync = createReaderSync({
   shown: () => state.user,
   end: showSessionEnded,
   show(user, before, reason) {
-    if (reason !== 'signout' && keepOthersEdit(user)) {
-      return;
-    }
     // an open form waits for a sign-in
     if (user === null && (before === null || reason === 'expired' || reason === 'replaced')) {
       return;
@@ -167,20 +115,7 @@ export function signInsCompletedHere(): number {
   return signInsHere;
 }
 
-/**
- * Shows the reader a sign-in here ended with. Rejects when an edit of another one is open, which stays for its author
- *
- * @param made  whether this frame signed the browser in, and did not just find it signed in
- */
-export async function signin(user: User, made = true): Promise<void> {
-  if (keepOthersEdit(user)) {
-    // only for a sign-in made here: two frames with an edit open would go on telling each other
-    if (made) {
-      keptBack = { told: user.id };
-      readerSync.announce('signin');
-    }
-    throw new RequestError(USER_MISMATCH);
-  }
+export async function signin(user: User): Promise<void> {
   signInsHere += 1;
   showReader(user, false);
   readerSync.announce('signin');
@@ -264,22 +199,13 @@ export function fetchHiddenUsers(): void {
   const hidden = getHiddenUsers();
   change((s) => {
     s.hiddenUsers = hidden;
-    markLoaded(s);
   });
-}
-
-/** marks the loaded comments of the users the reader hid. Those of a user shown again wait for a reload */
-function markLoaded(s: State): void {
-  const theirs = Object.values(s.comments.allComments).filter((comment) =>
-    !comment.hidden && Object.prototype.hasOwnProperty.call(s.hiddenUsers, comment.user.id)
-  );
-  patchComments(s.comments, theirs.map((comment) => comment.id), { hidden: true });
 }
 
 /**
  * Makes this frame follow the hidden users another one changes: the reader's profile, a document of
  * its own, or the widget in another tab. The browser tells every other frame of the origin when the
- * record changes, and the comments are loaded again, for those of a user shown again
+ * record changes, and the comments are loaded again, since loading is what marks the hidden ones
  */
 export function followHiddenUsersAcrossFrames(): void {
   window.addEventListener('storage', (event) => {
@@ -288,7 +214,9 @@ export function followHiddenUsersAcrossFrames(): void {
       return;
     }
     fetchHiddenUsers();
-    reloadComments().catch(reloadFailed);
+    reloadComments().catch((e: unknown) => {
+      console.error('Remark42: failed to reload comments', e);
+    });
   });
 }
 
@@ -296,7 +224,12 @@ export function hideUser(user: User): void {
   setJsonItem(LS_HIDDEN_USERS_KEY, { ...getHiddenUsers(), [user.id]: user });
   change((s) => {
     addHidden(s, user);
-    markLoaded(s);
+    const theirs = Object.values(s.comments.allComments).filter((comment) => comment.user.id === user.id);
+    patchComments(
+      s.comments,
+      theirs.map((comment) => comment.id),
+      { hidden: true },
+    );
   });
 }
 
