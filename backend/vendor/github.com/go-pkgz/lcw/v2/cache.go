@@ -8,7 +8,6 @@ package lcw
 
 import (
 	"fmt"
-	"strings"
 	"sync/atomic"
 )
 
@@ -58,28 +57,24 @@ type CacheStat struct {
 // A Scache key never starts with @ followed by anything but @, so it can't be taken for one.
 const flushPrefix = "@flush@"
 
-// flushRelay passes a Scache Flush between the cache instances sharing an event bus.
-// The cache Scache wraps embeds it, and Scache sets the handler that applies a Flush coming from another instance.
+// flushRelay passes the events of the bus, a Flush of another instance among them, to the Scache over the cache.
+// The cache Scache wraps embeds it, and Scache sets the handler.
 type flushRelay struct {
-	handler atomic.Pointer[func(event string)]
+	handler atomic.Pointer[func(id, key string) bool]
 }
 
-// setFlushHandler sets the func that applies a Flush event from another instance; the bus may already deliver events
-func (f *flushRelay) setFlushHandler(fn func(event string)) {
+// setFlushHandler sets the func that handles the events for a Scache; the bus may already deliver events
+func (f *flushRelay) setFlushHandler(fn func(id, key string) bool) {
 	f.handler.Store(&fn)
 }
 
-// relayFlush hands a Flush event to the handler and reports whether the key was one it took
-func (f *flushRelay) relayFlush(key string) bool {
-	if !strings.HasPrefix(key, flushPrefix) {
-		return false
+// relayFlush hands an event to the Scache and reports whether the cache is done with it. An event with no id and
+// no key means that others may have been missed, a cache without a Scache ignores it.
+func (f *flushRelay) relayFlush(id, key string) bool {
+	if fn := f.handler.Load(); fn != nil {
+		return (*fn)(id, key)
 	}
-	fn := f.handler.Load()
-	if fn == nil { // no Scache on this cache, the key is handled as any other
-		return false
-	}
-	(*fn)(key)
-	return true
+	return id == "" && key == ""
 }
 
 // counters hold the hits, misses and errors of a cache. The caches embed CacheStat, but don't count in its fields:

@@ -23,8 +23,11 @@ type ExpirableCache[V any] struct {
 	backend     *expirable.LRU[string, V]
 	loads       loadGroup[V]
 	storeMu     sync.Mutex
-	closed      atomic.Bool            // set by Close, evictions reported after it are not published on the event bus
-	storing     atomic.Pointer[string] // key whose expired entry store is removing, keeps the callback from publishing it
+	closed      atomic.Bool                     // set by Close, evictions reported after it are not published on the event bus
+	storing     atomic.Pointer[string]          // key whose expired entry store is removing, keeps the callback from publishing it
+	unpublished atomic.Pointer[evictedEntry[V]] // key dropStale is removing, the callback only sets its value
+	closeMu     sync.Mutex                      // held to set closed, and to add to dropping unless it is set
+	dropping    sync.WaitGroup                  // dropStale calls whose OnEvicted calls are not over
 }
 
 // minExpirableTTL is the shortest TTL the backend takes. It removes expired entries every 1/100 of the TTL, and
@@ -37,6 +40,9 @@ const minExpirableTTL = 100 * time.Nanosecond
 // holding its own lock, so an OnEvicted handler must not call back into the same cache, it would deadlock.
 // The same handler is safe to use with LruCache and with the v1 ExpirableCache.
 // Reported upstream as https://github.com/hashicorp/golang-lru/issues/230
+// The handler has to be safe for concurrent calls. For the entries a Scache removes after the event bus reconnects, and
+// for a value it does not keep because its key was published during the load, it runs in the background with no lock
+// held, and the key may be loaded again by then.
 func NewExpirableCache[V any](opts ...Option[V]) (*ExpirableCache[V], error) {
 	res := ExpirableCache[V]{
 		Workers: Workers[V]{
@@ -56,6 +62,11 @@ func NewExpirableCache[V any](opts ...Option[V]) (*ExpirableCache[V], error) {
 	}
 
 	res.backend = expirable.NewLRU[string, V](res.maxKeys, func(key string, value V) {
+		if e := res.unpublished.Load(); e != nil && e.key == key {
+			e.value = value
+			res.unpublished.Store(nil)
+			return
+		}
 		// read before OnEvicted: Close sets the flag without the backend lock, and a Close that starts while the
 		// handler runs must not stop this removal from being published. The callbacks of Close's own purge read true
 		closed := res.closed.Load()
@@ -204,10 +215,14 @@ func (c *ExpirableCache[V]) String() string {
 }
 
 // Close removes all entries, calling OnEvicted for each of them, and publishes none of them on the event bus.
+// It returns after all OnEvicted calls for the entries a Scache removed because of a bus event.
 // With a TTL other than 0 the cleanup goroutine keeps running, see https://github.com/hashicorp/golang-lru/issues/159.
 func (c *ExpirableCache[V]) Close() error {
+	c.closeMu.Lock()
 	c.closed.Store(true)
+	c.closeMu.Unlock()
 	c.backend.Purge()
+	c.dropping.Wait()
 	return nil
 }
 
@@ -216,10 +231,47 @@ func (c *ExpirableCache[V]) onBusEvent(id, key string) {
 	if id == c.id {
 		return
 	}
-	if c.relayFlush(key) {
+	if c.relayFlush(id, key) {
 		return
 	}
 	c.backend.Remove(key)
+}
+
+// dropStale removes the keys and does not publish them. It does nothing once the cache is closed. It does not wait for
+// OnEvicted, as the bus and Get of Scache call it, and the handler may wait for either of them.
+func (c *ExpirableCache[V]) dropStale(keys ...string) {
+	c.closeMu.Lock()
+	if c.closed.Load() {
+		c.closeMu.Unlock()
+		return
+	}
+	c.dropping.Add(1)
+	c.closeMu.Unlock()
+
+	var removed []evictedEntry[V]
+	c.storeMu.Lock()
+	for _, key := range keys {
+		e := &evictedEntry[V]{key: key}
+		c.unpublished.Store(e)
+		c.backend.Remove(key)
+		if c.unpublished.CompareAndSwap(e, nil) { // the callback did not run, the key is not there
+			continue
+		}
+		if size, ok := sizeOf(e.value); ok {
+			c.currentSize.Add(-1 * int64(size))
+		}
+		removed = append(removed, *e)
+	}
+	c.storeMu.Unlock()
+	go func() {
+		defer c.dropping.Done()
+		if c.onEvicted == nil {
+			return
+		}
+		for _, e := range removed {
+			c.onEvicted(e.key, e.value)
+		}
+	}()
 }
 
 // publishFlush sends a Scache Flush event to the other instances, unless the cache is closed
