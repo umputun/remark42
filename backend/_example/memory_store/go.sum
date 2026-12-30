@@ -16,12 +16,12 @@ github.com/dlclark/regexp2/v2 v2.14.0 h1:aNc0ATkJdvROJjOLZmGUZMQQVgP9sMvdnlRdMIC
 github.com/dlclark/regexp2/v2 v2.14.0/go.mod h1:avUrQvPaLz2DrFNHJF0taWAFFX2C1GMSSoeiqFjcBmU=
 github.com/go-pkgz/jrpc v0.5.1 h1:lhApoIP5gufskfA07DK7L16nHlQhgEiAyXMpLWkWNik=
 github.com/go-pkgz/jrpc v0.5.1/go.mod h1:3XSmWVbyvzmPOm0cN8ua94y2YJ/6sFDudOI5T7ueiEw=
-github.com/go-pkgz/lgr v0.14.1 h1:PelqAvNHqivCDRdsoVFmhIzVJidZY1YX1xZvxCExWsM=
-github.com/go-pkgz/lgr v0.14.1/go.mod h1:Lw6DkNRnCPyX07mqkiUK/p+eA1opq4GKkWfWia64RA8=
+github.com/go-pkgz/lgr v0.14.2 h1:MVZTDcTJkdChLMmVEXm3JMy/bLBypA/PbXfyplTXQTg=
+github.com/go-pkgz/lgr v0.14.2/go.mod h1:Lw6DkNRnCPyX07mqkiUK/p+eA1opq4GKkWfWia64RA8=
 github.com/go-pkgz/rest v1.26.1 h1:6yQ3V8vSmDmdqf/qLiGT8/qHrXL6WVKdhANS3BZlbPo=
 github.com/go-pkgz/rest v1.26.1/go.mod h1:dl3EWiuFB4hRTo2Sknj6UrQGFRAYvANK6/NyW8qQPxc=
-github.com/go-pkgz/routegroup v1.6.3 h1:AI3nxpBzKga3E6qllY2dgDMld4/nNsxGuV3IrTzzrD0=
-github.com/go-pkgz/routegroup v1.6.3/go.mod h1:Pmu04fhgWhRtBMIJ8HXppnnzOPjnL/IEPBIdO2zmeqg=
+github.com/go-pkgz/routegroup v1.6.4 h1:Yw9lauW1ub6jAkuZZTB337cZufKGx3t7gs4SU12ktss=
+github.com/go-pkgz/routegroup v1.6.4/go.mod h1:Pmu04fhgWhRtBMIJ8HXppnnzOPjnL/IEPBIdO2zmeqg=
 github.com/gorilla/css v1.0.1 h1:ntNaBIghp6JmvWnxbZKANoLyuXTPZ4cAMlo6RyhlbO8=
 github.com/gorilla/css v1.0.1/go.mod h1:BvnYkspnSzMmwRK+b8/xgNPLiIuNZr6vbZBTPQ2A3b0=
 github.com/hexops/gotextdiff v1.0.3 h1:gitA9+qJrrTCsiCl7+kh75nPqQt1cx4ZkudSTLoUqJM=

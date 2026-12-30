@@ -3,7 +3,9 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -38,7 +40,8 @@ func Send(ctx context.Context, notifiers []Notifier, destination, text string) e
 		return catchAll.Send(ctx, destination, text)
 	}
 	if !found {
-		return fmt.Errorf("unsupported destination schema: %s", destination)
+		// not the destination itself: a webhook URL that lost its scheme still has the secret path
+		return errors.New("unsupported destination schema: no scheme in destination")
 	}
 	return fmt.Errorf("unsupported destination schema: %s", scheme)
 }
@@ -51,4 +54,16 @@ func schemeMatches(scheme, schema string) bool {
 		return true
 	}
 	return strings.EqualFold(scheme, strings.TrimSuffix(strings.TrimSuffix(schema, "://"), ":"))
+}
+
+// destinationURL parses the destination of a notifier with the given schema
+func destinationURL(destination, schema string) (*url.URL, error) {
+	u, err := url.Parse(destination)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme != schema {
+		return nil, fmt.Errorf("unsupported scheme %s, should be %s", u.Scheme, schema)
+	}
+	return u, nil
 }

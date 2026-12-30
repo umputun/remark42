@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/slack-go/slack"
@@ -63,13 +62,9 @@ func (s *Slack) String() string {
 // parses "slack:" in a manner "mailto:" URL is parsed url and returns channelID and attachment.
 // if channelID is channel name and not ID (see isSlackID), then it will be resolved to ID.
 func (s *Slack) parseDestination(ctx context.Context, destination string) (string, slack.Attachment, error) {
-	// parse URL
-	u, err := url.Parse(destination)
+	u, err := destinationURL(destination, s.Schema())
 	if err != nil {
 		return "", slack.Attachment{}, err
-	}
-	if u.Scheme != "slack" {
-		return "", slack.Attachment{}, fmt.Errorf("unsupported scheme %s, should be slack", u.Scheme)
 	}
 	channelID := u.Opaque
 	if !s.isSlackID(u.Opaque) {
@@ -79,12 +74,12 @@ func (s *Slack) parseDestination(ctx context.Context, destination string) (strin
 		}
 	}
 
-	return channelID,
-		slack.Attachment{
-			Title:     u.Query().Get("title"),
-			TitleLink: u.Query().Get("titleLink"),
-			Text:      u.Query().Get("attachmentText"),
-		}, nil
+	q := u.Query()
+	return channelID, slack.Attachment{
+		Title:     q.Get("title"),
+		TitleLink: q.Get("titleLink"),
+		Text:      q.Get("attachmentText"),
+	}, nil
 }
 
 // isSlackID reports whether destination is a Slack ID: C for a channel, G for a private channel or

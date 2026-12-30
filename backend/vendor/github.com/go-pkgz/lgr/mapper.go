@@ -15,14 +15,3 @@ type Mapper struct {
 }
 
 type mapFunc func(string) string
-
-// nopMapper is a default, doing nothing
-var nopMapper = Mapper{
-	MessageFunc: func(s string) string { return s },
-	ErrorFunc:   func(s string) string { return s },
-	WarnFunc:    func(s string) string { return s },
-	InfoFunc:    func(s string) string { return s },
-	DebugFunc:   func(s string) string { return s },
-	CallerFunc:  func(s string) string { return s },
-	TimeFunc:    func(s string) string { return s },
-}

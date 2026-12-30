@@ -59,15 +59,10 @@ type groupedAttr struct {
 }
 
 // Enabled implements slog.Handler
-func (h *lgrSlogHandler) Enabled(_ context.Context, level slog.Level) bool {
-	switch {
-	case level < slog.LevelInfo: // debug, Trace
-		// an lgr.L has no level to query, so every level is reported enabled,
-		// and Handle drops what a wrapped *Logger filters out
-		return true
-	default:
-		return true
-	}
+func (h *lgrSlogHandler) Enabled(_ context.Context, _ slog.Level) bool {
+	// an lgr.L has no level to query, so every level is reported enabled,
+	// and Handle drops what a wrapped *Logger filters out
+	return true
 }
 
 // Handle implements slog.Handler

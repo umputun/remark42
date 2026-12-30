@@ -9,7 +9,7 @@
 - Lightweight, contained in a single file
 - Easy middleware integration for individual routes or groups of routes.
 - Seamless integration with Go's standard `http.ServeMux`.
-- Fully compatible with the `http.Handler` interface and can be used as a drop-in replacement for `http.ServeMux`.
+- Fully compatible with the `http.Handler` interface. Unlike with `http.ServeMux`, `HandleFunc("/", h)` matches only the root path of the group. `Handle("/", h)` matches every path under it.
 - No external dependencies.
 
 ## Requirements
@@ -159,10 +159,11 @@ Native mux responses: `routegroup` applies root-level middlewares to all request
 ### Middleware Ordering
 
 - Call `Use(...)` before registering routes on the same bundle. Calling `Use` after any handler has been registered on that bundle will panic with a descriptive error.
-- Root bundle middlewares (added via `router.Use(...)`) are applied globally to all requests at serve time.
-- Root bundle middlewares see the matched route pattern in `r.Pattern`, but they run before `http.ServeMux` fills in path values, so `r.PathValue(...)` is empty there until they call `next.ServeHTTP`. Group middlewares see both.
+- Root bundle middlewares (added via `router.Use(...)`) are applied globally to all requests at serve time. Each middleware function is called once, on the first request, so what it creates, such as a limiter, is shared by all requests. If `Use` is called later, all of them are called again on the next request and start with new state. Code that must run for every request belongs in the handler the middleware returns.
+- Root bundle middlewares see the matched route pattern in `r.Pattern`, but they run before `http.ServeMux` fills in path values, so `r.PathValue(...)` does not return this router's values there until they call `next.ServeHTTP`. Group middlewares see both.
+- If a root bundle middleware changes the path, as `rest.StripSlashes` and `rest.Rewrite` do, the root middlewares after it still see the original value of `r.Pattern` until `http.ServeMux` routes the request by the new path. Put a check that depends on the route on a group, whose middlewares run after routing.
 - When `Route` is called on the root bundle, routes registered directly on the bundle passed to its function lock the root bundle, so a later `router.Use(...)` panics. Routes registered on a bundle from `router.Group()` or `router.Mount(...)`, or on one derived inside the function with `With`, `Group` or `Mount`, do not lock it.
-- Group/bundle middlewares (added via `group.Use(...)`) apply to the routes registered on that bundle and its descendants, provided they are added before those routes.
+- Group/bundle middlewares (added via `group.Use(...)`) apply to the routes registered on that bundle, provided they are added before those routes. A descendant created with `Group`, `Mount` or `With` copies its parent's middlewares when it is created, so add them to the parent before deriving the descendants that should inherit them.
 - `With(...)` returns a new bundle; you can add middlewares there first, then register routes. This is the preferred way to add scoped middlewares without affecting previously defined routes.
 
 **Important**: Route registration (HandleFunc, Handle, HandleFiles, etc.) should be done during initialization and not performed concurrently. The library is designed for typical usage where routes are registered at startup time in a single goroutine.
@@ -256,13 +257,15 @@ usersGroup.HandleRoot("POST", http.HandlerFunc(func(w http.ResponseWriter, r *ht
 
 An empty method, as in `HandleRoot("", handler)`, registers the handler for every HTTP method.
 
-On a bundle without a base path, such as the one returned by `routegroup.New`, `HandleRoot` and `HandleRootFunc` handle the exact root `/` only, so requests to unknown paths still get a 404 response or the custom `NotFoundHandler`.
+On a bundle without a base path, such as the one returned by `routegroup.New`, and on a group mounted at `/`, `HandleRoot` and `HandleRootFunc` handle the exact root `/` only, so requests to unknown paths still get a 404 response or the custom `NotFoundHandler`.
 
-Because that pattern overlaps a catch-all for the same method, `HandleRoot("", landing)` together with `Handle("GET /", spa)` on the same bundle panics at registration. To keep the routing of earlier versions, where `HandleRoot` on such a bundle was a catch-all, replace `HandleRoot("", landing)` with `Handle("/", landing)` on the same bundle.
+`HandleRoot("", landing)` together with `Handle("GET /", spa)` in the same router panics at registration, because the first takes more methods and the second more paths. To keep the routing of earlier versions, where `HandleRoot` was a catch-all in these two cases, use `Handle("/", landing)` on the same bundle instead.
 
 While it's also possible to handle such paths using a trailing slash pattern (`"/"`) with the regular `Handle` or `HandleFunc` methods, that approach results in a redirect from non-trailing slash URLs (e.g., `/api`) to the trailing slash version (e.g., `/api/`). The `HandleRoot` method avoids this redirect, providing a more direct response and avoiding an extra round-trip, which is especially important for non-GET requests or when clients don't automatically follow redirects.
 
 `Handle` and `HandleFunc` treat the `"/"` pattern differently. `HandleFunc("/", h)` and `HandleFunc("GET /", h)` match the group's root only (`/`, or `/api/` on a group mounted at `/api`), and other paths still get a 404 response. `Handle("/", h)` and `Handle("GET /", h)` keep the `http.ServeMux` meaning of a trailing slash and match every path under the group that no other route matches, which makes them a catch-all.
+
+A base path may end with a slash. Routes with and without a leading slash work on such a group: after `apiGroup := router.Mount("/api/")`, both `apiGroup.HandleFunc("GET /users", h)` and `apiGroup.HandleFunc("GET users", h)` register `GET /api/users`. `HandleRoot` and an empty pattern register `/api/` itself there, which matches every path under it, the same as `Handle("/", h)`. To handle the exact `/api`, mount the group at `/api`.
 
 ### Using derived groups
 
@@ -364,21 +367,12 @@ func (s *Service) Routes() http.Handler {
 		})
 	})
 
-	router.HandleFunc("GET /static/", s.fileServerHandlerFunc()) // serve static files
+	staticFS, err := fs.Sub(assets, "assets/static")
+	if err != nil {
+		panic(err) // should never happen we load from embedded FS
+	}
+	router.HandleFiles("GET /static/", http.FS(staticFS))
 	return router
-}
-
-// fileServerHandlerFunc returns http.HandlerFunc that serves static files from the "assets/static" directory.
-// prefix is set by the rootURL option.
-func (s *Service) fileServerHandlerFunc() http.HandlerFunc {
-    staticFS, err := fs.Sub(assets, "assets/static") // error is always nil
-    if err != nil {
-        panic(err) // should never happen we load from embedded FS
-    }
-    return func(w http.ResponseWriter, r *http.Request) {
-        webFS := http.StripPrefix(s.rootURL+"/static/", http.FileServer(http.FS(staticFS)))
-        webFS.ServeHTTP(w, r)
-    }
 }
 ```
 

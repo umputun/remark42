@@ -77,9 +77,13 @@ with an underscore in place of an empty part (`.hidden.png` becomes `_.hidden.pn
 `<img src="cid:1.my_photo.jpg">`.
 
 `Send` returns an error without sending anything when `To` is empty ("no recipients") or holds an empty or blank
-address ("empty recipient"), when `From` is empty or blank ("no sender"), and when `From`, `To`, `Subject`, `UnsubscribeLink`, `InReplyTo` or the file name of an
-attachment or an inline image contains CR or LF, which would break the value out of its header. An SMTP reply
-rejecting a command stays reachable in the returned error as `*textproto.Error` with the reply code:
+address ("empty recipient"), when `From` is empty or blank ("no sender"), when `From` or an address in `To` is not
+a valid address and has a `>` before its end, as `a>b@example.com` does, and when `From`, `To`, `Subject`,
+`UnsubscribeLink`, `InReplyTo` or the file name of an attachment or an inline image contains CR or LF, which would
+break the value out of its header. Commas, semicolons and spaces after the last `>` don't count, so
+`John <john@example.com>,` is sent as given. A local part with special characters needs quotes, as in
+`"john doe"@example.com`. An SMTP reply rejecting a command stays reachable in the returned error as
+`*textproto.Error` with the reply code:
 
 ```go
 var reply *textproto.Error

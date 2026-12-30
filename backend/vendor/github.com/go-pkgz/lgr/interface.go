@@ -80,5 +80,5 @@ func newShared(opts ...Option) *Logger {
 	return l
 }
 
-// Default returns pre-constructed def logger (debug off, callers disabled)
+// Default returns the global logger, with debug off and callers disabled unless Setup changed it
 func Default() L { return def }
