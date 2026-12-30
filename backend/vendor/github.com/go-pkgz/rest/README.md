@@ -166,9 +166,11 @@ Options:
 - `IPfn(fn)` - transforms the remote IP, i.e. `logger.AnonymizeIP`
 - `UserFn(fn)` and `SubjFn(fn)` - add the user and the request subject
 - `BodyFn(fn)` - transforms the logged body, see above
-- `ApacheCombined` - writes the Apache Combined Log Format, which has no prefix, subject, request ID or body
+- `ApacheCombined` - writes the Apache Combined Log Format, which has no prefix, subject, request ID or body. Quotes and backslashes in its quoted fields are escaped with a backslash
 
-The query values of `password`, `passwd`, `secret`, `credentials` and `token` are logged as `********`. Only these exact names are masked, in any letter case; others, such as `access_token` or `api_key`, are logged as sent. If a query contains a masked parameter or a name that can't be decoded, its parameters are sorted by name, and the ones that can't be parsed are left out. Any other query keeps all its parameters and their order. The `Referer` in the Apache format, `rest.Recoverer`, `rest.SendErrorJSON` and `rest.ErrorLogger.Log` follow the same masking rules.
+The query values of `password`, `passwd`, `secret`, `credentials` and `token` are logged as `********`. Only these exact names are masked, in any letter case; others, such as `access_token` or `api_key`, are not masked. If a query contains a masked parameter or a name that can't be decoded, its parameters are sorted by name, and the ones that can't be parsed are left out. Any other query keeps all its parameters and their order. The `Referer` in the Apache format, `rest.Recoverer`, `rest.SendErrorJSON` and `rest.ErrorLogger.Log` follow the same masking rules.
+
+The request log, `rest.SendErrorJSON` and `rest.ErrorLogger.Log` print the URL decoded, so `/a%20b?q=x+y` is logged as `/a b?q=x y`. A broken escape, such as the `%` in `q=100%`, stays as it is. `rest.Recoverer` and the `Referer` don't decode it, but a query with a masked parameter is escaped anew, so `%20` in it becomes `+`.
 
 The response writer the logger hands to the next handler offers `Flush` and `Hijack` only when the writer beneath it does, and exposes that writer to `http.ResponseController` through `Unwrap`.
 

@@ -199,6 +199,9 @@ func (l *Middleware) formatDefault(r *http.Request, p *logParts) string {
 	return bld.String()
 }
 
+// apacheQuoted escapes text for a quoted field of the Apache format, where a quote as it is would end the field
+var apacheQuoted = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 // 127.0.0.1 - frank [10/Oct/2000:13:55:36 -0700] "GET /apache_pb.gif HTTP/1.0" 200 2326 "http://www.example.com/start.html" "Mozilla/4.08 [en] (Win98; I ;Nav)"
 // nolint gosec
 func (l *Middleware) formatApacheCombined(r *http.Request, p *logParts) string {
@@ -214,9 +217,9 @@ func (l *Middleware) formatApacheCombined(r *http.Request, p *logParts) string {
 	bld.WriteString(" [")
 	bld.WriteString(time.Now().Format("02/Jan/2006:15:04:05 -0700"))
 	bld.WriteString(`] "`)
-	bld.WriteString(p.method)
+	bld.WriteString(apacheQuoted.Replace(p.method))
 	bld.WriteString(" ")
-	bld.WriteString(p.rawURL)
+	bld.WriteString(apacheQuoted.Replace(p.rawURL))
 	bld.WriteString(" ")
 	bld.WriteString(r.Proto)
 	bld.WriteString(`" `)
@@ -225,9 +228,9 @@ func (l *Middleware) formatApacheCombined(r *http.Request, p *logParts) string {
 	bld.WriteString(strconv.Itoa(p.respSize))
 
 	bld.WriteString(` "`)
-	bld.WriteString(logtext.OneLine(urlmask.Text(r.Header.Get("Referer"))))
+	bld.WriteString(apacheQuoted.Replace(logtext.OneLine(urlmask.Text(r.Header.Get("Referer")))))
 	bld.WriteString(`" "`)
-	bld.WriteString(logtext.OneLine(r.Header.Get("User-Agent")))
+	bld.WriteString(apacheQuoted.Replace(logtext.OneLine(r.Header.Get("User-Agent"))))
 	bld.WriteString(`"`)
 	return bld.String()
 }
