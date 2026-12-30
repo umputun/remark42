@@ -3,7 +3,6 @@ package rest
 import (
 	"bufio"
 	"compress/gzip"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -39,12 +38,13 @@ var gzPool = sync.Pool{
 type gzipResponseWriter struct {
 	http.ResponseWriter
 
-	gzCts     []string
-	gz        *gzip.Writer
-	gzStarted bool // the compressor was written to or flushed, so its stream needs an end
-	status    int  // the first final status, 0 until WriteHeader or commit sets it
-	committed bool // the compression decision is made and the header is sent
-	hijacked  bool
+	gzCts       []string
+	gz          *gzip.Writer
+	status      int
+	statusSet   bool
+	decided     bool
+	wroteHeader bool
+	hijacked    bool
 }
 
 func (w *gzipResponseWriter) WriteHeader(status int) {
@@ -54,28 +54,23 @@ func (w *gzipResponseWriter) WriteHeader(status int) {
 		w.ResponseWriter.WriteHeader(status)
 		return
 	}
-	if w.status != 0 || w.committed {
+	if w.statusSet {
 		return // net/http keeps the first final status, so later calls are ignored here too
 	}
-	if status < 100 || status > 999 {
-		// net/http panics on it, so it goes first, before the status is kept or compression starts. A writer that
-		// returns has taken it as the final status
-		w.ResponseWriter.WriteHeader(status)
-		w.committed = true
-		return
-	}
+	w.statusSet = true
 	w.status = status
 
 	// with a content type in hand the decision can be made right away, otherwise it waits for the
 	// first Write so the body can be sniffed. 101 cannot wait: the upgrade sequence carries no body
 	// and usually no content type, and the Hijack that follows would leave the status unsent
 	if ctype := w.Header().Get("Content-Type"); ctype != "" || status == http.StatusSwitchingProtocols {
-		w.commit(ctype)
+		w.decide(ctype)
+		w.commit()
 	}
 }
 
 func (w *gzipResponseWriter) Write(b []byte) (int, error) {
-	if !w.committed {
+	if !w.decided {
 		ctype := w.Header().Get("Content-Type")
 		// net/http suppresses sniffing for an already encoded body, guessing a type from
 		// compressed bytes would only mislabel it
@@ -83,31 +78,21 @@ func (w *gzipResponseWriter) Write(b []byte) (int, error) {
 			ctype = http.DetectContentType(b)
 			w.Header().Set("Content-Type", ctype)
 		}
-		w.commit(ctype)
+		w.decide(ctype)
+	}
+	if !w.wroteHeader {
+		w.commit()
 	}
 	if w.gz != nil {
-		if len(b) == 0 && !w.gzStarted {
-			return w.ResponseWriter.Write(b) // the compressor would write the header of its stream
-		}
-		w.gzStarted = true
 		return w.gz.Write(b)
 	}
 	return w.ResponseWriter.Write(b)
 }
 
-// commit turns compression on if the response content type is one of the configured types, and sends the header.
-// The two go together: the decision changes the header, and nothing may be decided once the header has left
-func (w *gzipResponseWriter) commit(ctype string) {
-	w.committed = true
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	w.decide(ctype)
-	w.ResponseWriter.WriteHeader(w.status)
-}
-
-// decide sets up the compressor and the headers that go with it when the response is to be compressed
+// decide turns compression on if the response content type is one of the configured types
 func (w *gzipResponseWriter) decide(ctype string) {
+	w.decided = true
+
 	switch w.status {
 	case http.StatusSwitchingProtocols, http.StatusNoContent, http.StatusResetContent, http.StatusNotModified:
 		return // these carry no body to compress
@@ -132,6 +117,14 @@ func (w *gzipResponseWriter) decide(ctype string) {
 	}
 }
 
+func (w *gzipResponseWriter) commit() {
+	w.wroteHeader = true
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	w.ResponseWriter.WriteHeader(w.status)
+}
+
 // close finishes the gzip stream and makes sure the status reaches the client even if the handler
 // wrote no body at all. finished reports whether the handler returned normally: when it panicked
 // instead, an uncommitted response is left alone so a recoverer upstream can still make it a 500.
@@ -139,8 +132,13 @@ func (w *gzipResponseWriter) close(finished bool) {
 	if w.hijacked {
 		return // the handler owns the connection now, nothing may be written to it
 	}
-	if finished && !w.committed {
-		w.commit(w.Header().Get("Content-Type"))
+	if w.wroteHeader || finished {
+		if !w.decided {
+			w.decide(w.Header().Get("Content-Type"))
+		}
+		if !w.wroteHeader {
+			w.commit()
+		}
 	}
 	if w.gz == nil {
 		return
@@ -151,22 +149,24 @@ func (w *gzipResponseWriter) close(finished bool) {
 }
 
 // flush pushes buffered data out, keeping streaming responses working through the compressor
-func (w *gzipResponseWriter) flush() error {
+func (w *gzipResponseWriter) flush() {
 	if w.hijacked {
-		return nil
+		return
 	}
 	// decide before the headers leave, otherwise a later write could be compressed after the client
 	// was already told the body is identity
-	if !w.committed {
-		w.commit(w.Header().Get("Content-Type"))
+	if !w.decided {
+		w.decide(w.Header().Get("Content-Type"))
+	}
+	if !w.wroteHeader {
+		w.commit()
 	}
 	if w.gz != nil {
-		w.gzStarted = true
-		if err := w.gz.Flush(); err != nil {
-			return fmt.Errorf("flush gzip stream: %w", err)
-		}
+		_ = w.gz.Flush()
 	}
-	return http.NewResponseController(w.ResponseWriter).Flush()
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // hijack passes through to the underlying writer for protocol upgrades
@@ -175,33 +175,20 @@ func (w *gzipResponseWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("http.Hijacker not supported")
 	}
-	if w.hijacked {
-		return nil, nil, http.ErrHijacked
-	}
-	if w.status != 0 && !w.committed {
-		// the status still waits for a body to sniff, what follows on the connection is not one
-		w.committed = true
-		w.ResponseWriter.WriteHeader(w.status)
-	}
 	// finish the stream first, whatever the handler already wrote has to reach the wire before the
 	// connection changes hands, and a failure there means truncated output rather than something to
-	// swallow behind a successful hijack. Without a body there is nothing to finish, and the end of an
-	// empty stream would go ahead of what the handler sends
-	if w.gzStarted {
+	// swallow behind a successful hijack
+	if w.gz != nil {
 		if err := w.gz.Close(); err != nil {
 			return nil, nil, fmt.Errorf("finish gzip stream before hijack: %w", err)
-		}
-		// the server's Hijack drops what its own buffer still holds
-		if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return nil, nil, fmt.Errorf("flush gzip stream before hijack: %w", err)
 		}
 	}
 
 	conn, rw, err := h.Hijack()
 	if err != nil {
-		// the connection was not taken over, so the writer stays attached. If its stream was started, it is
-		// closed: a handler that carries on writing now gets an error instead of appending raw bytes to a body
-		// already advertised as gzip. The deferred close still returns the writer to the pool
+		// the connection was not taken over, so the writer stays attached and closed: a handler that
+		// carries on writing now gets an error instead of appending raw bytes to a body already
+		// advertised as gzip, and the deferred close still returns the writer to the pool
 		return nil, nil, err
 	}
 
@@ -213,15 +200,12 @@ func (w *gzipResponseWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, nil
 }
 
-// the wrapper must offer only what the writers underneath can do, otherwise a handler's type assertion
-// succeeds and the call then does nothing, which is how http.TimeoutHandler (offering neither) would
-// silently lose a Flush. Hijack needs the writer directly beneath, Flush also finds one through Unwrap
+// the wrapper must offer exactly the optional interfaces the underlying writer has, otherwise a
+// handler's type assertion succeeds and the call then does nothing, which is how http.TimeoutHandler
+// (offering neither) would silently lose a Flush
 type gzipFlusher struct{ *gzipResponseWriter }
 
-func (w gzipFlusher) Flush() { _ = w.flush() }
-
-// FlushError lets http.ResponseController report a failed flush, which Flush has no way to return
-func (w gzipFlusher) FlushError() error { return w.flush() }
+func (w gzipFlusher) Flush() { w.flush() }
 
 type gzipHijacker struct{ *gzipResponseWriter }
 
@@ -229,16 +213,13 @@ func (w gzipHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) { return w.h
 
 type gzipFlushHijacker struct{ *gzipResponseWriter }
 
-func (w gzipFlushHijacker) Flush() { _ = w.flush() }
-
-// FlushError lets http.ResponseController report a failed flush, which Flush has no way to return
-func (w gzipFlushHijacker) FlushError() error { return w.flush() }
+func (w gzipFlushHijacker) Flush() { w.flush() }
 
 func (w gzipFlushHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) { return w.hijack() }
 
 // wrapGzipWriter picks the variant matching the capabilities of the writer underneath
 func wrapGzipWriter(gw *gzipResponseWriter) http.ResponseWriter {
-	isFlusher := canFlush(gw.ResponseWriter)
+	_, isFlusher := gw.ResponseWriter.(http.Flusher)
 	_, isHijacker := gw.ResponseWriter.(http.Hijacker)
 
 	switch {
@@ -250,23 +231,6 @@ func wrapGzipWriter(gw *gzipResponseWriter) http.ResponseWriter {
 		return gzipHijacker{gw}
 	}
 	return gw
-}
-
-// canFlush reports whether w, or a writer it unwraps to, can flush. http.ResponseController also looks through Unwrap,
-// so without Flush here it would go around the compressor and send the header before the decision. Unlike there,
-// FlushError counts only on the last writer: startedWriter has it even when nothing beneath can flush
-func canFlush(w http.ResponseWriter) bool {
-	for {
-		if _, ok := w.(http.Flusher); ok {
-			return true
-		}
-		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			_, ok = w.(interface{ FlushError() error })
-			return ok
-		}
-		w = u.Unwrap()
-	}
 }
 
 // Unwrap exposes the underlying writer to http.ResponseController

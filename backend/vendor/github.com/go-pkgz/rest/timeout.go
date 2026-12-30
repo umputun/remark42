@@ -2,12 +2,9 @@ package rest
 
 import (
 	"bytes"
-	"cmp"
 	"context"
-	"fmt"
 	"maps"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 )
@@ -18,11 +15,10 @@ import (
 // deadline — regardless of whether the handler observes the context.
 //
 // The handler's output is buffered until it completes: on success the buffered response
-// (status, headers and body) is written through unchanged, except that its Vary values are
-// appended to any set outside Timeout; if the deadline fires first, the buffered output is
-// discarded, a 504 is sent, and any further writes by the still running handler return
-// http.ErrHandlerTimeout. If the parent request context is
-// canceled (rather than the deadline being exceeded) Timeout stops waiting for the handler without a
+// (status, headers and body) is written through unchanged; if the deadline fires first,
+// the buffered output is discarded, a 504 is sent, and any further writes by the still
+// running handler return http.ErrHandlerTimeout. If the parent request context is
+// canceled (rather than the deadline being exceeded) the handler is stopped without a
 // 504, since the request is being abandoned, and its later writes return the context's
 // error (e.g. context.Canceled).
 //
@@ -44,7 +40,7 @@ func Timeout(timeout time.Duration) func(http.Handler) http.Handler {
 
 			done := make(chan struct{})
 			panicChan := make(chan any, 1)
-			tw := &timeoutWriter{h: make(http.Header)}
+			tw := &timeoutWriter{w: w, h: make(http.Header)}
 
 			go func() {
 				defer func() {
@@ -62,12 +58,12 @@ func Timeout(timeout time.Duration) func(http.Handler) http.Handler {
 			case <-done:
 				tw.mu.Lock()
 				defer tw.mu.Unlock()
-				if outside := w.Header().Values("Vary"); len(outside) > 0 {
-					// a cache has to know about all of them, those of CORS and Gzip outside Timeout too
-					tw.h["Vary"] = slices.Concat(outside, tw.h.Values("Vary"))
-				}
 				maps.Copy(w.Header(), tw.h)
-				w.WriteHeader(cmp.Or(tw.code, http.StatusOK))
+				code := http.StatusOK
+				if tw.wroteHeader {
+					code = tw.code
+				}
+				w.WriteHeader(code)
 				_, _ = w.Write(tw.wbuf.Bytes())
 			case <-ctx.Done():
 				tw.mu.Lock()
@@ -92,12 +88,14 @@ func Timeout(timeout time.Duration) func(http.Handler) http.Handler {
 // after mu are guarded by mu, which is also held by the middleware while it drains the
 // buffer, so it is safe against a handler goroutine that keeps writing after the timeout.
 type timeoutWriter struct {
+	w http.ResponseWriter
 	h http.Header
 
-	mu   sync.Mutex
-	wbuf bytes.Buffer
-	code int   // zero means no status is buffered
-	err  error // set once the response is timed out or canceled; returned by Write
+	mu          sync.Mutex
+	wbuf        bytes.Buffer
+	code        int
+	wroteHeader bool
+	err         error // set once the response is timed out or canceled; returned by Write
 }
 
 // Header implements http.ResponseWriter and returns the buffered header map.
@@ -112,49 +110,24 @@ func (tw *timeoutWriter) Write(p []byte) (int, error) {
 	if tw.err != nil {
 		return 0, tw.err
 	}
-	tw.setHeaderLocked(http.StatusOK)
+	if !tw.wroteHeader {
+		tw.setHeaderLocked(http.StatusOK)
+	}
 	return tw.wbuf.Write(p)
 }
 
 // WriteHeader implements http.ResponseWriter, recording the status for the buffered
-// response. It is a no-op after the timeout has fired or after the first call. A status that net/http
-// panics on makes it panic here, in the handler, where a Recoverer inside Timeout can answer it.
+// response. It is a no-op after the timeout has fired or after the first call.
 func (tw *timeoutWriter) WriteHeader(code int) {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 	tw.setHeaderLocked(code)
 }
 
-// hasStatus tells whether the buffered response has a status. A write sets it too, and so does an informational
-// status such as 103.
-func (tw *timeoutWriter) hasStatus() bool {
-	tw.mu.Lock()
-	defer tw.mu.Unlock()
-	return tw.code != 0
-}
-
-// reset drops the buffered response and puts header in place of its headers, as http.Error would keep a
-// Content-Encoding that doesn't fit its text. It returns false when the response is timed out or canceled, and
-// nothing can replace it.
-func (tw *timeoutWriter) reset(header http.Header) bool {
-	tw.mu.Lock()
-	defer tw.mu.Unlock()
-	if tw.err != nil {
-		return false
-	}
-	clear(tw.h)
-	maps.Copy(tw.h, header)
-	tw.wbuf.Reset()
-	tw.code = 0
-	return true
-}
-
 func (tw *timeoutWriter) setHeaderLocked(code int) {
-	if tw.err != nil || tw.code != 0 {
+	if tw.err != nil || tw.wroteHeader {
 		return
 	}
-	if code < 100 || code > 999 {
-		panic(fmt.Sprintf("invalid WriteHeader code %v", code))
-	}
+	tw.wroteHeader = true
 	tw.code = code
 }

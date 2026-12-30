@@ -34,10 +34,22 @@ func NewCrossOriginProtection() *CrossOriginProtection {
 // The origin must be in the format "scheme://host" or "scheme://host:port".
 // Returns an error if the origin format is invalid.
 func (c *CrossOriginProtection) AddTrustedOrigin(origin string) error {
-	normalized, err := parseTrustedOrigin(origin)
+	u, err := url.Parse(origin)
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid origin: %w", err)
 	}
+	if u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("origin must have scheme and host: %s", origin)
+	}
+	if u.Path != "" && u.Path != "/" {
+		return fmt.Errorf("origin must not have path: %s", origin)
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("origin must not have query or fragment: %s", origin)
+	}
+
+	normalized := strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+
 	c.mu.Lock()
 	c.trustedOrigins[normalized] = true
 	c.mu.Unlock()
@@ -159,7 +171,7 @@ func (c *CrossOriginProtection) isOriginTrusted(origin string) bool {
 	if err != nil {
 		return false
 	}
-	normalized := originKey(u)
+	normalized := strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 
 	c.mu.RLock()
 	trusted := c.trustedOrigins[normalized]

@@ -69,7 +69,7 @@ func rejectAll(_ http.Handler) http.Handler {
 	})
 }
 
-// expVars writes the variables published through expvar as JSON.
+// expVars copied from stdlib expvar.go as is not public.
 func expVars(w http.ResponseWriter, _ *http.Request) {
 	first := true
 	w.Header().Set("Content-Type", "application/json")

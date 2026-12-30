@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-pkgz/rest/internal/logtext"
-	"github.com/go-pkgz/rest/internal/urlmask"
 	"github.com/go-pkgz/rest/logger"
 	"github.com/go-pkgz/rest/realip"
 )
@@ -99,39 +97,22 @@ func Health(path string, checkers ...func(ctx context.Context) (name string, err
 }
 
 // Recoverer is a middleware that recovers from panics, logs the panic and returns a HTTP 500 status if possible.
-// Once the response has started it panics with http.ErrAbortHandler instead, so the server cuts the response off.
-// Directly inside Timeout it drops the buffered response, if there is a status in it, and still returns the 500,
-// until the deadline.
 // http.ErrAbortHandler is passed through untouched, as net/http relies on it reaching the server to abort
 // the response and close the connection.
 func Recoverer(l logger.Backend) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
-			sw := &startedWriter{ResponseWriter: w}
-			tw, buffered := w.(*timeoutWriter)
-			var outerHeader http.Header
-			if buffered {
-				outerHeader = tw.Header().Clone()
-			}
 			defer func() {
 				if rvr := recover(); rvr != nil {
 					if rvr == http.ErrAbortHandler {
 						panic(rvr)
 					}
-					l.Logf("request panic for %s from %s, %v", logtext.OneLine(urlmask.String(r.URL)), r.RemoteAddr, rvr)
-					l.Logf("%s", debug.Stack()) // an argument, as a stack can have "%" in it: yaml.v3 is "yaml%2ev3" there
-					if sw.started || (buffered && tw.hasStatus()) {
-						if r.MultipartForm != nil {
-							_ = r.MultipartForm.RemoveAll() // over HTTP/1 net/http does it only for a handler that returns
-						}
-						if !buffered || !tw.reset(outerHeader) {
-							panic(http.ErrAbortHandler)
-						}
-					}
+					l.Logf("request panic for %s from %s, %v", r.URL.String(), r.RemoteAddr, rvr)
+					l.Logf(string(debug.Stack()))
 					http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 				}
 			}()
-			h.ServeHTTP(wrapStartedWriter(sw), r)
+			h.ServeHTTP(w, r)
 		}
 		return http.HandlerFunc(fn)
 	}
@@ -163,10 +144,9 @@ func Headers(headers ...string) func(http.Handler) http.Handler {
 // borrowed from https://github.com/go-chi/chi/blob/master/middleware/maybe.go
 func Maybe(mw func(http.Handler) http.Handler, maybeFn func(r *http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		wrapped := mw(next) // once, the middleware can keep a state for all requests in it
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if maybeFn(r) {
-				wrapped.ServeHTTP(w, r)
+				mw(next).ServeHTTP(w, r)
 			} else {
 				next.ServeHTTP(w, r)
 			}

@@ -74,12 +74,10 @@ github.com/go-pkgz/notify
 # github.com/go-pkgz/repeater/v2 v2.3.0
 ## explicit; go 1.23
 github.com/go-pkgz/repeater/v2
-# github.com/go-pkgz/rest v1.26.2
+# github.com/go-pkgz/rest v1.26.1
 ## explicit; go 1.24.0
 github.com/go-pkgz/rest
-github.com/go-pkgz/rest/internal/logtext
 github.com/go-pkgz/rest/internal/requestid
-github.com/go-pkgz/rest/internal/urlmask
 github.com/go-pkgz/rest/logger
 github.com/go-pkgz/rest/realip
 # github.com/go-pkgz/routegroup v1.6.4

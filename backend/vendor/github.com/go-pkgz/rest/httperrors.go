@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 
-	"github.com/go-pkgz/rest/internal/logtext"
-	"github.com/go-pkgz/rest/internal/urlmask"
 	"github.com/go-pkgz/rest/logger"
 )
 
@@ -44,7 +43,11 @@ func SendErrorJSON(w http.ResponseWriter, r *http.Request, l logger.Backend, cod
 }
 
 func errDetailsMsg(r *http.Request, code int, err error, msg string) string {
-	q := urlmask.Decoded(r.URL)
+
+	q := r.URL.String()
+	if qun, e := url.QueryUnescape(q); e == nil {
+		q = qun
+	}
 
 	srcFileInfo := ""
 	if pc, file, line, ok := runtime.Caller(2); ok {
@@ -60,7 +63,7 @@ func errDetailsMsg(r *http.Request, code int, err error, msg string) string {
 	if err == nil {
 		err = errors.New("no error")
 	}
-	return logtext.OneLine(fmt.Sprintf("%s - %v - %d - %s - %s%s", msg, err, code, remoteIP, q, srcFileInfo))
+	return errLineBreaks.Replace(fmt.Sprintf("%s - %v - %d - %s - %s%s", msg, err, code, remoteIP, q, srcFileInfo))
 }
 
 // shortCallerPath keeps the last three elements of the caller's file path, or all of them if there are fewer,
@@ -69,3 +72,7 @@ func shortCallerPath(file string) string {
 	elems := strings.Split(file, "/")
 	return strings.Join(elems[max(0, len(elems)-3):], "/")
 }
+
+// errLineBreaks maps every character that can start a new line to a space. It is the request logger's set, so a
+// decoded URL stays in one record.
+var errLineBreaks = strings.NewReplacer("\n", " ", "\r", " ", "\v", " ", "\f", " ", "\u0085", " ", "\u2028", " ", "\u2029", " ")

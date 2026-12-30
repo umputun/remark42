@@ -43,7 +43,9 @@ func NoCache(h http.Handler) http.Handler {
 
 		// delete any ETag headers that may have been set
 		for _, v := range etagHeaders {
-			r.Header.Del(v)
+			if r.Header.Get(v) != "" {
+				r.Header.Del(v)
+			}
 		}
 
 		// set our NoCache headers
