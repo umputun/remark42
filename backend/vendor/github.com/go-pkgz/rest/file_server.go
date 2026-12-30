@@ -19,23 +19,16 @@ type FS struct {
 	notFound      io.Reader
 	isSpa         bool
 	enableListing bool
-	handler       http.HandlerFunc
+	handler       http.Handler
 }
 
 // NewFileServer creates file server with optional spa mode and optional direcroty listing (disabled by default)
 func NewFileServer(public, local string, options ...FsOpt) (*FS, error) {
-	res := FS{
-		public:        public,
-		notFound:      nil,
-		isSpa:         false,
-		enableListing: false,
-	}
-
 	root, err := filepath.Abs(local)
 	if err != nil {
 		return nil, fmt.Errorf("can't get absolute path for %s: %w", local, err)
 	}
-	res.root = root
+	res := FS{public: public, root: root}
 
 	if _, err = os.Stat(root); os.IsNotExist(err) {
 		return nil, fmt.Errorf("local path %s doesn't exist: %w", root, err)
@@ -53,15 +46,12 @@ func NewFileServer(public, local string, options ...FsOpt) (*FS, error) {
 		spa:     res.isSpa,
 		listing: res.enableListing,
 	}
-	f := http.StripPrefix(public, http.FileServer(cfs))
-	res.handler = func(w http.ResponseWriter, r *http.Request) { f.ServeHTTP(w, r) }
+	res.handler = http.StripPrefix(public, http.FileServer(cfs))
 
-	if !res.enableListing {
-		h, err := custom404Handler(f, res.notFound)
-		if err != nil {
+	if !res.enableListing && res.notFound != nil {
+		if res.handler, err = custom404Handler(res.handler, res.notFound); err != nil {
 			return nil, err
 		}
-		res.handler = func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }
 	}
 
 	return &res, nil
@@ -83,7 +73,7 @@ func FileServerSPA(public, local string, notFound io.Reader) (http.Handler, erro
 
 // ServeHTTP makes FileServer compatible with http.Handler interface
 func (fs *FS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	fs.handler(w, r)
+	fs.handler.ServeHTTP(w, r)
 }
 
 // FsOpt defines functional option type
@@ -175,11 +165,8 @@ func (w *respWriter404) Write(p []byte) (n int, err error) {
 	return len(p), err
 }
 
+// custom404Handler serves next with the text read from notFound in place of its 404 page
 func custom404Handler(next http.Handler, notFound io.Reader) (http.Handler, error) {
-	if notFound == nil {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(w, r) }), nil
-	}
-
 	body, err := io.ReadAll(notFound)
 	if err != nil {
 		return nil, err

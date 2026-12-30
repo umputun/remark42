@@ -6,11 +6,13 @@ title: API
 
 A request is authenticated in one of three ways:
 
-- the `JWT` cookie set at login, with the `X-XSRF-TOKEN` header carrying the value of the `XSRF-TOKEN` cookie. An expired cookie token is renewed. A widget framed by another site over HTTPS sends `X-Remark42-Partitioned-Cookie: 1` with its requests, and when it uses a session of its own, the session's cookies are `__Host-JWT-EMBEDDED` and `__Host-XSRF-TOKEN-EMBEDDED`, used in the same way;
+- the `JWT` cookie set at login, with the `X-XSRF-TOKEN` header carrying the value of the `XSRF-TOKEN` cookie. An expired cookie token is renewed, unless it expired more than `AUTH_TTL_COOKIE` ago. A widget framed by another site over HTTPS sends `X-Remark42-Partitioned-Cookie: 1` with its requests, and when it uses a session of its own, the session's cookies are `__Host-JWT-EMBEDDED` and `__Host-XSRF-TOKEN-EMBEDDED`, used in the same way;
 - the token in the `X-JWT` header, with no XSRF header; a token in the `jwt` query parameter is ignored. A header token must not be expired, and it takes precedence over the cookie, so a request carrying one does not renew the cookie session. With `AUTH_SEND_JWT_HEADER` set, a response that issues or renews a token carries it in the `X-JWT` header, which the built-in CORS policy does not expose to cross-origin scripts. A response served from the session of a widget framed by another site, which lives in that widget's own cookies, carries none;
 - Basic auth as user `admin` with the `ADMIN_PASSWD` password, which makes the request an admin of every site.
 
 Calls marked _auth required_ and all admin calls need `site` in the query, and it has to be the site the user signed in to; otherwise the answer is 403. Basic-auth requests are exempt from this check. Under `/api/v1`, a Basic-auth request that the browser marks as cross-site, or that carries an `Origin` other than the `REMARK_URL` origin, is rejected with 403.
+
+A client can name the user it shows as signed in by sending their percent-encoded id in the `X-Remark42-User` header, as the widget does. A comment change, preview, vote, picture upload, change of an email or Telegram subscription, `PUT /api/v1/website`, `POST /api/v1/deleteme` or admin call authenticated as another user then changes nothing and gets 403 with error code 23.
 
 Anonymous users get 403 from the email and Telegram subscription calls, `PUT /api/v1/website`, `POST /api/v1/deleteme` and `POST /api/v1/picture`, and from `PUT /api/v1/vote/{id}` unless both `ANON_VOTE` and `VOTES_IP` are set.
 
@@ -58,6 +60,7 @@ const (
     ErrImgNotFound          = 20 // posted image not found in the storage
     ErrPremoderationFailure = 21 // unable to promote comment
     ErrImgTooManyPixels     = 22 // uploaded image exceeds the pixel limit
+    ErrUserMismatch         = 23 // signed in as another user than the client shows
 )
 ```
 

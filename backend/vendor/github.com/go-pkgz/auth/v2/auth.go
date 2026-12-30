@@ -2,9 +2,9 @@
 package auth
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -27,14 +27,11 @@ type Client struct {
 
 // Service provides higher level wrapper allowing to construct everything and get back token middleware
 type Service struct {
-	logger                logger.L
 	opts                  Opts
 	jwtService            *token.Service
 	providers             []provider.Service
 	authMiddleware        middleware.Authenticator
 	avatarProxy           *avatar.Proxy
-	issuer                string
-	useGravatar           bool
 	verifConfirmStore     provider.VerifConfirmationStore
 	verifConfirmStoreOnce sync.Once
 }
@@ -45,7 +42,7 @@ type Opts struct {
 	ClaimsUpd      token.ClaimsUpdater // updater for jwt to add/modify values stored in the token
 	SecureCookies  bool                // makes jwt cookie secure
 	TokenDuration  time.Duration       // token's TTL, refreshed automatically, default 15 minutes
-	CookieDuration time.Duration       // cookie's TTL. This cookie stores JWT token, default 31 days
+	CookieDuration time.Duration       // TTL of the cookie with the JWT, and how long after its expiration the JWT is refreshed, default 31 days
 
 	DisableXSRF bool // disable XSRF protection, useful for testing/debugging
 	DisableIAT  bool // disable IssuedAt claim
@@ -135,26 +132,8 @@ type Opts struct {
 
 // NewService initializes everything
 func NewService(opts Opts) (res *Service) {
-	res = &Service{
-		opts:   opts,
-		logger: opts.Logger,
-		authMiddleware: middleware.Authenticator{
-			Validator:        opts.Validator,
-			AdminPasswd:      opts.AdminPasswd,
-			BasicAuthChecker: opts.BasicAuthChecker,
-			RefreshCache:     opts.RefreshCache,
-			ErrorHandler:     opts.ErrorHandler,
-		},
-		issuer:      opts.Issuer,
-		useGravatar: opts.UseGravatar,
-	}
-
-	if opts.Issuer == "" {
-		res.issuer = "go-pkgz/auth"
-	}
-
 	if opts.Logger == nil {
-		res.logger = logger.NoOp
+		opts.Logger = logger.NoOp
 	}
 
 	jwtService := token.NewService(token.Opts{
@@ -174,18 +153,19 @@ func NewService(opts Opts) (res *Service) {
 		SendJWTHeader:      opts.SendJWTHeader,
 		JWTQuery:           opts.JWTQuery,
 		DisableJWTQuery:    opts.DisableJWTQuery,
-		Issuer:             res.issuer,
+		Issuer:             opts.Issuer,
 		AudienceReader:     opts.AudienceReader,
 		AudSecrets:         opts.AudSecrets,
 		SameSite:           opts.SameSiteCookie,
 		PartitionedCookies: opts.PartitionedCookies,
 	})
+	opts.Issuer = jwtService.Issuer // providers keep the initial issuer even if the caller changes TokenService().Issuer
 
 	if opts.SecretReader == nil {
 		jwtService.SecretReader = token.SecretFunc(func(string) (string, error) {
 			return "", fmt.Errorf("secrets reader not available")
 		})
-		res.logger.Logf("[WARN] no secret reader defined")
+		opts.Logger.Logf("[WARN] no secret reader defined")
 	}
 
 	if opts.PartitionedCookies && !opts.SecureCookies {
@@ -193,24 +173,31 @@ func NewService(opts Opts) (res *Service) {
 		// calls Valid, so the header goes out, browsers drop both cookies, Set returns no error
 		// and the login silently produces no session. Warn rather than force: overriding an
 		// explicit SecureCookies: false on a published field would be worse
-		res.logger.Logf("[WARN] PartitionedCookies requires SecureCookies, browsers will reject the cookie")
+		opts.Logger.Logf("[WARN] PartitionedCookies requires SecureCookies, browsers will reject the cookie")
 	}
 
-	res.jwtService = jwtService
-	res.authMiddleware.JWTService = jwtService
-	res.authMiddleware.L = res.logger
+	res = &Service{
+		opts:       opts,
+		jwtService: jwtService,
+		authMiddleware: middleware.Authenticator{
+			L:                opts.Logger,
+			JWTService:       jwtService,
+			Validator:        opts.Validator,
+			AdminPasswd:      opts.AdminPasswd,
+			BasicAuthChecker: opts.BasicAuthChecker,
+			RefreshCache:     opts.RefreshCache,
+			ErrorHandler:     opts.ErrorHandler,
+		},
+	}
 
 	if opts.AvatarStore != nil {
 		res.avatarProxy = &avatar.Proxy{
 			Store:         opts.AvatarStore,
 			URL:           opts.URL,
-			RoutePath:     opts.AvatarRoutePath,
+			RoutePath:     cmp.Or(opts.AvatarRoutePath, "/avatar"),
 			ResizeLimit:   opts.AvatarResizeLimit,
 			IdenticonSize: opts.AvatarIdenticonSize,
-			L:             res.logger,
-		}
-		if res.avatarProxy.RoutePath == "" {
-			res.avatarProxy.RoutePath = "/avatar"
+			L:             opts.Logger,
 		}
 	}
 
@@ -334,30 +321,23 @@ func (s *Service) routeUnder(r *http.Request) (provName, action string, ok bool)
 	if !strings.HasPrefix(routePath, "/") {
 		routePath = "/" + routePath
 	}
-	prefix := strings.Split(strings.TrimSuffix(routePath, "/"), "/")
+	prefix := strings.TrimSuffix(routePath, "/") + "/"
 	escaped := r.URL.EscapedPath()
 	if r.URL.RawPath != "" && r.URL.RawPath != escaped {
 		return "", "", false
 	}
-	elems := strings.Split(escaped, "/")
-	if len(elems) <= len(prefix) || len(elems) > len(prefix)+2 {
+	route, ok := strings.CutPrefix(escaped, prefix)
+	if !ok || route == "" || strings.Contains(route, "%") {
 		return "", "", false
 	}
-	for i, want := range prefix { // as written, so "/%61uth" is not "/auth"
-		if elems[i] != want {
-			return "", "", false
-		}
+	provName, action, found := strings.Cut(route, "/")
+	if !found {
+		return "", route, true
 	}
-	route := elems[len(prefix):]
-	for _, elem := range route {
-		if elem == "" || strings.Contains(elem, "%") {
-			return "", "", false
-		}
+	if provName == "" || action == "" || strings.Contains(action, "/") {
+		return "", "", false
 	}
-	if len(route) == 1 {
-		return "", route[0], true
-	}
-	return route[0], route[1], true
+	return provName, action, true
 }
 
 // isRegistered reports whether a provider of that name is registered
@@ -390,19 +370,33 @@ func (s *Service) Middleware() middleware.Authenticator {
 	return s.authMiddleware
 }
 
-// AddProviderWithUserAttributes adds provider with user attributes mapping
-func (s *Service) AddProviderWithUserAttributes(name, cid, csecret string, userAttributes provider.UserAttributes) {
+// ProviderParams returns the parameters the service gives the oauth providers it registers. A provider with a
+// setting no Add method takes starts from them and is registered with AddCustomHandler:
+//
+//	p := service.ProviderParams(cid, csecret)
+//	p.GithubNumericID = true
+//	p.UserAttributes = provider.UserAttributes{"login": "github_login"}
+//	service.AddCustomHandler(provider.NewGithub(p))
+func (s *Service) ProviderParams(cid, csecret string) provider.Params {
 	p := provider.Params{
 		URL:                  s.opts.URL,
 		JwtService:           s.jwtService,
-		Issuer:               s.issuer,
-		AvatarSaver:          s.avatarProxy,
+		Issuer:               s.opts.Issuer,
 		Cid:                  cid,
 		Csecret:              csecret,
-		L:                    s.logger,
-		UserAttributes:       userAttributes,
+		L:                    s.opts.Logger,
 		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
 	}
+	if s.avatarProxy != nil { // a nil *avatar.Proxy in the interface field would pass a caller's nil check
+		p.AvatarSaver = s.avatarProxy
+	}
+	return p
+}
+
+// AddProviderWithUserAttributes adds provider with user attributes mapping
+func (s *Service) AddProviderWithUserAttributes(name, cid, csecret string, userAttributes provider.UserAttributes) {
+	p := s.ProviderParams(cid, csecret)
+	p.UserAttributes = userAttributes
 	s.addProviderByName(name, p)
 }
 
@@ -433,7 +427,7 @@ func (s *Service) addProviderByName(name string, p provider.Params) {
 		prov = provider.NewDev(p)
 	default:
 		// apple, telegram and custom providers have their own registration methods
-		s.logger.Logf("[ERROR] unknown provider %q, nothing registered", name)
+		s.opts.Logger.Logf("[ERROR] unknown provider %q, nothing registered", name)
 		return
 	}
 
@@ -448,68 +442,35 @@ func (s *Service) addProvider(prov provider.Provider) {
 	s.authMiddleware.Providers = s.providers
 }
 
+// reProviderName allows only the unreserved characters of
+// https://datatracker.ietf.org/doc/html/rfc3986#section-2.3. reserved ones are rejected on purpose,
+// also those a URL path may carry unescaped, such as "+" and "@"
+var reProviderName = regexp.MustCompile(`^[a-zA-Z0-9._~-]+$`)
+
 func (s *Service) isValidProviderName(name string) bool {
 	if strings.TrimSpace(name) == "" {
-		s.logger.Logf("[ERROR] provider has been ignored because its name is empty")
+		s.opts.Logger.Logf("[ERROR] provider has been ignored because its name is empty")
 		return false
 	}
-
-	formatForbidden := func(name string) string {
-		return fmt.Sprintf("provider has been ignored because its name contains forbidden characters: '%s'", name)
-	}
-
-	path, err := url.PathUnescape(name)
-	if err != nil || path != name {
-		s.logger.Logf("[ERROR] %s", formatForbidden(name))
+	if !reProviderName.MatchString(name) {
+		s.opts.Logger.Logf("[ERROR] provider has been ignored because its name contains forbidden characters: '%s'", name)
 		return false
 	}
-	if name != url.PathEscape(name) {
-		s.logger.Logf("[ERROR] %s", formatForbidden(name))
-		return false
-	}
-	// net/url package does not escape everything (https://github.com/golang/go/issues/5684)
-	// It is better to reject all reserved characters from https://datatracker.ietf.org/doc/html/rfc3986#section-2.2
-	if regexp.MustCompile(`[:/?#\[\]@!$&'\(\)*+,;=]`).MatchString(name) {
-		s.logger.Logf("[ERROR] %s", formatForbidden(name))
-		return false
-	}
-
 	return true
 }
 
 // AddProvider adds provider for given name
 func (s *Service) AddProvider(name, cid, csecret string) {
-	p := provider.Params{
-		URL:                  s.opts.URL,
-		JwtService:           s.jwtService,
-		Issuer:               s.issuer,
-		AvatarSaver:          s.avatarProxy,
-		Cid:                  cid,
-		Csecret:              csecret,
-		L:                    s.logger,
-		UserAttributes:       map[string]string{},
-		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
-	}
-	s.addProviderByName(name, p)
+	s.AddProviderWithUserAttributes(name, cid, csecret, provider.UserAttributes{})
 }
 
 // AddMicrosoftProvider adds microsoft provider with a configurable tenant.
 // If tenant is empty, "common" is used. For single-tenant Entra ID apps,
 // pass the directory (tenant) ID or domain name.
-// For advanced configuration (e.g., UserAttributes), construct provider.Params directly.
+// For advanced configuration (e.g., UserAttributes), start from ProviderParams.
 func (s *Service) AddMicrosoftProvider(cid, csecret, tenant string) {
-	p := provider.Params{
-		URL:                  s.opts.URL,
-		JwtService:           s.jwtService,
-		Issuer:               s.issuer,
-		AvatarSaver:          s.avatarProxy,
-		Cid:                  cid,
-		Csecret:              csecret,
-		L:                    s.logger,
-		UserAttributes:       map[string]string{},
-		MicrosoftTenant:      tenant,
-		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
-	}
+	p := s.ProviderParams(cid, csecret)
+	p.UserAttributes, p.MicrosoftTenant = provider.UserAttributes{}, tenant
 	s.addProvider(provider.NewMicrosoft(p))
 }
 
@@ -518,51 +479,24 @@ func (s *Service) AddMicrosoftProvider(cid, csecret, tenant string) {
 // can be claimed by someone else, so an id derived from login may be inherited by the next holder
 // of the name. This changes the id of every existing github user, see README for the migration note.
 // If the response carries no usable numeric id the login-derived id is kept.
-// For advanced configuration (e.g., UserAttributes), construct provider.Params directly.
+// For advanced configuration (e.g., UserAttributes), start from ProviderParams.
 func (s *Service) AddGithubProviderWithNumericID(cid, csecret string) {
-	p := provider.Params{
-		URL:                  s.opts.URL,
-		JwtService:           s.jwtService,
-		Issuer:               s.issuer,
-		AvatarSaver:          s.avatarProxy,
-		Cid:                  cid,
-		Csecret:              csecret,
-		L:                    s.logger,
-		UserAttributes:       map[string]string{},
-		GithubNumericID:      true,
-		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
-	}
+	p := s.ProviderParams(cid, csecret)
+	p.UserAttributes, p.GithubNumericID = provider.UserAttributes{}, true
 	s.addProvider(provider.NewGithub(p))
 }
 
 // AddDevProvider with a custom host and port
 func (s *Service) AddDevProvider(host string, port int) {
-	p := provider.Params{
-		URL:                  s.opts.URL,
-		JwtService:           s.jwtService,
-		Issuer:               s.issuer,
-		AvatarSaver:          s.avatarProxy,
-		L:                    s.logger,
-		Port:                 port,
-		Host:                 host,
-		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
-	}
+	p := s.ProviderParams("", "")
+	p.Host, p.Port = host, port
 	s.addProvider(provider.NewDev(p))
 }
 
 // AddAppleProvider allow SignIn with Apple ID
 func (s *Service) AddAppleProvider(appleConfig provider.AppleConfig, privKeyLoader provider.PrivateKeyLoaderInterface) error {
-	p := provider.Params{
-		URL:                  s.opts.URL,
-		JwtService:           s.jwtService,
-		Issuer:               s.issuer,
-		AvatarSaver:          s.avatarProxy,
-		L:                    s.logger,
-		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
-	}
-
 	// error checking at create need for catch one when apple private key init
-	appleProvider, err := provider.NewApple(p, appleConfig, privKeyLoader)
+	appleProvider, err := provider.NewApple(s.ProviderParams("", ""), appleConfig, privKeyLoader)
 	if err != nil {
 		return fmt.Errorf("an AppleProvider creating failed: %w", err)
 	}
@@ -573,31 +507,13 @@ func (s *Service) AddAppleProvider(appleConfig provider.AppleConfig, privKeyLoad
 
 // AddCustomProvider adds custom provider (e.g. https://gopkg.in/oauth2.v3)
 func (s *Service) AddCustomProvider(name string, client Client, copts provider.CustomHandlerOpt) {
-	p := provider.Params{
-		URL:                  s.opts.URL,
-		JwtService:           s.jwtService,
-		Issuer:               s.issuer,
-		AvatarSaver:          s.avatarProxy,
-		Cid:                  client.Cid,
-		Csecret:              client.Csecret,
-		L:                    s.logger,
-		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
-	}
-	s.addProvider(provider.NewCustom(name, p, copts))
+	s.addProvider(provider.NewCustom(name, s.ProviderParams(client.Cid, client.Csecret), copts))
 }
 
 // AddDirectProvider adds provider with direct check against data store
 // it doesn't do any handshake and uses provided credChecker to verify user and password from the request
 func (s *Service) AddDirectProvider(name string, credChecker provider.CredChecker) {
-	dh := provider.DirectHandler{
-		L:            s.logger,
-		ProviderName: name,
-		Issuer:       s.issuer,
-		TokenService: s.jwtService,
-		CredChecker:  credChecker,
-		AvatarSaver:  s.avatarProxy,
-	}
-	s.addProvider(dh)
+	s.AddDirectProviderWithUserIDFunc(name, credChecker, nil)
 }
 
 // AddDirectProviderWithUserIDFunc adds provider with direct check against data store and sets custom UserIDFunc allows
@@ -605,9 +521,9 @@ func (s *Service) AddDirectProvider(name string, credChecker provider.CredChecke
 // it doesn't do any handshake and uses provided credChecker to verify user and password from the request
 func (s *Service) AddDirectProviderWithUserIDFunc(name string, credChecker provider.CredChecker, ufn provider.UserIDFunc) {
 	dh := provider.DirectHandler{
-		L:            s.logger,
+		L:            s.opts.Logger,
 		ProviderName: name,
-		Issuer:       s.issuer,
+		Issuer:       s.opts.Issuer,
 		TokenService: s.jwtService,
 		CredChecker:  credChecker,
 		AvatarSaver:  s.avatarProxy,
@@ -622,8 +538,8 @@ func (s *Service) AddVerifProvider(name, msgTmpl string, sender provider.Sender)
 		store := s.opts.VerifConfirmationStore
 		// guard against a typed-nil VerifConfirmationStoreFunc: a non-nil
 		// interface wrapping a nil func would survive the != nil check below
-		// and silently disable replay protection (the handler-level guard
-		// at LoginHandler then normalizes it to nil).
+		// and silently disable replay protection (the guard in
+		// VerifyHandler.markUsed then treats it as no store).
 		if fn, ok := store.(provider.VerifConfirmationStoreFunc); ok && fn == nil {
 			store = nil
 		}
@@ -634,14 +550,14 @@ func (s *Service) AddVerifProvider(name, msgTmpl string, sender provider.Sender)
 		s.verifConfirmStore = provider.NewInMemoryVerifStore()
 	})
 	dh := provider.VerifyHandler{
-		L:                    s.logger,
+		L:                    s.opts.Logger,
 		ProviderName:         name,
-		Issuer:               s.issuer,
+		Issuer:               s.opts.Issuer,
 		TokenService:         s.jwtService,
 		AvatarSaver:          s.avatarProxy,
 		Sender:               sender,
 		Template:             msgTmpl,
-		UseGravatar:          s.useGravatar,
+		UseGravatar:          s.opts.UseGravatar,
 		URL:                  s.opts.URL,
 		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
 		ConfirmationStore:    s.verifConfirmStore,
@@ -661,7 +577,7 @@ func (s *Service) DevAuth() (*provider.DevAuthServer, error) {
 		return nil, fmt.Errorf("dev provider not registered: %w", err)
 	}
 	// make and start dev auth server
-	return &provider.DevAuthServer{Provider: p.Provider.(provider.Oauth2Handler), L: s.logger}, nil
+	return &provider.DevAuthServer{Provider: p.Provider.(provider.Oauth2Handler), L: s.opts.Logger}, nil
 }
 
 // Provider gets provider by name

@@ -66,7 +66,7 @@ func cleanDoubleSlashes(p string) string {
 	return b.String()
 }
 
-// StripSlashes middleware removes trailing slashes from URL path.
+// StripSlashes middleware removes one trailing slash from the URL path.
 // For example, /users/1/ becomes /users/1.
 // The root path "/" is preserved.
 func StripSlashes(next http.Handler) http.Handler {
@@ -105,12 +105,18 @@ func Rewrite(from, to string) func(http.Handler) http.Handler {
 				return
 			}
 
-			ru := reFrom.ReplaceAllString(r.URL.Path, to)
+			ru, suffix := replaceEscaped(reFrom, r.URL.Path, to), ""
+			if i := strings.IndexAny(ru, "?#"); i >= 0 { // path.Clean would change slashes and dots in the query too
+				ru, suffix = ru[:i], ru[i:]
+			}
 			cru := path.Clean(ru)
-			if strings.HasSuffix(ru, "/") { // don't drop trailing slash
+			if strings.HasSuffix(ru, "/") && cru != "/" { // don't drop trailing slash
 				cru += "/"
 			}
-			u, e := url.Parse(cru)
+			if ru == "" && suffix != "" { // path.Clean makes "." of the empty path of a target like ?foo=bar
+				cru = ""
+			}
+			u, e := url.Parse(cru + suffix)
 			if e != nil {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
@@ -127,4 +133,28 @@ func Rewrite(from, to string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(fn)
 	}
 	return f
+}
+
+// urlSyntax matches the characters of a decoded path that url.Parse takes for syntax or rejects
+var urlSyntax = regexp.MustCompile(`[%?#\x00-\x1f\x7f]`)
+
+// replaceEscaped does what re.ReplaceAllString does, for a result that is parsed as a URL: the text that comes from
+// src is escaped, so only the rule can start a query or have an escape.
+func replaceEscaped(re *regexp.Regexp, src, to string) string {
+	escape := func(s string) string { return urlSyntax.ReplaceAllStringFunc(s, url.PathEscape) }
+
+	var res []byte
+	last := 0
+	for _, match := range re.FindAllStringSubmatchIndex(src, -1) {
+		res = append(res, escape(src[last:match[0]])...)
+		start, end := match[0], match[1]
+		for i, pos := range match {
+			if pos >= 0 { // -1 is an optional group with no match
+				match[i] = len(escape(src[start:pos])) // the same place in the escaped match
+			}
+		}
+		res = re.ExpandString(res, to, escape(src[start:end]), match)
+		last = end
+	}
+	return string(append(res, escape(src[last:])...))
 }

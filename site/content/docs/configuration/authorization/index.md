@@ -6,7 +6,7 @@ title: Authorization
 
 Users can sign in through external providers, [email](https://remark42.com/docs/configuration/email/) or [anonymous login](#anonymous). Configure at least one method to allow commenting; OAuth2 is optional when email or anonymous login is enabled.
 
-The email and anonymous sign-in forms have a "Stay signed in on this device" checkbox, which is clear each time the form opens. Left clear, the sign-in uses session cookies, which the browser drops when its session ends. Ticked, the cookies last for `AUTH_TTL_COOKIE` after the last visit, as they do for a sign-in through an external provider.
+The email and anonymous sign-in forms have a "Stay signed in on this device" checkbox, which is clear each time the form opens. Left clear, the sign-in uses session cookies, which the browser drops when its session ends. If the browser keeps them, users still have to sign in again about `AUTH_TTL_COOKIE` after their last visit. Ticked, the cookies last for `AUTH_TTL_COOKIE` after the last visit, as they do for a sign-in through an external provider.
 
 ### Apple
 
@@ -190,7 +190,7 @@ A site with its own user accounts can sign its users in to the widget by issuing
 
 The widget then opens signed in. A call from your server can send the token in the `X-JWT` header instead. Remark42 does not read the `Authorization: Bearer` header, and `remark_config` has no option for a token.
 
-- An expired token is renewed only on the cookie route: Remark42 sets both cookies again with a fresh token on the next request. A token in the `X-JWT` header is refused once it expires.
+- An expired token is renewed only on the cookie route: Remark42 sets both cookies again with a fresh token on the next request. A token that expired more than `AUTH_TTL_COOKIE` ago is refused, so issue a new token and set both cookies again each time a signed-in user opens a page of your site. A token in the `X-JWT` header is refused once it expires.
 - Signing out in the widget does not remove cookies your site set for a parent domain, and once Remark42 renews a token it sets its own pair for its host. When the user signs out of your site, call Remark42's `/auth/logout` from the browser with credentials and the `X-XSRF-TOKEN` header, then clear the two cookies you set.
 - Whoever holds `SECRET` can issue a token for any user, an admin included. Keep `SECRET` on the server and issue tokens only there.
 

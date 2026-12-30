@@ -14,6 +14,28 @@ import { setUserSubscribed } from './user.ts';
 /** what a typed address has to look like before it is sent; the server has a stricter check of its own */
 export const EMAIL = /[^@]+@[^.]+\..+/;
 
+/** the address a reader typed last and has not subscribed. The form it is in goes with its text as their session ends */
+let unsent: { reader: User['id']; address: string } | null = null;
+
+/** @param address  empty once there is nothing to keep */
+export function keepAddress(reader: User['id'] | undefined, address: string): void {
+  if (reader && address) {
+    unsent = { reader, address };
+  } else if (unsent?.reader === reader) {
+    unsent = null;
+  }
+}
+
+export function keptAddress(reader: User['id'] | undefined): string {
+  return unsent && unsent.reader === reader ? unsent.address : '';
+}
+
+/** Marks the reader subscribed by email, with no address of theirs left to keep */
+export function emailSubscribed(reader: User['id'] | undefined): void {
+  keepAddress(reader, '');
+  setUserSubscribed(reader, 'email', true);
+}
+
 /** how long the server keeps a link to the Telegram bot, see telegramSubscribeCtrl in the backend */
 const TELEGRAM_LINK_LIFETIME = 10 * 60 * 1000;
 
@@ -40,7 +62,7 @@ export async function subscribeByEmail(address: string): Promise<'subscribed' | 
     }
     answer = 'already';
   }
-  setUserSubscribed(reader, 'email', true);
+  emailSubscribed(reader);
   return answer;
 }
 
@@ -94,7 +116,7 @@ function awaitConfirmation(address: string, reader: User['id'] | undefined): voi
       if (confirmation === waited) {
         confirmation = null;
       }
-      setUserSubscribed(reader, 'email', true);
+      emailSubscribed(reader);
     },
   );
 }

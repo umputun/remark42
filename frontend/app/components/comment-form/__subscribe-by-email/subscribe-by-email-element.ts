@@ -15,7 +15,7 @@ import { element, FOCUSABLE, focusLost, placeChildren, setUnavailable } from '..
 import { isJwtExpired } from '../../../common/fetcher-core.ts';
 import { defineMessages, intl } from '../../../common/intl.ts';
 import { watchConfirmation } from '../../../state/confirmation-watch.ts';
-import { EMAIL, subscribeByEmail } from '../../../state/subscriptions.ts';
+import { EMAIL, emailSubscribed, keepAddress, keptAddress, subscribeByEmail } from '../../../state/subscriptions.ts';
 import { setUserSubscribed } from '../../../state/user.ts';
 import { extractErrorMessageFromResponse } from '../../../utils/errorUtils.ts';
 import { isCompleteToken, signInAddress } from '../../auth/auth.utils.ts';
@@ -53,7 +53,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
   const reader = initial?.id;
   let step: Step = user?.email_subscription ? 'subscribed' : 'email';
   let token = '';
-  let address = signInAddress(initial);
+  let address = keptAddress(reader) || signInAddress(initial);
   let loading = false;
   let error: string | null = null;
   let justSubscribed = false;
@@ -77,6 +77,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     evt.preventDefault();
     error = null;
     address = addressField.value;
+    keepAddress(reader, address);
     render();
   });
 
@@ -205,7 +206,7 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     justSubscribed = isNew;
     step = 'subscribed';
     error = null;
-    setUserSubscribed(reader, 'email', true);
+    emailSubscribed(reader);
   }
 
   // asks the server whether the link in the email has confirmed the subscription: once on the
@@ -342,6 +343,9 @@ function emailForm(slot: HTMLElement, initial: User | null, control: DropdownCon
     },
     destroy() {
       destroyed = true;
+      if (step === 'subscribed' || step === 'unsubscribed') {
+        keepAddress(reader, '');
+      }
       stopWatching?.();
       stopWatching = null;
       control.keepOpen(false);

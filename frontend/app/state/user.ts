@@ -4,7 +4,8 @@
 import * as api from '../common/api.ts';
 import { LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { setJsonItem } from '../common/local-storage.ts';
-import { dropSession } from '../common/session.ts';
+import { watchReader } from '../common/fetcher.ts';
+import { countXsrfCookies, currentSession, dropSession, type SessionKind } from '../common/session.ts';
 import type { BlockDuration, BlockedUser, Theme, User } from '../common/types.ts';
 import { logout } from '../components/auth/auth.api.ts';
 import { resetPersistedEmail } from '../components/auth/auth.utils.ts';
@@ -35,29 +36,71 @@ function showReader(user: User | null, closeForm: boolean) {
   });
 }
 
+/**
+ * Shows nobody once the reader's session has ended. The open form keeps its text for when they sign in again, and so
+ * the comments are not loaded for a guest: the edit of a comment held for a moderator would go with the comment
+ */
+function showSessionEnded() {
+  noteReader(null);
+  change((s) => {
+    s.user = null;
+    s.subscriptionOffer = null;
+  });
+}
+
 const readerSync = createReaderSync({
   channel: () => (typeof BroadcastChannel === 'function' ? BroadcastChannel : undefined),
   getUser: () => api.getUser(),
   takeSignin,
   dropSession: () => dropSession(),
   shown: () => state.user,
-  show(user, changed) {
-    if (changed) {
-      showReader(user, true);
-    } else {
-      noteReader(user);
-      change((s) => {
-        s.user = user;
-      });
+  end: showSessionEnded,
+  show(user, before, reason) {
+    // an open form waits for a sign-in
+    if (user === null && (before === null || reason === 'expired' || reason === 'replaced')) {
+      return;
     }
+    const same = user?.id === before?.id;
+    // with nobody shown before, a form waits for a sign-in, and the one whose request was refused says why
+    showReader(user, !same && before !== null && reason !== 'replaced');
   },
 });
 
 /** Makes this frame show the reader that signed in or out in another one, and tell the others */
 export const followReaderAcrossFrames = readerSync.follow;
 
+/** the session this frame loaded with, and how many xsrf cookies it had */
+let loadedWith: { session: SessionKind; cookies: number } | undefined;
+
+/**
+ * Shows nobody once the server refuses the reader's session. The browser may hold another one, of another account,
+ * and the next request would go out on it; a request refused for that has the reader looked up. Called before the
+ * configuration is asked for, as the answer to that may already end the session
+ */
+export function followSessionEnd(): void {
+  const session = currentSession();
+  loadedWith = { session, cookies: countXsrfCookies(session) };
+  watchReader({
+    shown: () => state.user?.id,
+    ended() {
+      if (state.user) {
+        showSessionEnded();
+        readerSync.announce('expired');
+      }
+    },
+    replaced: () => readerSync.lookUp('replaced'),
+  });
+}
+
+/**
+ * Finds out who is signed in as the widget loads. When the session it loaded with is gone by then, a tab that still
+ * shows its reader has to know: its next request would go out on another session the browser holds
+ */
 export async function fetchUser(): Promise<User | null> {
   const user = await api.getUser();
+  if (loadedWith && countXsrfCookies(loadedWith.session) < loadedWith.cookies) {
+    readerSync.announce('expired');
+  }
   noteReader(user);
   change((s) => {
     s.user = user;

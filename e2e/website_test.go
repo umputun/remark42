@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 	"github.com/stretchr/testify/assert"
@@ -207,6 +208,144 @@ func TestWebsite_ProfileClosesWhenTheReaderSignsOutElsewhere(t *testing.T) {
 	require.NoError(t, signout.Click())
 	waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "the profile of a reader who signed out stayed open")
 	waitVisible(t, frame.Locator(".auth-button"))
+}
+
+func TestWebsite_TypedAddressStaysWhenTheSessionEnds(t *testing.T) {
+	t.Parallel()
+
+	for _, elsewhere := range []bool{false, true} {
+		t.Run(fmt.Sprintf("elsewhere %t", elsewhere), func(t *testing.T) {
+			t.Parallel()
+
+			page := newPage(t)
+			embedConfig(t, page, map[string]any{"show_user_website": true})
+			frame := widget(t, page)
+			owner := websiteReader(fmt.Sprintf("stays%t", elsewhere))
+			signInEmail(t, page, frame, owner, owner+"@example.com")
+			postComment(t, frame, "listed "+runID)
+			other := newPageInContextOf(t, page)
+			signout := openThread(t, other).Locator(`[title="Sign out"]`)
+			waitVisible(t, signout)
+
+			profile := profileFrame(t, page, frame)
+			listed := profile.Locator("article")
+			waitVisible(t, listed)
+			require.NoError(t, profile.Locator(websiteToggle).Click())
+			input, address := profile.Locator(websiteForm+" input"), "typed.example.com"
+			require.NoError(t, input.Fill(address))
+			save := profile.Locator(websiteForm + ` button[type="submit"]`)
+			if elsewhere {
+				require.NoError(t, signout.Click())
+			} else {
+				require.NoError(t, page.Route("**/api/v1/website**", func(route playwright.Route) {
+					fulfillJSON(t, route, http.StatusUnauthorized, `{"error":"Unauthorized"}`)
+				}))
+				require.NoError(t, save.Click())
+			}
+
+			waitText(t, profile.Locator(".profile-website-error"), "Please sign in to do this.", "the form does not say why")
+			waitVisible(t, frame.Locator(".auth-button").First())
+			waitHidden(t, signout, "the other tab still shows the reader")
+			waitHidden(t, listed, "the profile still lists the reader's comments")
+			waitValue(t, input, address, "the typed address")
+
+			var sent atomic.Int32
+			page.OnRequest(func(r playwright.Request) {
+				if r.Method() != http.MethodGet || strings.Contains(r.URL(), "/logout") {
+					sent.Add(1)
+				}
+			})
+			for _, action := range []playwright.Locator{save, profile.Locator(`button:has-text("Request deletion of my data")`), profile.Locator(".profile-signout")} {
+				disabled, err := action.GetAttribute("aria-disabled")
+				require.NoError(t, err)
+				assert.Equal(t, "true", disabled)
+				require.NoError(t, action.Click(playwright.LocatorClickOptions{Force: new(true)}))
+			}
+			require.NoError(t, input.Press("Escape"))
+			waitHidden(t, page.Locator(`iframe[src*="page=profile"]`), "Escape did not close the profile")
+			assert.Zero(t, sent.Load(), "a profile whose reader has gone sent something")
+		})
+	}
+}
+
+func TestWebsite_LateDeletionAnswerSignsNobodyOut(t *testing.T) {
+	t.Parallel()
+
+	for i, tc := range []struct {
+		name    string
+		typed   bool
+		presses int
+	}{
+		{name: "address typed", typed: true, presses: 1},
+		{name: "profile closing", presses: 1},
+		{name: "pressed twice", presses: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			page := newPage(t)
+			embedConfig(t, page, map[string]any{"show_user_website": true})
+			frame := widget(t, page)
+			owner := websiteReader(fmt.Sprintf("late%d", i))
+			signInEmail(t, page, frame, owner, owner+"@example.com")
+			asked, answer := make(chan struct{}, tc.presses), make(chan struct{}, tc.presses)
+			require.NoError(t, page.Route("**/api/v1/deleteme**", func(route playwright.Route) {
+				asked <- struct{}{}
+				go func() {
+					<-answer
+					fulfillJSON(t, route, http.StatusOK, `{"user_id":"`+owner+`","link":"`+baseURL+`"}`)
+				}()
+			}))
+			var logouts atomic.Int32
+			page.OnRequest(func(r playwright.Request) {
+				if strings.Contains(r.URL(), "/auth/logout") {
+					logouts.Add(1)
+				}
+			})
+
+			profile := profileFrame(t, page, frame)
+			require.NoError(t, profile.Locator(websiteToggle).Click())
+			input, address := profile.Locator(websiteForm+" input"), "typed.example.com"
+			if tc.typed {
+				require.NoError(t, input.Fill(address))
+			} else {
+				// a tab in the background draws no frames, and a closed profile stays in it until it does
+				_, err := page.Evaluate(`() => { window.requestAnimationFrame = () => 0; }`)
+				require.NoError(t, err)
+			}
+			for range tc.presses {
+				require.NoError(t, profile.Locator(`button:has-text("Request deletion of my data")`).Click())
+				select {
+				case <-asked:
+				case <-time.After(waitTimeout):
+					t.Fatal("the profile sent no deletion request")
+				}
+			}
+			for range tc.presses - 1 {
+				answer <- struct{}{}
+				waitVisible(t, frame.Locator(".auth-button").First())
+			}
+			own := logouts.Load()
+
+			other := "another reader " + runID
+			sessionFor(t, page, fmt.Sprintf("dev_late%d%s", i, runID), other)
+			_, err := frame.Locator("body").Evaluate(`() => new BroadcastChannel('remark42-reader').postMessage('signin')`, nil)
+			require.NoError(t, err)
+			waitText(t, frame.Locator(`[title="Open your profile"]`), other, "the widget does not show who is signed in")
+
+			_, err = page.ExpectResponse("**/api/v1/deleteme**", func() error {
+				answer <- struct{}{}
+				return nil
+			}, playwright.PageExpectResponseOptions{Timeout: new(float64(waitTimeout.Milliseconds()))})
+			require.NoError(t, err)
+			require.Never(t, func() bool { return logouts.Load() > own }, 2*time.Second, 200*time.Millisecond,
+				"the answer to the reader before signed the next one out")
+			if tc.typed {
+				waitText(t, profile.Locator(".profile-website-error"), "Please sign in to do this.", "the profile does not say its reader has gone")
+				waitValue(t, input, address, "the typed address")
+			}
+		})
+	}
 }
 
 // websiteReader is the name of a registered reader of this run, which is a part of their address as well

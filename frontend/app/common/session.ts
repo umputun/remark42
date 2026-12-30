@@ -60,6 +60,21 @@ export function currentSession(): SessionKind {
   return isEmbeddedSession() ? 'embedded' : 'ordinary';
 }
 
+const xsrfCookie = (session: SessionKind) => (session === 'embedded' ? EMBEDDED_XSRF_COOKIE : XSRF_COOKIE);
+
+/** The xsrf token of a session: all of it that script can see. A renewal keeps the token */
+function sessionXsrf(session: SessionKind): string | undefined {
+  return readXsrfToken(xsrfCookie(session));
+}
+
+/**
+ * How many xsrf cookies of a session script can see. One fewer means that a session has ended, while their values also
+ * change with a cookie of the same name that a site keeps on its parent domain
+ */
+export function countXsrfCookies(session: SessionKind): number {
+  return readCookies(xsrfCookie(session)).filter(Boolean).length;
+}
+
 /** The header a framed widget sends with every request, see isFramed */
 export function framedHeaders(): Record<string, string> {
   return frameHeaders(
@@ -94,10 +109,9 @@ let activeJwtStaleAt = Infinity;
  * @param withToken  false leaves the copy in memory out, for a request about the cookies alone
  */
 export function sessionHeaders(session: SessionKind, withToken = true): Record<string, string> {
-  const embedded = session === 'embedded';
-  const xsrf = readXsrfToken(embedded ? EMBEDDED_XSRF_COOKIE : XSRF_COOKIE);
+  const xsrf = sessionXsrf(session);
   const stale = Boolean(xsrf) && Date.now() >= activeJwtStaleAt;
-  const jwt = withToken && !embedded && !stale ? activeJwtToken : undefined;
+  const jwt = withToken && session !== 'embedded' && !stale ? activeJwtToken : undefined;
   return { ...framedHeaders(), ...authHeaders(jwt, xsrf) };
 }
 

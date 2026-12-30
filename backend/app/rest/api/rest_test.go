@@ -587,6 +587,9 @@ func TestRest_RequestLogHidesEmail(t *testing.T) {
 		// the auth library does not read a token from the query, and the log masks it there
 		{name: "session token in query", method: "GET", path: "/api/v1/config?site=remark42&jwt=" + devToken,
 			status: http.StatusOK, want: "/api/v1/config?site=remark42&jwt=******** - "},
+		{name: "session token in query, broken escape", method: "GET",
+			path:   "/api/v1/config?site=remark42&jwt=" + strings.ReplaceAll(devToken, ".", "%2E") + "&x=%",
+			status: http.StatusOK, want: "/api/v1/config?site=remark42&jwt=********&x=% - "},
 		{name: "comment keeps mentions and urls", method: "POST", path: "/api/v1/comment?site=remark42",
 			body:   `{"text":"thanks @umputun","locator":{"url":"https://radio-t.com/@handle/blah1","site":"remark42"}}`,
 			status: http.StatusCreated,

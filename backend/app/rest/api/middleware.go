@@ -119,6 +119,51 @@ func rejectAnonUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(fn)
 }
 
+// shownUserHeader is what the widget sends with the id of the user it shows as signed in, percent-encoded
+const shownUserHeader = "X-Remark42-User"
+
+// matchShownUser is a middleware refusing a request authenticated as another user than the one its client shows.
+// A browser can hold sessions of two accounts, and once one of them ends, a request of a tab that still shows its
+// user is authenticated by the other. A client that sends no header is not checked
+func matchShownUser(next http.Handler) http.Handler {
+	fn := func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get(shownUserHeader)
+		if header == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		user, err := rest.GetUserInfo(r)
+		if err != nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if shown, err := url.PathUnescape(header); err != nil || user.ID != shown {
+			rest.SendErrorJSON(w, r, http.StatusForbidden, errors.New("another user is signed in"), "request rejected", rest.ErrUserMismatch)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
+	return http.HandlerFunc(fn)
+}
+
+// adminOnly is a middleware refusing everybody but admins. It runs after matchShownUser, which tells a client that still
+// shows an admin that somebody else is signed in, so it can't authenticate the request as Authenticator.AdminOnly does
+func adminOnly(next http.Handler) http.Handler {
+	fn := func(w http.ResponseWriter, r *http.Request) {
+		user, err := rest.GetUserInfo(r)
+		if err != nil {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if !user.Admin {
+			http.Error(w, "Access denied", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
+	return http.HandlerFunc(fn)
+}
+
 // matchSiteID is a middleware rejecting users with mismatch between site param and and User.SiteID
 func matchSiteID(next http.Handler) http.Handler {
 	fn := func(w http.ResponseWriter, r *http.Request) {
@@ -528,16 +573,21 @@ func recoverer(l log.L) func(http.Handler) http.Handler {
 	return R.Recoverer(panicLog{l: l})
 }
 
-// panicLog masks the recovery line and leaves the stack trace, logged as a bare string, as it is:
-// operators paste it into bug reports, and module paths in it can look like addresses
+// panicLog masks the recovery line and leaves the stack trace as it is: operators paste it into bug
+// reports, and module paths in it can look like addresses. R.Recoverer logs the stack either as a bare
+// string or as the only argument of "%s"
 type panicLog struct {
 	l log.L
 }
 
-// Logf writes the line to l, masked when it is formatted from arguments
+// Logf writes the line to l, masked unless it is the stack trace
 func (p panicLog) Logf(format string, args ...any) {
 	if len(args) == 0 {
 		p.l.Logf("%s", format)
+		return
+	}
+	if format == "%s" {
+		p.l.Logf(format, args...)
 		return
 	}
 	rest.MaskedLog{L: p.l}.Logf(format, args...)

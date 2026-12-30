@@ -680,6 +680,180 @@ func TestAuth_SessionSurvivesATransientStatusFailure(t *testing.T) {
 	assertSignedIn(t, page, frame)
 }
 
+// TestAuth_RefusedSessionShowsNobody has the server refuse an edit as it does once the session has ended. The
+// browser may still hold a session of another account, so a reader left on screen, here or in another tab, would
+// have the next comment posted under that account. The edit waits for its author to sign in again
+func TestAuth_RefusedSessionShowsNobody(t *testing.T) {
+	t.Parallel()
+
+	thread, name := threadURL(t), anonName("refused")
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	signInAnon(t, page, frame, name)
+	posted, edited := "posted "+runID, "edited "+runID
+	postComment(t, frame, posted)
+	other := newPageInContextOf(t, page)
+	otherFrame := openURL(t, other, thread)
+	assertSignedIn(t, other, otherFrame)
+
+	require.NoError(t, page.Route("**/api/v1/comment/**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusUnauthorized, `{"error":"Unauthorized"}`)
+	}))
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
+	edit := replyForm(t, frame)
+	submitForm(t, edit, edited)
+
+	refusal := edit.Locator(`p[role="alert"]`)
+	waitText(t, refusal, "Please sign in to do this.", "the edit does not say why it was refused")
+	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the widget still shows the reader")
+	waitVisible(t, actions(frame, posted).Locator(`button:has-text("Cancel")`))
+	waitVisible(t, otherFrame.Locator(".auth-button"))
+	waitHidden(t, otherFrame.Locator(`[title="Sign out"]`), "the other tab still shows the reader")
+
+	require.NoError(t, page.Unroute("**/api/v1/comment/**"))
+	signInAnon(t, other, otherFrame, name)
+	assertSignedIn(t, page, frame)
+	waitHidden(t, refusal, "the edit still asks a signed-in reader to sign in")
+	require.NoError(t, edit.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, edited))
+}
+
+// TestAuth_AnotherReadersSessionStoresNothing sends a comment after the browser's session became another reader's, which
+// the widget was not told of
+func TestAuth_AnotherReadersSessionStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("replaced"))
+	reloaded, text := "posted since the page loaded "+runID, "sent under another name "+runID
+	status, body := pageFetch(t, page, http.MethodPost, baseURL+"/api/v1/comment?site=remark", map[string]any{
+		"text": reloaded, "locator": map[string]string{"site": "remark", "url": threadURL(t)},
+	})
+	require.Equal(t, http.StatusCreated, status, body)
+	other := "another reader " + runID
+	sessionFor(t, page, "dev_читатель"+runID, other)
+
+	form := frame.Locator(commentFormSel).First()
+	submitForm(t, form, text)
+	// drawn once the comments are loaded again for the other reader
+	waitVisible(t, comment(frame, reloaded))
+	refusal := form.Locator(`p[role="alert"]`)
+	waitText(t, refusal, "This browser is now signed in with another account. Please check it and try again.",
+		"the form does not say why the comment was refused")
+	waitText(t, frame.Locator(`[title="Open your profile"]`), other, "the widget does not show whose session it is")
+	waitValue(t, form.Locator("textarea"), text, "the text of the refused comment")
+
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, text))
+	waitHidden(t, refusal, "the refusal stayed after the comment was posted")
+	frame = reload(t, page)
+	waitText(t, comment(frame, text).Locator(".comment-username"), other, "the comment is not the other reader's")
+	assert.Equal(t, 2, articleCount(t, frame), "the refused comment was stored as well")
+}
+
+func TestAuth_EditOutlivesASignInWithAnotherAccount(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	name := anonName("editkept")
+	signInAnon(t, page, frame, name)
+	posted, edited := "posted "+runID, "edited "+runID
+	postComment(t, frame, posted)
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
+	another := "another editor " + runID
+	sessionFor(t, page, "dev_editor"+runID, another)
+
+	edit := frame.Locator(`form[aria-label="Edit comment"]`)
+	submitForm(t, edit, edited)
+	waitText(t, edit.Locator(`p[role="alert"]`), "This browser is now signed in with another account. Please check it and try again.",
+		"the edit does not say why it was refused")
+	waitText(t, frame.Locator(`[title="Open your profile"]`), another, "the widget does not show who is signed in")
+	waitValue(t, edit.Locator("textarea").First(), edited, "the text of the edit")
+
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitHidden(t, edit, "the edit stays open after a sign-out")
+	pauseForAuthLimit()
+	signInAnon(t, page, frame, name)
+	require.NoError(t, actions(frame, posted).Locator(`button:has-text("Edit")`).Click())
+	waitValue(t, edit.Locator("textarea").First(), edited, "the text of the edit once its author is back")
+	require.NoError(t, edit.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, edited))
+}
+
+func TestAuth_ShowMoreKeepsTheEditOfAHeldComment(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("heldedit"))
+	held, edited := "held "+runID, "edited "+runID
+	postCommentMatching(t, frame, held+" [a link](https://example.com)", held)
+	resp, err := page.ExpectResponse("**/api/v1/find**", func() error {
+		reload(t, page)
+		return nil
+	})
+	require.NoError(t, err)
+	var tree struct {
+		Comments json.RawMessage `json:"comments"`
+		Info     map[string]any  `json:"info"`
+	}
+	require.NoError(t, resp.JSON(&tree))
+	tree.Info["count_left"] = 1
+	unfinished, err := json.Marshal(map[string]any{"comments": tree.Comments, "info": tree.Info})
+	require.NoError(t, err)
+	var asGuest atomic.Bool
+	require.NoError(t, page.Route("**/api/v1/find**", func(route playwright.Route) {
+		if asGuest.Load() {
+			fulfillJSON(t, route, http.StatusOK, `{"comments":[],"info":{"url":"","count":1,"count_left":1}}`)
+			return
+		}
+		fulfillJSON(t, route, http.StatusOK, string(unfinished))
+	}))
+	frame = reload(t, page)
+	require.NoError(t, actions(frame, held).Locator(`button:has-text("Edit")`).Click())
+	text := replyForm(t, frame).Locator("textarea").First()
+	require.NoError(t, text.Fill(edited))
+
+	asGuest.Store(true)
+	more := frame.GetByRole(*playwright.AriaRoleButton, playwright.FrameLocatorGetByRoleOptions{Name: "Show more"})
+	require.NoError(t, more.Click())
+	waitHidden(t, comment(frame, held), "the comments were not loaded again as for a guest")
+
+	asGuest.Store(false)
+	setSort(t, frame, sortOldestFirst)
+	waitVisible(t, comment(frame, held))
+	waitValue(t, text, edited, "the text of the edit")
+}
+
+// TestAuth_SessionEndedByAnotherTab opens a second tab once the session has ended. No request is refused: the status the
+// tab asks for as it loads says nobody is signed in, and the tab drops the session cookie both of them read. The first
+// one has to stop showing the reader, or its next comment could go out on a session of another account
+func TestAuth_SessionEndedByAnotherTab(t *testing.T) {
+	t.Parallel()
+
+	thread := threadURL(t)
+	page := newPage(t)
+	frame := openURL(t, page, thread)
+	signInAnon(t, page, frame, anonName("ended"))
+	draft := "not sent yet " + runID
+	textarea := frame.Locator(commentFormSel).First().Locator("textarea")
+	require.NoError(t, textarea.Fill(draft))
+
+	other := newPageInContextOf(t, page)
+	require.NoError(t, other.Route("**/auth/status**", func(route playwright.Route) {
+		fulfillJSON(t, route, http.StatusOK, `{"status":"not logged in"}`)
+	}))
+	otherFrame := openURL(t, other, thread)
+	waitVisible(t, otherFrame.Locator(".auth-button"))
+
+	waitHidden(t, frame.Locator(`[title="Sign out"]`), "the first tab still shows the reader")
+	waitVisible(t, frame.Locator(".auth-button"))
+	waitValue(t, textarea, draft, "the text of the first tab's comment")
+}
+
 // TestAuth_TokenStepGoesBackAndCloses covers the two ways out of the token step, which no other
 // case takes. Back returns to the email form with what the reader typed still in it, and the step
 // it leads to again starts with an empty token field; the cross closes the dropdown, and the next

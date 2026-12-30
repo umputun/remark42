@@ -223,6 +223,23 @@ func TestRest_EmailLoginLink(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	assert.Contains(t, string(b), "Signed in as <b>reader one</b>", "a session past its token's expiry is not counted")
 
+	tokens := srv.Authenticator.TokenService()
+	notRenewed, err := tokens.Token(token.Claims{
+		User:     &token.User{ID: readerID, Name: "reader one"},
+		Audience: jwt.ClaimStrings{"remark42"}, Issuer: "remark42", ID: "x",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-tokens.CookieDuration - time.Minute)),
+	})
+	require.NoError(t, err)
+	req, err = http.NewRequest(http.MethodGet, ts+link, http.NoBody)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: notRenewed})
+	resp, err = other.Do(req)
+	require.NoError(t, err)
+	b, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Contains(t, string(b), `<form id="confirm" method="post">`, "a session too old to renew is counted")
+
 	// a site that sets its own JWT cookie on the parent domain gives the request two, its own listed first
 	req, err = http.NewRequest(http.MethodGet, ts+link, http.NoBody)
 	require.NoError(t, err)

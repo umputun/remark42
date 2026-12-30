@@ -129,6 +129,7 @@
   "errors.2": "No se ha podido leer la petición. Por favor refresca la página y vuelve a intentar.",
   "errors.20": "No se ha encontrado la imagen subida. Por favor, intente subirla de nuevo.",
   "errors.22": "La imagen tiene demasiados píxeles. Por favor, reduzca sus dimensiones e intente subirla de nuevo.",
+  "errors.23": "Este navegador tiene ahora la sesión iniciada con otra cuenta. Por favor, compruébala y vuelve a intentarlo.",
   "errors.3": "No tienes permisos para esta operación.",
   "errors.4": "Datos de comentario inválidos.",
   "errors.5": "No se han podido cargar los comentarios de esta página. Por favor refresca la página y vuelve a intentar.",

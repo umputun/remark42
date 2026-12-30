@@ -34,20 +34,21 @@ type User struct {
 	Role       string         `json:"role,omitempty"`
 }
 
-// SetBoolAttr sets boolean attribute
-func (u *User) SetBoolAttr(key string, val bool) {
+func (u *User) setAttr(key string, val any) {
 	if u.Attributes == nil {
 		u.Attributes = map[string]any{}
 	}
 	u.Attributes[key] = val
 }
 
+// SetBoolAttr sets boolean attribute
+func (u *User) SetBoolAttr(key string, val bool) {
+	u.setAttr(key, val)
+}
+
 // SetStrAttr sets string attribute
 func (u *User) SetStrAttr(key, val string) {
-	if u.Attributes == nil {
-		u.Attributes = map[string]any{}
-	}
-	u.Attributes[key] = val
+	u.setAttr(key, val)
 }
 
 // BoolAttr gets boolean attribute
@@ -78,12 +79,12 @@ func (u *User) IsAdmin() bool {
 	return u.BoolAttr(adminAttr)
 }
 
-// SetPaidSub is a shortcut to set "paidSubscriberAttr" attribute
+// SetPaidSub is a shortcut to set "is_paid_sub" attribute
 func (u *User) SetPaidSub(val bool) {
 	u.SetBoolAttr(paidSubscriberAttr, val)
 }
 
-// IsPaidSub is a shortcut to get "paidSubscriberAttr" attribute
+// IsPaidSub is a shortcut to get "is_paid_sub" attribute
 func (u *User) IsPaidSub() bool {
 	return u.BoolAttr(paidSubscriberAttr)
 }
@@ -110,10 +111,7 @@ func (u *User) SliceAttr(key string) []string {
 
 // SetSliceAttr sets slice attribute for given key
 func (u *User) SetSliceAttr(key string, val []string) {
-	if u.Attributes == nil {
-		u.Attributes = map[string]any{}
-	}
-	u.Attributes[key] = val
+	u.setAttr(key, val)
 }
 
 // HashID tries to hash val with hash.Hash and fallback to crc if needed.

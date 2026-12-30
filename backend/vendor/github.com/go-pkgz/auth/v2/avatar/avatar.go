@@ -7,11 +7,13 @@ import (
 	"context"
 	"crypto/md5" //nolint gosec
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -30,12 +32,21 @@ import (
 const sniffLen = 512
 
 // maxAvatarFetchSize caps the byte length of any avatar accepted by load,
-// PutContent, or resize — i.e. the upper bound on bytes that ever reach Store.Put.
+// PutContent, or resize. A resized avatar is encoded again as PNG and can be larger.
 const maxAvatarFetchSize = 10 << 20
 
 // maxAvatarPixels caps cfg.Width*cfg.Height (from image.DecodeConfig) before any
 // full image.Decode runs. Defends against decompression-bomb inputs.
 const maxAvatarPixels = 16 * 1024 * 1024
+
+// maxJPEGScans caps the number of scans of a jpeg before the full decode. The pixel cap limits memory but not time:
+// a progressive jpeg can have any number of scans of a few dozen bytes, and the decoder goes over every block of the
+// picture for each of them. Encoders write about ten scans.
+const maxJPEGScans = 32
+
+// maxResizeSide caps each side of a picture that needs resizing. Scaling allocates memory for every source row and
+// column, so a 1x16777216 png takes a gigabyte even though it meets the pixel cap. A jpeg or gif side can't exceed it.
+const maxResizeSide = 65535
 
 // defaultIdenticonSize is the side, in pixels, of a generated identicon when Proxy.IdenticonSize is not set
 const defaultIdenticonSize = 300
@@ -47,7 +58,8 @@ const minIdenticonSize = 5
 const maxIdenticonSize = 4096
 
 // Proxy provides http handler for avatars from avatar.Store
-// On user login token will call Put and it will retrieve and save picture locally.
+// On user login the provider calls Put, which retrieves the picture and saves it locally, or PutContent
+// if it has already downloaded the picture, as Telegram does.
 type Proxy struct {
 	logger.L
 	Store       Store
@@ -151,6 +163,22 @@ func redactAvatarURL(raw string) string {
 	return "<unparseable>"
 }
 
+// withoutURL returns the cause of a failed request without the address, which redactAvatarURL keeps out of the log
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	// older go versions put the malformed header line into the error without quotes
+	var protoErr textproto.ProtocolError
+	if errors.As(urlErr.Err, &protoErr) {
+		return errors.New("malformed MIME header line")
+	}
+	// errors about a malformed address or header quote it, so the text ends at the first quote
+	reason, _, _ := strings.Cut(urlErr.Err.Error(), `"`)
+	return errors.New(strings.TrimRight(reason, ": "))
+}
+
 // load fetches an avatar from a remote url and returns the body bytes, capped at
 // maxAvatarFetchSize. The bytes are passed straight to resize without an
 // intermediate Reader wrapper so we don't pay for buffering twice.
@@ -171,7 +199,7 @@ func (p *Proxy) load(url string, client *http.Client) ([]byte, error) {
 		return e
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch avatar from the orig: %w", err)
+		return nil, fmt.Errorf("failed to fetch avatar from the orig: %w", withoutURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -272,9 +300,11 @@ func (p *Proxy) Handler(w http.ResponseWriter, r *http.Request) {
 // resize checks body via image.DecodeConfig (format + dimensions only, no raster
 // allocation), then either returns the original bytes verbatim (limit <= 0, or
 // dimensions already within limit) or fully decodes and re-encodes to PNG fitting
-// within limit px on the larger side. Returns nil for non-image input or for
-// dimensions exceeding maxAvatarPixels. Caller must ensure body is within
-// maxAvatarFetchSize; a body over the cap is also refused defensively.
+// within limit px on the larger side. Returns nil for non-image input, for
+// dimensions exceeding maxAvatarPixels, and for a picture that needs resizing and
+// has a side over maxResizeSide, more than maxJPEGScans jpeg scans or an empty
+// first gif frame. Caller must ensure body is within maxAvatarFetchSize; a body
+// over the cap is also refused defensively.
 func (p *Proxy) resize(body []byte, limit int) io.Reader {
 	if len(body) == 0 || int64(len(body)) > maxAvatarFetchSize {
 		p.Logf("[WARN] avatar resize(): refusing body of size %d (cap %d)", len(body), maxAvatarFetchSize)
@@ -282,7 +312,7 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 	}
 
 	// validate format and dimensions without allocating pixel memory.
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
 	if err != nil {
 		// non-image input must never reach the store: refuse and let the caller
 		// fall back to an identicon. Returning the raw bytes here previously let
@@ -305,16 +335,32 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 		return bytes.NewReader(body)
 	}
 
+	if cfg.Width > maxResizeSide || cfg.Height > maxResizeSide {
+		p.Logf("[WARN] avatar resize(): side of %dx%d exceeds safe limit for resizing", cfg.Width, cfg.Height)
+		return nil
+	}
+
+	if format == "jpeg" {
+		if scans := jpegScans(body); scans > maxJPEGScans {
+			p.Logf("[WARN] avatar resize(): jpeg with %d scans exceeds safe limit", scans)
+			return nil
+		}
+	}
+
 	// dimensions are bounded — full decode is now safe to allocate.
 	src, _, err := image.Decode(bytes.NewReader(body))
 	if err != nil {
 		p.Logf("[WARN] avatar resize(): decode after dim-check failed, %s", err)
 		return nil
 	}
+	if src.Bounds().Empty() { // cfg has the size of the gif canvas, and the first frame can be empty
+		p.Logf("[WARN] avatar resize(): the first frame of the %dx%d image is empty", cfg.Width, cfg.Height)
+		return nil
+	}
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	newW, newH := w*limit/h, limit
+	newW, newH := max(w*limit/h, 1), limit
 	if w > h {
-		newW, newH = limit, h*limit/w
+		newW, newH = limit, max(h*limit/w, 1)
 	}
 	m := image.NewRGBA(image.Rect(0, 0, newW, newH))
 	// slower than `draw.ApproxBiLinear.Scale()` but better quality.
@@ -326,6 +372,49 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 		return bytes.NewReader(body) // fall back to the validated original
 	}
 	return &out
+}
+
+// jpegScans returns the number of scans (SOS segments) image.Decode would process in a jpeg, without decoding it. It
+// follows the segments the way the decoder does: a segment is skipped by its length, the data of a scan up to the next
+// marker, and nothing after EOI is read, so bytes that look like markers in metadata, in an embedded thumbnail or after
+// the image are not counted. On input the decoder refuses, such as a file cut short, it returns the count up to that
+// point, as the full decode refuses the file anyway.
+func jpegScans(data []byte) (scans int) {
+	const (
+		rst0Marker = 0xd0 // restart markers RST0..RST7 have no length and no payload
+		rst7Marker = 0xd7
+		eoiMarker  = 0xd9
+		sosMarker  = 0xda
+	)
+
+	for i := 2; i+1 < len(data); { // starts after SOI
+		marker := data[i+1]
+		switch {
+		case data[i] != 0xff: // entropy-coded data of a scan, or extraneous bytes
+			i++
+		case marker == 0xff: // fill byte in front of a marker
+			i++
+		case marker == 0x00 || (marker >= rst0Marker && marker <= rst7Marker): // stuffed ff in a scan, restart
+			i += 2
+		case marker == eoiMarker:
+			return scans
+		default:
+			if marker == sosMarker {
+				scans++
+			}
+			if i+3 >= len(data) { // the segment length is cut off
+				return scans
+			}
+			// the length counts its own two bytes; the decoder refuses a shorter one or a
+			// segment that runs past the end of data
+			n := int(data[i+2])<<8 | int(data[i+3])
+			if n < 2 || n > len(data)-i-2 {
+				return scans
+			}
+			i += 2 + n
+		}
+	}
+	return scans
 }
 
 // safeImgContentType returns the sniffed Content-Type for img if it is one of the

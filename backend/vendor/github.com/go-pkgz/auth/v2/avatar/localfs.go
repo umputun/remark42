@@ -26,7 +26,7 @@ func NewLocalFS(storePath string) *LocalFS {
 }
 
 // Put avatar for userID to file and return avatar's file name (base), like 12345678.image
-// userID can be avatarID as well, in this case encoding just strip .image prefix
+// userID can be avatarID as well, in this case encoding just strips .image suffix
 func (fs *LocalFS) Put(userID string, reader io.Reader) (avatar string, err error) {
 	if reader == nil {
 		return "", fmt.Errorf("empty reader")
@@ -39,6 +39,10 @@ func (fs *LocalFS) Put(userID string, reader io.Reader) (avatar string, err erro
 	}
 
 	avFile := path.Join(location, id+imgSfx)
+	data, err := io.ReadAll(reader) // before os.Create empties the file, the reader can fail or read the same file
+	if err != nil {
+		return "", fmt.Errorf("can't read avatar for %s: %w", userID, err)
+	}
 	fh, err := os.Create(avFile) //nolint
 	if err != nil {
 		return "", fmt.Errorf("can't create file %s: %w", avFile, err)
@@ -49,7 +53,7 @@ func (fs *LocalFS) Put(userID string, reader io.Reader) (avatar string, err erro
 		}
 	}()
 
-	if _, err = io.Copy(fh, reader); err != nil {
+	if _, err = fh.Write(data); err != nil {
 		return "", fmt.Errorf("can't save file %s: %w", avFile, err)
 	}
 	return id + imgSfx, nil
@@ -68,7 +72,7 @@ func (fs *LocalFS) Get(avatar string) (reader io.ReadCloser, size int, err error
 	return fh, size, nil
 }
 
-// ID returns a fingerprint of the avatar content.
+// ID returns a fingerprint of the avatar's file name and modification time, in seconds. For a missing file, of the name only.
 func (fs *LocalFS) ID(avatar string) (id string) {
 	location := fs.location(strings.TrimSuffix(avatar, imgSfx))
 	avFile := path.Join(location, avatar)
@@ -97,7 +101,14 @@ func (fs *LocalFS) Remove(avatar string) error {
 // List all avatars (ids) on local file system
 // note: id includes .image suffix
 func (fs *LocalFS) List() (ids []string, err error) {
-	err = filepath.Walk(fs.storePath,
+	root := fs.storePath
+	if root != "" { // EvalSymlinks turns an empty path into ".", the walk fails on it
+		// filepath.Walk doesn't enter a root that is a symlink. Clean goes first, as in the paths of Put and Get
+		if root, err = filepath.EvalSymlinks(path.Clean(root)); err != nil {
+			return nil, fmt.Errorf("can't list avatars: %w", err)
+		}
+	}
+	err = filepath.Walk(root,
 		func(_ string, info os.FileInfo, err error) error {
 			if err != nil {
 				return err

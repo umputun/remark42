@@ -14,6 +14,7 @@ import type { User } from '../../common/types.ts';
 import {
   checkTelegramLink,
   EMAIL,
+  keepAddress,
   requestTelegramLink,
   subscribeByEmail,
   type TelegramLink,
@@ -77,6 +78,7 @@ export function mountSubscriptionOffer(
     kept = { id: props.id, step: 'offer', address: '', typing: false, channel: 'email' };
   }
   const box: Kept = kept;
+  const reader = initial.user?.id;
   // the link to the bot was asked for by the box that was drawn before; this one starts over
   if (box.step === 'telegram') {
     box.step = 'offer';
@@ -143,6 +145,8 @@ export function mountSubscriptionOffer(
   addressField.setAttribute('aria-label', intl.formatMessage(emailMessages.email));
   addressField.addEventListener('input', () => {
     box.address = addressField.value;
+    // the box does not come back after the session ends; the panel under the comment form starts from the address
+    keepAddress(reader, box.address);
     error = null;
     render();
   });

@@ -4,6 +4,7 @@
 // lives as long as its frame: the page closes the profile by removing the frame.
 
 import { getUserComments } from '../../common/api.ts';
+import { watchReader } from '../../common/fetcher.ts';
 import { classes, element, placeChildren, setUnavailable } from '../../common/dom.ts';
 import { getDirection } from '../../common/direction.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
@@ -61,6 +62,7 @@ export function mountProfile(anchor: Node) {
   // frame answers is signed in
   let user: ProfileUser | null = query.id ? { id: query.id, name: query.name, picture: query.picture } : null;
   // only the widget frame knows whether the reader is the one shown; the page never says
+  let readerId: string | undefined;
   let isCurrent = false;
   let isAdmin = false;
   let isCommentsLoading = false;
@@ -69,6 +71,9 @@ export function mountProfile(anchor: Node) {
   let commentsAmount = 0;
   let skip = 0;
   let isSigningOut = false;
+  // the browser is no longer signed in as the reader: the actions of the profile, which stays for an address typed in
+  // it or is about to close, would go out as somebody else
+  let readerLeft = false;
   // the request to delete the reader's data failed; its own flag, since the list's error comes
   // with a Retry that loads comments
   let deletionFailed = false;
@@ -193,7 +198,7 @@ export function mountProfile(anchor: Node) {
   }
 
   function handleClickLogout() {
-    if (isSigningOut) {
+    if (isSigningOut || readerLeft) {
       return;
     }
     isSigningOut = true;
@@ -202,6 +207,9 @@ export function mountProfile(anchor: Node) {
   }
 
   async function handleClickRequestRemoveData() {
+    if (isSigningOut || readerLeft) {
+      return;
+    }
     deletionFailed = false;
     render();
     try {
@@ -210,6 +218,10 @@ export function mountProfile(anchor: Node) {
       // the reader stays signed in, so the request can be made again
       deletionFailed = true;
       render();
+      return;
+    }
+    // it would end the session of whoever the browser is signed in as by now
+    if (isSigningOut || readerLeft) {
       return;
     }
     isSigningOut = true;
@@ -264,7 +276,7 @@ export function mountProfile(anchor: Node) {
     const headerParts: Node[] = [avatarBox, info];
     if (isCurrent) {
       // the button keeps the focus until the profile closes and gives it back to the widget
-      setUnavailable(signoutButton, isSigningOut);
+      setUnavailable(signoutButton, isSigningOut || readerLeft);
       placeChildren(signoutButton, [isSigningOut ? (signoutSpinner ??= spinnerElement()) : signoutIcon]);
       headerParts.push(signoutButton);
     }
@@ -276,13 +288,14 @@ export function mountProfile(anchor: Node) {
     }
 
     const contentParts: Node[] = [];
-    if (error) {
+    if (error && !readerLeft) {
       contentParts.push(errorContent);
     }
-    if (comments === null && isCommentsLoading) {
+    if (comments === null && isCommentsLoading && !readerLeft) {
       contentParts.push(preloader);
     }
-    if (comments !== null) {
+    // held comments are among those loaded for the reader, and whoever is at the browser now may be somebody else
+    if (comments !== null && !readerLeft) {
       if (comments.length) {
         title.textContent = say(isCurrent ? 'myComments' : 'comments');
         placeChildren(titleWrapper, commentsAmount > 0 ? [title, counterWrapper] : [title]);
@@ -320,6 +333,7 @@ export function mountProfile(anchor: Node) {
     sidebarParts.push(content);
 
     if (isCurrent && !isUserAnonymous(user as unknown as User)) {
+      setUnavailable(removeData, readerLeft);
       placeChildren(footer, deletionFailed ? [deletionError, removeData] : [removeData]);
       sidebarParts.push(footer);
     }
@@ -385,18 +399,32 @@ export function mountProfile(anchor: Node) {
   fetchComments();
 
   // what the profile sends goes out as whoever the browser is signed in as. After a sign-in or a sign-out in
-  // another tab that is not the reader it was opened for, whose name it still shows
+  // another tab, or once the server refused their session, that is not the reader it was opened for, whose name it
+  // still shows
   const readerChannel = openReaderChannel(globalThis.BroadcastChannel);
+  const readerGone = () => {
+    if (!(isCurrent || isAdmin) || isSigningOut || readerLeft) {
+      return;
+    }
+    readerLeft = true;
+    if (website?.keepAddress()) {
+      render();
+    } else {
+      postMessageToParent({ profile: null });
+    }
+  };
   if (readerChannel) {
-    readerChannel.onmessage = () => {
-      if ((isCurrent || isAdmin) && !isSigningOut) {
-        postMessageToParent({ profile: null });
-      }
-    };
+    readerChannel.onmessage = readerGone;
   }
+  const sessionGone = () => {
+    readerChannel?.postMessage('expired');
+    readerGone();
+  };
+  watchReader({ shown: () => readerId, ended: sessionGone, replaced: sessionGone });
 
   if (query.token) {
     askReader(query.token).then((reader) => {
+      readerId = reader?.id;
       isAdmin = Boolean(reader?.admin);
       if (!query.id) {
         if (reader) {

@@ -2,35 +2,18 @@
 package realip
 
 import (
-	"bytes"
 	"fmt"
 	"net"
 	"net/http"
 	"strings"
 )
 
-type ipRange struct {
-	start net.IP
-	end   net.IP
-}
-
-// privateRanges contains the list of private and special-use IP ranges.
+// nonPublicRanges are the networks rejected in addition to those net.IP checks. Other reserved ranges of the
+// registry, such as 240.0.0.0/4 and the documentation networks, are accepted as public.
 // reference: https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml
-var privateRanges = []ipRange{
-	// IPv4 Private Ranges
-	{start: net.ParseIP("10.0.0.0"), end: net.ParseIP("10.255.255.255")},
-	{start: net.ParseIP("172.16.0.0"), end: net.ParseIP("172.31.255.255")},
-	{start: net.ParseIP("192.168.0.0"), end: net.ParseIP("192.168.255.255")},
-	// IPv4 Link-Local
-	{start: net.ParseIP("169.254.0.0"), end: net.ParseIP("169.254.255.255")},
-	// IPv4 Shared Address Space (RFC 6598)
-	{start: net.ParseIP("100.64.0.0"), end: net.ParseIP("100.127.255.255")},
-	// IPv4 Benchmarking (RFC 2544)
-	{start: net.ParseIP("198.18.0.0"), end: net.ParseIP("198.19.255.255")},
-	// IPv6 Unique Local Addresses (ULA)
-	{start: net.ParseIP("fc00::"), end: net.ParseIP("fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")},
-	// IPv6 Link-local Addresses
-	{start: net.ParseIP("fe80::"), end: net.ParseIP("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff")},
+var nonPublicRanges = []*net.IPNet{
+	{IP: net.IP{100, 64, 0, 0}, Mask: net.CIDRMask(10, 32)}, // shared address space (RFC 6598)
+	{IP: net.IP{198, 18, 0, 0}, Mask: net.CIDRMask(15, 32)}, // benchmarking (RFC 2544)
 }
 
 // Get returns real IP from the given request.
@@ -70,15 +53,11 @@ func Get(r *http.Request) (string, error) {
 	return parseRemoteAddr(r.RemoteAddr)
 }
 
-// isPublicIP checks if the IP is a valid public (globally routable) IP address.
+// isPublicIP checks if Get accepts the IP from a header, which does not prove it is globally routable.
+// IsGlobalUnicast leaves out loopback and link-local addresses, IsPrivate covers RFC 1918 and the IPv6 unique
+// local addresses.
 func isPublicIP(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	if !ip.IsGlobalUnicast() {
-		return false
-	}
-	return !isPrivateSubnet(ip)
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !contains(nonPublicRanges, ip)
 }
 
 // parseRemoteAddr extracts and validates IP from RemoteAddr (handles both "ip" and "ip:port" formats).
@@ -99,22 +78,4 @@ func parseRemoteAddr(remoteAddr string) (string, error) {
 	}
 
 	return remoteAddr, nil
-}
-
-// isPrivateSubnet - check to see if this ip is in a private subnet
-func isPrivateSubnet(ipAddress net.IP) bool {
-	inRange := func(r ipRange, ipAddress net.IP) bool { // check to see if a given ip address is within a range given
-		// ensure the IPs are in the same format for comparison
-		ipAddress = ipAddress.To16()
-		r.start = r.start.To16()
-		r.end = r.end.To16()
-		return bytes.Compare(ipAddress, r.start) >= 0 && bytes.Compare(ipAddress, r.end) <= 0
-	}
-
-	for _, r := range privateRanges {
-		if inRange(r, ipAddress) {
-			return true
-		}
-	}
-	return false
 }

@@ -1,9 +1,16 @@
-import { asApiError, backendErrorCode, errorMessages, RequestError } from '../utils/errorUtils.ts';
+import { asApiError, backendErrorCode, errorMessages, RequestError, USER_MISMATCH } from '../utils/errorUtils.ts';
 
 import { siteId } from './settings.ts';
 import { StaticStore } from './static-store.ts';
 import { API_BASE, BASE_URL, MAX_CLOCK_SKEW_MS } from './constants.ts';
-import { clockSkewMs, type Payload, type QueryParams, requestBody, requestURL } from './fetcher-core.ts';
+import {
+  clockSkewMs,
+  type Payload,
+  type QueryParams,
+  requestBody,
+  requestURL,
+  SHOWN_USER_HEADER,
+} from './fetcher-core.ts';
 import { currentSession, dropSession, keepToken, sessionHeaders } from './session.ts';
 
 type BodylessMethod = <T>(url: string, query?: QueryParams) => Promise<T>;
@@ -14,6 +21,22 @@ type Methods = {
   post: BodyMethod;
   delete: BodylessMethod;
 };
+
+/** What a document does about the reader its requests are made for */
+export interface ReaderWatch {
+  /** the id of the reader it shows, undefined when it shows nobody */
+  shown: () => string | undefined;
+  /** runs when a refused request has ended the session, before the request rejects */
+  ended: () => void;
+  /** runs when the server refused a request because the browser holds another reader's session. The request rejects after it */
+  replaced: () => void | Promise<void>;
+}
+
+let reader: ReaderWatch = { shown: () => undefined, ended: () => undefined, replaced: () => undefined };
+
+export function watchReader(watch: ReaderWatch): void {
+  reader = watch;
+}
 
 const createFetcher = (baseUrl: string = ''): Methods => {
   /**
@@ -29,7 +52,12 @@ const createFetcher = (baseUrl: string = ''): Methods => {
     const sending = requestBody(body, siteId);
     // read before the request: its response may expire the session it went out on
     const session = currentSession();
-    const headers = { ...sessionHeaders(session), ...sending.headers };
+    const shown = reader.shown();
+    const headers = {
+      ...sessionHeaders(session),
+      ...(shown ? { [SHOWN_USER_HEADER]: encodeURIComponent(shown) } : {}),
+      ...sending.headers,
+    };
     const sentAt = Date.now();
 
     let res: Response;
@@ -52,10 +80,15 @@ const createFetcher = (baseUrl: string = ''): Methods => {
     // clearing on it signs the reader out of every site sharing these cookies
     if (res.status === 401) {
       dropSession(false, session);
+      reader.ended();
     }
 
     if (res.status >= 400) {
-      throw await responseError(res);
+      const error = await responseError(res);
+      if (error.code === USER_MISMATCH) {
+        await reader.replaced();
+      }
+      throw error;
     }
 
     if (res.headers.get('Content-Type')?.indexOf('application/json') === 0) {

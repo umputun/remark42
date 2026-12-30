@@ -3,8 +3,11 @@ import { beforeEach, describe, it } from 'node:test';
 
 // first, so the modules after it find a browser to read as they load
 import '../tests/browser-globals.ts';
+import { addComment } from '../common/api.ts';
 import { LS_EMAIL_KEY, LS_HIDDEN_USERS_KEY } from '../common/constants.ts';
 import { type Comment, CommentMode, type User } from '../common/types.ts';
+import { type RequestError, USER_MISMATCH } from '../utils/errorUtils.ts';
+import { setCommentMode } from './comments.ts';
 import { setThread } from './comments-data.ts';
 import { change, createState, state } from './state.ts';
 import {
@@ -13,6 +16,8 @@ import {
   fetchHiddenUsers,
   fetchUser,
   followHiddenUsersAcrossFrames,
+  followReaderAcrossFrames,
+  followSessionEnd,
   hideUser,
   setVerifiedStatus,
   signin,
@@ -40,8 +45,25 @@ globalThis.fetch = (async (address: string, init: RequestInit) => {
   const answer = path in answers ? await answers[path] : {};
   const status = typeof answer === 'number' ? answer : 200;
   const headers = { 'Content-Type': 'application/json' };
+  if (answer instanceof Response) {
+    return answer.clone();
+  }
   return new Response(JSON.stringify(status === 200 ? answer : { code: 0 }), { status, headers });
 }) as unknown as typeof fetch;
+
+/** the notices this frame posted to the others, and what takes one of theirs */
+const posted: string[] = [];
+let listener: (event: MessageEvent) => void;
+Object.assign(globalThis, {
+  BroadcastChannel: class {
+    postMessage(notice: string) {
+      posted.push(notice);
+    }
+    set onmessage(fn: typeof listener) {
+      listener = fn;
+    }
+  },
+});
 
 /** the loaded comments with this set, on the comment or on its author */
 const loaded = (has: (c: Comment) => unknown) => Object.values(state.comments.allComments).filter(has).map((c) => c.id);
@@ -92,6 +114,137 @@ describe('the reader', () => {
     assert.equal(state.user, null);
     assert.equal(state.comments.activeComment, null);
     assert.equal(localStorage.getItem(LS_EMAIL_KEY), '');
+  });
+
+  it('is nobody once the server refuses the session, with the open form kept', async () => {
+    followReaderAcrossFrames();
+    followSessionEnd();
+    await signin(person('reader'));
+    posted.length = 0;
+    answers['/comment'] = 403;
+    await assert.rejects(addComment({ title: '', text: 'draft' }));
+    assert.equal(state.user?.id, 'reader', 'a request refused to a live session');
+
+    answers['/comment'] = 401;
+    await assert.rejects(addComment({ title: '', text: 'draft' }));
+    assert.equal(state.user, null);
+    assert.deepEqual(state.comments.activeComment, { id: 'c1', state: CommentMode.Reply });
+    assert.deepEqual(posted, ['expired']);
+  });
+
+  it('is looked up again when the server refuses a request for another one', async () => {
+    const serve = (user?: User) =>
+      Object.assign(answers, { '/auth/status': { status: user ? 'logged in' : 'not logged in' }, '/user': user });
+    const refused = () =>
+      assert.rejects(addComment({ title: '', text: 'draft' }), (e: RequestError) => e.code === USER_MISMATCH);
+    const form = { id: 'c1', state: CommentMode.Reply };
+    followSessionEnd();
+    await signin(person('reader'));
+    answers['/comment'] = new Response(JSON.stringify({ code: USER_MISMATCH }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    serve(person('other'));
+    await refused();
+    assert.equal(state.user?.id, 'other', 'the request rejects once the reader is known');
+    assert.deepEqual(state.comments.activeComment, form);
+
+    serve();
+    await refused();
+    assert.equal(state.user, null);
+    assert.deepEqual(state.comments.activeComment, form);
+  });
+
+  it('tells the other frames when a load finds the session ended', async () => {
+    const load = async (cookie: string, status: unknown, cookieAfterConfig = cookie) => {
+      posted.length = 0;
+      document.cookie = cookie;
+      followSessionEnd();
+      document.cookie = cookieAfterConfig;
+      answers['/auth/status'] = status;
+      await fetchUser();
+      return posted;
+    };
+    const ended = { status: 'not logged in' };
+    followReaderAcrossFrames();
+    assert.deepEqual(await load('XSRF-TOKEN=id', ended), ['expired']);
+    assert.deepEqual(await load('XSRF-TOKEN=id', ended, ''), ['expired'], 'ended by the first request');
+    assert.deepEqual(await load('', ended), [], 'a guest');
+    assert.deepEqual(await load('XSRF-TOKEN=id', 500), [], 'an answer that says nothing of the session');
+    const live = { status: 'logged in' };
+    assert.deepEqual(await load('XSRF-TOKEN=id', live), [], 'a live session');
+    const site = 'a cookie of the site by that name';
+    assert.deepEqual(
+      await load('XSRF-TOKEN=a; XSRF-TOKEN=id', live, 'XSRF-TOKEN=b; XSRF-TOKEN=id'),
+      [],
+      `${site} changes`,
+    );
+    assert.deepEqual(await load('XSRF-TOKEN=id', live, 'XSRF-TOKEN=b; XSRF-TOKEN=id'), [], `${site} is new`);
+    assert.deepEqual(await load('XSRF-TOKEN=a; XSRF-TOKEN=id', live, 'XSRF-TOKEN=b'), ['expired'], `${site} is left`);
+    document.cookie = '';
+  });
+
+  it('keeps the open form when the session ends in another frame, unless another reader has one', async () => {
+    const [author, form] = [person('troll'), { id: 'c1', state: CommentMode.Edit }];
+    const receive = async (data: string, user?: User) => {
+      Object.assign(answers, { '/auth/status': { status: user ? 'logged in' : 'not logged in' }, '/user': user });
+      listener({ data } as MessageEvent);
+      await settled();
+      return state.user?.id;
+    };
+    const open = async () => {
+      await signin(author);
+      await settled();
+      setCommentMode(form);
+    };
+    answers['/find'] = { comments: [{ comment: comment('c1', author) }], info: { url: '', count: 1 } };
+    followReaderAcrossFrames();
+
+    await open();
+    assert.equal(await receive('expired'), undefined);
+    assert.deepEqual(state.comments.activeComment, form);
+    assert.equal(await receive('signin', author), 'troll');
+    assert.deepEqual(state.comments.activeComment, form);
+    assert.equal(await receive('signout'), undefined);
+    assert.equal(state.comments.activeComment, null, 'the form after a sign-out');
+
+    await open();
+    const received = receive('expired', author);
+    assert.equal(state.user, null, 'nobody is shown until the answer');
+    assert.equal(await received, 'troll');
+    assert.deepEqual(state.comments.activeComment, form);
+
+    assert.equal(await receive('expired', person('other')), 'other');
+    assert.equal(state.comments.activeComment, null, "another reader's session");
+  });
+
+  it('gets the comments loaded again after a guest had them', async () => {
+    const reader = person('reader');
+    const loads = () => sent.filter((request) => request === 'GET /find').length;
+    const notice = async (data: string) => {
+      listener({ data } as MessageEvent);
+      await settled();
+    };
+    Object.assign(answers, { '/auth/status': { status: 'logged in' }, '/user': reader, '/comment': 401 });
+    followReaderAcrossFrames();
+    followSessionEnd();
+
+    const back = {
+      'a sign-in here': () => signin(reader),
+      'a sign-in elsewhere': () => notice('signin'),
+      'the same reader found again': () => notice('expired'),
+    };
+    for (const [how, signInAgain] of Object.entries(back)) {
+      await signin(reader);
+      await settled();
+      await assert.rejects(addComment({ title: '', text: 'draft' }));
+      sent.length = 0;
+      await signInAgain();
+      await settled();
+      assert.equal(state.user?.id, 'reader', how);
+      assert.equal(loads(), 1, how);
+    }
   });
 
   it('changes even when the comments cannot be loaded again', async (t) => {

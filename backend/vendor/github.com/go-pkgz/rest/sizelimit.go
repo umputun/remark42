@@ -3,6 +3,7 @@ package rest
 import (
 	"bytes"
 	"io"
+	"math"
 	"net/http"
 )
 
@@ -20,7 +21,11 @@ func SizeLimit(size int64) func(http.Handler) http.Handler {
 			}
 
 			// check size of the actual body
-			content, err := io.ReadAll(io.LimitReader(r.Body, size+1))
+			readLimit := size
+			if readLimit < math.MaxInt64 {
+				readLimit++ // one byte more shows that the body is above the limit
+			}
+			content, err := io.ReadAll(io.LimitReader(r.Body, readLimit))
 			if err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return

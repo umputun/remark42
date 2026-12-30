@@ -23,6 +23,12 @@ import (
 // UserAttributes is the type that will be used to map user data from provider to token.User
 type UserAttributes map[string]string
 
+func (a UserAttributes) apply(u *token.User, value func(string) string) {
+	for field, attr := range a {
+		u.SetStrAttr(attr, value(field))
+	}
+}
+
 // NewGoogle makes google oauth2 provider
 func NewGoogle(p Params) Oauth2Handler {
 	return initOauth2Handler(p, Oauth2Handler{
@@ -36,7 +42,7 @@ func NewGoogle(p Params) Oauth2Handler {
 				return token.User{} // the callback refuses a user without an id
 			}
 			userInfo := token.User{
-				// encode email with provider name to avoid collision if same id returned by other provider
+				// encode id with provider name to avoid collision if same id returned by other provider
 				ID:      "google_" + token.HashID(sha1.New(), id),
 				Name:    data.Value("name"),
 				Picture: data.Value("picture"),
@@ -44,9 +50,7 @@ func NewGoogle(p Params) Oauth2Handler {
 			if userInfo.Name == "" {
 				userInfo.Name = "noname_" + userInfo.ID[8:12]
 			}
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, data.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, data.Value)
 			return userInfo
 		},
 	})
@@ -90,9 +94,7 @@ func NewGithub(p Params) Oauth2Handler {
 			if userInfo.Name == "" {
 				userInfo.Name = data.Value("login")
 			}
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, data.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, data.Value)
 			return userInfo
 		},
 	})
@@ -134,9 +136,7 @@ func NewFacebook(p Params) Oauth2Handler {
 			if err := json.Unmarshal(bdata, &uinfoJSON); err == nil {
 				userInfo.Picture = uinfoJSON.Picture.Data.URL
 			}
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, data.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, data.Value)
 			return userInfo
 		},
 	})
@@ -148,7 +148,7 @@ func NewYandex(p Params) Oauth2Handler {
 		name:     "yandex",
 		endpoint: yandex.Endpoint,
 		scopes:   []string{},
-		// See https://tech.yandex.com/passport/doc/dg/reference/response-docpage/
+		// See https://yandex.com/dev/id/doc/en/user-information
 		infoURL: "https://login.yandex.ru/info?format=json",
 		mapUser: func(data UserData, _ []byte) token.User {
 			id := data.Value("id")
@@ -169,9 +169,7 @@ func NewYandex(p Params) Oauth2Handler {
 			if data.Value("default_avatar_id") != "" {
 				userInfo.Picture = fmt.Sprintf("https://avatars.yandex.net/get-yapic/%s/islands-200", data.Value("default_avatar_id"))
 			}
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, data.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, data.Value)
 			return userInfo
 		},
 	})
@@ -198,9 +196,7 @@ func NewTwitter(p Params) Oauth1Handler {
 			if userInfo.Name == "" {
 				userInfo.Name = data.Value("name")
 			}
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, data.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, data.Value)
 			return userInfo
 		},
 	})
@@ -238,9 +234,7 @@ func NewTwitterV2(p Params) Oauth2Handler {
 			if userInfo.Name == "" {
 				userInfo.Name = user.Value("name")
 			}
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, user.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, user.Value)
 			return userInfo
 		},
 	})
@@ -266,9 +260,7 @@ func NewBattlenet(p Params) Oauth2Handler {
 				ID:   "battlenet_" + token.HashID(sha1.New(), id),
 				Name: data.Value("battletag"),
 			}
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, data.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, data.Value)
 			return userInfo
 		},
 	})
@@ -292,7 +284,6 @@ func NewMicrosoft(p Params) Oauth2Handler {
 		scopes:   []string{"User.Read"},
 		infoURL:  "https://graph.microsoft.com/v1.0/me",
 		// non-beta doesn't provide photo for consumers yet
-		// see https://github.com/microsoftgraph/microsoft-graph-docs/issues/3990
 		mapUser: func(data UserData, _ []byte) token.User {
 			id := data.Value("id")
 			if id == "" {
@@ -303,9 +294,7 @@ func NewMicrosoft(p Params) Oauth2Handler {
 				Name:    data.Value("displayName"),
 				Picture: "https://graph.microsoft.com/beta/me/photo/$value",
 			}
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, data.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, data.Value)
 			return userInfo
 		},
 	})
@@ -361,13 +350,12 @@ func NewPatreon(p Params) Oauth2Handler {
 			// in attributes first, then in data
 			nested, _ := data["data"].(map[string]any)
 			attrs, _ := nested["attributes"].(map[string]any)
-			for k, v := range p.UserAttributes {
-				if _, ok := attrs[k]; ok {
-					userInfo.SetStrAttr(v, UserData(attrs).Value(k))
-					continue
+			p.UserAttributes.apply(&userInfo, func(field string) string {
+				if _, ok := attrs[field]; ok {
+					return UserData(attrs).Value(field)
 				}
-				userInfo.SetStrAttr(v, UserData(nested).Value(k))
-			}
+				return UserData(nested).Value(field)
+			})
 			return userInfo
 		},
 	})
@@ -397,9 +385,7 @@ func NewDiscord(p Params) Oauth2Handler {
 				userInfo.Picture = fmt.Sprintf("https://cdn.discordapp.com/avatars/%s/%s.webp", id, data.Value("avatar"))
 			}
 
-			for k, v := range p.UserAttributes {
-				userInfo.SetStrAttr(v, data.Value(k))
-			}
+			p.UserAttributes.apply(&userInfo, data.Value)
 			return userInfo
 		},
 	})

@@ -275,9 +275,8 @@ func TestComment_OpenEditorKeepsCancel(t *testing.T) {
 }
 
 // TestComment_OpenEditorStaysWhileAnotherCommentChanges covers an editor that is open while a reply sent before it is
-// answered, while another comment is deleted and while the post is closed. Each of them closed whatever form was open,
-// and an edit keeps no draft, so its text was lost. An editor opened again while its first text is on the way keeps the
-// second one too
+// answered, while another comment is deleted and while the post is closed. Each of them closed whatever form was open.
+// An editor opened again while its first text is on the way keeps the second one too
 func TestComment_OpenEditorStaysWhileAnotherCommentChanges(t *testing.T) {
 	t.Parallel()
 
@@ -516,6 +515,43 @@ func TestComment_DraftSurvivesReloadAndClearsAfterPost(t *testing.T) {
 	got, err := frame.Locator(commentFormSel).First().Locator("textarea").InputValue()
 	require.NoError(t, err)
 	assert.Empty(t, got, "a posted draft has to be cleared, or the reader is handed their own comment back")
+}
+
+func TestComment_EditKeepsItsTextUntilCancelOrSave(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	name := anonName("unsaved")
+	signInAnon(t, page, frame, name)
+	posted, unsaved := "posted "+runID, "not saved yet "+runID
+	postComment(t, frame, posted)
+	form := frame.Locator(`form[aria-label="Edit comment"]`)
+	text := form.Locator("textarea")
+	openEdit := func(shown, want, when string) {
+		t.Helper()
+		require.NoError(t, actions(frame, shown).Locator(`button:text-is("Edit")`).Click())
+		waitValue(t, text, want, "the text of the edit "+when)
+	}
+
+	openEdit(posted, posted, "of a new comment")
+	require.NoError(t, text.Fill(unsaved))
+	setSort(t, frame, sortOldestFirst)
+	waitValue(t, text, unsaved, "the text of the edit after a change of sort")
+	pauseForAuthLimit()
+	require.NoError(t, frame.Locator(`[title="Sign out"]`).Click())
+	waitHidden(t, form, "the edit stays open after a sign-out")
+	pauseForAuthLimit()
+	signInAnon(t, page, frame, name)
+	openEdit(posted, unsaved, "closed by a sign-out")
+
+	require.NoError(t, actions(frame, posted).Locator(`button:text-is("Cancel")`).Click())
+	openEdit(posted, posted, "after Cancel")
+
+	require.NoError(t, text.Fill(unsaved))
+	require.NoError(t, form.Locator(`button[type="submit"]`).Click())
+	waitVisible(t, comment(frame, unsaved))
+	openEdit(unsaved, unsaved, "after it was saved")
 }
 
 // TestComment_LimitCountsAsTheServerDoes covers a text longer than the server takes. The server counts characters, and
@@ -932,6 +968,48 @@ func TestComment_ImageUploadRendersAndRecovers(t *testing.T) {
 			n, ok := w.(int)
 			return jerr == nil && ok && n > 0
 		})
+	})
+
+	t.Run("no image is sent on the session of another reader", func(t *testing.T) {
+		var uploads atomic.Int32
+		require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {
+			uploads.Add(1)
+			require.NoError(t, route.Fallback())
+		}))
+		other := "another uploader " + runID
+		sessionFor(t, page, "dev_uploader"+runID, other)
+		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles([]string{path, path}))
+
+		waitText(t, frame.Locator(`[title="Open your profile"]`), other, "the widget does not show whose session it is")
+		eventually(t, waitTimeout, "the field stayed read-only after the refusal", func() bool {
+			editable, eerr := textarea.IsEditable(playwright.LocatorIsEditableOptions{
+				Timeout: new(float64(pollTimeout.Milliseconds())),
+			})
+			return eerr == nil && editable
+		})
+		assert.EqualValues(t, 1, uploads.Load(), "the second image went out on another reader's session")
+		require.NoError(t, page.Unroute("**/api/v1/picture**"))
+	})
+
+	t.Run("no image is sent once the session has ended", func(t *testing.T) {
+		var uploads atomic.Int32
+		require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {
+			uploads.Add(1)
+			fulfillJSON(t, route, http.StatusUnauthorized, `{"error":"Unauthorized"}`)
+		}))
+		written := "signed out during the upload " + runID
+		require.NoError(t, textarea.Fill(written))
+		require.NoError(t, form.Locator(`input[type="file"]`).SetInputFiles([]string{path, path}))
+
+		waitVisible(t, form.Locator(`p[role="alert"]`))
+		eventually(t, waitTimeout, "the field stayed read-only after the refusal", func() bool {
+			editable, eerr := textarea.IsEditable(playwright.LocatorIsEditableOptions{
+				Timeout: new(float64(pollTimeout.Milliseconds())),
+			})
+			return eerr == nil && editable
+		})
+		waitValue(t, textarea, written, "the text after the refusal")
+		assert.EqualValues(t, 1, uploads.Load(), "the second image could go out on another account's session")
 	})
 }
 

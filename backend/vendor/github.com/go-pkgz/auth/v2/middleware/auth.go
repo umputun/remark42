@@ -6,6 +6,7 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -53,6 +54,9 @@ type TokenService interface {
 
 // BasicAuthFunc type is an adapter to allow the use of ordinary functions as BasicAuth.
 // The second return parameter `User` need for add user claims into context of request.
+// The middleware uses its Attributes map directly, and a map shared by requests can crash the process if one of them
+// writes to it, so give each call its own copy. AdminOnly and RBAC call the function again and use the user it returns,
+// so a role or a copied attribute changed by UpdateUser before them is lost: put such changes in the function itself.
 type BasicAuthFunc func(user, passwd string) (ok bool, userInfo token.User, err error)
 
 // ErrorHandlerFunc type is an adapter to allow custom error handling for auth failures.
@@ -61,15 +65,6 @@ type BasicAuthFunc func(user, passwd string) (ok bool, userInfo token.User, err 
 // Status codes are typically http.StatusUnauthorized (401) for auth failures
 // or http.StatusForbidden (403) for permission denied.
 type ErrorHandlerFunc func(w http.ResponseWriter, r *http.Request, statusCode int, err error)
-
-// adminUser sets claims for an optional basic auth
-var adminUser = token.User{
-	ID:   "admin",
-	Name: "admin",
-	Attributes: map[string]any{
-		"admin": true,
-	},
-}
 
 // Auth middleware adds auth from session and populates user info
 func (a *Authenticator) Auth(next http.Handler) http.Handler {
@@ -81,120 +76,123 @@ func (a *Authenticator) Trace(next http.Handler) http.Handler {
 	return a.auth(false)(next)
 }
 
-// auth implements all logic for authentication (reqAuth=true) and tracing (reqAuth=false)
+// auth serves a request with its user in the context. A request authenticate refuses is answered by errResponse
+// when reqAuth is true, with 401 unless ErrorHandler picks another answer, and served as it came when it is false
 func (a *Authenticator) auth(reqAuth bool) func(http.Handler) http.Handler {
-
-	onError := func(h http.Handler, w http.ResponseWriter, r *http.Request, err error) {
-		if !reqAuth { // if no auth required allow to proceeded on error
-			h.ServeHTTP(w, r)
-			return
-		}
-		a.Logf("[DEBUG] auth failed, %v", err)
-		a.errResponse(w, r, http.StatusUnauthorized, err)
-	}
-
-	f := func(h http.Handler) http.Handler {
-		fn := func(w http.ResponseWriter, r *http.Request) {
-
-			// use admin user basic auth if enabled but ignore when BasicAuthChecker defined
-			if a.BasicAuthChecker == nil && a.basicAdminUser(r) {
-				r = token.SetUserInfo(r, adminUser)
+	return func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			withUser, err := a.authenticate(w, r)
+			if err == nil {
+				h.ServeHTTP(w, withUser)
+				return
+			}
+			if !reqAuth {
 				h.ServeHTTP(w, r)
 				return
 			}
-
-			// use custom basic auth if BasicAuthChecker defined
-			if a.BasicAuthChecker != nil {
-				if user, passwd, isBasicAuth := r.BasicAuth(); isBasicAuth {
-					ok, userInfo, err := a.BasicAuthChecker(user, passwd)
-					if err != nil {
-						onError(h, w, r, fmt.Errorf("basic auth check failed: %w", err))
-						return
-					}
-					if !ok {
-						onError(h, w, r, fmt.Errorf("credentials are wrong for basic auth: %w", err))
-						return
-					}
-					r = token.SetUserInfo(r, userInfo) // pass user claims into context of incoming request
-					h.ServeHTTP(w, r)
-					return
-				}
-			}
-
-			claims, tkn, err := a.JWTService.Get(r)
-			if err != nil {
-				onError(h, w, r, fmt.Errorf("can't get token: %w", err))
-				return
-			}
-
-			if claims.Handshake != nil { // handshake in token indicates special use cases, not for login
-				onError(h, w, r, fmt.Errorf("invalid kind of token"))
-				return
-			}
-
-			if claims.User == nil {
-				onError(h, w, r, fmt.Errorf("no user info presented in the claim"))
-				return
-			}
-
-			if claims.User != nil { // if uinfo in token populate it to context
-				// validator passed by client and performs check on token or/and claims
-				if a.Validator != nil && !a.Validator.Validate(tkn, claims) {
-					a.resetCookies(w, r, tkn)
-					onError(h, w, r, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID))
-					return
-				}
-
-				// check if user provider is allowed
-				if !a.isProviderAllowed(&claims) {
-					a.resetCookies(w, r, tkn)
-					onError(h, w, r, fmt.Errorf("user %s/%s provider is not allowed", claims.User.Name, claims.User.ID))
-					return
-				}
-
-				if a.JWTService.IsExpired(claims) {
-					refreshed, err := a.refreshExpiredToken(w, claims, tkn)
-					if errors.Is(err, errRefreshRejected) {
-						a.resetCookies(w, r, tkn)
-						onError(h, w, r, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID))
-						return
-					}
-					if err != nil {
-						a.resetCookies(w, r, tkn)
-						onError(h, w, r, fmt.Errorf("can't refresh token: %w", err))
-						return
-					}
-					claims = refreshed
-				}
-
-				r = token.SetUserInfo(r, *claims.User) // populate user info to request context
-			}
-
-			h.ServeHTTP(w, r)
-		}
-		return http.HandlerFunc(fn)
+			a.Logf("[DEBUG] auth failed, %v", err)
+			a.errResponse(w, r, http.StatusUnauthorized, err)
+		})
 	}
-	return f
 }
 
-// isProviderAllowed checks if user provider is allowed.
-// If provider name is explicitly set in the token claims, then that provider is checked.
+// authenticate returns the request with its user in the context, from basic auth or else from the token.
+// It writes cookies to w when it refreshes an expired token. When it refuses the user of a token or can't refresh
+// the token, it calls resetCookies, which decides whether the cookies are expired
+func (a *Authenticator) authenticate(w http.ResponseWriter, r *http.Request) (*http.Request, error) {
+	// use admin user basic auth if enabled but ignore when BasicAuthChecker defined
+	if a.BasicAuthChecker == nil && a.basicAdminUser(r) {
+		return withAdminUser(r), nil
+	}
+
+	// use custom basic auth if BasicAuthChecker defined
+	if a.BasicAuthChecker != nil {
+		if name, passwd, isBasicAuth := r.BasicAuth(); isBasicAuth {
+			ok, user, err := a.BasicAuthChecker(name, passwd)
+			if err != nil {
+				return nil, fmt.Errorf("basic auth check failed: %w", err)
+			}
+			if !ok {
+				return nil, errors.New("credentials are wrong for basic auth")
+			}
+			return token.SetUserInfo(r, user), nil
+		}
+	}
+
+	claims, tkn, err := a.JWTService.Get(r)
+	if err != nil {
+		return nil, fmt.Errorf("can't get token: %w", err)
+	}
+	if claims.Handshake != nil { // handshake in token indicates special use cases, not for login
+		return nil, fmt.Errorf("invalid kind of token")
+	}
+	if claims.User == nil {
+		return nil, fmt.Errorf("no user info presented in the claim")
+	}
+
+	user, err := a.tokenUser(w, r, claims, tkn)
+	if err != nil {
+		a.resetCookies(w, r, tkn)
+		return nil, err
+	}
+	return token.SetUserInfo(r, user), nil
+}
+
+// tokenUser returns the user of the claims Get returned for tkn, refreshed when the token is expired. The Validator
+// and the list of providers check the claims as sent before that, so a refused user gets no new cookies, and
+// refreshExpiredToken runs the Validator again on the refreshed claims. A failed refresh is an error too.
+// A token from the query or a header is never refreshed. Get takes only an unexpired one from there, but it can
+// expire while the Validator runs, and the request is then served with the claims as sent
+func (a *Authenticator) tokenUser(w http.ResponseWriter, r *http.Request, claims token.Claims, tkn string) (token.User, error) {
+	if a.isBlocked(tkn, claims) {
+		return token.User{}, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID)
+	}
+	if !a.isProviderAllowed(&claims) {
+		return token.User{}, fmt.Errorf("user %s/%s provider is not allowed", claims.User.Name, claims.User.ID)
+	}
+	if !a.JWTService.IsExpired(claims) || !a.isCookieToken(r) {
+		return *claims.User, nil
+	}
+
+	refreshed, err := a.refreshExpiredToken(w, claims, tkn)
+	if errors.Is(err, errRefreshRejected) {
+		return token.User{}, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID)
+	}
+	if err != nil {
+		return token.User{}, fmt.Errorf("can't refresh token: %w", err)
+	}
+	return *refreshed.User, nil
+}
+
+// isCookieToken reports whether Get reads the token of the request from a cookie: it takes one from the query or
+// a header first. Where a TokenService other than token.Service reads it is unknown, and the result is then true
+func (a *Authenticator) isCookieToken(r *http.Request) bool {
+	svc, ok := a.JWTService.(*token.Service)
+	if !ok {
+		return true
+	}
+	fromQuery := !svc.DisableJWTQuery && r.URL.Query().Get(svc.JWTQuery) != ""
+	return !fromQuery && r.Header.Get(svc.JWTHeaderKey) == ""
+}
+
+// isBlocked reports whether the Validator, when there is one, refuses the claims
+func (a *Authenticator) isBlocked(tkn string, claims token.Claims) bool {
+	return a.Validator != nil && !a.Validator.Validate(tkn, claims)
+}
+
+// isProviderAllowed checks if the provider named in the token is registered. Tokens made before their provider
+// was removed are rejected this way.
 //
-// If user id looks like "provider_1234567890",
-// then there is an attempt to extract provider name from that user ID.
-// Note that such read can fail if user id has multiple "_" separator symbols.
-//
-// This check is needed to reject users from providers what are used to be allowed but not anymore.
-// Such users made token before the provider was disabled and should not be allowed to login anymore.
+// A token without a provider name is checked by the user ID, by its part before the first "_". If the name of the
+// provider has "_" in it, this is only the start of the name.
 func (a *Authenticator) isProviderAllowed(claims *token.Claims) bool {
 	// TODO: remove this read when old tokens expire and all new tokens have a provider name in them
-	userIDProvider, _, _ := strings.Cut(claims.User.ID, "_")
+	name, _, _ := strings.Cut(claims.User.ID, "_")
+	if claims.AuthProvider != nil && claims.AuthProvider.Name != "" {
+		name = claims.AuthProvider.Name
+	}
 	for _, p := range a.Providers {
-		name := p.Name()
-		if claims.AuthProvider != nil && claims.AuthProvider.Name == name {
-			return true
-		}
-		if name == userIDProvider {
+		if p.Name() == name {
 			return true
 		}
 	}
@@ -209,19 +207,8 @@ var errRefreshRejected = errors.New("refreshed claims rejected")
 // the request, before the new cookies reach w. Refused claims are neither written nor cached
 func (a *Authenticator) refreshExpiredToken(w http.ResponseWriter, claims token.Claims, tkn string) (token.Claims, error) {
 
-	// cache refreshed claims for given token in order to eliminate multiple refreshes for concurrent requests.
-	// a copy per request, as UpdateUser and handlers change user attributes; an expired entry is refreshed again
-	if a.RefreshCache != nil {
-		if stored, ok := a.RefreshCache.Get(tkn); ok && !a.JWTService.IsExpired(stored) {
-			cached, err := decodedClaims(stored, hasNumber(stored))
-			if err != nil {
-				return token.Claims{}, fmt.Errorf("can't read cached claims: %w", err)
-			}
-			if a.Validator != nil && !a.Validator.Validate(tkn, cached) {
-				return token.Claims{}, errRefreshRejected
-			}
-			return cached, nil
-		}
+	if cached, ok, err := a.cachedClaims(tkn); ok || err != nil {
+		return cached, err
 	}
 
 	claims.ExpiresAt = nil // this will cause now+duration for refreshed token
@@ -244,7 +231,7 @@ func (a *Authenticator) refreshExpiredToken(w http.ResponseWriter, claims token.
 	if len(c.Audience) == 1 { // as Get does for a token it reads
 		c.User.Audience = c.Audience[0]
 	}
-	if a.Validator != nil && !a.Validator.Validate(tkn, c) {
+	if a.isBlocked(tkn, c) {
 		return token.Claims{}, errRefreshRejected
 	}
 	var stored token.Claims
@@ -255,12 +242,9 @@ func (a *Authenticator) refreshExpiredToken(w http.ResponseWriter, claims token.
 		}
 	}
 	// the headers as Set left them, as if it had written to w
-	for k := range w.Header() {
-		if _, ok := hw.header[k]; !ok {
-			delete(w.Header(), k)
-		}
-	}
-	maps.Copy(w.Header(), hw.header)
+	dst := w.Header()
+	clear(dst)
+	maps.Copy(dst, hw.header)
 
 	if a.RefreshCache != nil {
 		a.RefreshCache.Set(tkn, stored)
@@ -268,6 +252,26 @@ func (a *Authenticator) refreshExpiredToken(w http.ResponseWriter, claims token.
 
 	a.Logf("[DEBUG] token refreshed for %s", claims.User.ID)
 	return c, nil
+}
+
+// cachedClaims returns the claims an earlier request refreshed the same token to, which saves concurrent
+// requests a refresh each. It is a copy per request, as UpdateUser and handlers change user attributes. ok is
+// false without an entry and for an expired one, which is refreshed again
+func (a *Authenticator) cachedClaims(tkn string) (claims token.Claims, ok bool, err error) {
+	if a.RefreshCache == nil {
+		return token.Claims{}, false, nil
+	}
+	stored, ok := a.RefreshCache.Get(tkn)
+	if !ok || a.JWTService.IsExpired(stored) {
+		return token.Claims{}, false, nil
+	}
+	if claims, err = decodedClaims(stored, hasNumber(stored)); err != nil {
+		return token.Claims{}, false, fmt.Errorf("can't read cached claims: %w", err)
+	}
+	if a.isBlocked(tkn, claims) {
+		return token.Claims{}, false, errRefreshRejected
+	}
+	return claims, true, nil
 }
 
 // decodedClaims returns the claims as a later request reads them from the token, through JSON. ClaimsUpd
@@ -353,11 +357,8 @@ func (a *Authenticator) resetCookies(w http.ResponseWriter, r *http.Request, tkn
 	if !fromCookie {
 		return
 	}
-	if svc, ok := a.JWTService.(*token.Service); ok {
-		// Get reads the query and the header before the cookies, as here
-		fromQuery := !svc.DisableJWTQuery && r.URL.Query().Get(svc.JWTQuery) != ""
-		fromHeader := r.Header.Get(svc.JWTHeaderKey) != ""
-		if jc := r.CookiesNamed(svc.JWTCookieName); !fromQuery && !fromHeader && len(jc) > 1 && jc[0].Value != tkn {
+	if svc, ok := a.JWTService.(*token.Service); ok && a.isCookieToken(r) {
+		if jc := r.CookiesNamed(svc.JWTCookieName); len(jc) > 1 && jc[0].Value != tkn {
 			return
 		}
 	}
@@ -387,6 +388,21 @@ func (a *Authenticator) AdminOnly(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	}
 	return a.auth(true)(http.HandlerFunc(fn)) // enforce auth
+}
+
+// adminAttrsKey is the context key of the admin's attribute map
+type adminAttrsKey struct{}
+
+// withAdminUser gives each request its own admin attributes.
+// AdminOnly and RBAC run auth again, so the map stays with the request to keep what UpdateUser changed in it.
+func withAdminUser(r *http.Request) *http.Request {
+	attrs, ok := r.Context().Value(adminAttrsKey{}).(map[string]any)
+	user := token.User{ID: "admin", Name: "admin", Attributes: attrs}
+	if !ok {
+		user.SetAdmin(true)
+		r = r.WithContext(context.WithValue(r.Context(), adminAttrsKey{}, user.Attributes))
+	}
+	return token.SetUserInfo(r, user)
 }
 
 // basic auth for admin user
@@ -437,18 +453,13 @@ func (a *Authenticator) RBAC(roles ...string) func(http.Handler) http.Handler {
 				return
 			}
 
-			var matched bool
 			for _, role := range roles {
 				if strings.EqualFold(role, user.Role) {
-					matched = true
-					break
+					h.ServeHTTP(w, r)
+					return
 				}
 			}
-			if !matched {
-				a.errResponse(w, r, http.StatusForbidden, fmt.Errorf("user %s role %s not in allowed roles", user.Name, user.Role))
-				return
-			}
-			h.ServeHTTP(w, r)
+			a.errResponse(w, r, http.StatusForbidden, fmt.Errorf("user %s role %s not in allowed roles", user.Name, user.Role))
 		}
 		return a.auth(true)(http.HandlerFunc(fn)) // enforce auth
 	}

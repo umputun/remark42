@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -74,9 +75,9 @@ type VerifConfirmationStore interface {
 	//
 	// Adapter authors: do NOT embed key (or any caller-supplied data) in
 	// returned errors. The handler logs err on the fail-closed branch, and
-	// although key is the SHA-256 of the raw token rather than the token
-	// itself, it still uniquely identifies the live, unredeemed JWT in
-	// log destinations. Wrap the underlying backend error with a generic
+	// although key is only a SHA-256 of the signed part of the token, it
+	// still uniquely identifies the live, unredeemed JWT in log
+	// destinations. Wrap the underlying backend error with a generic
 	// description (e.g. "redis SET failed: %w") instead.
 	MarkUsed(key string, ttl time.Duration) (alreadyUsed bool, err error)
 }
@@ -110,10 +111,9 @@ type inMemoryVerifStore struct {
 
 // inMemoryVerifStoreSweepEvery is the in-memory store's amortization cadence.
 // Walking the whole map on every redemption is O(n) under a single mutex,
-// which serializes the hot path. Sweeping every N inserts keeps the map size
-// bounded by ~N + (concurrent redemptions during the gap) without holding
-// the lock through a full walk on most calls. Declared as a var rather than
-// a const so tests can lower it to exercise the sweep branch.
+// which serializes the hot path. Sweeping every N inserts removes all
+// entries expired by then, without holding the lock through a full walk on
+// most calls. Declared as a var rather than a const so tests can lower it to exercise the sweep branch.
 var inMemoryVerifStoreSweepEvery = 256
 
 func (s *inMemoryVerifStore) MarkUsed(key string, ttl time.Duration) (bool, error) {
@@ -156,9 +156,9 @@ func confirmationKey(rawToken string) string {
 
 // scrubTokenFromRequest returns a shallow clone of r with the "token" query
 // parameter replaced by "<redacted>". rest.SendErrorJSON logs r.URL, and the
-// fail-closed branches in LoginHandler fire while the confirmation JWT is
-// still live (store didn't record consumption) -- a single log line equals
-// an unredeemed magic link without this scrub.
+// fail-closed branches in LoginHandler can fire while the confirmation JWT is
+// still live (the store may not have recorded consumption) -- a single log line
+// can equal an unredeemed magic link without this scrub.
 func scrubTokenFromRequest(r *http.Request) *http.Request {
 	if r == nil || r.URL == nil || r.URL.Query().Get("token") == "" {
 		return r
@@ -218,14 +218,11 @@ const VerifLinkTokenState = "link"
 func (e VerifyHandler) Name() string { return e.ProviderName }
 
 // LoginHandler gets name and address from query, makes confirmation token and sends it to user.
-// In case if confirmation token presented in the query uses it to create auth token.
-//
-// Consumption is final when ConfirmationStore is configured: the token is
-// marked used before any further side effects (avatar fetch, token issuance),
-// so a transient downstream failure burns the token and the user must request
-// a new confirmation email rather than retry the same link. This trade-off
-// keeps the replay check atomic with the security boundary.
+// In case if confirmation token presented in the query uses it to create auth token, see Redeem.
 func (e VerifyHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
+	if e.L == nil { // a handler built without AddVerifProvider may have none
+		e.L = logger.NoOp
+	}
 
 	// GET /login?site=site&user=name&address=someone@example.com
 	tkn := r.URL.Query().Get("token")
@@ -236,70 +233,100 @@ func (e VerifyHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	// confirmation token presented
 	// GET /login?token=confirmation-jwt&sess=1
-	confClaims, err := e.TokenService.Parse(tkn)
+	claims, from, fail := e.redeem(r.Context(), tkn, sessionOnlyFromRequest(r))
+	if fail != nil {
+		// the token can still be live, here or for what it was made for, so the logged URL goes without it
+		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, fail.status, fail.err, fail.details)
+		return
+	}
+
+	if _, err := e.TokenService.Set(w, claims); err != nil {
+		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusInternalServerError, err, "failed to set token")
+		return
+	}
+	Params{L: e.L, URL: e.URL, AllowedRedirectHosts: e.AllowedRedirectHosts}.redirectBack(w, r, claims.User, from)
+}
+
+// ErrConfirmationRefused is what Redeem reports for a token that signs nobody in: malformed, expired, made for
+// something else, used already, or impossible to check as the secret or the allowed audiences can't be read. Any
+// other error of Redeem is a failure on this side, such as an avatar store that does not answer.
+var ErrConfirmationRefused = errors.New("confirmation token refused")
+
+// ErrConfirmationStore is what Redeem reports when the store of used confirmations fails.
+var ErrConfirmationStore = errors.New("confirmation token store unavailable")
+
+// Redeem uses up a confirmation token and returns the claims of the session it signs in to. It is for an application
+// that takes the token on a page of its own; LoginHandler does the same for a token in the query. The session starts
+// when the caller passes the claims to TokenService.Set. sessionOnly makes its cookies session cookies, the token
+// expires as usual.
+//
+// ClaimsUpd has not run on the claims yet, Set applies it. To refuse a user by what ClaimsUpd sets, such as a
+// blocked mark, check the claims Set returns before any of the headers it wrote reach the browser.
+//
+// The session-only choice and the "from" address stored in the token are neither used nor returned. TokenService.Parse
+// gives both, but nothing has checked "from" against AllowedRedirectHosts.
+//
+// Consumption is final when ConfirmationStore is configured: the token is
+// marked used before any further side effects (avatar fetch, token issuance),
+// so a transient downstream failure burns the token and the user must request
+// a new confirmation email rather than retry the same link. This trade-off
+// keeps the replay check atomic with the security boundary.
+func (e VerifyHandler) Redeem(ctx context.Context, confirmation string, sessionOnly bool) (token.Claims, error) {
+	claims, _, fail := e.redeem(ctx, confirmation, sessionOnly)
+	if fail != nil {
+		return token.Claims{}, fail
+	}
+	return claims, nil
+}
+
+// confirmationError is why a confirmation token made no session, and what LoginHandler answers then
+type confirmationError struct {
+	status  int
+	err     error
+	details string
+	kind    error // ErrConfirmationRefused or ErrConfirmationStore, nil for any other failure
+}
+
+func (c *confirmationError) Error() string { return fmt.Sprintf("%s: %v", c.details, c.err) }
+
+func (c *confirmationError) Unwrap() error { return c.err }
+
+// Is makes the error match its kind
+func (c *confirmationError) Is(target error) bool { return c.kind != nil && target == c.kind }
+
+// redeem is Redeem that also returns the address the login was asked to go back to, which nothing has checked yet
+func (e VerifyHandler) redeem(ctx context.Context, confirmation string, sessionOnly bool) (session token.Claims, from string, fail *confirmationError) {
+	refuse := func(status int, err error, details string) (token.Claims, string, *confirmationError) {
+		return token.Claims{}, "", &confirmationError{status: status, err: err, details: details, kind: ErrConfirmationRefused}
+	}
+	failed := func(status int, err error, details string) (token.Claims, string, *confirmationError) {
+		return token.Claims{}, "", &confirmationError{status: status, err: err, details: details}
+	}
+
+	confClaims, err := e.TokenService.Parse(confirmation)
+	if err == nil {
+		err = e.checkConfirmation(confClaims)
+	}
 	if err != nil {
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusForbidden, err, "failed to verify confirmation token")
-		return
+		return refuse(http.StatusForbidden, err, "failed to verify confirmation token")
 	}
 
-	if e.TokenService.IsExpired(confClaims) {
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusForbidden, fmt.Errorf("expired"), "failed to verify confirmation token")
-		return
+	alreadyUsed, err := e.markUsed(confirmation, confClaims)
+	if err != nil {
+		// fail-closed: a backend outage must not let attackers replay tokens. The store may have failed
+		// before or after recording the use, so the token can still be live
+		return token.Claims{}, "", &confirmationError{status: http.StatusForbidden, err: err,
+			details: "confirmation token store unavailable", kind: ErrConfirmationStore}
 	}
-
-	// IsExpired reports only an exp in the past, and a token without one would stay redeemable each
-	// time its one-minute replay marker lapsed
-	if confClaims.ExpiresAt == nil {
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusForbidden, fmt.Errorf("no expiry"), "failed to verify confirmation token")
-		return
-	}
-
-	// only a handshake token carrying this provider's name may sign someone in. Other tokens are
-	// signed with the same secret, including handshake tokens of the same user::address shape that
-	// an application mails for its own purposes, and none of them prove the holder received this
-	// provider's confirmation. The token is still a live credential elsewhere, so it is kept out of
-	// the logged URL.
-	if confClaims.Handshake == nil || confClaims.AuthProvider == nil || confClaims.AuthProvider.Name != e.ProviderName {
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusForbidden, fmt.Errorf("not a %s confirmation token", e.ProviderName),
-			"failed to verify confirmation token")
-		return
-	}
-
-	store := e.ConfirmationStore
-	// guard against a typed-nil VerifConfirmationStoreFunc: a non-nil
-	// interface wrapping a nil func survives the != nil check above and
-	// would panic at MarkUsed. Treat it as no store configured. Mirrors
-	// the AllowedHostsFunc nil-guard in token/jwt.go.
-	if fn, ok := store.(VerifConfirmationStoreFunc); ok && fn == nil {
-		store = nil
-	}
-	if store != nil {
-		ttl := time.Minute
-		if remaining := time.Until(confClaims.ExpiresAt.Time); remaining > 0 {
-			ttl = remaining
-		}
-		alreadyUsed, markErr := store.MarkUsed(confirmationKey(tkn), ttl)
-		if markErr != nil {
-			// fail-closed: a backend outage must not let attackers replay
-			// tokens. Reject with the token scrubbed from the logged URL,
-			// since on this branch the store did NOT record consumption so
-			// the JWT in the URL is still live.
-			rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusForbidden, markErr, "confirmation token store unavailable")
-			return
-		}
-		if alreadyUsed {
-			rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusForbidden, fmt.Errorf("token already used"), "confirmation token already consumed")
-			return
-		}
+	if alreadyUsed {
+		return refuse(http.StatusForbidden, errors.New("token already used"), "confirmation token already consumed")
 	}
 
 	// the user name may contain the separator, the address follows its last occurrence
 	user, address, found := cutLast(confClaims.Handshake.ID, "::")
 	if !found {
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusBadRequest, fmt.Errorf("%s", confClaims.Handshake.ID), "invalid handshake token")
-		return
+		return refuse(http.StatusBadRequest, errors.New(confClaims.Handshake.ID), "invalid handshake token")
 	}
-	sessOnly := sessionOnlyFromRequest(r)
 
 	u := token.User{
 		Name: user,
@@ -309,60 +336,66 @@ func (e VerifyHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// try to get gravatar for email
 	if e.UseGravatar && strings.Contains(address, "@") { // TODO: better email check to avoid silly hits to gravatar api
-		if picURL, e := avatar.GetGravatarURLContext(r.Context(), address); e == nil {
+		if picURL, e := avatar.GetGravatarURLContext(ctx, address); e == nil {
 			u.Picture = picURL
 		}
 	}
 
-	if u, err = setAvatar(r.Context(), e.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second}); err != nil {
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
-		return
+	if u, err = setAvatar(ctx, e.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second}); err != nil {
+		return failed(http.StatusInternalServerError, err, "failed to save avatar to proxy")
 	}
 
-	cid, err := randToken()
+	claims, err := sessionClaims(&u, e.ProviderName, e.Issuer, confClaims.Audience)
 	if err != nil {
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusInternalServerError, err, "can't make token id")
-		return
+		return failed(http.StatusInternalServerError, err, "can't make token id")
+	}
+	claims.SessionOnly = sessionOnly
+	return claims, confClaims.Handshake.From, nil
+}
+
+// checkConfirmation tells why the claims of a valid token are no confirmation to sign in with
+func (e VerifyHandler) checkConfirmation(claims token.Claims) error {
+	if e.TokenService.IsExpired(claims) {
+		return errors.New("expired")
 	}
 
-	claims := token.Claims{
-		User: &u,
-		RegisteredClaims: jwt.RegisteredClaims{
-			ID:       cid,
-			Issuer:   e.Issuer,
-			Audience: confClaims.Audience,
-		},
-		SessionOnly: sessOnly,
-		AuthProvider: &token.AuthProvider{
-			Name: e.ProviderName,
-		},
+	// IsExpired reports only an exp in the past, and a token without one would stay redeemable each
+	// time its one-minute replay marker lapsed
+	if claims.ExpiresAt == nil {
+		return errors.New("no expiry")
 	}
 
-	if _, err = e.TokenService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusInternalServerError, err, "failed to set token")
-		return
+	// only a handshake token carrying this provider's name may sign someone in. Other tokens are
+	// signed with the same secret, including handshake tokens of the same user::address shape that
+	// an application mails for its own purposes, and none of them prove the holder received this
+	// provider's confirmation.
+	if claims.Handshake == nil || claims.AuthProvider == nil || claims.AuthProvider.Name != e.ProviderName {
+		return fmt.Errorf("not a %s confirmation token", e.ProviderName)
 	}
-	if confClaims.Handshake != nil && confClaims.Handshake.From != "" {
-		if !isAllowedRedirect(confClaims.Handshake.From, e.URL, e.AllowedRedirectHosts) {
-			e.Logf("[WARN] rejected redirect to disallowed host: %s", redirectHostForLog(confClaims.Handshake.From))
-			rest.RenderJSON(w, claims.User)
-			return
-		}
-		// see-other keeps the redirect a GET whatever method the callback arrived with
-		http.Redirect(w, r, confClaims.Handshake.From, http.StatusSeeOther)
-		return
+	return nil
+}
+
+// markUsed records the confirmation token as used until it expires, and tells whether it was used before.
+// Without a store every token counts as unused
+func (e VerifyHandler) markUsed(confirmation string, claims token.Claims) (alreadyUsed bool, err error) {
+	// a typed-nil VerifConfirmationStoreFunc is a non-nil interface wrapping a nil func, which
+	// would panic at MarkUsed. Treat it as no store configured. Mirrors
+	// the AllowedHostsFunc nil-guard in redirect.go.
+	if fn, ok := e.ConfirmationStore.(VerifConfirmationStoreFunc); e.ConfirmationStore == nil || ok && fn == nil {
+		return false, nil
 	}
-	rest.RenderJSON(w, claims.User)
+	ttl := time.Minute
+	if remaining := time.Until(claims.ExpiresAt.Time); remaining > 0 {
+		ttl = remaining
+	}
+	return e.ConfirmationStore.MarkUsed(confirmationKey(confirmation), ttl)
 }
 
 // GET /login?site=site&user=name&address=someone@example.com
 func (e VerifyHandler) sendConfirmation(w http.ResponseWriter, r *http.Request) {
 
 	user, address := r.URL.Query().Get("user"), r.URL.Query().Get("address")
-	site := r.URL.Query().Get("site")
-	if site == "" { // documented as aud, kept reading site for backward compatibility
-		site = r.URL.Query().Get("aud")
-	}
+	site := audienceFromRequest(r)
 
 	if user == "" || address == "" {
 		rest.SendErrorJSON(w, r, e.L, http.StatusBadRequest, fmt.Errorf("wrong request"), "can't get user and address")
@@ -407,7 +440,7 @@ func (e VerifyHandler) sendConfirmation(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// a token for a link differs from the first only by its mark, which is enough for it to be
-	// redeemed apart, since the confirmation store keys on the whole token
+	// redeemed apart, since the confirmation store keys on the signed part of the token, which holds the mark
 	linkClaims := claims
 	linkHandshake := *claims.Handshake
 	linkHandshake.State = VerifLinkTokenState
@@ -440,7 +473,7 @@ func (e VerifyHandler) sendConfirmation(w http.ResponseWriter, r *http.Request) 
 		Address:   trim(address),
 		Token:     tkn,
 		LinkToken: linkTkn,
-		Site:      site,
+		Site:      trim(site),
 		URL:       strings.TrimSuffix(e.URL, "/"),
 	}
 	buf := bytes.Buffer{}
@@ -472,7 +505,7 @@ Token: {{.Token}}
 `
 
 func trim(inp string) string {
-	res := strings.ReplaceAll(inp, "\n", "")
+	res := strings.NewReplacer("\r", "", "\n", "").Replace(inp)
 	res = strings.TrimSpace(res)
 	if len(res) > 128 {
 		return res[:128]

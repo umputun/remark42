@@ -31,6 +31,8 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
   let error = '';
   // the address was refused, not the request that carried it
   let invalid = false;
+  // the browser is no longer signed in as the owner, and the form stays for its address to be copied
+  let readerLeft = false;
 
   const say = (name: keyof typeof messages) => intl.formatMessage(messages[name]);
 
@@ -98,7 +100,7 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
 
   /** runs the request, which gives the website as stored after it, and shows that, or why it failed */
   async function change(request: () => Promise<string>) {
-    if (saving) {
+    if (saving || readerLeft) {
       return;
     }
     saving = true;
@@ -135,9 +137,10 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
     const href = safeWebsite(value);
     errorText.textContent = error;
     // the pressed button keeps the focus while the request is on its way
-    [save, cancel, remove, moderate].forEach((button) => setUnavailable(button, saving));
+    [save, remove, moderate].forEach((button) => setUnavailable(button, saving || readerLeft));
+    setUnavailable(cancel, saving);
     // what is typed now would be lost once the answer closes the form
-    input.readOnly = saving;
+    input.readOnly = saving || readerLeft;
 
     if (props.isCurrent && editing) {
       setAttributes(input, { 'aria-invalid': invalid ? 'true' : null });
@@ -154,7 +157,7 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
       link.textContent = displayWebsite(href);
       parts.push(link);
     }
-    if (props.isCurrent && loaded) {
+    if (props.isCurrent && loaded && !readerLeft) {
       toggle.textContent = say(href ? 'edit' : 'add');
       parts.push(toggle);
     } else if (props.isAdmin && href) {
@@ -178,6 +181,16 @@ export function mountProfileWebsite(root: HTMLElement, initial: ProfileWebsitePr
     update(next: ProfileWebsiteProps) {
       props = next;
       render();
+    },
+    /** The browser is no longer signed in as the reader. Says whether an address they have not saved stays on screen */
+    keepAddress(): boolean {
+      if (!editing || input.value.trim() === value) {
+        return false;
+      }
+      readerLeft = true;
+      error = extractErrorMessageFromResponse(new RequestError(401), intl);
+      render();
+      return true;
     },
   };
 }

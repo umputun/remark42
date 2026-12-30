@@ -17,6 +17,7 @@ import { setCollapse } from '../../state/thread.ts';
 import * as users from '../../state/user.ts';
 import { isUserAnonymous } from '../../utils/isUserAnonymous.ts';
 import { type CommentFormProps, mountCommentForm } from '../comment-form/comment-form-element.ts';
+import { dropEdit, editSaved } from '../comment-form/comment-form.persist.ts';
 import { commentAddress, commentHeader } from './comment-header.ts';
 import { editDeadlineFor } from './edit-deadline.ts';
 import { returnFocus } from './return-focus.ts';
@@ -154,6 +155,9 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
   }
 
   function toggleEditing() {
+    if (props.editMode === CommentMode.Edit) {
+      dropEdit(props.data.id);
+    }
     toggleForm(CommentMode.Edit);
   }
 
@@ -189,7 +193,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         mode: 'edit',
         isReply: Boolean(o.pid),
         mix: 'comment-input',
-        errorMessage: editDeadline === undefined ? say('expiredTime') : undefined,
+        errorMessage: isCurrentUser() && editDeadline === undefined ? say('expiredTime') : undefined,
         autofocus: Boolean(opened?.focusField),
       };
   }
@@ -210,6 +214,7 @@ export function mountComment(root: HTMLElement, initial: CommentProps) {
         onSubmit: async (value: string) => {
           const form = opened;
           const saved = await comments.updateComment(props.data.id, value);
+          editSaved(props.data.id, saved.orig);
           // an editor opened again meanwhile, or drawn again after a fold or a change of sort, can hold another text
           if (opened === form) {
             setReplyEditState(CommentMode.None);

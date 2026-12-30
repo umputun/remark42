@@ -13,7 +13,13 @@ import { element, focusLost, placeChildren } from './common/dom.ts';
 import { buttonElement } from './components/button/button-element.ts';
 import { preloaderElement } from './components/preloader-element.ts';
 import { extractErrorMessageFromResponse } from './utils/errorUtils.ts';
-import { fetchHiddenUsers, followHiddenUsersAcrossFrames, followReaderAcrossFrames, setTheme } from './state/user.ts';
+import {
+  fetchHiddenUsers,
+  followHiddenUsersAcrossFrames,
+  followReaderAcrossFrames,
+  followSessionEnd,
+  setTheme,
+} from './state/user.ts';
 import { restoreCollapsedThreads } from './state/thread.ts';
 import { locale, rawParams } from './common/settings.ts';
 import { markSiteFills, passedNames } from './common/site-fills.ts';
@@ -86,6 +92,7 @@ async function init(): Promise<void> {
   restoreCollapsedThreads();
   if (rawParams.page !== 'profile') {
     followReaderAcrossFrames();
+    followSessionEnd();
     followHiddenUsersAcrossFrames();
   }
 
@@ -119,6 +126,8 @@ function loadConfig(node: HTMLElement): Promise<Config> {
         }
         showConfigError(node, err, focus, (held) => {
           placeChildren(node, [preloaderElement('preloader_view_iframe')]);
+          // the reader can have signed in again in another tab since the first attempt
+          followSessionEnd();
           attempt(held);
         });
       });
