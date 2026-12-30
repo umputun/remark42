@@ -3,7 +3,9 @@
 package urlmask
 
 import (
+	"encoding/hex"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -12,6 +14,8 @@ const mask = "********"
 
 var keysToHide = []string{"password", "passwd", "secret", "credentials", "token"}
 
+var reEscape = regexp.MustCompile("%[0-9A-Fa-f]{2}")
+
 // String returns u as text with the query values of keysToHide replaced by asterisks. It doesn't change u.
 func String(u *url.URL) string {
 	masked := *u // shallow copy
@@ -19,20 +23,14 @@ func String(u *url.URL) string {
 	return masked.String()
 }
 
-// Decoded is String with the escapes decoded, and in the query "+" as a space too. If any escape is broken, it is the
-// same as String.
+// Decoded is String with the escapes decoded, and in the query "+" as a space too. A broken escape stays as it is and
+// doesn't stop the others from being decoded.
 func Decoded(u *url.URL) string {
-	raw := String(u)
-	rawPath, rawQuery, hasQuery := strings.Cut(raw, "?")
-	path, pathErr := url.PathUnescape(rawPath)
-	query, queryErr := url.QueryUnescape(rawQuery)
-	switch {
-	case pathErr != nil || queryErr != nil:
-		return raw
-	case hasQuery:
-		return path + "?" + query
+	path, query, hasQuery := strings.Cut(String(u), "?")
+	if !hasQuery {
+		return unescape(path)
 	}
-	return path
+	return unescape(path) + "?" + unescape(strings.ReplaceAll(query, "+", " "))
 }
 
 // Text is String for a URL that is already text, such as a Referer header. It hides the values in a query inside
@@ -77,6 +75,14 @@ func hasHidden(rawQuery string) bool {
 		}
 	}
 	return false
+}
+
+// unescape decodes what url.PathUnescape does, but leaves a broken escape in place where that returns an error.
+func unescape(s string) string {
+	return reEscape.ReplaceAllStringFunc(s, func(escape string) string {
+		char, _ := hex.DecodeString(escape[1:]) // can't fail, the pattern takes hex digits only
+		return string(char)
+	})
 }
 
 func isHidden(key string) bool {
