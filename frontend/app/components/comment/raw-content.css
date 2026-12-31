@@ -53,6 +53,7 @@
 
   & table {
     display: block;
+    height: auto; /* over the height attribute a commenter can set, on the cells below as well */
     overflow: auto;
     border-spacing: 0;
     border-collapse: collapse;
@@ -66,6 +67,7 @@
 
     & th,
     & td {
+      height: auto;
       padding: 6px 13px;
       border: 1px solid rgb(var(--line-brighter-color));
     }
