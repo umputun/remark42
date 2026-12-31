@@ -76,7 +76,7 @@ func TestA11y_VoteKeepsTheFocus(t *testing.T) {
 		if votes.Add(1) == 1 {
 			<-release
 		}
-		_ = route.Continue()
+		_ = route.Fallback()
 	}))
 
 	up := target.Locator(`button[title="Vote up"]`)
@@ -174,7 +174,7 @@ func TestA11y_UploadClosesTheEmojiList(t *testing.T) {
 		default:
 		}
 		<-release
-		_ = route.Continue()
+		_ = route.Fallback()
 	}))
 
 	require.NoError(t, field.Click())
@@ -230,7 +230,7 @@ func TestA11y_PasteWhileSendingStartsNoUpload(t *testing.T) {
 	var uploads atomic.Int32
 	require.NoError(t, page.Route("**/api/v1/picture**", func(route playwright.Route) {
 		uploads.Add(1)
-		_ = route.Continue()
+		_ = route.Fallback()
 	}))
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -242,7 +242,7 @@ func TestA11y_PasteWhileSendingStartsNoUpload(t *testing.T) {
 			held <- struct{}{}
 			<-release
 		}
-		_ = route.Continue()
+		_ = route.Fallback()
 	}))
 
 	marker := "sent while an image is pasted " + runID
@@ -428,7 +428,7 @@ func TestA11y_RetryMovesTheFocusToTheThread(t *testing.T) {
 			fulfillJSON(t, route, http.StatusInternalServerError, `{"code":0,"error":"no","details":"no"}`)
 			return
 		}
-		_ = route.Continue()
+		_ = route.Fallback()
 	}))
 	frame := openURL(t, page, url)
 	retry := frame.Locator(`button:has-text("Retry")`)

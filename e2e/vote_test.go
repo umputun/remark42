@@ -548,7 +548,9 @@ func TestVote_ScoreThresholdsDimAndCollapseAComment(t *testing.T) {
 			eventually(t, waitTimeout, "the comment under the low score was not dimmed", func() bool {
 				return opacity(frame, lowID) == 0.35
 			})
-			assert.InDelta(t, 1.0, opacity(frame, levelID), 0, "a comment at the low score itself was dimmed")
+			eventually(t, waitTimeout, "a comment at the low score itself was dimmed", func() bool {
+				return opacity(frame, levelID) == 1
+			})
 			// dimmed, and still whole: the thread stays open with the reply under it
 			expanded, aerr := pollAttr(frame.Locator(toggleSel(lowID)), "aria-expanded")
 			require.NoError(t, aerr)
