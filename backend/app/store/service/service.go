@@ -595,6 +595,9 @@ func (s *DataStore) Counts(siteID string, postIDs []string) ([]store.PostInfo, e
 		c, err := s.Engine.Count(req)
 		if err != nil {
 			lastErr = fmt.Errorf("can't count comments of %s: %w", p, err)
+			if errors.Is(err, engine.ErrSiteNotFound) {
+				break // no other post of this site can be counted either
+			}
 			continue
 		}
 		res = append(res, store.PostInfo{URL: p, Count: c})
