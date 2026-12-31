@@ -123,7 +123,7 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user := rest.MustGetUserInfo(r)
-	if user.ID != "admin" && user.SiteID != comment.Locator.SiteID {
+	if !isBasicAuthAdmin(user) && user.SiteID != comment.Locator.SiteID {
 		rest.SendErrorJSON(w, r, http.StatusForbidden,
 			fmt.Errorf("site mismatch, %q not allowed to post to %s", user.SiteID, comment.Locator.SiteID), "invalid site",
 			rest.ErrCommentValidation)

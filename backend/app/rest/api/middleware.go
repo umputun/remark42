@@ -164,6 +164,12 @@ func adminOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(fn)
 }
 
+// isBasicAuthAdmin tells the admin of every site, signed in with the password, from a user with the same name and ID
+// whose token was issued for one site
+func isBasicAuthAdmin(user store.User) bool {
+	return user.Name == "admin" && user.ID == "admin" && user.SiteID == ""
+}
+
 // matchSiteID is a middleware rejecting users with mismatch between site param and and User.SiteID
 func matchSiteID(next http.Handler) http.Handler {
 	fn := func(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +180,7 @@ func matchSiteID(next http.Handler) http.Handler {
 		}
 
 		// skip for basic auth user
-		if user.Name == "admin" && user.ID == "admin" {
+		if isBasicAuthAdmin(user) {
 			next.ServeHTTP(w, r)
 			return
 		}

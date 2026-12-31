@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"github.com/go-pkgz/lgr"
 	"github.com/go-pkgz/rest/realip"
 	"github.com/go-pkgz/routegroup"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -619,6 +621,7 @@ func TestRest_matchSiteID(t *testing.T) {
 
 	cases := []struct {
 		name     string
+		user     string // both the name and the ID, "u" if empty
 		userSite string
 		query    string
 		want     int
@@ -627,12 +630,16 @@ func TestRest_matchSiteID(t *testing.T) {
 		{name: "mismatched site forbidden", userSite: "site-a", query: "?site=site-b", want: http.StatusForbidden},
 		{name: "missing site param rejected", userSite: "site-a", query: "", want: http.StatusForbidden},
 		{name: "empty site param rejected", userSite: "site-a", query: "?site=", want: http.StatusForbidden},
+		{name: "basic auth admin allowed on any site", user: "admin", query: "?site=site-b", want: http.StatusOK},
+		{name: "user named admin forbidden on another site", user: "admin", userSite: "site-a", query: "?site=site-b",
+			want: http.StatusForbidden},
 	}
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				r = token.SetUserInfo(r, token.User{ID: "u", Name: "u", Audience: c.userSite})
+				user := cmp.Or(c.user, "u")
+				r = token.SetUserInfo(r, token.User{ID: user, Name: user, Audience: c.userSite})
 				wrapped.ServeHTTP(w, r)
 			})
 			ts := httptest.NewServer(h)
@@ -643,6 +650,22 @@ func TestRest_matchSiteID(t *testing.T) {
 			assert.Equal(t, c.want, resp.StatusCode)
 		})
 	}
+}
+
+func TestRest_CommentOfUserNamedAdmin(t *testing.T) {
+	ts, srv := startupT(t)
+	tkn, err := srv.Authenticator.TokenService().Token(token.Claims{Audience: jwt.ClaimStrings{"other-site"}, Issuer: "remark42",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)), User: &token.User{ID: "admin", Name: "admin"},
+		AuthProvider: &token.AuthProvider{Name: "provider1"}})
+	require.NoError(t, err)
+	comment := `{"text": "test 123", "locator": {"url": "https://radio-t.com/blah1", "site": "remark42"}}`
+
+	for _, site := range []string{"remark42", "other-site"} { // the site of the query is checked first, then the comment's
+		body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site="+site, comment, tkn)
+		assert.Equal(t, http.StatusForbidden, code, body)
+	}
+	body, code := call(t, http.MethodPost, ts.URL+"/api/v1/comment?site=remark42", comment, adminPasswd)
+	assert.Equal(t, http.StatusCreated, code, body)
 }
 
 func TestRest_rejectCrossSiteBasicAuth(t *testing.T) {
