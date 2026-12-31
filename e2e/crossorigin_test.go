@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,51 @@ func TestCrossOrigin_WidgetRendersOnAnotherOrigin(t *testing.T) {
 	// frame that never reported would still be here, hidden, until the fallback timer
 	waitVisible(t, page.Locator("#remark42 iframe"))
 	waitVisible(t, comment(frame, text))
+}
+
+// TestCrossOrigin_LinkFollowedAgain covers a reader who follows a link to a comment, moves to another part of the page
+// and follows the same link again: the widget's frame still has that comment in its address
+func TestCrossOrigin_LinkFollowedAgain(t *testing.T) {
+	t.Parallel()
+
+	thread := fmt.Sprintf("%s/post.html?e2e=%s-%s", hostSiteURL, "linkagain", runID)
+	text := "linked twice " + runID
+	seeder := newPage(t)
+	seederFrame := openThread(t, seeder)
+	signInAnon(t, seeder, seederFrame, anonName("linkagain"))
+	status, body := pageFetch(t, seeder, "POST", baseURL+"/api/v1/comment?site=remark", map[string]any{
+		"text":    text,
+		"locator": map[string]string{"site": "remark", "url": thread},
+	})
+	require.Equal(t, 201, status, "could not seed the cross-origin thread: %s", body)
+
+	page := newPage(t)
+	stubSignedOut(t, page)
+	_, err := page.Goto(thread)
+	require.NoError(t, err)
+	linked := comment(widget(t, page), text)
+	waitVisible(t, linked)
+	id, err := linked.GetAttribute("id")
+	require.NoError(t, err)
+
+	follow := func(hash string) {
+		t.Helper()
+		_, evalErr := page.Evaluate(`hash => { window.location.hash = hash; }`, hash)
+		require.NoError(t, evalErr)
+	}
+	waitHighlighted := func(want bool, msg string) {
+		t.Helper()
+		eventually(t, waitTimeout, msg, func() bool {
+			class, cerr := pollAttr(linked, "class")
+			return cerr == nil && strings.Contains(class, "comment_highlighting") == want
+		})
+	}
+	follow(id)
+	waitHighlighted(true, "the linked comment was not highlighted")
+	follow("elsewhere")
+	waitHighlighted(false, "the highlight of the linked comment stayed")
+	follow(id)
+	waitHighlighted(true, "the comment was not highlighted for the link followed again")
 }
 
 // TestCrossOrigin_BlockedStorageOffersTheCommentsPage covers the reader whose browser refuses the
