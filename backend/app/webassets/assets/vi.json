@@ -130,6 +130,7 @@
   "errors.20": "Ảnh đã tải lên không tồn tại. Vui lòng thử tải lên 1 lần nữa.",
   "errors.22": "Ảnh có quá nhiều điểm ảnh. Vui lòng thu nhỏ ảnh và thử tải lên lại.",
   "errors.23": "Trình duyệt này hiện đang đăng nhập bằng một tài khoản khác. Vui lòng kiểm tra tài khoản rồi thử lại.",
+  "errors.24": "Bình luận quá lớn sau khi định dạng. Vui lòng rút ngắn hoặc dùng ít định dạng hơn.",
   "errors.3": "Bạn không có quyền thực hiện thao tác này.",
   "errors.4": "Dữ liệu bình luận không hợp lệ.",
   "errors.5": "Không thể tải bình luận cho trang này. Vui lòng tải lại trang và thử lại.",

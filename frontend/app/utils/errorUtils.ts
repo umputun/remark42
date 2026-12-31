@@ -106,6 +106,10 @@ export const errorMessages = defineMessages<string | number>({
     id: 'errors.23',
     defaultMessage: 'This browser is now signed in with another account. Please check it and try again.',
   },
+  24: {
+    id: 'errors.24',
+    defaultMessage: 'The comment is too large once formatted. Please shorten it or use less formatting.',
+  },
   401: {
     id: 'errors.not-authorized',
     defaultMessage: 'Please sign in to do this.',

@@ -43,6 +43,7 @@ const (
 	ErrPremoderationFailure = 21 // unable to promote comment
 	ErrImgTooManyPixels     = 22 // uploaded image exceeds the pixel limit
 	ErrUserMismatch         = 23 // signed in as another user than the client shows
+	ErrCommentRenderedSize  = 24 // comment text is too large once rendered
 )
 
 // errTmplData store data for error message

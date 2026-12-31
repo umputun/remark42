@@ -130,6 +130,7 @@
   "errors.20": "Myndin sem var hlaðið upp fannst ekki. Reyndu að hlaða henni upp aftur.",
   "errors.22": "Myndin er með of marga díla. Minnkaðu hana og reyndu að hlaða henni upp aftur.",
   "errors.23": "Þessi vafri er nú skráður inn með öðrum aðgangi. Athugaðu aðganginn og reyndu aftur.",
+  "errors.24": "Athugasemdin er of stór eftir að sniði hefur verið beitt. Styttu hana eða notaðu minna snið.",
   "errors.3": "Þú hefur ekki heimild fyrir þessa aðgerð.",
   "errors.4": "Ógild gögn í athugasemd.",
   "errors.5": "Ekki tókst að hlaða athugasemdum fyrir þessa síðu. Endurhladdu síðuna og reyndu aftur.",

@@ -61,6 +61,7 @@ const (
     ErrPremoderationFailure = 21 // unable to promote comment
     ErrImgTooManyPixels     = 22 // uploaded image exceeds the pixel limit
     ErrUserMismatch         = 23 // signed in as another user than the client shows
+    ErrCommentRenderedSize  = 24 // comment text is too large once rendered
 )
 ```
 
@@ -82,7 +83,7 @@ The authentication handler answers no other path under `/auth/` and returns 404 
 
 ## Commenting
 
-- `POST /api/v1/comment?site=site-id` - add a comment, _auth required_. A reply sets `pid` to the ID of the comment it answers, which must be a comment on the same post; otherwise the request is rejected with status 400. Replies are limited to 500 levels below a top-level comment, and a deeper reply is rejected with status 400. The body carries Markdown in `text`, the post's `locator`, and optionally `pid` and `title`; the server sets the other fields itself, `orig` included. Except for the Basic-auth admin, `locator.site` has to be the user's site. Returns status 201 with the stored `Comment`. A blocked user or a read-only post gets 403. The text gets 400 when it is empty, when its length in Unicode code points is outside `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE` (2048 when that is 0 or less), or when a non-empty Markdown link or image destination does not start with `http://`, `https://` or `mailto:`. With `IMAGE_DISABLE` set, images are removed from the text, and a text left with nothing but empty markup gets 400
+- `POST /api/v1/comment?site=site-id` - add a comment, _auth required_. A reply sets `pid` to the ID of the comment it answers, which must be a comment on the same post; otherwise the request is rejected with status 400. Replies are limited to 500 levels below a top-level comment, and a deeper reply is rejected with status 400. The body carries Markdown in `text`, the post's `locator`, and optionally `pid` and `title`; the server sets the other fields itself, `orig` included. Except for the Basic-auth admin, `locator.site` has to be the user's site. Returns status 201 with the stored `Comment`. A blocked user or a read-only post gets 403. The text gets 400 when it is empty, when its length in Unicode code points is outside `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE` (2048 when that is 0 or less), or when a non-empty Markdown link or image destination does not start with `http://`, `https://` or `mailto:`. With `IMAGE_DISABLE` set, images are removed from the text, and a text left with nothing but empty markup gets 400. A text that renders to more than 128 bytes of HTML for each character `MAX_COMMENT_SIZE` allows, 256 KiB by default, gets 400 with error code 24
 
 ```go
 type Comment struct {
@@ -115,7 +116,7 @@ type Edit struct {
 }
 ```
 
-- `POST /api/v1/preview?site=site-id` - preview comment in HTML, _auth required_. Body is `Comment` to render. The text gets the length, link and stored-picture checks of a new comment, but not the restricted-words check, and the answer is the sanitised HTML. With `IMAGE_DISABLE` set, images are removed and a text left with nothing to show gets 400, as on creation
+- `POST /api/v1/preview?site=site-id` - preview comment in HTML, _auth required_. Body is `Comment` to render. The text gets the length, link, rendered size and stored-picture checks of a new comment, but not the restricted-words check, and the answer is the sanitised HTML. With `IMAGE_DISABLE` set, images are removed and a text left with nothing to show gets 400, as on creation
 - `GET /api/v1/find?site=site-id&url=post-url&sort=fld&format=tree|plain` - find all comments for given post
 
 This call returns the comments of a post. The plain format returns `{"comments": [...], "info": {...}}`, the sorted `Comment` list and the post's `PostInfo`. With `format=tree`, it returns this structure:
@@ -149,7 +150,7 @@ In the `tree` format, the first page of a request with `limit` (no `offset_id`) 
 
 Without `url`, the call returns up to 1000 latest comments of the site that are not deleted.
 
-- `PUT /api/v1/comment/{id}?site=site-id&url=post-url` - edit or delete own comment, _auth required_, any number of times within `EDIT_TIME` since creation (a duration, `5m` by default; `0` refuses every edit and delete) and only while the comment has no reply that is not deleted. With `ADMIN_EDIT` set, an admin edits own comments without these limits. Another user's comment gets 403, and a deleted comment cannot be edited. Body is `EditRequest` JSON; `delete` set deletes the comment. Returns the updated `Comment`. The new text is checked as a new comment's is: it must not be empty, must fit `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE`, and the destinations of its Markdown links and images must start with `http://`, `https://` or `mailto:`. With `IMAGE_DISABLE` set, images are removed from it, and a text left with nothing but empty markup gets 400. A request with `delete` set skips this check, even when it carries text.
+- `PUT /api/v1/comment/{id}?site=site-id&url=post-url` - edit or delete own comment, _auth required_, any number of times within `EDIT_TIME` since creation (a duration, `5m` by default; `0` refuses every edit and delete) and only while the comment has no reply that is not deleted. With `ADMIN_EDIT` set, an admin edits own comments without these limits. Another user's comment gets 403, and a deleted comment cannot be edited. Body is `EditRequest` JSON; `delete` set deletes the comment. Returns the updated `Comment`. The new text is checked as a new comment's is: it must not be empty, must fit `MIN_COMMENT_SIZE` and `MAX_COMMENT_SIZE`, and the destinations of its Markdown links and images must start with `http://`, `https://` or `mailto:`. The limit on its rendered size, with error code 24, is the same. With `IMAGE_DISABLE` set, images are removed from it, and a text left with nothing but empty markup gets 400. A request with `delete` set skips this check, even when it carries text.
 
 ```go
 type EditRequest struct {

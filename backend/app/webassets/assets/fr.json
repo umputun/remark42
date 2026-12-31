@@ -130,6 +130,7 @@
   "errors.20": "L'image téléversée est introuvable. Veuillez réessayer de la téléverser.",
   "errors.22": "L'image contient trop de pixels. Veuillez réduire ses dimensions et réessayer de la téléverser.",
   "errors.23": "Ce navigateur est maintenant connecté avec un autre compte. Veuillez le vérifier et réessayer.",
+  "errors.24": "Le commentaire est trop volumineux une fois mis en forme. Veuillez le raccourcir ou utiliser moins de mise en forme.",
   "errors.3": "Vous n'avez pas l'autorisation d'effectuer cette opération.",
   "errors.4": "Données de commentaire non valides.",
   "errors.5": "Impossible de charger les commentaires de cette page. Rafraîchissez la page et réessayez.",
