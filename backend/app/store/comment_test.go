@@ -318,8 +318,9 @@ func TestPostInfo_MoveTimes(t *testing.T) {
 
 func TestComment_SetDeletedHard(t *testing.T) {
 	comment := Comment{
-		Text:            `blah`,
-		User:            User{ID: "userid", Name: "username", IP: "123", Picture: "pic"},
+		Text: `blah`,
+		User: User{ID: "userid", Name: "username", IP: "123", Picture: "pic", Admin: true, Blocked: true,
+			Verified: true, EmailSubscription: true, SiteID: "site", PaidSub: true},
 		ParentID:        "p123",
 		ID:              "123",
 		Locator:         Locator{SiteID: "site", URL: "url"},
@@ -344,7 +345,7 @@ func TestComment_SetDeletedHard(t *testing.T) {
 	assert.Nil(t, comment.Edit)
 	assert.False(t, comment.Pin)
 	assert.True(t, comment.PendingApproval, "a deleted held comment stays held")
-	assert.Equal(t, User{Name: "deleted", ID: "deleted", Picture: "", Admin: false, Blocked: false, IP: ""}, comment.User)
+	assert.Equal(t, User{Name: "deleted", ID: "deleted"}, comment.User)
 }
 
 func TestComment_Snippet(t *testing.T) {
