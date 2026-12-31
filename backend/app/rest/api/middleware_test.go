@@ -91,6 +91,28 @@ func TestRateLimiter(t *testing.T) {
 	assert.Equal(t, http.StatusOK, call("5.6.7.8:1000"), "limit is per client, not global")
 }
 
+func TestRateLimiter_OtherSitesCountedApart(t *testing.T) {
+	h := rateLimiter(1)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	call := func(fetchSite string) int {
+		req := httptest.NewRequest("GET", "/limited", http.NoBody)
+		if fetchSite != "" {
+			req.Header.Set("Sec-Fetch-Site", fetchSite)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	assert.Equal(t, http.StatusOK, call("same-origin"))
+	assert.Equal(t, http.StatusOK, call("cross-site"), "the widget's request is not counted for another site")
+	for _, site := range []string{"same-origin", "none", ""} {
+		assert.Equal(t, http.StatusTooManyRequests, call(site), "one allowance for the widget's requests, %q", site)
+	}
+	for _, site := range []string{"cross-site", "same-site"} {
+		assert.Equal(t, http.StatusTooManyRequests, call(site), "one allowance for the other sites, %q", site)
+	}
+}
+
 func TestRealIPMiddleware(t *testing.T) {
 	// call runs mw with the given peer and (optional) X-Real-IP header and returns what the
 	// downstream handler observes; state is per-call, so subtests don't share closure locals.

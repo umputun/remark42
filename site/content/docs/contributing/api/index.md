@@ -20,7 +20,7 @@ With `SUBSCRIBERS_ONLY` set, creating, editing and previewing comments, voting, 
 
 ## Errors and limits
 
-Requests are rate-limited per client address and URL path, so that, for example, each comment ID has its own counter. The limits are not part of the API and can change between releases. At present, in requests per second, they are:
+Requests are rate-limited per client address and URL path, so that, for example, each comment ID has its own counter. Requests a browser makes for a page of another site (`Sec-Fetch-Site: cross-site` or `same-site`) are counted apart from the rest, under the same limits. The limits are not part of the API and can change between releases. At present, in requests per second, they are:
 
 - 2 under `/auth/`, except 20 on `GET /auth/status`;
 - 10 on the open `/api/v1` calls, except 20 on `GET /api/v1/config` and `GET /api/v1/find`;
