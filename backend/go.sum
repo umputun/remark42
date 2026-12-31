@@ -48,8 +48,8 @@ github.com/go-pkgz/expirable-cache/v3 v3.2.1 h1:GTADJTOCKSQXJHzC28cde+xxpqKHvrep
 github.com/go-pkgz/expirable-cache/v3 v3.2.1/go.mod h1:tihaANRQEbJXTY81KgzfP5CLnUJtEcxfRSvSfjqYTjc=
 github.com/go-pkgz/jrpc v0.5.1 h1:lhApoIP5gufskfA07DK7L16nHlQhgEiAyXMpLWkWNik=
 github.com/go-pkgz/jrpc v0.5.1/go.mod h1:3XSmWVbyvzmPOm0cN8ua94y2YJ/6sFDudOI5T7ueiEw=
-github.com/go-pkgz/lcw/v2 v2.1.4 h1:cl39JlYLGy+6ycfSEUHvT84362PMDf8ruYPVThwvpUY=
-github.com/go-pkgz/lcw/v2 v2.1.4/go.mod h1:UUo4cgD6oTPooBuUslVaWqOYZAGnh/91SoaB5DBWC8s=
+github.com/go-pkgz/lcw/v2 v2.1.6-0.20261230234855-e1eaecb0586c h1:s6AGhFW+vbaJIUiePCj1ykMV3EUjyYRcwD8ZNun7tws=
+github.com/go-pkgz/lcw/v2 v2.1.6-0.20261230234855-e1eaecb0586c/go.mod h1:UUo4cgD6oTPooBuUslVaWqOYZAGnh/91SoaB5DBWC8s=
 github.com/go-pkgz/lgr v0.14.2 h1:MVZTDcTJkdChLMmVEXm3JMy/bLBypA/PbXfyplTXQTg=
 github.com/go-pkgz/lgr v0.14.2/go.mod h1:Lw6DkNRnCPyX07mqkiUK/p+eA1opq4GKkWfWia64RA8=
 github.com/go-pkgz/notify v1.7.0 h1:dGNEjeaGd7LfKoBa8noaP9kLO0yBqnoLuTRFtW0BkW0=

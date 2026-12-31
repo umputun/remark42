@@ -5,6 +5,7 @@ import (
 	"crypto/sha1" // nolint
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -98,6 +99,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		comments, e := s.dataService.FindSince(locator, sort, user, since)
 		if e != nil {
 			comments = []store.Comment{} // error should clear comments and continue for post info
+			e = errIncomplete
 		}
 
 		unfilteredComments := comments // FilterVisibleTo returns a copy and leaves these for the tree
@@ -106,6 +108,9 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		var commentsInfo store.PostInfo
 		if info, ee := s.dataService.Info(locator, s.readOnlyAge); ee == nil {
 			commentsInfo = info
+		} else if len(unfilteredComments) > 0 || !since.IsZero() {
+			// a post without comments may have no info, but with since the list is empty for other posts too
+			e = errIncomplete
 		}
 
 		// counted before the view, which keeps only the id and the user and so loses which comments are held
@@ -141,7 +146,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 			if withInfo.Nodes == nil { // eliminate json nil serialization
 				withInfo.Nodes = []*service.Node{}
 			}
-			return withInfo, nil
+			return withInfo, e
 		}
 		if limit > 0 || offsetID != "" {
 			comments, commentsInfo.CountLeft = limitComments(comments, limit, offsetID)
@@ -149,7 +154,7 @@ func (s *public) findCommentsCtrl(w http.ResponseWriter, r *http.Request) {
 		if limit > 0 && len(comments) > 0 {
 			commentsInfo.LastComment = comments[len(comments)-1].ID
 		}
-		return commentsWithInfo{Comments: comments, Info: commentsInfo}, nil
+		return commentsWithInfo{Comments: comments, Info: commentsInfo}, e
 	}, http.StatusBadRequest, "can't find comments", rest.ErrCommentNotFound)
 }
 
@@ -313,7 +318,11 @@ func (s *public) countMultiCtrl(w http.ResponseWriter, r *http.Request) {
 
 	key := cache.NewKey(siteID).ID(sha).Scopes(siteID)
 	s.cachedJSON(w, r, key, func() (any, error) {
-		return s.dataService.Counts(siteID, posts)
+		counts, e := s.dataService.Counts(siteID, posts)
+		if e != nil {
+			e = errIncomplete
+		}
+		return counts, e
 	}, http.StatusBadRequest, "can't get counts for "+siteID, rest.ErrSiteNotFound)
 }
 
@@ -335,18 +344,26 @@ func (s *public) listCtrl(w http.ResponseWriter, r *http.Request) {
 	}, http.StatusBadRequest, "can't get list of comments for "+siteID, rest.ErrSiteNotFound)
 }
 
+// errIncomplete is returned by a load along with a response made without some of the stored data
+var errIncomplete = errors.New("incomplete response")
+
 // cachedJSON responds with the JSON of what load returns, cached under key. A load error is not cached
-// and is sent as a JSON error with errStatus, errDetails and errCode
+// and is sent as a JSON error with errStatus, errDetails and errCode. The response that comes with
+// errIncomplete is sent as usual but not cached, so a store that is down for a moment does not leave it there
 func (s *public) cachedJSON(w http.ResponseWriter, r *http.Request, key cache.Key, load func() (any, error),
 	errStatus int, errDetails string, errCode int) {
 	data, err := s.cache.Get(key, func() ([]byte, error) {
 		v, e := load()
-		if e != nil {
+		if e != nil && !errors.Is(e, errIncomplete) {
 			return nil, e
 		}
-		return encodeJSONWithHTML(v)
+		encoded, encodeErr := encodeJSONWithHTML(v)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		return encoded, e
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errIncomplete) {
 		rest.SendErrorJSONFromHelper(w, r, errStatus, err, errDetails, errCode)
 		return
 	}

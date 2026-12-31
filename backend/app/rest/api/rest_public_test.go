@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -985,6 +987,66 @@ func TestRest_CountsCachedPerList(t *testing.T) {
 	assert.Equal(t, []store.PostInfo{{URL: "https://radio-t.com/blah1", Count: 1}}, counts(t, "&x=y", `["https://radio-t.com/blah1"]`))
 }
 
+type unavailableEngine struct {
+	engine.Interface
+	down  atomic.Bool
+	fails string
+}
+
+func (e *unavailableEngine) Find(req engine.FindRequest) ([]store.Comment, error) {
+	if e.down.Load() && e.fails == "find" {
+		return nil, errors.New("store is down")
+	}
+	return e.Interface.Find(req)
+}
+
+func (e *unavailableEngine) Info(req engine.InfoRequest) ([]store.PostInfo, error) {
+	if e.down.Load() && e.fails == "info" {
+		return nil, errors.New("store is down")
+	}
+	return e.Interface.Info(req)
+}
+
+func (e *unavailableEngine) Count(req engine.FindRequest) (int, error) {
+	if e.down.Load() && e.fails == "count" {
+		return 0, errors.New("store is down")
+	}
+	return e.Interface.Count(req)
+}
+
+func TestRest_ResponseWithoutStoreNotCached(t *testing.T) {
+	const post = "https://radio-t.com/blah1"
+	const plain, tree = "/api/v1/find?site=remark42&format=plain&url=" + post, "/api/v1/find?site=remark42&format=tree&url=" + post
+	for _, tt := range []struct{ name, fails, method, path, body, found, missing string }{
+		{"plain", "find", http.MethodGet, plain, "", "test text", `"comments":[]`},
+		{"tree", "find", http.MethodGet, tree, "", "test text", `"comments":[]`},
+		{"plain without info", "info", http.MethodGet, plain, "", `"count":1`, `"count":0`},
+		{"since without info", "info", http.MethodGet, plain + "&since=4102444800000", "", `"url":"` + post, `"comments":[],"info":{"count":0`},
+		{"tree without info", "info", http.MethodGet, tree, "", `"count":1`, `"count":0`},
+		{"counts", "count", http.MethodPost, "/api/v1/counts?site=remark42", `["` + post + `"]`, `"count":1`, `[]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ts, srv := startupT(t, withLRU(t))
+			addComment(t, store.Comment{Text: "test text", Locator: store.Locator{SiteID: "remark42", URL: post}}, ts)
+			eng := &unavailableEngine{Interface: srv.DataService.Engine, fails: tt.fails}
+			srv.DataService.Engine = eng
+
+			request := func() string {
+				body, code := call(t, tt.method, ts.URL+tt.path, tt.body, "")
+				require.Equal(t, http.StatusOK, code)
+				return body
+			}
+
+			eng.down.Store(true)
+			assert.Contains(t, request(), tt.missing)
+			eng.down.Store(false)
+			assert.Contains(t, request(), tt.found, "the response made without the store is not cached")
+			eng.down.Store(true)
+			assert.Contains(t, request(), tt.found, "the complete response is cached")
+		})
+	}
+}
+
 func TestRest_List(t *testing.T) {
 	ts, _ := startupT(t)
 
@@ -1438,6 +1500,7 @@ func TestRest_ChangeDropsTheSiteAndVoteOnlyWhatShowsIt(t *testing.T) {
 
 	const post, otherPost = "https://radio-t.com/blah1", "https://radio-t.com/blah2"
 	id := addComment(t, store.Comment{Text: "voted", Locator: store.Locator{SiteID: "remark42", URL: post}}, ts)
+	addComment(t, store.Comment{Text: "other", Locator: store.Locator{SiteID: "remark42", URL: otherPost}}, ts)
 	showVote := []string{ // the author of the comment is provider1_dev, the user of devToken
 		"/api/v1/find?site=remark42&url=" + post,
 		"/api/v1/find?site=remark42", // the comments of the whole site

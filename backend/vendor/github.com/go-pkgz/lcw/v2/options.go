@@ -21,8 +21,26 @@ type Workers[V any] struct {
 	redisKeyPrefix string
 }
 
+// fits checks the key and the value against MaxKeySize and MaxValSize
+func (o *Workers[V]) fits(key string, data V) bool {
+	if o.maxKeySize > 0 && len(key) > o.maxKeySize {
+		return false
+	}
+	size, ok := sizeOf(data)
+	return !ok || o.maxValueSize <= 0 || size <= o.maxValueSize
+}
+
 // Option func type
 type Option[V any] func(o *Workers[V]) error
+
+func (o *Workers[V]) applyOptions(opts []Option[V]) error {
+	for _, opt := range opts {
+		if err := opt(o); err != nil {
+			return fmt.Errorf("failed to set cache option: %w", err)
+		}
+	}
+	return nil
+}
 
 // WorkerOptions holds the option setting methods
 type WorkerOptions[T any] struct{}
@@ -58,7 +76,7 @@ func (o *WorkerOptions[V]) MaxKeySize(maximum int) Option[V] {
 }
 
 // MaxKeys functional option defines how many keys to keep.
-// By default, it is 0, which means unlimited.
+// By default, it is 1000 for LruCache and ExpirableCache, and unlimited for RedisCache. 0 means unlimited.
 func (o *WorkerOptions[V]) MaxKeys(maximum int) Option[V] {
 	return func(o *Workers[V]) error {
 		if maximum < 0 {
@@ -96,8 +114,11 @@ func (o *WorkerOptions[V]) TTL(ttl time.Duration) Option[V] {
 }
 
 // OnEvicted sets callback on invalidation event.
-// The callback runs outside the cache lock for LruCache, but ExpirableCache calls it while its
-// backend lock is held, so with ExpirableCache the handler must not call back into the same cache.
+// LruCache calls it with no lock held and after the load that evicted the value, but ExpirableCache calls it while
+// its backend lock is held, so with ExpirableCache the handler must not call back into the same cache.
+// The handler has to be safe for concurrent calls. For the entries a Scache removes after the event bus reconnects, and
+// for a value it does not keep because its key was published during the load, it runs in the background with no lock
+// held, and the key may be loaded again by then.
 func (o *WorkerOptions[V]) OnEvicted(fn func(key string, value V)) Option[V] {
 	return func(o *Workers[V]) error {
 		o.onEvicted = fn

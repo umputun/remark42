@@ -13,7 +13,7 @@ require (
 	github.com/didip/tollbooth/v8 v8.2.5
 	github.com/go-pkgz/auth/v2 v2.8.2-0.20261228191527-e50e54c75f9d
 	github.com/go-pkgz/jrpc v0.5.1
-	github.com/go-pkgz/lcw/v2 v2.1.4
+	github.com/go-pkgz/lcw/v2 v2.1.6-0.20261230234855-e1eaecb0586c
 	github.com/go-pkgz/lgr v0.14.2
 	github.com/go-pkgz/notify v1.7.0
 	github.com/go-pkgz/repeater/v2 v2.3.0

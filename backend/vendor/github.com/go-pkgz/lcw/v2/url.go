@@ -3,8 +3,10 @@ package lcw
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -19,13 +21,19 @@ import (
 func New[V any](uri string) (LoadingCache[V], error) {
 	u, err := url.Parse(uri)
 	if err != nil {
-		return nil, fmt.Errorf("parse cache uri %s: %w", uri, err)
+		return nil, uriError("parse cache uri", uri, err)
+	}
+	if strings.Contains(uri, "#") { // u.Fragment is empty for a # at the end
+		return nil, uriError("parse cache uri", uri, errors.New("unescaped # in uri"))
 	}
 
-	query := u.Query()
+	query, err := url.ParseQuery(u.RawQuery) // unlike u.Query, returns an error for an option it can't read
+	if err != nil {
+		return nil, uriError("parse uri options", uri, err)
+	}
 	opts, err := optionsFromQuery[V](query)
 	if err != nil {
-		return nil, fmt.Errorf("parse uri options %s: %w", uri, err)
+		return nil, uriError("parse uri options", uri, err)
 	}
 
 	switch u.Scheme {
@@ -34,9 +42,11 @@ func New[V any](uri string) (LoadingCache[V], error) {
 		if e != nil {
 			return nil, e
 		}
-		res, e := NewRedisCache(redis.NewClient(redisOpts), opts...)
+		client := redis.NewClient(redisOpts)
+		res, e := NewRedisCache(client, opts...)
 		if e != nil {
-			return nil, fmt.Errorf("make redis for %s: %w", uri, e)
+			_ = client.Close()
+			return nil, uriError("make redis for", uri, e)
 		}
 		return res, nil
 	case "mem":
@@ -46,6 +56,9 @@ func New[V any](uri string) (LoadingCache[V], error) {
 		case "expirable":
 			return NewExpirableCache[V](opts...)
 		default:
+			if canHavePassword(uri) {
+				return nil, errors.New("unsupported mem cache type in [hidden uri]")
+			}
 			return nil, fmt.Errorf("unsupported mem cache type %s", u.Hostname())
 		}
 	case "nop":
@@ -58,32 +71,21 @@ func optionsFromQuery[V any](q url.Values) (opts []Option[V], err error) {
 	var errs []error
 	o := NewOpts[V]()
 
-	if v := q.Get("max_val_size"); v != "" {
-		vv, e := strconv.Atoi(v)
-		if e != nil {
-			errs = append(errs, fmt.Errorf("max_val_size query param %s: %w", v, e))
-		} else {
-			opts = append(opts, o.MaxValSize(vv))
+	intOption := func(name string, makeOpt func(int) Option[V]) {
+		raw := q.Get(name)
+		if raw == "" {
+			return
 		}
-	}
-
-	if v := q.Get("max_key_size"); v != "" {
-		vv, e := strconv.Atoi(v)
+		n, e := strconv.Atoi(raw)
 		if e != nil {
-			errs = append(errs, fmt.Errorf("max_key_size query param %s: %w", v, e))
-		} else {
-			opts = append(opts, o.MaxKeySize(vv))
+			errs = append(errs, fmt.Errorf("%s query param %s: %w", name, raw, e))
+			return
 		}
+		opts = append(opts, makeOpt(n))
 	}
-
-	if v := q.Get("max_keys"); v != "" {
-		vv, e := strconv.Atoi(v)
-		if e != nil {
-			errs = append(errs, fmt.Errorf("max_keys query param %s: %w", v, e))
-		} else {
-			opts = append(opts, o.MaxKeys(vv))
-		}
-	}
+	intOption("max_val_size", o.MaxValSize)
+	intOption("max_key_size", o.MaxKeySize)
+	intOption("max_keys", o.MaxKeys)
 
 	if v := q.Get("max_cache_size"); v != "" {
 		vv, e := strconv.ParseInt(v, 10, 64)
@@ -115,27 +117,53 @@ func redisOptionsFromURL(u *url.URL) (*redis.Options, error) {
 
 	db, err := strconv.Atoi(query.Get("db"))
 	if err != nil {
-		return nil, fmt.Errorf("db from %s: %w", u, err)
+		return nil, uriError("db from", u.String(), err)
+	}
+
+	var errs []error
+	timeout := func(name string) time.Duration {
+		raw := query.Get(name)
+		if raw == "" {
+			return 0
+		}
+		d, e := time.ParseDuration(raw)
+		if e != nil {
+			errs = append(errs, fmt.Errorf("%s query param %s: %w", name, raw, e))
+		}
+		return d
 	}
 
 	res := &redis.Options{
-		Addr:     u.Hostname() + ":" + u.Port(),
-		DB:       db,
-		Password: query.Get("password"),
-		Network:  query.Get("network"),
+		Addr:         net.JoinHostPort(u.Hostname(), u.Port()),
+		DB:           db,
+		Password:     query.Get("password"),
+		Network:      query.Get("network"),
+		DialTimeout:  timeout("dial_timeout"),
+		ReadTimeout:  timeout("read_timeout"),
+		WriteTimeout: timeout("write_timeout"),
 	}
-
-	if dialTimeout, err := time.ParseDuration(query.Get("dial_timeout")); err == nil {
-		res.DialTimeout = dialTimeout
-	}
-
-	if readTimeout, err := time.ParseDuration(query.Get("read_timeout")); err == nil {
-		res.ReadTimeout = readTimeout
-	}
-
-	if writeTimeout, err := time.ParseDuration(query.Get("write_timeout")); err == nil {
-		res.WriteTimeout = writeTimeout
+	if err := errors.Join(errs...); err != nil {
+		return nil, uriError("redis options from", u.String(), err)
 	}
 
 	return res, nil
+}
+
+// uriError says what failed for which uri. If the uri can have the redis password in it, it is not in the text,
+// and neither is an error that can quote a part of it.
+func uriError(action, uri string, err error) error {
+	if !canHavePassword(uri) {
+		return fmt.Errorf("%s %s: %w", action, uri, err)
+	}
+	var urlErr *url.Error
+	var escapeErr url.EscapeError
+	if errors.As(err, &urlErr) || errors.As(err, &escapeErr) || canHavePassword(err.Error()) || strings.Contains(err.Error(), "://") {
+		return fmt.Errorf("%s [hidden uri]: invalid uri", action)
+	}
+	return fmt.Errorf("%s [hidden uri]: %w", action, err)
+}
+
+// canHavePassword looks for the name of the password parameter and for the end of a password before the host
+func canHavePassword(text string) bool {
+	return strings.Contains(strings.ToLower(text), "password") || strings.Contains(text, "@")
 }

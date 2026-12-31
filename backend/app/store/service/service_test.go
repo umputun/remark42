@@ -1460,6 +1460,16 @@ func TestService_Counts(t *testing.T) {
 		{URL: "https://radio-t.com/2", Count: 1},
 		{URL: "blah", Count: 0},
 	}, res)
+
+	svc.Engine = &engine.InterfaceMock{CountFunc: func(req engine.FindRequest) (int, error) {
+		if req.Locator.URL == "https://radio-t.com" {
+			return 0, errors.New("store is down")
+		}
+		return b.Count(req)
+	}}
+	res, err = svc.Counts("radio-t", []string{"https://radio-t.com", "https://radio-t.com/2"})
+	assert.EqualError(t, err, "can't count comments of https://radio-t.com: store is down")
+	assert.Equal(t, []store.PostInfo{{URL: "https://radio-t.com/2", Count: 1}}, res)
 }
 
 func TestService_IsAdmin(t *testing.T) {

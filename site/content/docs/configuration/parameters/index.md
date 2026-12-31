@@ -271,7 +271,7 @@ Caveats:
 
 ## Running several instances
 
-Several Remark42 processes can serve the same sites when they share an `rpc` store and the `redis_pub_sub` cache: configure every process with the same `SECRET`, `STORE_TYPE=rpc`, `STORE_RPC_API`, `CACHE_TYPE=redis_pub_sub` and `CACHE_REDIS_ADDR`. Each process keeps its own cache, and Redis tells the others which cached values to drop. Redis does not keep these messages, so a process that is disconnected from Redis while another one writes keeps serving the values it held until they are evicted.
+Several Remark42 processes can serve the same sites when they share an `rpc` store and the `redis_pub_sub` cache: configure every process with the same `SECRET`, `STORE_TYPE=rpc`, `STORE_RPC_API`, `CACHE_TYPE=redis_pub_sub` and `CACHE_REDIS_ADDR`. Each process keeps its own cache, and Redis tells the others which cached values to drop. Redis does not keep these messages, so a process that is disconnected from Redis while another one writes can serve outdated values until it reconnects and clears its cache, for five minutes at most.
 
 By default each process stores pictures and avatars on its own disk. For shared pictures, set `IMAGE_TYPE=rpc` with `IMAGE_RPC_API` pointing at the shared image service, or use `IMAGE_TYPE=fs` and place `IMAGE_FS_PATH` and `IMAGE_FS_STAGING` on a shared volume. For shared avatars, use `AVATAR_TYPE=fs` with a shared `AVATAR_FS_PATH`, or set `AVATAR_TYPE=uri` with a MongoDB connection string in `AVATAR_URI`, naming the database in its `ava_db` parameter (`test` when left out), for example `mongodb://mongo:27017/?ava_db=remark42`. Each process still needs its own `BACKUP_PATH`: processes writing their automatic backups to one directory overwrite each other's files.
 

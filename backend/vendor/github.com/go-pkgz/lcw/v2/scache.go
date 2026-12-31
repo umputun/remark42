@@ -13,13 +13,15 @@ type Scache[V any] struct {
 	lc LoadingCache[V]
 
 	mu    sync.Mutex
-	loads map[*scacheLoad]struct{} // loads in progress, for Flush to mark
+	loads map[*scacheLoad]struct{} // loads in progress, for a Flush or a bus event to mark
 }
 
-// scacheLoad is a load in progress; flushed is set by a Flush matching its key while the load runs
+// scacheLoad is a load in progress; flushed is set by a Flush matching its key while the load runs, and stale by
+// a bus event that arrives meanwhile for its key, or that says that others may have been missed
 type scacheLoad struct {
 	key     string
 	flushed bool
+	stale   bool
 }
 
 // NewScache creates Scache on top of LoadingCache.
@@ -28,20 +30,21 @@ type scacheLoad struct {
 func NewScache[V any](lc LoadingCache[V]) *Scache[V] {
 	res := &Scache[V]{lc: lc, loads: map[*scacheLoad]struct{}{}}
 	if fp, ok := lc.(flushPublisher); ok {
-		fp.setFlushHandler(res.onFlushEvent)
+		fp.setFlushHandler(res.onBusEvent)
 	}
 	return res
 }
 
 // flushPublisher is a cache that passes a Flush to the other instances on its event bus
 type flushPublisher interface {
-	setFlushHandler(fn func(event string))
+	setFlushHandler(fn func(id, key string) bool)
 	publishFlush(event string)
+	dropStale(keys ...string)
 }
 
 // Get retrieves a key from underlying backend.
-// A value loaded while a Flush matching its key ran may have been read before the change the Flush is for,
-// so it is returned to this caller and removed from the cache instead of being kept until the next Flush.
+// A value may be old if, during its load, a Flush matching its key ran, or the event bus delivered an event for its
+// key or reconnected. It is returned to this caller and removed from the cache.
 func (m *Scache[V]) Get(key Key, fn func() (V, error)) (data V, err error) {
 	keyStr := key.String()
 	var ld *scacheLoad
@@ -60,7 +63,9 @@ func (m *Scache[V]) startLoad(key string) *scacheLoad {
 	return ld
 }
 
-// endLoad forgets a load once the backend has stored its value, and removes the value if a Flush marked it.
+// endLoad forgets a load once the backend has stored its value, and removes the value if it may be old. Only the
+// removal for a Flush is published: the other instances received a single-key event too, and a reconnect says nothing
+// about their copies.
 // ld is nil when the value came from the cache or from another caller's load.
 func (m *Scache[V]) endLoad(ld *scacheLoad) {
 	if ld == nil {
@@ -68,10 +73,12 @@ func (m *Scache[V]) endLoad(ld *scacheLoad) {
 	}
 	m.mu.Lock()
 	delete(m.loads, ld)
-	flushed := ld.flushed
+	flushed, stale := ld.flushed, ld.stale
 	m.mu.Unlock()
 	if flushed {
 		m.lc.Delete(ld.key)
+	} else if stale {
+		m.lc.(flushPublisher).dropStale(ld.key)
 	}
 }
 
@@ -102,6 +109,28 @@ func (m *Scache[V]) Flush(req FlusherRequest) {
 
 // flushScoped is the id of a Flush event for the keys of some scopes, the id is empty for a whole partition
 const flushScoped = "scoped"
+
+// onBusEvent handles an event from another instance and reports whether the cache is done with it: the cache itself
+// removes the key of an event for a single key. An event with no id and no key means that others may have been
+// missed, and removes all entries.
+func (m *Scache[V]) onBusEvent(id, key string) bool {
+	if strings.HasPrefix(key, flushPrefix) {
+		m.onFlushEvent(key)
+		return true
+	}
+	missed := id == "" && key == ""
+	m.mu.Lock()
+	for ld := range m.loads {
+		if missed || ld.key == key {
+			ld.stale = true
+		}
+	}
+	m.mu.Unlock()
+	if missed {
+		m.lc.(flushPublisher).dropStale(m.lc.Keys()...)
+	}
+	return missed
+}
 
 // onFlushEvent applies a Flush made by another instance, from the event its Flush published
 func (m *Scache[V]) onFlushEvent(event string) {
