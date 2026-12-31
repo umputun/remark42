@@ -31,6 +31,11 @@ func TestTitle_GetTitle(t *testing.T) {
 		{`<html><body> 2222</body></html>`, false, ""},
 		{`<html><head><title></title></head><body> 2222</body></html>`, false, ""},
 		{`<html><head><title></title><title>second</title></head><body> 2222</body></html>`, true, "second"},
+		{`<html><head><TITLE lang="en">a &amp; <b>b</b></TITLE></head></html>`, true, "a & <b>b</b>"},
+		{`<html><!-- <title>a</title> --><script>"<title>b</title>"</script><title>c</title></html>`, true, "c"},
+		{`<html><head><script src="a.js"></script><noscript><style>p {}</style></noscript><title>blah 123</title></head></html>`, true, "blah 123"},
+		{`<html><body><svg><title/><path/></svg> 2222</body></html>`, false, ""},
+		{`<html><body><svg><title/></svg><title>blah 123</title></body></html>`, true, "blah 123"},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("a", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("ы", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("ы", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen-1) + " bbb</title></html>", true, strings.Repeat("a", teMaxTitleLen-1)},
@@ -45,6 +50,28 @@ func TestTitle_GetTitle(t *testing.T) {
 			assert.Equal(t, tt.title, title)
 		})
 	}
+}
+
+func TestTitle_GetTitleBuildsNoTree(t *testing.T) {
+	ex := NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{})
+	defer ex.Close()
+	const paragraphs = 1000
+	page := "<html><body>" + strings.Repeat("<p>some text</p>\n", paragraphs) + "</body></html>"
+	allocs := testing.AllocsPerRun(10, func() {
+		_, ok := ex.getTitle(strings.NewReader(page))
+		assert.False(t, ok)
+	})
+	assert.Less(t, allocs, 2.0*paragraphs, "a tree takes several allocations for each paragraph")
+}
+
+func TestTitle_GetTitleStopsAtTitle(t *testing.T) {
+	ex := NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{})
+	defer ex.Close()
+	page := strings.NewReader("<html><title>blah 123</title><body>" + strings.Repeat("<p>some text</p>\n", 10000) + "</body></html>")
+	title, ok := ex.getTitle(page)
+	assert.True(t, ok)
+	assert.Equal(t, "blah 123", title)
+	assert.Greater(t, page.Len(), 150000, "the rest of the page is left unread")
 }
 
 func TestTitle_Get(t *testing.T) {

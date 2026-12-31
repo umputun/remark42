@@ -173,18 +173,21 @@ func (t *TitleExtractor) Close() error {
 	return t.cache.Close()
 }
 
-// get title from body reader, the first non-empty <title> in document order
+// get title from body reader, the first non-empty <title> in document order. The page is read token by token,
+// without building a tree of it, up to the title
 func (t *TitleExtractor) getTitle(r io.Reader) (string, bool) {
-	doc, err := html.Parse(r)
-	if err != nil {
-		log.Printf("[WARN] can't get header, %+v", err)
-		return "", false
-	}
-	for n := range doc.Descendants() {
-		if n.Type != html.ElementNode || n.Data != "title" || n.FirstChild == nil { // empty <title></title> is no title
+	z := html.NewTokenizer(r)
+	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+		if tt == html.SelfClosingTagToken {
+			z.NextIsNotRawText() // <title/> in an inline svg has no content, and what follows it is not its text
+		}
+		if tt != html.StartTagToken {
 			continue
 		}
-		title := n.FirstChild.Data
+		if name, _ := z.TagName(); string(name) != "title" || z.Next() != html.TextToken { // empty <title></title> is no title
+			continue
+		}
+		title := string(z.Text())
 		title = strings.Join(strings.Fields(title), " ") // a line break in the title is a space, as in a browser
 		// cut the title to teMaxTitleLen runes, and copy it so it doesn't keep the whole page text in memory
 		runes := 0
