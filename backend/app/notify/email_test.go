@@ -316,8 +316,8 @@ func TestEmail_UnsubscribeLinkPerRecipient(t *testing.T) {
 		s.Close()
 		require.Len(t, dest.Get(), 1)
 		req := dest.Get()[0]
-		assert.Equal(t, []string{"pair@example.org", "u3@example.org", "u4@example.org"}, req.Emails,
-			"one message per address, none to u5 who wrote the reply")
+		assert.Equal(t, []string{"u4@example.org", "u3@example.org", "pair@example.org"}, req.Emails,
+			"one message per address, in the order of the thread, none to u5 who wrote the reply")
 
 		email, err := NewEmail(EmailParams{MsgTemplatePath: "testdata/msg.html.tmpl",
 			UnsubscribeURL: "https://example.org/email/unsubscribe.html"}, ntf.SMTPParams{})

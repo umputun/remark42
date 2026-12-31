@@ -4,8 +4,6 @@ package notify
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -254,25 +252,28 @@ func (s *Service) prepare(req Request) Request {
 // user each address belongs to. It walks the comments up once, and reads the details of each author once.
 // Targets are not added to the returned lists in case the original message
 // is from the same user as the notification receiver.
-// Results are sorted and deduplicated; a target shared by several users belongs to the one nearest to notifyComment.
+// Results are deduplicated and go up the thread from notifyComment; a target shared by several users belongs to the
+// one nearest to it.
 func (s *Service) getNotificationTargets(req Request, notifyComment store.Comment) (emails []string,
 	emailUsers map[string]string, telegrams []string) {
-	emailUsers, telegramUsers, read := map[string]string{}, map[string]string{}, map[string]bool{}
-	add := func(targets map[string]string, userID string, get getUserDetail) {
+	emailUsers = map[string]string{}
+	read, telegramUsers := map[string]bool{}, map[string]string{}
+	add := func(targets map[string]string, list *[]string, userID string, get getUserDetail) {
 		detail, err := get(req.Comment.Locator.SiteID, userID)
 		if err != nil {
 			log.Printf("[WARN] can't read notification detail for %s, %v", userID, err)
 		}
 		if _, seen := targets[detail]; detail != "" && !seen {
 			targets[detail] = userID
+			*list = append(*list, detail)
 		}
 	}
 	for c := notifyComment; ; {
 		// add the user's target only if the user is not the one who wrote the original comment
 		if c.User.ID != req.Comment.User.ID && !read[c.User.ID] {
 			read[c.User.ID] = true
-			add(emailUsers, c.User.ID, s.dataService.GetUserEmail)
-			add(telegramUsers, c.User.ID, s.dataService.GetUserTelegram)
+			add(emailUsers, &emails, c.User.ID, s.dataService.GetUserEmail)
+			add(telegramUsers, &telegrams, c.User.ID, s.dataService.GetUserTelegram)
 		}
 		if c.ParentID == "" {
 			break
@@ -283,7 +284,7 @@ func (s *Service) getNotificationTargets(req Request, notifyComment store.Commen
 		}
 		c = p
 	}
-	return slices.Sorted(maps.Keys(emailUsers)), emailUsers, slices.Sorted(maps.Keys(telegramUsers))
+	return emails, emailUsers, telegrams
 }
 
 // SubmitVerification to internal channel if not busy, drop if can't send
