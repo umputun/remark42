@@ -577,16 +577,21 @@ func (s *DataStore) checkHold(locator store.Locator, commentID string) {
 	}
 }
 
-// Counts returns postID+count list for given comments
+// Counts returns postID+count list for given comments. It leaves out the posts it can't count and returns
+// the last error along with the rest of the list
 func (s *DataStore) Counts(siteID string, postIDs []string) ([]store.PostInfo, error) {
 	res := []store.PostInfo{}
+	var lastErr error
 	for _, p := range postIDs {
 		req := engine.FindRequest{Locator: store.Locator{SiteID: siteID, URL: p}}
-		if c, err := s.Engine.Count(req); err == nil {
-			res = append(res, store.PostInfo{URL: p, Count: c})
+		c, err := s.Engine.Count(req)
+		if err != nil {
+			lastErr = fmt.Errorf("can't count comments of %s: %w", p, err)
+			continue
 		}
+		res = append(res, store.PostInfo{URL: p, Count: c})
 	}
-	return res, nil
+	return res, lastErr
 }
 
 // CommentSizeLimit returns how many characters a comment can have: MaxCommentSize, or the default for zero and less
