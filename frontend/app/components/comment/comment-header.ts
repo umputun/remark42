@@ -1,6 +1,7 @@
 // The header of a comment: its author, the time it was written, its status and its score.
 
 import { classes, element, placeChildren, setAttributes, SVG_NS, svgElement } from '../../common/dom.ts';
+import { commentNode } from '../../common/comment-node.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { defineMessages, intl } from '../../common/intl.ts';
 import { optionalPart } from '../../common/optional-part.ts';
@@ -84,7 +85,7 @@ export function commentHeader(initial: CommentProps, onToggleVerify: () => void)
   }
 
   function scrollToParent(evt: Event) {
-    const parentNode = document.getElementById(`${COMMENT_NODE_CLASSNAME_PREFIX}${props.data.pid}`);
+    const parentNode = commentNode(`${COMMENT_NODE_CLASSNAME_PREFIX}${props.data.pid}`);
     evt.preventDefault();
     if (!parentNode) {
       return;

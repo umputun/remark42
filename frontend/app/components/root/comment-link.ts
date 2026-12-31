@@ -2,6 +2,7 @@
 // around the comment, loads the thread as far as the comment, scrolls to it and highlights it.
 
 import { getComment } from '../../common/api.ts';
+import { commentNode } from '../../common/comment-node.ts';
 import { COMMENT_NODE_CLASSNAME_PREFIX } from '../../common/constants.config.ts';
 import { loadMoreComments, threadSettled } from '../../state/comments.ts';
 import { state } from '../../state/state.ts';
@@ -76,7 +77,7 @@ export function commentLinks(threads: Threads) {
 
 /** scrolls to a comment that is on the page, and says whether it was */
 function scrollIfDrawn(hash: string, linked: string): boolean {
-  if (!document.getElementById(hash.slice(1))) {
+  if (!commentNode(hash.slice(1))) {
     return false;
   }
   // drawn, so nothing around it is folded, but the comment itself can be, with its text hidden
@@ -88,7 +89,7 @@ function scrollIfDrawn(hash: string, linked: string): boolean {
 function scrollTo(hash: string) {
   // the hash comes from the embedding page and the answer goes back to it, so it is looked up
   // as the comment id it stands for and never as a selector, which could match anything in here
-  const comment = document.getElementById(hash.slice(1));
+  const comment = commentNode(hash.slice(1));
   if (!comment) {
     return;
   }
