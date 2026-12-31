@@ -54,7 +54,7 @@ func (m *mockPremoderationStore) User(_, _ string, limit, skip int, _ store.User
 	return m.userComments[skip:min(skip+limit, len(m.userComments))], nil
 }
 
-func (m *mockPremoderationStore) ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (
+func (m *mockPremoderationStore) ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool, _ ...string) (
 	comment store.Comment, released []store.Comment, err error) {
 	m.approveLocator = locator
 	m.approveID = id

@@ -3,6 +3,7 @@ package api
 import (
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 
 	"github.com/umputun/remark42/backend/app/notify"
+	"github.com/umputun/remark42/backend/app/rest/proxy"
 	"github.com/umputun/remark42/backend/app/store"
 	adminstore "github.com/umputun/remark42/backend/app/store/admin"
 	"github.com/umputun/remark42/backend/app/store/engine"
@@ -1214,6 +1216,67 @@ func TestAdmin_ApproveComments(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &res))
 	assert.Equal(t, id1, res.ID)
 	assert.True(t, res.Approved)
+}
+
+func TestAdmin_ApproveCommentTextShown(t *testing.T) {
+	ts, srv := startupT(t, withPremoderation(t, "all"), func(srv *Rest) {
+		srv.ImageProxy = &proxy.Image{RoutePath: "/api/v1/img", RemarkURL: srv.RemarkURL, ImageService: srv.ImageService,
+			Secret: "test secret", Transport: http.DefaultTransport}
+		srv.DataService.ImageURLSigner = srv.ImageProxy
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah"}
+	picture := srv.RemarkURL + "/api/v1/img?src=" + base64.URLEncoding.EncodeToString([]byte("http://pics.example.com/1.png"))
+	stored := `<p>text <img src="` + picture + `" alt="1"/> <a href="https://example.com">link</a></p>`
+	body := func(text string) string {
+		b, err := json.Marshal(map[string]string{"text": text})
+		require.NoError(t, err)
+		return string(b)
+	}
+
+	tbl := []struct {
+		name     string
+		body     func(shown string) string
+		approved string
+		code     int
+		held     bool
+	}{
+		{"text as shown", body, "1", http.StatusOK, false},
+		{"another text", func(string) string { return body("<p>another</p>") }, "1", http.StatusConflict, true},
+		{"empty text", func(string) string { return body("") }, "1", http.StatusConflict, true},
+		{"rejection with another text", func(string) string { return body("<p>another</p>") }, "0", http.StatusOK, true},
+		{"no body", func(string) string { return "" }, "1", http.StatusOK, false},
+		{"no text", func(string) string { return "{}" }, "1", http.StatusOK, false},
+		{"text over the limit of other requests", func(shown string) string {
+			return strings.Repeat(" ", hardBodyLimit) + body(shown)
+		}, "1", http.StatusOK, false},
+		{"body over the limit", func(shown string) string {
+			return strings.Repeat(" ", approveBodyLimit) + body(shown)
+		}, "1", http.StatusBadRequest, true},
+	}
+	for i, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			id := fmt.Sprintf("comment-%d", i)
+			_, err := srv.DataService.Engine.Create(store.Comment{ID: id, Text: stored, Locator: locator,
+				PendingApproval: tt.approved == "1", Timestamp: time.Now(), User: store.User{ID: "user1", Name: "user1 name"}})
+			require.NoError(t, err)
+			shown, err := srv.DataService.Get(locator, id, store.User{Admin: true})
+			require.NoError(t, err)
+			require.NotEqual(t, stored, shown.Text, "a read signs the picture")
+
+			req, err := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/admin/comment/"+id+"/approve?site=remark42&url="+
+				locator.URL+"&approved="+tt.approved, strings.NewReader(tt.body(shown.Text)))
+			require.NoError(t, err)
+			req.Header.Set("X-JWT", adminUmputunToken)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, tt.code, resp.StatusCode)
+
+			comment, err := srv.DataService.Get(locator, id, store.User{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.held, comment.PendingApproval)
+		})
+	}
 }
 
 // with premoderation off nothing can be held, so approving or disapproving is rejected and leaves
