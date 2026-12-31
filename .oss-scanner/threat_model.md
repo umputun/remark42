@@ -49,3 +49,5 @@ A report should name the attacker position (anonymous, commenter, admin of anoth
 - The `--auth.dev` provider, which exists for local development.
 - Missing hardening headers or cookie flags without a working attack.
 - Behavior controlled entirely by the operator's own configuration.
+- Measurements of the widget's height, scrolling or response time that tell the page around it a single fact about the visitor. A way to read text, an address, a session or an account is still wanted.
+- Problems that need a malicious admin of a site they already run. With the RPC admin store, an admin acting on another site is still wanted.
