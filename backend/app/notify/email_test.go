@@ -339,6 +339,37 @@ func TestEmail_UnsubscribeLinkPerRecipient(t *testing.T) {
 	})
 }
 
+func TestEmail_ReplyNamesRecipient(t *testing.T) {
+	email, err := NewEmail(EmailParams{AdminEmails: []string{"admin@example.org"}}, ntf.SMTPParams{})
+	require.NoError(t, err)
+	email.TokenGenFn = func(string, string, string) (string, error) { return "token", nil }
+	req := Request{
+		Comment:    store.Comment{ID: "c", ParentID: "p", User: store.User{ID: "u3", Name: "replier"}},
+		parent:     store.Comment{ID: "p", User: store.User{ID: "u2", Name: "parent author"}},
+		emailUsers: map[string]string{"u1@example.org": "u1", "u2@example.org": "u2"},
+	}
+
+	tbl := []struct {
+		name, address string
+		forAdmin      bool
+		own           bool
+	}{
+		{"parent author", "u2@example.org", false, true},
+		{"author further up the thread", "u1@example.org", false, false},
+		{"address of the parent author, as no user is known for it", "other@example.org", false, true},
+		{"admin", "u2@example.org", true, false},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			msg, err := email.buildMessageFromRequest(req, tt.address, tt.forAdmin)
+			require.NoError(t, err)
+			assert.Equal(t, !tt.forAdmin, strings.Contains(msg.body, "New reply from replier"))
+			assert.Equal(t, tt.own, strings.Contains(msg.body, "on your comment"))
+			assert.Equal(t, tt.own, strings.Contains(msg.body, "for parent author"))
+		})
+	}
+}
+
 func TestEmail_CommentTextSanitizedForEmail(t *testing.T) {
 	// comment HTML reaching the email path is sanitized by the store-level UGC policy,
 	// which permits <a> and <img>. The email must drop both so a comment can't inject
