@@ -159,7 +159,7 @@ func (s *DataStore) imageIDsFn(comment store.Comment) func() []string {
 // use on any page, so deleting the comment or its author must leave those alone
 func (s *DataStore) ownPictures(userID, commentHTML string) []string {
 	res := []string{}
-	for _, id := range s.ImageService.ExtractPictures(commentHTML) {
+	for _, id := range s.ImageService.ExtractUploads(commentHTML) {
 		if strings.HasPrefix(id, userID+"/") {
 			res = append(res, id)
 		}
@@ -177,7 +177,7 @@ func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, auth
 	if s.ImageService == nil {
 		return
 	}
-	keep := s.ImageService.ExtractPictures(newHTML)
+	keep := s.ImageService.ExtractUploads(newHTML)
 	removed := []string{}
 	for _, id := range s.ownPictures(authorID, oldHTML) {
 		if !slices.Contains(keep, id) && !slices.Contains(removed, id) {
@@ -195,7 +195,7 @@ func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, auth
 	}
 	// the comment's stored text counts as well: another edit of it may have been stored in the meantime
 	for _, c := range comments {
-		keep = append(keep, s.ImageService.ExtractPictures(c.Text)...)
+		keep = append(keep, s.ImageService.ExtractUploads(c.Text)...)
 	}
 	shown := func(id string) bool { return slices.Contains(keep, id) }
 	if removed = slices.DeleteFunc(removed, shown); len(removed) == 0 {
@@ -203,7 +203,7 @@ func (s *DataStore) deleteRemovedPictures(locator store.Locator, commentID, auth
 	}
 
 	err = s.eachUserComment(locator.SiteID, authorID, func(c store.Comment) {
-		keep = append(keep, s.ImageService.ExtractPictures(c.Text)...)
+		keep = append(keep, s.ImageService.ExtractUploads(c.Text)...)
 	})
 	if err != nil {
 		log.Printf("[WARN] can't get comments of user %s for image cleanup of comment %s, %v", authorID, commentID, err)
@@ -271,7 +271,7 @@ func (s *DataStore) userPictures(siteID, userID string) []string {
 		}
 		for _, c := range comments {
 			if c.User.ID != userID {
-				for _, id := range s.ImageService.ExtractPictures(c.Text) {
+				for _, id := range s.ImageService.ExtractUploads(c.Text) {
 					skipIDs[id] = true
 				}
 			}

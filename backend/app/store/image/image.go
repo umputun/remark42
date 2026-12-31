@@ -18,6 +18,7 @@ import (
 	"maps"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -303,14 +304,21 @@ func (s *Service) nextSubmit() (req submitReq, ok bool) {
 
 // ExtractPictures gets list of images from the doc html and convert from urls to ids, i.e. user/pic.png
 func (s *Service) ExtractPictures(commentHTML string) (ids []string) {
-	return s.extractImageIDs(commentHTML, true)
+	return extractImageIDs(commentHTML, func(src string) []string { return s.srcImageIDs(src, true) })
 }
 
 // ExtractNonProxiedPictures gets list of non-proxied images from the doc html and convert from urls to ids, i.e. user/pic.png
 // This method is used in image check on post preview and load, as proxied images have lazy loading
 // and wouldn't be present on disk but still valid as they will be loaded the first time someone requests them.
 func (s *Service) ExtractNonProxiedPictures(commentHTML string) (ids []string) {
-	return s.extractImageIDs(commentHTML, false)
+	return extractImageIDs(commentHTML, func(src string) []string { return s.srcImageIDs(src, false) })
+}
+
+// ExtractUploads gets the ids of the uploads the doc html shows, under any address remark42 had when the comment was
+// posted: the id alone tells an upload after REMARK_URL has changed. It is for removing uploads and keeping the ones still
+// shown, and not for checking a posted comment, where an upload of another remark42 is a picture like any other
+func (s *Service) ExtractUploads(commentHTML string) (ids []string) {
+	return extractImageIDs(commentHTML, s.uploadIDs)
 }
 
 // Cleanup runs periodic cleanup with 1.5*ServiceParams.EditDuration. Before each run it commits again the images whose
@@ -477,7 +485,7 @@ func SafeIDSegment(seg string) bool {
 }
 
 // returns list of image IDs from the comment html, including proxied images if includeProxied is true
-func (s *Service) extractImageIDs(commentHTML string, includeProxied bool) (ids []string) {
+func extractImageIDs(commentHTML string, srcIDs func(src string) []string) (ids []string) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(commentHTML))
 	if err != nil {
 		log.Printf("[ERROR] can't parse commentHTML to parse images: %q, error: %v", commentHTML, err)
@@ -485,7 +493,7 @@ func (s *Service) extractImageIDs(commentHTML string, includeProxied bool) (ids 
 	}
 	doc.Find("img").Each(func(_ int, sl *goquery.Selection) {
 		if im, ok := sl.Attr("src"); ok {
-			ids = append(ids, s.srcImageIDs(im, includeProxied)...)
+			ids = append(ids, srcIDs(im)...)
 		}
 	})
 
@@ -510,6 +518,24 @@ func (s *Service) srcImageIDs(src string, includeProxied bool) (ids []string) {
 		}
 	}
 	return ids
+}
+
+// reUploadPath matches the end of the address of an upload, the same under any host and base path
+var reUploadPath = regexp.MustCompile(`/api/v1/picture/([^/?#]+)/([^/?#]+)(?:[?#].*)?$`)
+
+// uploadIDs returns the ID of the upload an img src points to, directly or through the image proxy, which an edit
+// puts in front of an address remark42 no longer has
+func (s *Service) uploadIDs(src string) []string {
+	addrs := []string{src}
+	if img, ok := decodeProxied(src); ok {
+		addrs = append(addrs, img.URL)
+	}
+	for _, addr := range addrs {
+		if m := reUploadPath.FindStringSubmatch(addr); len(m) == 3 && SafeIDSegment(m[1]) && SafeIDSegment(m[2]) {
+			return []string{m[1] + "/" + m[2]}
+		}
+	}
+	return s.srcImageIDs(src, false)
 }
 
 // guid makes a picture id from 128 random bits, hex-encoded. The id is all that protects a picture

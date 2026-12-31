@@ -227,6 +227,44 @@ func TestService_PicturesUsedOnAnotherPage(t *testing.T) {
 	}
 }
 
+// a comment keeps the address its pictures had when it was posted, whatever REMARK_URL is now
+func TestService_PicturesUnderFormerAddress(t *testing.T) {
+	pageA := store.Locator{URL: "https://radio-t.com/a", SiteID: "radio-t"}
+	pageB := store.Locator{URL: "https://radio-t.com/b", SiteID: "radio-t"}
+	pic := func(addr, id string) string { return `<img src="` + addr + `/api/v1/picture/user1/` + id + `"/>` }
+	const present, former = "https://remark42.example.com", "http://old.example.org/comments"
+	prep := func(t *testing.T) (*DataStore, *image.StoreMock) {
+		now, user1 := time.Now(), store.User{ID: "user1"}
+		return pictureStore(t, prepStoreEngine(t), time.Hour,
+			store.Comment{ID: "edited", Text: pic(former, "own.png") + pic(present, "same-page.png") + pic(present, "other-page.png") +
+				pic(present, "other-user.png"), Locator: pageA, User: user1, Timestamp: now},
+			store.Comment{ID: "same page", Text: pic(former, "same-page.png"), Locator: pageA, User: user1, Timestamp: now.Add(1)},
+			store.Comment{ID: "other page", Text: pic(former, "other-page.png"), Locator: pageB, User: user1, Timestamp: now.Add(2)},
+			store.Comment{ID: "other user", Text: pic(former, "other-user.png"), Locator: pageA, User: store.User{ID: "user2"},
+				Timestamp: now.Add(3)})
+	}
+
+	t.Run("comment deleted", func(t *testing.T) {
+		b, mockStore := prep(t)
+		require.NoError(t, b.Delete(pageA, "edited", store.SoftDelete))
+		assert.Equal(t, []string{"user1/own.png"}, deletedImages(mockStore), "other comments still show the rest")
+	})
+
+	t.Run("pictures edited out", func(t *testing.T) {
+		b, mockStore := prep(t)
+		_, err := b.EditComment(pageA, "edited", EditRequest{Text: "no pictures"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"user1/own.png"}, deletedImages(mockStore), "other comments still show the rest")
+	})
+
+	t.Run("user deleted", func(t *testing.T) {
+		b, mockStore := prep(t)
+		require.NoError(t, b.DeleteUser("radio-t", "user1", store.HardDelete))
+		assert.ElementsMatch(t, []string{"user1/own.png", "user1/same-page.png", "user1/other-page.png"}, deletedImages(mockStore),
+			"another user still shows other-user.png")
+	})
+}
+
 // a comment held for approval keeps the pictures it shows like any other comment of the author, and the author's
 // deletion takes the pictures of held comments with the rest
 func TestService_PicturesOfHeldComments(t *testing.T) {

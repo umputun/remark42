@@ -119,6 +119,33 @@ func TestService_ExtractPictures(t *testing.T) {
 	assert.Equal(t, []string{"user1/pic1.png"}, svc.ExtractNonProxiedPictures(html))
 }
 
+func TestService_ExtractUploads(t *testing.T) {
+	svc := Service{ImageAPI: "https://remark42.example.com/api/v1/picture/", ProxyAPI: "https://remark42.example.com/api/v1/img"}
+	proxied := func(addr string) string {
+		return "https://remark42.example.com/api/v1/img?src=" + base64.URLEncoding.EncodeToString([]byte(addr))
+	}
+	tbl := []struct {
+		name, src string
+		ids       []string
+	}{
+		{"present address", "https://remark42.example.com/api/v1/picture/user1/pic.png", []string{"user1/pic.png"}},
+		{"another scheme", "http://remark42.example.com/api/v1/picture/user1/pic.png", []string{"user1/pic.png"}},
+		{"another host", "https://old.example.org:8080/api/v1/picture/user1/pic.png", []string{"user1/pic.png"}},
+		{"another base path", "https://example.org/comments/api/v1/picture/user1/pic.png", []string{"user1/pic.png"}},
+		{"with a query", "https://old.example.org/api/v1/picture/user1/pic.png?v=1", []string{"user1/pic.png"}},
+		{"through the proxy", proxied("http://old.example.org/api/v1/picture/user1/pic.png"), []string{"user1/pic.png"}},
+		{"external picture through the proxy", proxied("http://example.org/pic.png"), nil},
+		{"external picture", "https://example.org/user1/pic.png", nil},
+		{"longer path", "https://old.example.org/api/v1/picture/user1/more/pic.png", nil},
+		{"unsafe id", "https://old.example.org/api/v1/picture/../pic.png", nil},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.ids, svc.ExtractUploads(`<p><img src="`+tt.src+`"/></p>`))
+		})
+	}
+}
+
 func TestSafeIDSegment(t *testing.T) {
 	tbl := []struct {
 		seg  string
