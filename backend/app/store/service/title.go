@@ -177,28 +177,112 @@ func (t *TitleExtractor) Close() error {
 // without building a tree of it, up to the title
 func (t *TitleExtractor) getTitle(r io.Reader) (string, bool) {
 	z := html.NewTokenizer(r)
-	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
-		if tt == html.SelfClosingTagToken {
-			z.NextIsNotRawText() // <title/> in an inline svg has no content, and what follows it is not its text
-		}
-		if tt != html.StartTagToken {
+	foreign := foreignContent{count: map[string]int{}}
+	var title strings.Builder
+	inTitle := false
+	for {
+		z.AllowCDATA(len(foreign.open) > 0)
+		tt := z.Next()
+		if inTitle && tt == html.TextToken { // the text of a title in an inline svg can come in several tokens
+			title.Write(z.Text())
 			continue
 		}
-		if name, _ := z.TagName(); string(name) != "title" || z.Next() != html.TextToken { // empty <title></title> is no title
-			continue
+		if title.Len() > 0 {
+			return trimTitle(title.String()), true
 		}
-		title := string(z.Text())
-		title = strings.Join(strings.Fields(title), " ") // a line break in the title is a space, as in a browser
-		// cut the title to teMaxTitleLen runes, and copy it so it doesn't keep the whole page text in memory
-		runes := 0
-		for i := range title {
-			if runes == teMaxTitleLen {
-				title = strings.TrimSpace(title[:i])
-				break
+		inTitle = false // empty <title></title> is no title
+
+		switch tt {
+		case html.ErrorToken:
+			return "", false
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, _ := z.TagName()
+			hasContent := tt == html.StartTagToken
+			if foreign.start(name, hasContent) {
+				z.NextIsNotRawText()
+			} else {
+				hasContent = true // the slash of <title/> and <script/> has no meaning in HTML
 			}
-			runes++
+			if len(foreign.open) > maxForeignDepth {
+				return "", false
+			}
+			inTitle = hasContent && string(name) == "title"
+		case html.EndTagToken:
+			if len(foreign.open) > 0 {
+				name, _ := z.TagName()
+				foreign.end(name)
+			}
 		}
-		return strings.Clone(title), true
 	}
-	return "", false
+}
+
+// trimTitle makes one line of the title and cuts it to teMaxTitleLen runes. The result is a copy, so it doesn't keep
+// the whole text in memory
+func trimTitle(title string) string {
+	title = strings.Join(strings.Fields(title), " ") // a line break in the title is a space, as in a browser
+	runes := 0
+	for i := range title {
+		if runes == teMaxTitleLen {
+			title = strings.TrimSpace(title[:i])
+			break
+		}
+		runes++
+	}
+	return strings.Clone(title)
+}
+
+// foreignContent tells the elements of an inline svg or math from those of HTML, by the main rules of html.Parse. It
+// matters for a title, a script or a style: in HTML all up to the closing tag is text, in svg and math it is not.
+// Only the elements that switch between the two are kept, the innermost last.
+type foreignContent struct {
+	open  []string
+	count map[string]int // of the open elements by name, so that a closing tag of none of them costs no search
+}
+
+// maxForeignDepth is the nesting html.Parse accepts
+const maxForeignDepth = 512
+
+// htmlInForeign are the elements of svg and math whose child elements are HTML
+var htmlInForeign = []string{"desc", "foreignobject", "title", "mi", "mo", "mn", "ms", "mtext"}
+
+// endsForeign are the HTML elements that end an svg or a math nobody closed
+var endsForeign = strings.Fields(`b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img
+	li listing menu meta nobr ol p pre ruby s small span strong strike sub sup table tt u ul var`)
+
+// start takes a start tag and reports whether it is an element of svg or math
+func (f *foreignContent) start(name []byte, hasContent bool) bool {
+	inForeign := func() bool { return len(f.open) > 0 && !slices.Contains(htmlInForeign, f.open[len(f.open)-1]) }
+	if inForeign() && slices.Contains(endsForeign, string(name)) {
+		for inForeign() {
+			f.closeFrom(len(f.open) - 1)
+		}
+	}
+	isForeign := inForeign()
+	isRoot := string(name) == "svg" || string(name) == "math"
+	if hasContent && (isRoot || isForeign && slices.Contains(htmlInForeign, string(name))) {
+		f.open = append(f.open, string(name))
+		f.count[string(name)]++
+	}
+	return isForeign || isRoot
+}
+
+// end takes a closing tag
+func (f *foreignContent) end(name []byte) {
+	if f.count[string(name)] == 0 {
+		return
+	}
+	for i, open := range slices.Backward(f.open) {
+		if open == string(name) {
+			f.closeFrom(i)
+			return
+		}
+	}
+}
+
+// closeFrom closes the open elements from the i-th on
+func (f *foreignContent) closeFrom(i int) {
+	for _, name := range f.open[i:] {
+		f.count[name]--
+	}
+	f.open = f.open[:i]
 }
