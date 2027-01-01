@@ -374,7 +374,8 @@ func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	}
 	var shown []string
 	req := struct{ Text *string }{}
-	if json.Unmarshal(body, &req) == nil && req.Text != nil { // the text is optional, and so is the body
+	// a body with no valid text is ignored, not rejected: the endpoint took any body before it accepted the text
+	if json.Unmarshal(body, &req) == nil && req.Text != nil {
 		shown = append(shown, *req.Text)
 	}
 

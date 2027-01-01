@@ -1246,6 +1246,8 @@ func TestAdmin_ApproveCommentTextShown(t *testing.T) {
 		{"rejection with another text", func(string) string { return body("<p>another</p>") }, "0", http.StatusOK, true},
 		{"no body", func(string) string { return "" }, "1", http.StatusOK, false},
 		{"no text", func(string) string { return "{}" }, "1", http.StatusOK, false},
+		{"body that is not JSON", func(string) string { return "approved=1" }, "1", http.StatusOK, false},
+		{"text that is not a string", func(string) string { return `{"text":1}` }, "1", http.StatusOK, false},
 		{"text over the limit of other requests", func(shown string) string {
 			return strings.Repeat(" ", hardBodyLimit) + body(shown)
 		}, "1", http.StatusOK, false},
