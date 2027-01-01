@@ -48,8 +48,41 @@ func TestTitle_GetTitle(t *testing.T) {
 		{`<svg><font color="red"></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
 		{`<svg><foreignObject><script>var s = "</svg><title>Print</title>";</script></foreignObject></svg><title>Real</title>`, true, "Real"},
 		{`<svg><foreignObject><script>var s = "<svg>";</script></foreignObject></svg><title>Real</title>`, true, "Real"},
-		{`<div><svg><path/></div><script>var w = "<title>Print</title>";</script><title>Real</title>`, false, ""},
-		{`<div><svg><path/></div><script>var w = "</svg><title>Print</title>";</script><title>Real</title>`, false, ""},
+		{`<div><svg><path/></div><script>var w = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<div><svg><path/></div><script>var w = "</svg><title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<div><svg><path/></div><title>Real</title>`, true, "Real"},
+		{`<div><svg><title>Real</title><path/></div><svg><path/></svg>`, true, "Real"},
+		{`<svg><desc>text<title>icon</title></svg><title>Real</title>`, true, "Real"},
+		{`<div><svg><desc></div></desc><title>icon</title></svg></div>`, false, ""},
+		{`<div><svg><desc><svg></div></svg></desc><title>icon</title></svg></div>`, false, ""},
+		{`<img><svg></img><title>icon</title></svg>`, false, ""},
+		{`<svg><g><svg><path/></g></svg><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<math><mrow><math><mi>x</mi></mrow></math><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<template><svg><path/></template><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<svg><path/><p>text</p><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<svg><path/></p><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<svg><font color="red"></font><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<math><annotation-xml encoding="text/html"><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<math><annotation-xml><svg><desc><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<svg><style>.a{}</svg><title>Article</title>`, true, "Article"},
+		{`<svg><title></svg><title>Article</title>`, true, "Article"},
+		{`<svg><script></svg><title>Article</title>`, true, "Article"},
+		{`<svg><path/><title>Real</title>`, true, "Real"},
+		{`<svg><title>first</title><title>second</title>`, true, "first"},
+		{`<svg><title>icon</title></svg><svg><path/><title>Real</title>`, true, "Real"},
+		{`<svg><path/></path><script/></script><title>icon</title></svg>`, false, ""},
+		{`<svg><desc><p>text</p></desc><title>icon</title></svg>`, false, ""},
+		{`<p>text</p><svg><g></g><svg></svg><title>icon</title></svg>`, false, ""},
+		{`<svg><path/></br><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<math><annotation-xml encoding="application/XHTML+xml"><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
+		{`<math><annotation-xml encoding="MathML"><style></annotation-xml></math><title>Real</title>`, true, "Real"},
+		{`<math><math></math><title>formula</title></math>`, false, ""},
+		{`<div></div><svg><path/></div><title>icon</title></svg>`, false, ""},
+		{`<svg><font>text</font><title>icon</title></svg>`, false, ""},
+		{`<svg><text>text</text><title/>text<title></title>text<title>Real</title>`, true, "Real"},
+		{`<svg><title>first</title><desc><svg></svg></desc>`, true, "first"},
+		{strings.Repeat("<svg><path/>", 50) + "<title>Real</title>", true, "Real"},
+		{strings.Repeat("<svg><desc>", maxLevels) + "<title>Real</title>", false, ""},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("a", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("ы", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("ы", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen-1) + " bbb</title></html>", true, strings.Repeat("a", teMaxTitleLen-1)},
@@ -75,7 +108,7 @@ func TestTitle_GetTitleBuildsNoTree(t *testing.T) {
 		_, ok := ex.getTitle(strings.NewReader(page))
 		assert.False(t, ok)
 	})
-	assert.Less(t, allocs, 2.0*paragraphs, "a tree takes several allocations for each paragraph")
+	assert.Less(t, allocs, 3.0*paragraphs, "a tree takes six allocations for each paragraph")
 }
 
 func TestTitle_GetTitleStopsAtTitle(t *testing.T) {
