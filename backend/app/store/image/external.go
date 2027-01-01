@@ -69,11 +69,6 @@ func (s *Service) proxiedImage(src string) (External, bool) {
 	if !strings.Contains(src, s.ProxyAPI) {
 		return External{}, false
 	}
-	return decodeProxied(src)
-}
-
-// decodeProxied returns the external image named in an image proxy url, whatever the address of the proxy is
-func decodeProxied(src string) (External, bool) {
 	proxied, err := url.Parse(src)
 	if err != nil {
 		return External{}, false
