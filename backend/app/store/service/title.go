@@ -174,44 +174,51 @@ func (t *TitleExtractor) Close() error {
 }
 
 // get title from body reader, the first non-empty <title> in document order. The page is read token by token,
-// without building a tree of it, up to the title
+// without building a tree of it, up to the title. The title of an inline svg or math is the label of a picture and
+// doesn't count
 func (t *TitleExtractor) getTitle(r io.Reader) (string, bool) {
 	z := html.NewTokenizer(r)
-	foreign := foreignContent{count: map[string]int{}}
-	var title strings.Builder
-	inTitle := false
 	for {
-		z.AllowCDATA(len(foreign.open) > 0)
 		tt := z.Next()
-		if inTitle && tt == html.TextToken { // the text of a title in an inline svg can come in several tokens
-			title.Write(z.Text())
-			continue
-		}
-		if title.Len() > 0 {
-			return trimTitle(title.String()), true
-		}
-		inTitle = false // empty <title></title> is no title
-
 		switch tt {
 		case html.ErrorToken:
 			return "", false
-		case html.StartTagToken, html.SelfClosingTagToken:
-			name, _ := z.TagName()
-			hasContent := tt == html.StartTagToken
-			if foreign.start(name, hasContent) {
-				z.NextIsNotRawText()
-			} else {
-				hasContent = true // the slash of <title/> and <script/> has no meaning in HTML
+		case html.StartTagToken, html.SelfClosingTagToken: // the slash of <title/> has no meaning in HTML
+			switch name, _ := z.TagName(); string(name) {
+			case "title":
+				if z.Next() == html.TextToken { // empty <title></title> is no title
+					return trimTitle(string(z.Text())), true
+				}
+			case "svg", "math":
+				if tt == html.StartTagToken {
+					skipForeign(z, string(name))
+				}
 			}
-			if len(foreign.open) > maxForeignDepth {
-				return "", false
-			}
-			inTitle = hasContent && string(name) == "title"
+		}
+	}
+}
+
+// skipForeign reads up to the closing tag of an inline svg or math, or to the end of the page if there is none. The text
+// of a script or a style in it is skipped too, whatever tags it has; a self-closing one has no text there, unlike in HTML
+func skipForeign(z *html.Tokenizer, name string) {
+	z.AllowCDATA(true)
+	defer z.AllowCDATA(false)
+	for depth := 1; depth > 0; {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			return
+		}
+		if tt == html.SelfClosingTagToken {
+			z.NextIsNotRawText()
+		}
+		if tag, _ := z.TagName(); string(tag) != name {
+			continue
+		}
+		switch tt {
+		case html.StartTagToken:
+			depth++
 		case html.EndTagToken:
-			if len(foreign.open) > 0 {
-				name, _ := z.TagName()
-				foreign.end(name)
-			}
+			depth--
 		}
 	}
 }
@@ -229,60 +236,4 @@ func trimTitle(title string) string {
 		runes++
 	}
 	return strings.Clone(title)
-}
-
-// foreignContent tells the elements of an inline svg or math from those of HTML, by the main rules of html.Parse. It
-// matters for a title, a script or a style: in HTML all up to the closing tag is text, in svg and math it is not.
-// Only the elements that switch between the two are kept, the innermost last.
-type foreignContent struct {
-	open  []string
-	count map[string]int // of the open elements by name, so that a closing tag of none of them costs no search
-}
-
-// maxForeignDepth is the nesting html.Parse accepts
-const maxForeignDepth = 512
-
-// htmlInForeign are the elements of svg and math whose child elements are HTML
-var htmlInForeign = []string{"desc", "foreignobject", "title", "mi", "mo", "mn", "ms", "mtext"}
-
-// endsForeign are the HTML elements that end an svg or a math nobody closed
-var endsForeign = strings.Fields(`b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img
-	li listing menu meta nobr ol p pre ruby s small span strong strike sub sup table tt u ul var`)
-
-// start takes a start tag and reports whether it is an element of svg or math
-func (f *foreignContent) start(name []byte, hasContent bool) bool {
-	inForeign := func() bool { return len(f.open) > 0 && !slices.Contains(htmlInForeign, f.open[len(f.open)-1]) }
-	if inForeign() && slices.Contains(endsForeign, string(name)) {
-		for inForeign() {
-			f.closeFrom(len(f.open) - 1)
-		}
-	}
-	isForeign := inForeign()
-	isRoot := string(name) == "svg" || string(name) == "math"
-	if hasContent && (isRoot || isForeign && slices.Contains(htmlInForeign, string(name))) {
-		f.open = append(f.open, string(name))
-		f.count[string(name)]++
-	}
-	return isForeign || isRoot
-}
-
-// end takes a closing tag
-func (f *foreignContent) end(name []byte) {
-	if f.count[string(name)] == 0 {
-		return
-	}
-	for i, open := range slices.Backward(f.open) {
-		if open == string(name) {
-			f.closeFrom(i)
-			return
-		}
-	}
-}
-
-// closeFrom closes the open elements from the i-th on
-func (f *foreignContent) closeFrom(i int) {
-	for _, name := range f.open[i:] {
-		f.count[name]--
-	}
-	f.open = f.open[:i]
 }
