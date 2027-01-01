@@ -283,6 +283,9 @@ func (s *ServerCommand) getAuthenticator(ds *service.DataStore, avas avatar.Stor
 // claimsUpdater sets what the store and the options say about a user, on a new token and on a refresh
 func (s *ServerCommand) claimsUpdater(ds *service.DataStore) token.ClaimsUpdFunc {
 	return func(c token.Claims) token.Claims {
+		// the user's own picture is always kept. Set before the check below, as the token that starts a sign-in has no
+		// user yet
+		c.NoAva = false
 		if c.User == nil {
 			return c
 		}

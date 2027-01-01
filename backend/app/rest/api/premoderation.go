@@ -57,7 +57,7 @@ func newPremoderationStrategy(str string) (Premoderation, error) {
 // PremoderationStore is what a Premoderator reads: the comments of a user, the admin and verified status
 // of a user, and the approval of a comment.
 type PremoderationStore interface {
-	ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool) (store.Comment, []store.Comment, error)
+	ApproveComments(locator store.Locator, id string, approveStatus, approvePrevious bool, shown ...string) (store.Comment, []store.Comment, error)
 	AdminForSite(siteID string, user store.User) bool
 	IsVerified(siteID, userID string) bool
 	User(siteID, userID string, limit, skip int, user store.User) ([]store.Comment, error)
@@ -223,8 +223,8 @@ func (p Premoderator) FilterVisibleTo(comments []store.Comment, user store.User)
 // ApproveComment approves or rejects the comment with the given id. It returns the comment and, when the
 // call released comments from premoderation, those comments, so they can be announced to their readers.
 // With the strategy none a comment held before can still be approved, while a rejection, which holds a
-// comment, is refused.
-func (p Premoderator) ApproveComment(locator store.Locator, id string, approveStatus bool) (
+// comment, is refused. shown is the text the admin was shown, if known, see DataStore.ApproveComments.
+func (p Premoderator) ApproveComment(locator store.Locator, id string, approveStatus bool, shown ...string) (
 	comment store.Comment, released []store.Comment, err error) {
 	if !p.Active() && !approveStatus {
 		return store.Comment{}, nil, errPremoderationDisabled
@@ -233,9 +233,9 @@ func (p Premoderator) ApproveComment(locator store.Locator, id string, approveSt
 	switch p.strategy {
 	// if we use the "ApproveFirst" strategy we need to approve all pending comments once one is approved
 	case PremoderationFirst:
-		return p.store.ApproveComments(locator, id, approveStatus, true)
+		return p.store.ApproveComments(locator, id, approveStatus, true, shown...)
 	default:
-		return p.store.ApproveComments(locator, id, approveStatus, false)
+		return p.store.ApproveComments(locator, id, approveStatus, false, shown...)
 	}
 }
 

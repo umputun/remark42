@@ -1004,6 +1004,28 @@ func TestServerApp_LoginEnabledSiteOnly(t *testing.T) {
 	}
 }
 
+func TestServerApp_LoginKeepsPicture(t *testing.T) {
+	app := startServerApp(t, func(o ServerCommand) ServerCommand {
+		o.Auth.Anonymous = true
+		return o
+	})
+	client := http.Client{Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	defer client.CloseIdleConnections()
+
+	for path, status := range map[string]int{
+		"github/login?site=remark":                 http.StatusFound,
+		"anonymous/login?user=reader12&aud=remark": http.StatusOK,
+	} {
+		resp := getRetryThrottled(t, &client, fmt.Sprintf("http://localhost:%d/auth/%s&noava=1", app.Port, path))
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, status, resp.StatusCode, path)
+		tkn, claims := getAuthFromCookie(t, app, resp)
+		require.NotEmpty(t, tkn, path)
+		assert.False(t, claims.NoAva, path)
+	}
+}
+
 func TestNewEmailSender_MasksRecipientInLog(t *testing.T) {
 	var lines []string
 	l := log.Func(func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) })

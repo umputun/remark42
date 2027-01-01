@@ -2,8 +2,10 @@ package api
 
 import (
 	"crypto/sha1" //nolint:gosec // the avatar store names an avatar by the sha1 of the user id
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path"
 	"slices"
@@ -19,6 +21,7 @@ import (
 	"github.com/umputun/remark42/backend/app/rest"
 	"github.com/umputun/remark42/backend/app/store"
 	"github.com/umputun/remark42/backend/app/store/engine"
+	"github.com/umputun/remark42/backend/app/store/service"
 )
 
 // admin provides router for all requests available for admin users only
@@ -45,7 +48,7 @@ type adminStore interface {
 	SetVerified(siteID, userID string, status bool) error
 	SetReadOnly(locator store.Locator, status bool) error
 	SetPin(locator store.Locator, commentID string, status bool) error
-	ApproveComments(locator store.Locator, commentID string, approveStatus bool, approvePreviousComments bool) (comment store.Comment, released []store.Comment, err error)
+	ApproveComments(locator store.Locator, commentID string, approveStatus bool, approvePreviousComments bool, shown ...string) (comment store.Comment, released []store.Comment, err error)
 }
 
 // DELETE /comment/{id}?site=siteID&url=post-url - removes comment
@@ -354,15 +357,35 @@ func (a *admin) setPinCtrl(w http.ResponseWriter, r *http.Request) {
 	R.RenderJSON(w, R.JSON{"id": commentID, "locator": locator, "pin": pinStatus})
 }
 
-// PUT /comment/{id}/approve?site=siteID&url=post-url - approves comment
+// approveBodyLimit is the largest body of an approval. It carries the rendered text of the comment, which can be many
+// times the text as written
+const approveBodyLimit = 1024 * 1024 * 32
+
+// PUT /comment/{id}/approve?site=siteID&url=post-url - approves comment. The body can carry the text the admin was shown
 func (a *admin) approveCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	locator := store.Locator{SiteID: r.URL.Query().Get("site"), URL: r.URL.Query().Get("url")}
 	approveStatus := r.URL.Query().Get("approved") == "1"
 
-	comment, released, err := a.premoderator.ApproveComment(locator, id, approveStatus)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, approveBodyLimit))
+	if err != nil {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "can't read the approval", rest.ErrDecode)
+		return
+	}
+	var shown []string
+	req := struct{ Text *string }{}
+	// a body with no valid text is ignored, not rejected: the endpoint took any body before it accepted the text
+	if json.Unmarshal(body, &req) == nil && req.Text != nil {
+		shown = append(shown, *req.Text)
+	}
+
+	comment, released, err := a.premoderator.ApproveComment(locator, id, approveStatus, shown...)
 	if errors.Is(err, errPremoderationDisabled) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "premoderation is disabled", rest.ErrActionRejected)
+		return
+	}
+	if errors.Is(err, service.ErrCommentChanged) {
+		rest.SendErrorJSON(w, r, http.StatusConflict, err, "can't approve comment", rest.ErrInternal)
 		return
 	}
 

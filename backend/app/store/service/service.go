@@ -71,6 +71,9 @@ var ErrRestrictedWordsFound = fmt.Errorf("comment contains restricted words")
 // ErrUserBlocked returned by Create when the author of a new comment is blocked
 var ErrUserBlocked = errors.New("user blocked")
 
+// ErrCommentChanged is returned by an approval of a comment whose text is not the one the admin was shown
+var ErrCommentChanged = errors.New("comment text has changed")
+
 // ErrCommentNotFound returned by Vote for a comment it can't read and for one the voter can't see, alike
 var ErrCommentNotFound = errors.New("comment not found")
 
@@ -495,9 +498,10 @@ func (s *DataStore) SetTitle(locator store.Locator, commentID string) (comment s
 // at its first release. Nothing is returned when no comment changed, as for a repeated approval. The other comments
 // are released only by the approval that releases this one, so a repeated approval does not undo a rejection
 // of one of them. On an error the comments released before it are returned with it, as they stay released.
-func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus, approvePrevious bool) (
+// An approval given the text the admin was shown fails with ErrCommentChanged when the comment has another one now.
+func (s *DataStore) ApproveComments(locator store.Locator, commentID string, approveStatus, approvePrevious bool, shown ...string) (
 	comment store.Comment, released []store.Comment, err error) {
-	comment, changed, first, err := s.setApproval(locator, commentID, approveStatus)
+	comment, changed, first, err := s.setApproval(locator, commentID, approveStatus, shown...)
 	if err != nil {
 		return comment, nil, err
 	}
@@ -541,7 +545,7 @@ func (s *DataStore) ApproveComments(locator store.Locator, commentID string, app
 // setApproval approves the comment or holds it again, and reports whether its status changed and whether the
 // approval released it for the first time. It holds the lock of the post that edits, votes and pins take, as the
 // whole comment is written back, see EditComment. A deleted comment is returned as it is
-func (s *DataStore) setApproval(locator store.Locator, commentID string, approve bool) (
+func (s *DataStore) setApproval(locator store.Locator, commentID string, approve bool, shown ...string) (
 	comment store.Comment, changed, firstRelease bool, err error) {
 	unlock := s.lockScope(locator.URL)
 	defer unlock()
@@ -549,6 +553,10 @@ func (s *DataStore) setApproval(locator store.Locator, commentID string, approve
 	comment, err = s.Engine.Get(engine.GetRequest{Locator: locator, CommentID: commentID})
 	if err != nil || comment.Deleted || comment.PendingApproval == !approve {
 		return comment, false, false, err
+	}
+	// compared as a read returns it: the stored text has no image signatures, and an old one no marks on its links
+	if approve && len(shown) > 0 && s.alterComment(comment, store.User{}).Text != shown[0] {
+		return comment, false, false, ErrCommentChanged
 	}
 	firstRelease = approve && !comment.Released
 	comment.PendingApproval = !approve

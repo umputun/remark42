@@ -316,8 +316,8 @@ func TestEmail_UnsubscribeLinkPerRecipient(t *testing.T) {
 		s.Close()
 		require.Len(t, dest.Get(), 1)
 		req := dest.Get()[0]
-		assert.Equal(t, []string{"pair@example.org", "u3@example.org", "u4@example.org"}, req.Emails,
-			"one message per address, none to u5 who wrote the reply")
+		assert.Equal(t, []string{"u4@example.org", "u3@example.org", "pair@example.org"}, req.Emails,
+			"one message per address, in the order of the thread, none to u5 who wrote the reply")
 
 		email, err := NewEmail(EmailParams{MsgTemplatePath: "testdata/msg.html.tmpl",
 			UnsubscribeURL: "https://example.org/email/unsubscribe.html"}, ntf.SMTPParams{})
@@ -337,6 +337,37 @@ func TestEmail_UnsubscribeLinkPerRecipient(t *testing.T) {
 				"link in the text of the message to %s", address)
 		}
 	})
+}
+
+func TestEmail_ReplyNamesRecipient(t *testing.T) {
+	email, err := NewEmail(EmailParams{AdminEmails: []string{"admin@example.org"}}, ntf.SMTPParams{})
+	require.NoError(t, err)
+	email.TokenGenFn = func(string, string, string) (string, error) { return "token", nil }
+	req := Request{
+		Comment:    store.Comment{ID: "c", ParentID: "p", User: store.User{ID: "u3", Name: "replier"}},
+		parent:     store.Comment{ID: "p", User: store.User{ID: "u2", Name: "parent author"}},
+		emailUsers: map[string]string{"u1@example.org": "u1", "u2@example.org": "u2"},
+	}
+
+	tbl := []struct {
+		name, address string
+		forAdmin      bool
+		own           bool
+	}{
+		{"parent author", "u2@example.org", false, true},
+		{"author further up the thread", "u1@example.org", false, false},
+		{"address of the parent author, as no user is known for it", "other@example.org", false, true},
+		{"admin", "u2@example.org", true, false},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			msg, err := email.buildMessageFromRequest(req, tt.address, tt.forAdmin)
+			require.NoError(t, err)
+			assert.Equal(t, !tt.forAdmin, strings.Contains(msg.body, "New reply from replier"))
+			assert.Equal(t, tt.own, strings.Contains(msg.body, "on your comment"))
+			assert.Equal(t, tt.own, strings.Contains(msg.body, "for parent author"))
+		})
+	}
 }
 
 func TestEmail_CommentTextSanitizedForEmail(t *testing.T) {

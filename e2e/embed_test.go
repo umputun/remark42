@@ -238,7 +238,9 @@ func TestEmbed_DemoPageFollowsTheSystemTheme(t *testing.T) {
 		require.NoError(t, err)
 		return v == true
 	}
-	require.Equal(t, "light", widgetColorScheme(t, page), "the widget did not start in the scheme the system prefers")
+	eventually(t, waitTimeout, "the widget did not start in the scheme the system prefers", func() bool {
+		return widgetColorScheme(t, page) == "light"
+	})
 	require.False(t, dark(), "the page did not start in the scheme the system prefers")
 
 	require.NoError(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ColorScheme: playwright.ColorSchemeDark}))

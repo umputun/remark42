@@ -63,6 +63,7 @@ type msgTmplData struct {
 	Email             string
 	UnsubscribeLink   string
 	ForAdmin          bool
+	ForParentAuthor   bool   // the recipient wrote the parent comment, not one further up the thread
 	Edited            bool   // the admin notification announces an edit of the comment
 	LinkHost          string // the host CommentLink and ParentCommentLink lead to, set in admin notifications only
 }
@@ -415,6 +416,7 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 		Email:           email,
 		UnsubscribeLink: unsubscribeLink,
 		ForAdmin:        forAdmin,
+		ForParentAuthor: !forAdmin && recipientID(req, email) == req.parent.User.ID,
 		Edited:          forAdmin && req.isEdit(),
 	}
 	// in case of message to admin, parent message might be empty
@@ -453,16 +455,19 @@ func commentSubject(req Request, forAdmin bool) string {
 	return subject
 }
 
-// unsubscribeLink is the address that ends the replies mailed to email. A reply notifies the authors of every
-// comment above it, so the link names the user the address belongs to; the unsubscribe handler accepts a link
-// only with the address stored for the user in it. A request not made by Service.Submit has no such users and
-// names the author of the parent comment
-func (e *Email) unsubscribeLink(req Request, email string) (string, error) {
-	userID := req.parent.User.ID
+// recipientID is the user the address belongs to. A reply notifies the authors of every comment above it; a request not
+// made by Service.Submit has no such users and is for the author of the parent comment
+func recipientID(req Request, email string) string {
 	if id, ok := req.emailUsers[email]; ok {
-		userID = id
+		return id
 	}
-	token, err := e.TokenGenFn(userID, email, req.Comment.Locator.SiteID)
+	return req.parent.User.ID
+}
+
+// unsubscribeLink is the address that ends the replies mailed to email. It names the user the address belongs to:
+// the unsubscribe handler accepts a link only with the address stored for the user in it
+func (e *Email) unsubscribeLink(req Request, email string) (string, error) {
+	token, err := e.TokenGenFn(recipientID(req, email), email, req.Comment.Locator.SiteID)
 	if err != nil {
 		return "", fmt.Errorf("error creating token for unsubscribe link: %w", err)
 	}

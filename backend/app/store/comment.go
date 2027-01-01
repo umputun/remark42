@@ -137,10 +137,7 @@ func (c *Comment) SetDeleted(mode DeleteMode) {
 	// responses, and a reply under it still shows it masked
 
 	if mode == HardDelete {
-		c.User.Name = "deleted"
-		c.User.ID = "deleted"
-		c.User.Picture = ""
-		c.User.IP = ""
+		c.User = User{Name: "deleted", ID: "deleted"}
 	}
 }
 

@@ -19,6 +19,8 @@ These requirements make Remark42 suitable for running on small VPS instances, sh
 
 ## Setup Remark42 Instance on Your Server
 
+Whichever way you install it, set `ALLOWED_HOSTS` to `'self'` and the addresses of your sites, so that only their pages and Remark42's own can show your comments; [the manual for a separate domain](https://remark42.com/docs/manuals/separate-domain/) explains the values.
+
 ### Installation in Docker
 
 _This is the recommended way to run Remark42_

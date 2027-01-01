@@ -164,6 +164,12 @@ func adminOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(fn)
 }
 
+// isBasicAuthAdmin tells the admin of every site, signed in with the password, from a user with the same name and ID
+// whose token was issued for one site
+func isBasicAuthAdmin(user store.User) bool {
+	return user.Name == "admin" && user.ID == "admin" && user.SiteID == ""
+}
+
 // matchSiteID is a middleware rejecting users with mismatch between site param and and User.SiteID
 func matchSiteID(next http.Handler) http.Handler {
 	fn := func(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +180,7 @@ func matchSiteID(next http.Handler) http.Handler {
 		}
 
 		// skip for basic auth user
-		if user.Name == "admin" && user.ID == "admin" {
+		if isBasicAuthAdmin(user) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -499,7 +505,25 @@ func limitRequests(limit int64) func(http.Handler) http.Handler {
 // response. The picture, avatar and image proxy responses are cacheable by shared caches, which would then
 // hand one visitor's address to the next, so the two headers are removed: on a refused request before
 // tollbooth writes the 429, on a passed one before the next handler runs.
+//
+// The requests a browser makes for a page of another site are counted apart from the rest, under the same limit, so
+// that neither uses up the allowance of the other.
 func rateLimiter(maxReq float64) func(http.Handler) http.Handler {
+	own, foreign := clientLimiter(maxReq), clientLimiter(maxReq)
+	return func(next http.Handler) http.Handler {
+		ownNext, foreignNext := own(next), foreign(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
+				foreignNext.ServeHTTP(w, r)
+				return
+			}
+			ownNext.ServeHTTP(w, r)
+		})
+	}
+}
+
+// clientLimiter limits the requests of each client to maxReq a second
+func clientLimiter(maxReq float64) func(http.Handler) http.Handler {
 	lmt := tollbooth.NewLimiter(maxReq, nil)
 	lmt.SetIPLookup(limiter.IPLookup{
 		Name:           "RemoteAddr",
