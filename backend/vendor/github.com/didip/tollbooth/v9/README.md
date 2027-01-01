@@ -1,4 +1,4 @@
-[![GoDoc](https://godoc.org/github.com/didip/tollbooth?status.svg)](http://godoc.org/github.com/didip/tollbooth)
+[![Go Reference](https://pkg.go.dev/badge/github.com/didip/tollbooth/v9.svg)](https://pkg.go.dev/github.com/didip/tollbooth/v9)
 [![license](http://img.shields.io/badge/license-MIT-red.svg?style=flat)](https://raw.githubusercontent.com/didip/tollbooth/master/LICENSE)
 
 ## Tollbooth
@@ -27,6 +27,8 @@ This is a generic middleware to rate-limit HTTP requests.
 
 **v8.x.x:** Address `RemoteIP` vulnerability concern by replacing `SetIPLookups` with `SetIPLookup`, an explicit way to pick the IP address. New `HTTPMiddleware` function which is compatible with standard routers.
 
+**v9.x.x:** Removed `libstring.StringInSlice`, use `slices.Contains` instead. Requires Go 1.25 or newer. To upgrade from v8, change your imports from `github.com/didip/tollbooth/v8` to `github.com/didip/tollbooth/v9`.
+
 ## Five Minute Tutorial
 
 ```go
@@ -35,7 +37,8 @@ package main
 import (
 	"net/http"
 
-	"github.com/didip/tollbooth/v8/limiter"
+	"github.com/didip/tollbooth/v9"
+	"github.com/didip/tollbooth/v9/limiter"
 )
 
 func HelloHandler(w http.ResponseWriter, req *http.Request) {
@@ -70,8 +73,8 @@ func main() {
     import (
         "time"
 
-        "github.com/didip/tollbooth/v8"
-        "github.com/didip/tollbooth/v8/limiter"
+        "github.com/didip/tollbooth/v9"
+        "github.com/didip/tollbooth/v9/limiter"
     )
 
     lmt := tollbooth.NewLimiter(1, nil)
