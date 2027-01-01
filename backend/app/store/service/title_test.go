@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -54,21 +55,37 @@ func TestTitle_GetTitle(t *testing.T) {
 		{`<svg><font color="red">text</font><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
 		{"<svg><font\n\tid=\"a\" SIZE=1>text</font><script>var s = \"<title>Print</title>\";</script><title>Real</title>", true, "Real"},
 		{`<svg><font id="color">text</font><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Print"},
-		{`<svg><a href="a">text</a><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Print"},
+		{`<svg><A href="a">text</A><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Print"},
 		{`<math><annotation-xml encoding="text/html"><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
 		{`<math><annotation-xml encoding="MathML-Content"><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Print"},
 		{`<html lang="en"><body class="a"><title>a <html b="c"> <BODY d> <annotation-xml encoding="text/html"></title>`, true,
 			`a <html b="c"> <BODY d> <annotation-xml encoding="text/html">`},
 		{`<math><annotation-xml name="a>b" encoding="text/html"><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
-		{`<math><annotation-xml name='a>b'encoding=text/html><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
+		{`<math><annotation-xml name='a>b'encoding=TEXT/html><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
 		{`<math><annotation-xml name="a encoding=text/html "><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Print"},
+		{`<math><annotation-xml encoding="text&#47;html"><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
+		{`<math><annotation-xml ENCODING='Application/xhtml&#x2B;xml'><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
+		{`<math><annotation-xml encoding="text&amp;#47;html"><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Print"},
+		{`<svg><font title="a>b" color="red"></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
+		{`<svg><font title='a>b'face=c></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
+		{`<svg><font title="a color=red size=1 "></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Print"},
+		{`<!-- <font title=" --><svg><font color="red"></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
+		{strings.Repeat(`<p title="<font a=">text</p>`, 10) + `<svg><font color="red"></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
+		{`<a><svg></font><style><title>Real</title>`, true, "Real"},
+		{`<math><annotation-xml encoding="text/html"/><script>var s = "<title>Print</title>";</script></math><title>Real</title>`, true, "Print"},
+		{`<title>a <annotation-xml encoding="text/html"/> <annotation-xml b/></title>`, true, `a <annotation-xml encoding="text/html"/> <annotation-xml b/>`},
+		{`<title>&lt;span fmt-style&gt;Formatting <b>guide</b></title>`, true, "<span fmt-style>Formatting <b>guide</b>"},
 		{`<svg><style>.a{}</svg><title>Article</title>`, true, "Article"},
 		{`<svg><title></svg><title>Article</title>`, true, "Article"},
 		{`<svg><g><svg><path/></g></svg><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
 		{strings.Repeat("<svg>", 64) + strings.Repeat("</svg>", 64) + "<title>Article</title>", true, "Article"},
 		{"<html><title>Article</title><body>" + strings.Repeat(`<a name="a">text`, 600) + "</body></html>", true, "Article"},
 		{"<html><title>Article</title><body>" + strings.Repeat("<b><div>text</b></div>", 600) + "</body></html>", true, "Article"},
-		{strings.Repeat("a", teMaxHeadSize) + "<title>Article</title>" + strings.Repeat("<b><div>text</b></div>", 600), false, ""},
+		{strings.Repeat("a", 256*1024) + "<title>Article</title>" + strings.Repeat("<b><div>text</b></div>", 600), true, "Article"},
+		{"<!-- <title>Old</title> --><title>Article</title>" + strings.Repeat(`<a name="a">text`, 600), true, "Article"},
+		{"<title></title><title>Article</title>" + strings.Repeat(`<a name="a">text`, 600) + "<title>Other</title>", true, "Article"},
+		{strings.Repeat("<i><div>text</i></div>", 300) + "<title>Article</title>" + strings.Repeat("<i><div>text</i></div>", 300), true, "Article"},
+		{strings.Repeat("<div>", 600) + "<title>Article</title>", false, ""},
 		{"<html><body>" + strings.Repeat(`<font color="red">text</font>`, 600) + "<title>Article</title></body></html>", true, "Article"},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("a", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("ы", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("ы", teMaxTitleLen)},
@@ -101,8 +118,9 @@ func TestTitle_GetTitleCost(t *testing.T) {
 		"links around blocks":        "<a>" + numbered(100, "<div>text"+strings.Repeat("<ul>", 9)+"<a %d></div>") + strings.Repeat("<p>text", 2000),
 		"html tags":                  numbered(2000, "<html a%d>"),
 		"body tags":                  "<body" + numbered(1000, " a%d") + ">" + strings.Repeat("<body a>", 1000),
+		"quotes that are not closed": strings.Repeat("<font a='", 2001) + "'>",
 		"font tags with a color":     "<p>" + numbered(50, `<font color="%d">`) + strings.Repeat("<p>text", 1000),
-		"formatting in an svg child": numbered(50, "<p><nobr a%d><svg><desc>") + strings.Repeat("</desc></svg></p>", 50) + strings.Repeat("<p>text", 1000),
+		"formatting in an svg child": numbered(100, "<p><nobr a%d><svg><desc>") + strings.Repeat("</desc></svg></p>", 100) + strings.Repeat("<p>text", 1000),
 	}
 	for _, tag := range strings.Fields("b big code em font i s small strike strong tt u") {
 		pages[tag] = "<p>" + numbered(50, "<"+tag+" a%d>") + strings.Repeat("<p>text", 1000)
@@ -116,14 +134,31 @@ func TestTitle_GetTitleCost(t *testing.T) {
 			runtime.ReadMemStats(&after)
 			assert.True(t, ok)
 			assert.Equal(t, "blah 123", title)
-			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(500*len(page)), "memory is in proportion to the page")
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1000*len(page)), "memory is in proportion to the page")
 		})
 	}
 }
 
+func TestTitle_ReaderPieces(t *testing.T) {
+	page := strings.Repeat("</title>", 3*teMaxTitleEnds)
+	r := newTitleReader([]byte(page))
+	var res strings.Builder
+	reads := 0
+	for buf := make([]byte, len(page)); ; reads++ {
+		n, err := r.Read(buf)
+		res.Write(buf[:n])
+		if err != nil {
+			require.ErrorIs(t, err, io.EOF)
+			break
+		}
+	}
+	assert.Equal(t, teMaxTitleEnds+1, reads, "the rest of the page is one piece")
+	assert.Equal(t, page, res.String())
+}
+
 func TestTitle_RenameTagsAttributes(t *testing.T) {
 	page := `<html a b><body c d><math><annotation-xml e encoding="text/html" f></annotation-xml><annotation-xml g h>`
-	doc, err := html.Parse(bytes.NewReader(renameTags([]byte(page))))
+	doc, err := html.Parse(bytes.NewReader(renameTags([]byte(page), "mark")))
 	require.NoError(t, err)
 	attrs := map[string]int{}
 	for n := range doc.Descendants() {

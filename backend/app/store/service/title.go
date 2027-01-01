@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,7 +22,7 @@ const (
 	teCacheMaxRecs = 1000
 	teCacheTTL     = 15 * time.Minute
 	teMaxPageSize  = 1024 * 1024 // how much of the page is read to find the title, in bytes after decompression
-	teMaxHeadSize  = 256 * 1024  // where the title is looked for in a page html.Parse refuses
+	teMaxTitleEnds = 1000        // how many closing title tags, from the start, a page html.Parse refuses can be cut at
 	teMaxTitleLen  = 512         // maximum length of the title, in runes
 	teMaxRedirects = 10
 )
@@ -29,15 +30,8 @@ const (
 // reTitleEnd matches the start of a closing title tag, up to the character that ends the tag name
 var reTitleEnd = regexp.MustCompile(`(?i)</title[\t\n\f\r />]`)
 
-var (
-	reFormatting = regexp.MustCompile(`(?i)<(/?)((?:b|big|code|em|i|nobr|s|small|strike|strong|tt|u)[\t\n\f\r />])`)
-	reLink       = regexp.MustCompile(`(?i)<(/?)((?:a|font)[\t\n\f\r />])`)
-	reFontStyled = regexp.MustCompile(`(?i)<font(?:[\t\n\f\r /][^>]*)?[\t\n\f\r /"'](?:color|face|size)[\t\n\f\r =/>]`)
-	reAttributes = regexp.MustCompile(`(?i)<(html|body|annotation-xml)([\t\n\f\r /])`)
-	reAnnotation = regexp.MustCompile(`(?i)(<annotation-xml)(></y (?:[^>"']|"[^"]*"|'[^']*')*(?:[\t\n\f\r /]|"[^"]*"|'[^']*')encoding[\t\n\f\r ]*=[\t\n\f\r ]*["']?` +
-		`(?:text/html|application/xhtml\+xml)["'\t\n\f\r />])`)
-	reRenamed = regexp.MustCompile(`(?:<br fmt>)?(</?)(?:span|x|(?i:html|body|annotation-xml)(?: encoding=text/html)?></y) fmt-`)
-)
+// reRenamed matches the start of a tag renameTags changes, up to the character that ends the tag name
+var reRenamed = regexp.MustCompile(`(?i)<(/?)(a|annotation-xml|b|big|body|code|em|font|html|i|nobr|s|small|strike|strong|tt|u)[\t\n\f\r />]`)
 
 // TitleExtractor gets html title from remote page, cached
 type TitleExtractor struct {
@@ -185,48 +179,143 @@ func (t *TitleExtractor) Close() error {
 }
 
 // getTitle returns the title of the page, the first non-empty <title> in document order. Renamed elements can make the
-// tree deeper than html.Parse accepts, the title is then looked for at the start of the page only, up to the first
-// closing tag of one
+// tree deeper than html.Parse accepts. The title is then looked for up to the last closing title tag before the place
+// where it stops
 func (t *TitleExtractor) getTitle(page []byte) (string, bool) {
-	page = renameTags(page)
-	title, ok, err := firstTitle(page)
-	if end := reTitleEnd.FindIndex(page[:min(len(page), teMaxHeadSize)]); err != nil && end != nil {
-		title, ok, err = firstTitle(page[:end[1]])
+	mark := rand.Text()[:12] // the page can't have it, so the title gets back only what was renamed
+	page = renameTags(page, mark)
+	r := newTitleReader(page)
+	doc, err := html.Parse(r)
+	if err != nil && r.parsed > 0 {
+		doc, err = html.Parse(bytes.NewReader(page[:r.parsed]))
 	}
 	if err != nil {
 		log.Printf("[WARN] can't get header, %+v", err)
-	}
-	return title, ok
-}
-
-func firstTitle(page []byte) (title string, ok bool, err error) {
-	doc, err := html.Parse(bytes.NewReader(page))
-	if err != nil {
-		return "", false, err
+		return "", false
 	}
 	for n := range doc.Descendants() {
 		if n.Type != html.ElementNode || n.Data != "title" || n.FirstChild == nil || n.FirstChild.Type != html.TextNode {
 			continue // empty <title></title> is no title
 		}
-		return trimTitle(reRenamed.ReplaceAllString(n.FirstChild.Data, "$1")), true, nil
+		return trimTitle(restoreTags(n.FirstChild.Data, mark)), true
 	}
-	return "", false, nil
+	return "", false
+}
+
+// titleReader reads the page in pieces that end with the closing title tags. html.Parse asks for the next piece only
+// when all complete tags before it are in the tree, so after an error the page up to parsed is known to parse without one
+type titleReader struct {
+	page        []byte
+	ends        [][]int // where the closing title tags are, without those already read
+	pos, parsed int
+}
+
+// newTitleReader makes a reader with a limited number of pieces, as html.Parse can go through all attributes of the tag
+// it read last again for each of them
+func newTitleReader(page []byte) *titleReader {
+	return &titleReader{page: page, ends: reTitleEnd.FindAllIndex(page, teMaxTitleEnds)}
+}
+
+// Read implements io.Reader
+func (r *titleReader) Read(p []byte) (int, error) {
+	if r.pos == len(r.page) {
+		return 0, io.EOF
+	}
+	if len(r.ends) > 0 && r.pos == r.ends[0][1] {
+		r.parsed, r.ends = r.pos, r.ends[1:]
+	}
+	end := len(r.page)
+	if len(r.ends) > 0 {
+		end = r.ends[0][1]
+	}
+	n := copy(p, r.page[r.pos:end])
+	r.pos += n
+	return n, nil
 }
 
 // renameTags keeps the tree and the time html.Parse takes in proportion to the page.
 //
 // Formatting elements left open are opened again in each new paragraph, with all their attributes, so they are renamed.
-// The new names keep what the old ones do to an svg they are in: <span> and <br> end it, <x> does not, as <a> and a
-// <font> without a color, a face or a size.
+// The new names keep what the old ones do to an svg they are in: <span> and <br> end it, <x> and <z> do not, as <a> and
+// a <font> without a color, a face or a size.
 //
 // The attributes of <html>, <body> and <annotation-xml> are gone through again for other tags, so they are moved to an
-// end tag, where they are ignored. Only the encoding that makes the content of <annotation-xml> html is kept
-func renameTags(page []byte) []byte {
-	page = reFontStyled.ReplaceAll(page, []byte("<br fmt>$0"))
-	page = reFormatting.ReplaceAll(page, []byte("<${1}span fmt-$2"))
-	page = reLink.ReplaceAll(page, []byte("<${1}x fmt-$2"))
-	page = reAttributes.ReplaceAll(page, []byte("<$1></y fmt-$1$2"))
-	return reAnnotation.ReplaceAll(page, []byte("$1 encoding=text/html$2"))
+// end tag, where they are ignored. For <annotation-xml>, the encoding that makes its content html and the slash that closes it
+// are kept
+func renameTags(page []byte, mark string) []byte {
+	var res bytes.Buffer
+	// an unclosed quote makes a tag run over the ones after it, the limit keeps the time to read them all in proportion
+	limit := 16 * len(page)
+	readTag := func(tag []byte, match func(key, val string) bool) (found, selfClosing bool) {
+		if limit <= 0 {
+			return false, false
+		}
+		z := html.NewTokenizer(bytes.NewReader(tag))
+		selfClosing = z.Next() == html.SelfClosingTagToken
+		limit -= len(z.Raw())
+		for more := true; more && !found; {
+			var key, val []byte
+			key, val, more = z.TagAttr()
+			found = match(string(key), string(val))
+		}
+		return found, selfClosing
+	}
+
+	for m := reRenamed.FindSubmatchIndex(page); m != nil; m = reRenamed.FindSubmatchIndex(page) {
+		tag, open, name := page[m[0]:], string(page[m[0]:m[4]]), strings.ToLower(string(page[m[4]:m[5]]))
+		noAttrs := open == "</" || tag[len(open+name)] == '>'
+		res.Write(page[:m[0]])
+		page = page[m[4]:]
+		switch name {
+		case "html", "body", "annotation-xml":
+			if noAttrs {
+				res.WriteString(open)
+				continue
+			}
+			res.WriteString(open + name)
+			if name == "annotation-xml" {
+				isHTML, selfClosing := readTag(tag, isHTMLEncoding)
+				if isHTML {
+					res.WriteString(" encoding=text/html")
+				}
+				if selfClosing {
+					res.WriteString(" /")
+				}
+			}
+			res.WriteString("></y ")
+		case "a":
+			res.WriteString(open + "x ")
+		case "font":
+			if !noAttrs {
+				if styled, _ := readTag(tag, isFontStyle); styled {
+					res.WriteString("<br " + mark + ">")
+				}
+			}
+			res.WriteString(open + "z ")
+		default:
+			res.WriteString(open + "span ")
+		}
+		res.WriteString(mark + "-")
+	}
+	res.Write(page)
+	return res.Bytes()
+}
+
+// isHTMLEncoding tells if html.Parse reads the content of an <annotation-xml> with this attribute as html
+func isHTMLEncoding(key, val string) bool {
+	return key == "encoding" && (strings.EqualFold(val, "text/html") || strings.EqualFold(val, "application/xhtml+xml"))
+}
+
+// isFontStyle tells if a <font> with this attribute ends the svg it is in
+func isFontStyle(key, _ string) bool { return key == "color" || key == "face" || key == "size" }
+
+// restoreTags puts back the tags renameTags changed
+func restoreTags(title, mark string) string {
+	if !strings.Contains(title, mark) {
+		return title
+	}
+	re := regexp.MustCompile(`(?:<br ` + mark + `>)?(</?)(?:span|x|z|(?:html|body|annotation-xml)(?: encoding=text/html)?(?: /)?></y) ` + mark + `-`)
+	return re.ReplaceAllString(title, "$1")
 }
 
 // trimTitle makes one line of the title and cuts it to teMaxTitleLen runes. The result is a copy, so it doesn't keep
