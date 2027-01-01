@@ -136,6 +136,9 @@ func TestService_ExtractUploads(t *testing.T) {
 		{"through the proxy", proxied("http://old.example.org/api/v1/picture/user1/pic.png"), []string{"user1/pic.png"}},
 		{"external picture through the proxy", proxied("http://example.org/pic.png"), nil},
 		{"external picture", "https://example.org/user1/pic.png", nil},
+		{"upload path in a query", "https://example.org/pic.png?next=/api/v1/picture/user1/pic.png", nil},
+		{"upload address in a query", "https://example.org/pic.png?next=https://remark42.example.com/api/v1/picture/user1/pic.png", nil},
+		{"upload path in a fragment", "https://example.org/pic.png#/api/v1/picture/user1/pic.png", nil},
 		{"longer path", "https://old.example.org/api/v1/picture/user1/more/pic.png", nil},
 		{"unsafe id", "https://old.example.org/api/v1/picture/../pic.png", nil},
 	}

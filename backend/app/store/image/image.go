@@ -520,8 +520,8 @@ func (s *Service) srcImageIDs(src string, includeProxied bool) (ids []string) {
 	return ids
 }
 
-// reUploadPath matches the end of the address of an upload, the same under any host and base path
-var reUploadPath = regexp.MustCompile(`/api/v1/picture/([^/?#]+)/([^/?#]+)(?:[?#].*)?$`)
+// reUploadPath matches the address of an upload by the end of its path, the same under any host and base path
+var reUploadPath = regexp.MustCompile(`^[^?#]*/api/v1/picture/([^/?#]+)/([^/?#]+)(?:[?#]|$)`)
 
 // uploadIDs returns the ID of the upload an img src points to, directly or through the image proxy, which an edit
 // puts in front of an address remark42 no longer has
@@ -534,6 +534,9 @@ func (s *Service) uploadIDs(src string) []string {
 		if m := reUploadPath.FindStringSubmatch(addr); len(m) == 3 && SafeIDSegment(m[1]) && SafeIDSegment(m[2]) {
 			return []string{m[1] + "/" + m[2]}
 		}
+	}
+	if !strings.HasPrefix(src, s.ImageAPI) {
+		return nil
 	}
 	return s.srcImageIDs(src, false)
 }
