@@ -53,7 +53,7 @@ jobs:
         run: cd e2e && go vet -tags=e2e ./...
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.16.0
           working-directory: e2e
