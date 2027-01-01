@@ -30,8 +30,8 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/dghubble/oauth1 v0.7.3 h1:EkEM/zMDMp3zOsX2DC/ZQ2vnEX3ELK0/l9kb+vs4ptE=
 github.com/dghubble/oauth1 v0.7.3/go.mod h1:oxTe+az9NSMIucDPDCCtzJGsPhciJV33xocHfcR2sVY=
-github.com/didip/tollbooth/v8 v8.3.0 h1:EyAgKPXMarKunOKwLRGv+X9aBuLMCMddsBgVKOCBtTM=
-github.com/didip/tollbooth/v8 v8.3.0/go.mod h1:wJr7B7cbA8AVgFE5hP2MFyqUZzlB71vwdtJt1v9uoOE=
+github.com/didip/tollbooth/v9 v9.0.0 h1:e9lwiezCM4zcB+t8Dcht2nTNMg8YIBXPykPi/wZGA2U=
+github.com/didip/tollbooth/v9 v9.0.0/go.mod h1:S7sQzRy6d0AXlP9b6u/9+zSz2e+Xl1gPjCoXFtwo26E=
 github.com/dlclark/regexp2/v2 v2.14.0 h1:aNc0ATkJdvROJjOLZmGUZMQQVgP9sMvdnlRdMICP2Ug=
 github.com/dlclark/regexp2/v2 v2.14.0/go.mod h1:avUrQvPaLz2DrFNHJF0taWAFFX2C1GMSSoeiqFjcBmU=
 github.com/fatih/structs v1.1.0 h1:Q7juDM0QtcnhCpeyLGQKyg4TOIghuNXrkL32pHAUMxo=

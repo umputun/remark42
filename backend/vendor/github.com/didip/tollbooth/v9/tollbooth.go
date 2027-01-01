@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/didip/tollbooth/v8/errors"
-	"github.com/didip/tollbooth/v8/libstring"
-	"github.com/didip/tollbooth/v8/limiter"
+	"github.com/didip/tollbooth/v9/errors"
+	"github.com/didip/tollbooth/v9/libstring"
+	"github.com/didip/tollbooth/v9/limiter"
 )
 
 // setResponseHeaders configures X-Rate-Limit-Limit and X-Rate-Limit-Duration

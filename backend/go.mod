@@ -10,7 +10,7 @@ require (
 	github.com/Depado/bfchroma/v3 v3.0.0
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/alecthomas/chroma/v3 v3.1.1
-	github.com/didip/tollbooth/v8 v8.3.0
+	github.com/didip/tollbooth/v9 v9.0.0
 	github.com/go-pkgz/auth/v2 v2.8.2-0.20261228191527-e50e54c75f9d
 	github.com/go-pkgz/jrpc v0.5.1
 	github.com/go-pkgz/lcw/v2 v2.1.6-0.20261230234855-e1eaecb0586c

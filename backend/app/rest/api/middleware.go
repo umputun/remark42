@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/didip/tollbooth/v8"
-	"github.com/didip/tollbooth/v8/limiter"
+	"github.com/didip/tollbooth/v9"
+	"github.com/didip/tollbooth/v9/limiter"
 	"github.com/go-pkgz/auth/v2/token"
 	log "github.com/go-pkgz/lgr"
 	R "github.com/go-pkgz/rest"
@@ -497,7 +497,7 @@ func limitRequests(limit int64) func(http.Handler) http.Handler {
 }
 
 // rateLimiter creates a rate limiting middleware with proper IP lookup configuration.
-// tollbooth v8 requires explicit IP lookup method to be set.
+// tollbooth requires explicit IP lookup method to be set.
 // keys on RemoteAddr, which realIPMiddleware sets to the client IP (from the forwarding
 // headers for trusted proxies, otherwise the real socket IP).
 //

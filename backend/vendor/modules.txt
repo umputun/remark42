@@ -27,12 +27,12 @@ github.com/cespare/xxhash/v2
 ## explicit; go 1.19
 github.com/dghubble/oauth1
 github.com/dghubble/oauth1/twitter
-# github.com/didip/tollbooth/v8 v8.3.0
+# github.com/didip/tollbooth/v9 v9.0.0
 ## explicit; go 1.25.0
-github.com/didip/tollbooth/v8
-github.com/didip/tollbooth/v8/errors
-github.com/didip/tollbooth/v8/libstring
-github.com/didip/tollbooth/v8/limiter
+github.com/didip/tollbooth/v9
+github.com/didip/tollbooth/v9/errors
+github.com/didip/tollbooth/v9/libstring
+github.com/didip/tollbooth/v9/limiter
 # github.com/dlclark/regexp2/v2 v2.14.0
 ## explicit; go 1.25
 github.com/dlclark/regexp2/v2

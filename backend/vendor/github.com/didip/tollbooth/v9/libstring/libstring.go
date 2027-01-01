@@ -4,20 +4,10 @@ package libstring
 import (
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 
-	"github.com/didip/tollbooth/v8/limiter"
+	"github.com/didip/tollbooth/v9/limiter"
 )
-
-// StringInSlice finds needle in a slice of strings.
-//
-// Deprecated: Use [slices.Contains] instead.
-//
-//go:fix inline
-func StringInSlice(sliceString []string, needle string) bool {
-	return slices.Contains(sliceString, needle)
-}
 
 // RemoteIPFromIPLookup picks an ip address explicitly from limiter.IPLookup criteria.
 // This function is intended to replace RemoteIP function.
