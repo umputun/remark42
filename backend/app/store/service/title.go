@@ -2,7 +2,6 @@ package service
 
 import (
 	"bytes"
-	"cmp"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,19 +15,29 @@ import (
 	"github.com/go-pkgz/lcw/v2"
 	log "github.com/go-pkgz/lgr"
 	"golang.org/x/net/html"
-	"golang.org/x/net/html/atom"
 )
 
 const (
 	teCacheMaxRecs = 1000
 	teCacheTTL     = 15 * time.Minute
 	teMaxPageSize  = 1024 * 1024 // how much of the page is read to find the title, in bytes after decompression
+	teMaxHeadSize  = 256 * 1024  // where the title is looked for in a page html.Parse refuses
 	teMaxTitleLen  = 512         // maximum length of the title, in runes
 	teMaxRedirects = 10
 )
 
 // reTitleEnd matches the start of a closing title tag, up to the character that ends the tag name
 var reTitleEnd = regexp.MustCompile(`(?i)</title[\t\n\f\r />]`)
+
+var (
+	reFormatting = regexp.MustCompile(`(?i)<(/?)((?:b|big|code|em|i|nobr|s|small|strike|strong|tt|u)[\t\n\f\r />])`)
+	reLink       = regexp.MustCompile(`(?i)<(/?)((?:a|font)[\t\n\f\r />])`)
+	reFontStyled = regexp.MustCompile(`(?i)<font(?:[\t\n\f\r /][^>]*)?[\t\n\f\r /"'](?:color|face|size)[\t\n\f\r =/>]`)
+	reAttributes = regexp.MustCompile(`(?i)<(html|body|annotation-xml)([\t\n\f\r /])`)
+	reAnnotation = regexp.MustCompile(`(?i)(<annotation-xml)(></y (?:[^>"']|"[^"]*"|'[^']*')*(?:[\t\n\f\r /]|"[^"]*"|'[^']*')encoding[\t\n\f\r ]*=[\t\n\f\r ]*["']?` +
+		`(?:text/html|application/xhtml\+xml)["'\t\n\f\r />])`)
+	reRenamed = regexp.MustCompile(`(?:<br fmt>)?(</?)(?:span|x|(?i:html|body|annotation-xml)(?: encoding=text/html)?></y) fmt-`)
+)
 
 // TitleExtractor gets html title from remote page, cached
 type TitleExtractor struct {
@@ -99,7 +108,7 @@ func (t *TitleExtractor) Get(pageURL string) (string, error) {
 		if e != nil {
 			return "", fmt.Errorf("can't read page %s: %w", pageURL, e)
 		}
-		title, ok := t.getTitle(bytes.NewReader(page))
+		title, ok := t.getTitle(page)
 		if !ok {
 			return "", fmt.Errorf("can't get title for %s", pageURL)
 		}
@@ -175,158 +184,49 @@ func (t *TitleExtractor) Close() error {
 	return t.cache.Close()
 }
 
-// get title from body reader, the first non-empty <title> in document order. The page is read token by token,
-// without building a tree of it, up to the title. The title of an inline svg or math is the label of a picture and
-// doesn't count, unless nobody closed the svg: then it can be the title of the page
-func (t *TitleExtractor) getTitle(r io.Reader) (string, bool) {
-	z := html.NewTokenizer(r)
-	levels := openLevels{{open: map[string]int{}}}
-	label := ""      // the title in an svg that is open
-	unclosed := ""   // the title in an svg that ended without its closing tag
-	inLabel := false // the last token is the start tag of a title in an svg
-	for len(levels) <= maxLevels {
-		if len(levels) == 1 {
-			unclosed = cmp.Or(unclosed, label)
-		}
-		z.AllowCDATA(len(levels) > 1)
-		tt := z.Next()
-		switch tt {
-		case html.ErrorToken:
-			title := cmp.Or(unclosed, label)
-			return title, title != ""
-		case html.TextToken:
-			if inLabel && label == "" {
-				label = trimTitle(string(z.Text()))
-			}
-		case html.StartTagToken, html.SelfClosingTagToken:
-			tag, _ := z.TagName()
-			name := atom.String(tag)
-			if levels.start(z, name, tt == html.SelfClosingTagToken) {
-				z.NextIsNotRawText() // a title, a script or a style has tags inside there, unlike in HTML
-				inLabel = name == "title" && tt == html.StartTagToken
-				continue
-			}
-			if name == "title" && len(levels) > 1 { // in the HTML inside an svg
-				inLabel = true
-				continue
-			}
-			if name == "title" && z.Next() == html.TextToken { // empty <title></title> is no title
-				return trimTitle(string(z.Text())), true
-			}
-		case html.EndTagToken:
-			tag, _ := z.TagName()
-			if levels.end(atom.String(tag)) && len(levels) == 1 {
-				label = ""
-			}
-		}
-		inLabel = false
+// getTitle returns the title of the page, the first non-empty <title> in document order. Renamed elements can make the
+// tree deeper than html.Parse accepts, the title is then looked for at the start of the page only, up to the first
+// closing tag of one
+func (t *TitleExtractor) getTitle(page []byte) (string, bool) {
+	page = renameTags(page)
+	title, ok, err := firstTitle(page)
+	if end := reTitleEnd.FindIndex(page[:min(len(page), teMaxHeadSize)]); err != nil && end != nil {
+		title, ok, err = firstTitle(page[:end[1]])
 	}
-	return "", false
+	if err != nil {
+		log.Printf("[WARN] can't get header, %+v", err)
+	}
+	return title, ok
 }
 
-// maxLevels limits the work for a closing tag, which is looked up on each level
-const maxLevels = 64
-
-// openLevels tell the elements of an inline svg or math from those of HTML. The first level is the page, each next one
-// is an svg or a math, or the HTML inside an element of these. An element closed by another one, as <li> is by the next
-// <li>, still counts as open: at worst an svg ends at a closing tag html.Parse ignores.
-type openLevels []openLevel
-
-type openLevel struct {
-	foreign string         // "svg" or "math", empty for HTML
-	open    map[string]int // number of open elements by name
+func firstTitle(page []byte) (title string, ok bool, err error) {
+	doc, err := html.Parse(bytes.NewReader(page))
+	if err != nil {
+		return "", false, err
+	}
+	for n := range doc.Descendants() {
+		if n.Type != html.ElementNode || n.Data != "title" || n.FirstChild == nil || n.FirstChild.Type != html.TextNode {
+			continue // empty <title></title> is no title
+		}
+		return trimTitle(reRenamed.ReplaceAllString(n.FirstChild.Data, "$1")), true, nil
+	}
+	return "", false, nil
 }
 
-var (
-	// HTML elements that end an svg or a math nobody closed
-	endsForeign = strings.Fields(`b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img
-		li listing menu meta nobr ol p pre ruby s small span strong strike sub sup table tt u ul var`)
-
-	// HTML elements without a closing tag
-	void = strings.Fields("area base br col embed hr img input link meta source track wbr")
-
-	// elements of svg and math with HTML inside
-	htmlInForeign = strings.Fields("svg/desc svg/foreignobject svg/title math/mi math/mn math/mo math/ms math/mtext")
-)
-
-// start takes the start tag z has read and reports whether it is an element of svg or math
-func (l *openLevels) start(z *html.Tokenizer, name string, selfClosing bool) bool {
-	last := (*l)[len(*l)-1]
-	if last.foreign != "" && (slices.Contains(endsForeign, name) || name == "font" && hasAttr(z, isFontAttr)) {
-		last = l.leaveForeign()
-	}
-	isRoot := name == "svg" || name == "math"
-	if last.foreign == "" && !isRoot {
-		if !slices.Contains(void, name) {
-			last.open[name]++ // with or without a slash at the end, it has no meaning in HTML
-		}
-		return false
-	}
-	switch {
-	case selfClosing:
-	case isRoot:
-		*l = append(*l, openLevel{foreign: name, open: map[string]int{name: 1}})
-	default:
-		last.open[name]++
-		if slices.Contains(htmlInForeign, last.foreign+"/"+name) ||
-			last.foreign == "math" && name == "annotation-xml" && hasAttr(z, isHTMLEncoding) {
-			*l = append(*l, openLevel{open: map[string]int{}})
-		}
-	}
-	return true
-}
-
-// end takes a closing tag and reports whether it is the one of an svg or a math. It closes the levels inside the
-// element too. One in the HTML inside an svg doesn't close an element of the HTML around the svg
-func (l *openLevels) end(name string) bool {
-	inHTML := false
-	for i := len(*l) - 1; i >= 0; i-- {
-		level := (*l)[i]
-		if level.open[name] == 0 || inHTML && level.foreign == "" {
-			inHTML = inHTML || level.foreign == ""
-			continue
-		}
-		*l = (*l)[:i+1]
-		level.open[name]--
-		if name == level.foreign {
-			*l = (*l)[:i]
-			return true
-		}
-		return false
-	}
-	if name == "p" || name == "br" { // without an open one, these closing tags open an element
-		l.leaveForeign()
-	}
-	return false
-}
-
-// leaveForeign closes an svg or a math up to the HTML around it
-func (l *openLevels) leaveForeign() openLevel {
-	for (*l)[len(*l)-1].foreign != "" {
-		*l = (*l)[:len(*l)-1]
-	}
-	return (*l)[len(*l)-1]
-}
-
-// hasAttr tells if the tag z has read has an attribute that matches
-func hasAttr(z *html.Tokenizer, match func(key, val string) bool) bool {
-	for {
-		key, val, more := z.TagAttr()
-		if match(string(key), string(val)) {
-			return true
-		}
-		if !more {
-			return false
-		}
-	}
-}
-
-// isFontAttr tells if the attribute makes <font> an element of HTML
-func isFontAttr(key, _ string) bool { return key == "color" || key == "face" || key == "size" }
-
-// isHTMLEncoding tells if the attribute says that the content of <annotation-xml> is HTML
-func isHTMLEncoding(key, val string) bool {
-	return key == "encoding" && (strings.EqualFold(val, "text/html") || strings.EqualFold(val, "application/xhtml+xml"))
+// renameTags keeps the tree and the time html.Parse takes in proportion to the page.
+//
+// Formatting elements left open are opened again in each new paragraph, with all their attributes, so they are renamed.
+// The new names keep what the old ones do to an svg they are in: <span> and <br> end it, <x> does not, as <a> and a
+// <font> without a color, a face or a size.
+//
+// The attributes of <html>, <body> and <annotation-xml> are gone through again for other tags, so they are moved to an
+// end tag, where they are ignored. Only the encoding that makes the content of <annotation-xml> html is kept
+func renameTags(page []byte) []byte {
+	page = reFontStyled.ReplaceAll(page, []byte("<br fmt>$0"))
+	page = reFormatting.ReplaceAll(page, []byte("<${1}span fmt-$2"))
+	page = reLink.ReplaceAll(page, []byte("<${1}x fmt-$2"))
+	page = reAttributes.ReplaceAll(page, []byte("<$1></y fmt-$1$2"))
+	return reAnnotation.ReplaceAll(page, []byte("$1 encoding=text/html$2"))
 }
 
 // trimTitle makes one line of the title and cuts it to teMaxTitleLen runes. The result is a copy, so it doesn't keep
