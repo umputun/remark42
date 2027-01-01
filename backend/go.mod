@@ -10,7 +10,7 @@ require (
 	github.com/Depado/bfchroma/v3 v3.0.0
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/alecthomas/chroma/v3 v3.1.1
-	github.com/didip/tollbooth/v8 v8.2.5
+	github.com/didip/tollbooth/v8 v8.3.0
 	github.com/go-pkgz/auth/v2 v2.8.2-0.20261228191527-e50e54c75f9d
 	github.com/go-pkgz/jrpc v0.5.1
 	github.com/go-pkgz/lcw/v2 v2.1.6-0.20261230234855-e1eaecb0586c
@@ -22,7 +22,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/jessevdk/go-flags v1.6.1
-	github.com/kyokomi/emoji/v2 v2.2.14
+	github.com/kyokomi/emoji/v2 v2.2.15
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/russross/blackfriday/v2 v2.1.0
@@ -30,7 +30,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	go.etcd.io/bbolt v1.5.1
 	go.uber.org/goleak v1.3.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0

@@ -27,8 +27,8 @@ github.com/cespare/xxhash/v2
 ## explicit; go 1.19
 github.com/dghubble/oauth1
 github.com/dghubble/oauth1/twitter
-# github.com/didip/tollbooth/v8 v8.2.5
-## explicit; go 1.24.0
+# github.com/didip/tollbooth/v8 v8.3.0
+## explicit; go 1.25.0
 github.com/didip/tollbooth/v8
 github.com/didip/tollbooth/v8/errors
 github.com/didip/tollbooth/v8/libstring
@@ -120,7 +120,7 @@ github.com/klauspost/compress/internal/regmask
 github.com/klauspost/compress/internal/snapref
 github.com/klauspost/compress/zstd
 github.com/klauspost/compress/zstd/internal/xxhash
-# github.com/kyokomi/emoji/v2 v2.2.14
+# github.com/kyokomi/emoji/v2 v2.2.15
 ## explicit; go 1.21
 github.com/kyokomi/emoji/v2
 # github.com/microcosm-cc/bluemonday v1.0.27
@@ -251,7 +251,7 @@ go.uber.org/goleak/internal/stack
 # go.yaml.in/yaml/v3 v3.0.6
 ## explicit; go 1.16
 go.yaml.in/yaml/v3
-# golang.org/x/crypto v0.61.0
+# golang.org/x/crypto v0.62.0
 ## explicit; go 1.26.0
 golang.org/x/crypto/acme
 golang.org/x/crypto/acme/autocert
