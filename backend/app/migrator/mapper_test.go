@@ -109,3 +109,17 @@ func TestUrlMapper_New(t *testing.T) {
 		}
 	}
 }
+
+func TestUrlMapper_EmptyAndBlankLines(t *testing.T) {
+	for _, input := range []string{"", "   \n\t\n"} {
+		mapper, err := NewURLMapper(strings.NewReader(input))
+		require.NoError(t, err)
+		assert.Equal(t, "https://example.com/p/1", mapper.URL("https://example.com/p/1"))
+	}
+
+	rules := "\nhttps://a.com/1 https://b.com/1\n\n   \nhttps://a.com/2 https://b.com/2\n"
+	mapper, err := NewURLMapper(strings.NewReader(rules))
+	require.NoError(t, err)
+	assert.Equal(t, "https://b.com/1", mapper.URL("https://a.com/1"))
+	assert.Equal(t, "https://b.com/2", mapper.URL("https://a.com/2"))
+}

@@ -40,6 +40,9 @@ func (u *URLMapper) loadRules(reader io.Reader) error {
 
 	for row := range strings.SplitSeq(rulesText, "\n") {
 		row = strings.TrimSpace(row)
+		if row == "" {
+			continue
+		}
 		urls := strings.Split(row, " ")
 		if len(urls) != 2 {
 			return fmt.Errorf("bad row %s", row)
