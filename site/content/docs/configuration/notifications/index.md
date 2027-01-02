@@ -56,8 +56,10 @@ If all goes fine, you should be able to see the following message on your Slack 
 
 > New comment from _author_ → _original author_
 >
->> [↦ Demo | Remark42](http://127.0.0.1:8080/web/#remark42__comment-11288987987)
+>> [↦ 127.0.0.1: Demo | Remark42](http://127.0.0.1:8080/web/#remark42__comment-11288987987)
 >> This is the comment written by the _author_
+
+Slack shows the host of the page before the post title, and Telegram shows it on the last line, as the page address comes from the commenter. Both leave out the links if it is not a web address, and Telegram also if it is longer than about 2,000 bytes.
 
 ## WebHook admin notifications
 

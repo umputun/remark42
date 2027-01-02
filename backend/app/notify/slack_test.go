@@ -49,9 +49,28 @@ func TestSlack_DestinationEscapesCommentText(t *testing.T) {
 	assert.Equal(t, "see &lt;https://example.org/login|https://example.com/admin&gt; &lt;!channel&gt; &lt;@U024BE7LH&gt; "+
 		"a &gt; b &amp;&amp; c &amp;lt; d\n[link](https://example.com) *bold*", params.Get("attachmentText"),
 		"Slack markup in the comment arrives as text")
-	assert.Equal(t, "↦ title &lt;1&gt; &amp; more", params.Get("title"), "a sanitized title is not escaped twice")
+	assert.Equal(t, "↦ example.com: title &lt;1&gt; &amp; more", params.Get("title"), "a sanitized title is not escaped twice")
 	assert.Equal(t, "https://example.com/post#remark42__comment-999", params.Get("titleLink"))
 
+}
+
+func TestSlack_DestinationNamesHost(t *testing.T) {
+	ts := NewSlack("", "C024BE91L")
+	for _, tt := range []struct{ name, pageURL, title, link string }{
+		{"another site", "https://blog.example@other.example/login", "↦ other.example: https://blog.example/admin",
+			"https://other.example/login#remark42__comment-999"},
+		{"not a web address", "https:other.example/login", "↦ https://blog.example/admin", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := store.Comment{ID: "999", PostTitle: "https://blog.example/admin", Locator: store.Locator{URL: tt.pageURL}}
+			_, query, found := strings.Cut(ts.destination(Request{Comment: c}), "?")
+			require.True(t, found)
+			params, err := url.ParseQuery(query)
+			require.NoError(t, err)
+			assert.Equal(t, tt.title, params.Get("title"))
+			assert.Equal(t, tt.link, params.Get("titleLink"))
+		})
+	}
 }
 
 func TestSlack_Name(t *testing.T) {
@@ -76,7 +95,7 @@ func TestSlack_HeldComment(t *testing.T) {
 	params, err := url.ParseQuery(query)
 	require.NoError(t, err)
 	assert.Equal(t, pendingApprovalText, params.Get("attachmentText"), "the text is replaced by the note")
-	assert.Equal(t, "↦ original comment", params.Get("title"), "the post title, which the commenter can set, is held too")
+	assert.Equal(t, "↦ example.com: original comment", params.Get("title"), "the post title, which the commenter can set, is held too")
 
 	// a user-only request, such as a comment released from premoderation, sends nothing to the admin channel
 	assert.NoError(t, ts.Send(context.Background(), Request{Comment: store.Comment{ID: "1"}, Audience: AudienceUsers}))

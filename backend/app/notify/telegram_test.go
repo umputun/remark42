@@ -53,7 +53,9 @@ some text
 "<i>some parent text with a link and special text:
 &amp; &lt; &gt; &amp;</i>"
 
-↦  <a href="http://example.org/">[test title]</a>`,
+↦  <a href="http://example.org/">[test title]</a>
+
+example.org`,
 		res)
 
 	// special case for text with h1-h6 header
@@ -62,7 +64,9 @@ some text
 	res = tb.buildMessage(Request{Comment: ch})
 	assert.Equal(t, `<a href="http://example.org/#remark42__comment-555">from</a>
 
-<b>Hello</b><i><b>World</b></i>`,
+<b>Hello</b><i><b>World</b></i>
+
+example.org`,
 		res)
 
 	// prune string keeping HTML closing tags
@@ -70,9 +74,45 @@ some text
 		Text: "<b>Lorem ipsum <i>dolor sit amet</i>, consectetur adipiscing <code>elit, sed do eiusmod tempor incididunt</code> ut labore et dolore magna aliqua.</b>",
 	}
 	res = tb.buildMessage(Request{Comment: c})
-	assert.Equal(t, `<a href="#remark42__comment-"></a>
+	assert.Equal(t, `
 
 <b>Lorem ipsum <i>dolor sit amet</i>, consectetur adipiscing <code>elit, sed do eiusmod tempor incididunt</code> ut...</b>`, res)
+}
+
+func TestTelegram_BuildMessageNamesHost(t *testing.T) {
+	tb := Telegram{}
+	c := store.Comment{ID: "999", ParentID: "1", Text: "text", PostTitle: "https://blog.example/admin",
+		Locator: store.Locator{URL: "https://blog.example@other.example/login"}, User: store.User{Name: "from"}}
+	cp := store.Comment{ID: "1", Text: "parent", User: store.User{Name: "to"}}
+	assert.Equal(t, `<a href="https://other.example/login#remark42__comment-999">from</a> -> `+
+		`<a href="https://other.example/login#remark42__comment-1">to</a>
+
+text
+
+"<i>parent</i>"
+
+↦  <a href="https://other.example/login">https://blog.example/admin</a>
+
+other.example`, tb.buildMessage(Request{Comment: c, parent: cp}))
+
+	c.Locator.URL = "https:other.example/login"
+	assert.Equal(t, `from -> to
+
+text
+
+"<i>parent</i>"
+
+↦  https://blog.example/admin`, tb.buildMessage(Request{Comment: c, parent: cp}), "no link to what is not a web address")
+
+	c.Locator.URL = "https://" + strings.Repeat("a.", 2100) + "example/"
+	assert.Less(t, len(tb.buildMessage(Request{Comment: c, parent: cp})), 4096)
+
+	c.Locator.URL = "https://other.example/?q=" + strings.Repeat("&", 404)
+	assert.Equal(t, 3, strings.Count(tb.buildMessage(Request{Comment: c, parent: cp}), "<a href="))
+	c.Locator.URL += "&"
+	res := tb.buildMessage(Request{Comment: c, parent: cp})
+	assert.NotContains(t, res, "<a href=", "the address is too long to link")
+	assert.True(t, strings.HasSuffix(res, "\n\nother.example"), res)
 }
 
 func TestTelegram_BuildMessageDropsLinks(t *testing.T) {
@@ -87,7 +127,9 @@ func TestTelegram_BuildMessageDropsLinks(t *testing.T) {
 
 see <b>Sign in</b> now
 
-"<i>parent https://example.org/help</i>"`, tb.buildMessage(Request{Comment: c, parent: cp}))
+"<i>parent https://example.org/help</i>"
+
+example.org`, tb.buildMessage(Request{Comment: c, parent: cp}))
 }
 
 // TestTelegram_BuildMessageNestsAndBoundsTags covers comment text Telegram would refuse: tags that do not
@@ -106,7 +148,9 @@ func TestTelegram_BuildMessageNestsAndBoundsTags(t *testing.T) {
 
 Buy followers at spam.example
 
-"<i><del>a <ins>b</ins></del> c  <b>left open</b></i>"`, res)
+"<i><del>a <ins>b</ins></del> c  <b>left open</b></i>"
+
+example.org`, res)
 	assert.Empty(t, nestingProblems(res))
 
 	// a comment that opens 140 different elements and leaves them open, followed by 40 short paragraphs.
@@ -137,7 +181,7 @@ func TestTelegram_BuildMessageShortensTitle(t *testing.T) {
 		res := tb.buildMessage(Request{Comment: c})
 		_, link, found := strings.Cut(res, "↦  ")
 		require.True(t, found, res)
-		return strings.TrimSuffix(strings.TrimPrefix(link, `<a href="http://example.org/">`), "</a>")
+		return strings.TrimSuffix(strings.TrimPrefix(link, `<a href="http://example.org/">`), "</a>\n\nexample.org")
 	}
 
 	assert.Equal(t, strings.Repeat("t", 252)+"...", title(strings.Repeat("t", 5000)))
@@ -168,7 +212,9 @@ func TestTelegram_BuildMessageHeldComments(t *testing.T) {
 
 comment is pending approval
 
-"<i>comment is pending approval</i>"`, tb.buildMessage(Request{Comment: held, parent: cp}),
+"<i>comment is pending approval</i>"
+
+example.org`, tb.buildMessage(Request{Comment: held, parent: cp}),
 		"neither the held comment, its title included, nor its held parent is quoted")
 
 	assert.Equal(t, `<a href="https://example.org/#remark42__comment-999">from</a> -> <a href="https://example.org/#remark42__comment-1">to</a>
@@ -177,7 +223,9 @@ the reply text
 
 "<i>comment is pending approval</i>"
 
-↦  <a href="https://example.org/">the title as sent</a>`, tb.buildMessage(Request{Comment: c, parent: cp}),
+↦  <a href="https://example.org/">the title as sent</a>
+
+example.org`, tb.buildMessage(Request{Comment: c, parent: cp}),
 		"an approved reply to a held parent does not quote it, and shows its title")
 }
 

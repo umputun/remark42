@@ -128,12 +128,20 @@ func (t *Telegram) Send(ctx context.Context, req Request) error {
 // buildMessage generates message for generic notification about new comment
 func (t *Telegram) buildMessage(req Request) string {
 	req = req.withoutHeldText()
-	commentURLPrefix := req.Comment.Locator.URL + uiNav
+	pageURL, host := pageLink(req.Comment.Locator.URL)
+	// the address is repeated in up to three links, and Telegram refuses a message over 32768 bytes
+	linked := pageURL != "" && len(html.EscapeString(pageURL)) <= 2048
+	link := func(fragment, label string) string {
+		if !linked {
+			return ntf.EscapeTelegramText(label)
+		}
+		return fmt.Sprintf(`<a href=%q>%s</a>`, html.EscapeString(pageURL+fragment), ntf.EscapeTelegramText(label))
+	}
 
-	msg := fmt.Sprintf(`<a href=%q>%s</a>`, html.EscapeString(commentURLPrefix+req.Comment.ID), ntf.EscapeTelegramText(req.Comment.User.Name))
+	msg := link(uiNav+req.Comment.ID, req.Comment.User.Name)
 
 	if req.Comment.ParentID != "" {
-		msg += fmt.Sprintf(` -> <a href=%q>%s</a>`, html.EscapeString(commentURLPrefix+req.parent.ID), ntf.EscapeTelegramText(req.parent.User.Name))
+		msg += " -> " + link(uiNav+req.parent.ID, req.parent.User.Name)
 	}
 
 	msg += fmt.Sprintf("\n\n%s", pruneHTML(telegramCommentHTML(req.Comment.Text), commentTextLengthLimit, commentMarkupLengthLimit))
@@ -143,7 +151,10 @@ func (t *Telegram) buildMessage(req Request) string {
 	}
 
 	if req.Comment.PostTitle != "" {
-		msg += fmt.Sprintf("\n\n↦  <a href=%q>%s</a>", html.EscapeString(req.Comment.Locator.URL), ntf.EscapeTelegramText(shortenTitle(req.Comment.PostTitle)))
+		msg += "\n\n↦  " + link("", shortenTitle(req.Comment.PostTitle))
+	}
+	if host != "" {
+		msg += "\n\n" + ntf.EscapeTelegramText(host)
 	}
 
 	return msg
