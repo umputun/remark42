@@ -454,7 +454,10 @@ func commentSubject(req Request, forAdmin bool) string {
 		}
 	}
 	if req.Comment.PostTitle != "" {
-		subject += fmt.Sprintf(" for %q", req.Comment.PostTitle)
+		// shortened once quoted, as quoting writes a character that does not print in up to ten, and a mail
+		// server may refuse a header line over 998 bytes
+		quoted := strconv.Quote(req.Comment.PostTitle)
+		subject += ` for "` + shortenTitle(quoted[1:len(quoted)-1]) + `"`
 	}
 	return subject
 }
