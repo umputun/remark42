@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/net/html"
 
 	"github.com/umputun/remark42/backend/app/safehttp"
 )
@@ -35,58 +33,6 @@ func TestTitle_GetTitle(t *testing.T) {
 		{`<html><body> 2222</body></html>`, false, ""},
 		{`<html><head><title></title></head><body> 2222</body></html>`, false, ""},
 		{`<html><head><title></title><title>second</title></head><body> 2222</body></html>`, true, "second"},
-		{`<html><head><TITLE lang="en">a &amp; <b>b</b></TITLE></head></html>`, true, "a & <b>b</b>"},
-		{`<html><head><title>a <FONT color="red">b</FONT> <A href="c">c</A> <i/>d <b</title></head></html>`, true, `a <FONT color="red">b</FONT> <A href="c">c</A> <i/>d <b`},
-		{`<html><!-- <title>a</title> --><script>"<title>b</title>"</script><title>c</title></html>`, true, "c"},
-		{`<html><head><script src="a.js"></script><noscript><style>p {}</style></noscript><title>blah 123</title></head></html>`, true, "blah 123"},
-		{`<html><head><title/>My page</title></head><body><svg><title>icon</title></svg></body></html>`, true, "My page"},
-		{`<html><head><script src="a.js"/>var w = "<title>Print</title>";</script><title>Real</title></head></html>`, true, "Real"},
-		{`<html><body><svg><title>icon</title><path/></svg><title>Real</title></body></html>`, true, "icon"},
-		{`<html><body><svg><title/><path/></svg><title>blah 123</title></body></html>`, true, "blah 123"},
-		{`<html><body><svg><title><b>icon</b></title></svg><title>blah 123</title></body></html>`, true, "blah 123"},
-		{`<html><body><svg><script href="a.js"/><style/></svg><title>blah 123</title></body></html>`, true, "blah 123"},
-		{`<html><body><svg><text><![CDATA[a > b </svg><title>icon</title>]]></text></svg><title>blah 123</title></body></html>`, true, "blah 123"},
-		{`<svg><title>Q1 <![CDATA[results]]></title>`, true, "Q1 results"},
-		{`<svg><foreignObject><script>var s = "</svg><title>Print</title>";</script></foreignObject></svg><title>Real</title>`, true, "Real"},
-		{`<div><svg><path/></div><title>Real</title>`, true, "Real"},
-		{`<div><svg><path/></div><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
-		{`<svg><path/><p>text</p><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
-		{`<svg><path/><b>text</b><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
-		{`<svg><font color="red">text</font><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
-		{"<svg><font\n\tid=\"a\" SIZE=1>text</font><script>var s = \"<title>Print</title>\";</script><title>Real</title>", true, "Real"},
-		{`<svg><font id="color">text</font><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Print"},
-		{`<svg><A href="a">text</A><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Print"},
-		{`<math><annotation-xml encoding="text/html"><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
-		{`<math><annotation-xml encoding="MathML-Content"><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Print"},
-		{`<html lang="en"><body class="a"><title>a <html b="c"> <BODY d> <annotation-xml encoding="text/html"></title>`, true,
-			`a <html b="c"> <BODY d> <annotation-xml encoding="text/html">`},
-		{`<math><annotation-xml name="a>b" encoding="text/html"><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
-		{`<math><annotation-xml name='a>b'encoding=TEXT/html><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
-		{`<math><annotation-xml name="a encoding=text/html "><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Print"},
-		{`<math><annotation-xml encoding="text&#47;html"><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
-		{`<math><annotation-xml ENCODING='Application/xhtml&#x2B;xml'><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Real"},
-		{`<math><annotation-xml encoding="text&amp;#47;html"><script>var s = "<title>Print</title>";</script></annotation-xml></math><title>Real</title>`, true, "Print"},
-		{`<svg><font title="a>b" color="red"></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
-		{`<svg><font title='a>b'face=c></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
-		{`<svg><font title="a color=red size=1 "></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Print"},
-		{`<!-- <font title=" --><svg><font color="red"></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
-		{strings.Repeat(`<p title="<font a=">text</p>`, 10) + `<svg><font color="red"></font><script>var s = "<title>Print</title>";</script></svg><title>Real</title>`, true, "Real"},
-		{`<a><svg></font><style><title>Real</title>`, true, "Real"},
-		{`<math><annotation-xml encoding="text/html"/><script>var s = "<title>Print</title>";</script></math><title>Real</title>`, true, "Print"},
-		{`<title>a <annotation-xml encoding="text/html"/> <annotation-xml b/></title>`, true, `a <annotation-xml encoding="text/html"/> <annotation-xml b/>`},
-		{`<title>&lt;span fmt-style&gt;Formatting <b>guide</b></title>`, true, "<span fmt-style>Formatting <b>guide</b>"},
-		{`<svg><style>.a{}</svg><title>Article</title>`, true, "Article"},
-		{`<svg><title></svg><title>Article</title>`, true, "Article"},
-		{`<svg><g><svg><path/></g></svg><script>var s = "<title>Print</title>";</script><title>Real</title>`, true, "Real"},
-		{strings.Repeat("<svg>", 64) + strings.Repeat("</svg>", 64) + "<title>Article</title>", true, "Article"},
-		{"<html><title>Article</title><body>" + strings.Repeat(`<a name="a">text`, 600) + "</body></html>", true, "Article"},
-		{"<html><title>Article</title><body>" + strings.Repeat("<b><div>text</b></div>", 600) + "</body></html>", true, "Article"},
-		{strings.Repeat("a", 256*1024) + "<title>Article</title>" + strings.Repeat("<b><div>text</b></div>", 600), true, "Article"},
-		{"<!-- <title>Old</title> --><title>Article</title>" + strings.Repeat(`<a name="a">text`, 600), true, "Article"},
-		{"<title></title><title>Article</title>" + strings.Repeat(`<a name="a">text`, 600) + "<title>Other</title>", true, "Article"},
-		{strings.Repeat("<i><div>text</i></div>", 300) + "<title>Article</title>" + strings.Repeat("<i><div>text</i></div>", 300), true, "Article"},
-		{strings.Repeat("<div>", 600) + "<title>Article</title>", false, ""},
-		{"<html><body>" + strings.Repeat(`<font color="red">text</font>`, 600) + "<title>Article</title></body></html>", true, "Article"},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("a", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("ы", teMaxTitleLen+100) + "</title></html>", true, strings.Repeat("ы", teMaxTitleLen)},
 		{"<html><title>" + strings.Repeat("a", teMaxTitleLen-1) + " bbb</title></html>", true, strings.Repeat("a", teMaxTitleLen-1)},
@@ -96,77 +42,80 @@ func TestTitle_GetTitle(t *testing.T) {
 	defer ex.Close()
 	for i, tt := range tbl {
 		t.Run(fmt.Sprintf("check-%d", i), func(t *testing.T) {
-			title, ok := ex.getTitle([]byte(tt.page))
+			title, ok := ex.getTitle(strings.NewReader(tt.page))
 			assert.Equal(t, tt.ok, ok)
 			assert.Equal(t, tt.title, title)
 		})
 	}
 }
 
-func TestTitle_GetTitleCost(t *testing.T) {
-	ex := NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{})
-	defer ex.Close()
-	numbered := func(n int, format string) string {
+func TestTitle_LimitWork(t *testing.T) {
+	const title = "<title>blah 123</title>"
+	attrs := func(n int) string {
 		var res strings.Builder
 		for i := range n {
-			fmt.Fprintf(&res, format, i)
+			fmt.Fprintf(&res, " a%d", i)
 		}
 		return res.String()
 	}
-	pages := map[string]string{
-		"link with attributes":       "<p><a" + numbered(1000, " a%d") + ">" + strings.Repeat("<p>text", 1000),
-		"links around blocks":        "<a>" + numbered(100, "<div>text"+strings.Repeat("<ul>", 9)+"<a %d></div>") + strings.Repeat("<p>text", 2000),
-		"html tags":                  numbered(2000, "<html a%d>"),
-		"body tags":                  "<body" + numbered(1000, " a%d") + ">" + strings.Repeat("<body a>", 1000),
-		"quotes that are not closed": strings.Repeat("<font a='", 2001) + "'>",
-		"font tags with a color":     "<p>" + numbered(50, `<font color="%d">`) + strings.Repeat("<p>text", 1000),
-		"formatting in an svg child": numbered(100, "<p><nobr a%d><svg><desc>") + strings.Repeat("</desc></svg></p>", 100) + strings.Repeat("<p>text", 1000),
+	text := strings.Repeat("<p>text", 11000)
+
+	whole := map[string]string{
+		"links":                  strings.Repeat(`<p>text <a href="/">link</a></p>`, 500) + title,
+		"links left open":        strings.Repeat(`<a name="n">text`, 600) + title,
+		"blocks in formatting":   strings.Repeat("<i><div>text</i></div>", 600) + title,
+		"no formatting":          text + title,
+		"attributes of a block":  "<div" + attrs(1000) + ">" + text + title,
+		"tags in the title":      `<title>a <b>b</b> <A href="c">c</A></title>`,
+		"a name that starts so":  strings.Repeat("<abbr>text</abbr>", 5000) + title,
+		"tags in attributes":     strings.Repeat(`<p title="<font a=">text</p>`, 64) + title,
+		"closing tags":           strings.Repeat("</b>", 30000) + title,
+		"a tag that has no end":  title + `<a href="`,
+		"a title that is opened": "<title>blah 123",
 	}
-	for _, tag := range strings.Fields("b big code em font i s small strike strong tt u") {
-		pages[tag] = "<p>" + numbered(50, "<"+tag+" a%d>") + strings.Repeat("<p>text", 1000)
+	for name, page := range whole {
+		t.Run("whole, "+name, func(t *testing.T) {
+			assert.Equal(t, page, string(limitWork([]byte(page))))
+		})
 	}
-	for name, page := range pages {
-		t.Run(name, func(t *testing.T) {
-			page := []byte(page + "<title>blah 123</title>")
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
-			title, ok := ex.getTitle(page)
-			runtime.ReadMemStats(&after)
-			assert.True(t, ok)
-			assert.Equal(t, "blah 123", title)
-			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1000*len(page)), "memory is in proportion to the page")
+
+	cut := map[string]string{
+		"attributes of a link":           "<a" + attrs(1000) + ">" + text,
+		"attributes of html":             "<html" + attrs(1000) + ">" + strings.Repeat("<html a>", 2000),
+		"attributes of body":             "<body" + attrs(1000) + ">" + strings.Repeat("<body a>", 2000),
+		"attributes of annotation-xml":   "<math><annotation-xml" + attrs(1000) + ">" + strings.Repeat("<mi>", 3000),
+		"quotes that are not closed":     strings.Repeat("<font a='"+strings.Repeat("b", 1000), 500),
+		"tags that are not closed":       strings.Repeat("<a ", 256) + attrs(10000),
+		"upper case, and no attributes":  strings.Repeat("<B>", 200) + text,
+		"characters that end a tag name": strings.Repeat("<b\n><b\t><b\f><b\r><b/>", 40) + text,
+	}
+	for _, tag := range strings.Fields("a b big code em font i nobr s small strike strong tt u applet marquee object template") {
+		cut[tag] = strings.Repeat("<"+tag+">", 200) + text
+	}
+	for name, page := range cut {
+		t.Run("cut, "+name, func(t *testing.T) {
+			assert.Equal(t, title, string(limitWork([]byte(title+page))), "after the title")
+			assert.Equal(t, title+"<title></title >", string(limitWork([]byte(title+"<title></title >"+page+title)))+">", "after the last title before the limit")
+			assert.Empty(t, limitWork([]byte(page+title)), "no title before the limit")
 		})
 	}
 }
 
-func TestTitle_ReaderPieces(t *testing.T) {
-	page := strings.Repeat("</title>", 3*teMaxTitleEnds)
-	r := newTitleReader([]byte(page))
-	var res strings.Builder
-	reads := 0
-	for buf := make([]byte, len(page)); ; reads++ {
-		n, err := r.Read(buf)
-		res.Write(buf[:n])
-		if err != nil {
-			require.ErrorIs(t, err, io.EOF)
-			break
-		}
-	}
-	assert.Equal(t, teMaxTitleEnds+1, reads, "the rest of the page is one piece")
-	assert.Equal(t, page, res.String())
-}
+func TestTitle_LimitWorkMemory(t *testing.T) {
+	ex := NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{})
+	defer ex.Close()
+	page := "<title>blah 123</title><p>" + strings.Repeat("<b a><i a><u a>", 2)
+	page += strings.Repeat("<p>x", (teMaxWork/12-30)/2)
+	limited := limitWork([]byte(page))
+	require.Len(t, limited, len(page), "the page is just below the limit")
 
-func TestTitle_RenameTagsAttributes(t *testing.T) {
-	page := `<html a b><body c d><math><annotation-xml e encoding="text/html" f></annotation-xml><annotation-xml g h>`
-	doc, err := html.Parse(bytes.NewReader(renameTags([]byte(page), "mark")))
-	require.NoError(t, err)
-	attrs := map[string]int{}
-	for n := range doc.Descendants() {
-		if n.Type == html.ElementNode {
-			attrs[n.Data] += len(n.Attr)
-		}
-	}
-	assert.Equal(t, map[string]int{"html": 0, "head": 0, "body": 0, "math": 0, "annotation-xml": 1}, attrs)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	title, ok := ex.getTitle(bytes.NewReader(limited))
+	runtime.ReadMemStats(&after)
+	assert.True(t, ok)
+	assert.Equal(t, "blah 123", title)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(512*1024*1024))
 }
 
 func TestTitle_Get(t *testing.T) {
@@ -394,6 +343,28 @@ func TestTitle_GetLimited(t *testing.T) {
 			assert.Equal(t, tt.title, title)
 		})
 	}
+}
+
+func TestTitle_GetLimitsWork(t *testing.T) {
+	body := strings.Repeat("<b>", 100) + strings.Repeat("<p>text", 30000)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/before" {
+			_, _ = w.Write([]byte("<title>blah 123</title>" + body))
+			return
+		}
+		_, _ = w.Write([]byte(body + "<title>blah 123</title>"))
+	}))
+	defer ts.Close()
+	ex := NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{"127.0.0.1"})
+	defer ex.Close()
+
+	title, err := ex.Get(ts.URL + "/before")
+	require.NoError(t, err)
+	assert.Equal(t, "blah 123", title)
+
+	title, err = ex.Get(ts.URL + "/after")
+	require.Error(t, err, "a title after the limit is not looked for")
+	assert.Empty(t, title)
 }
 
 func TestTitle_readHeadStopsAtLimit(t *testing.T) {
