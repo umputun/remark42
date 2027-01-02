@@ -87,26 +87,26 @@ func testCommentoAvatars(t *testing.T) (*commentoAvatars, *avatar.Proxy, *[]time
 func TestCommentoAvatars_Fetch(t *testing.T) {
 	hosts := newPhotoHosts(t)
 	alice := testPNG(t, color.RGBA{R: 255, A: 255})
-	hosts.serve("http://203.0.113.1/alice.png", alice)
-	hosts.handle("http://203.0.113.1/moved.png", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://203.0.113.2/bob.png", http.StatusFound)
+	hosts.serve("http://8.8.8.1/alice.png", alice)
+	hosts.handle("http://8.8.8.1/moved.png", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://8.8.8.2/bob.png", http.StatusFound)
 	})
 	bob := testPNG(t, color.RGBA{G: 255, A: 255})
 	var bobReferer atomic.Value
-	hosts.handle("http://203.0.113.2/bob.png", func(w http.ResponseWriter, r *http.Request) {
+	hosts.handle("http://8.8.8.2/bob.png", func(w http.ResponseWriter, r *http.Request) {
 		bobReferer.Store(r.Header.Get("Referer"))
 		_, _ = w.Write(bob)
 	})
-	hosts.serve("http://203.0.113.1/page.html", []byte("<html><body>not a photo</body></html>"))
-	hosts.serve("http://203.0.113.1/big.png", append(testPNG(t, color.Black), make([]byte, commentoPhotoMaxSize)...))
-	hosts.handle("http://203.0.113.10/to-metadata.png", func(w http.ResponseWriter, r *http.Request) {
+	hosts.serve("http://8.8.8.1/page.html", []byte("<html><body>not a photo</body></html>"))
+	hosts.serve("http://8.8.8.1/big.png", append(testPNG(t, color.Black), make([]byte, commentoPhotoMaxSize)...))
+	hosts.handle("http://8.8.8.10/to-metadata.png", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
 	})
-	hosts.handle("http://203.0.113.10/to-file.png", func(w http.ResponseWriter, r *http.Request) {
+	hosts.handle("http://8.8.8.10/to-file.png", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "file:///etc/passwd", http.StatusFound)
 	})
-	hosts.handle("http://203.0.113.20/loop.png", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://203.0.113.20/loop.png", http.StatusFound)
+	hosts.handle("http://8.8.8.20/loop.png", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://8.8.8.20/loop.png", http.StatusFound)
 	})
 
 	// a server on a loopback address, reached directly: requests to loopback addresses skip the proxy
@@ -116,23 +116,23 @@ func TestCommentoAvatars_Fetch(t *testing.T) {
 		_, _ = w.Write(alice)
 	}))
 	defer loopback.Close()
-	hosts.handle("http://203.0.113.10/to-loopback.png", func(w http.ResponseWriter, r *http.Request) {
+	hosts.handle("http://8.8.8.10/to-loopback.png", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, loopback.URL+"/alice.png", http.StatusFound)
 	})
 
 	a, proxy, waits := testCommentoAvatars(t)
 	res := a.fetch([]avatarJob{
-		{userID: "commento_alice", url: "http://203.0.113.1/alice.png"},
-		{userID: "commento_bob", url: "http://203.0.113.1/moved.png"},
-		{userID: "commento_page", url: "http://203.0.113.1/page.html"},
-		{userID: "commento_big", url: "http://203.0.113.1/big.png"},
-		{userID: "commento_gone", url: "http://203.0.113.1/gone.png"},
+		{userID: "commento_alice", url: "http://8.8.8.1/alice.png"},
+		{userID: "commento_bob", url: "http://8.8.8.1/moved.png"},
+		{userID: "commento_page", url: "http://8.8.8.1/page.html"},
+		{userID: "commento_big", url: "http://8.8.8.1/big.png"},
+		{userID: "commento_gone", url: "http://8.8.8.1/gone.png"},
 		{userID: "commento_private", url: "http://10.1.2.3/photo.png"},
-		{userID: "commento_metadata", url: "http://203.0.113.10/to-metadata.png"},
+		{userID: "commento_metadata", url: "http://8.8.8.10/to-metadata.png"},
 		{userID: "commento_loopback", url: loopback.URL + "/alice.png"},
-		{userID: "commento_to_loopback", url: "http://203.0.113.10/to-loopback.png"},
-		{userID: "commento_file", url: "http://203.0.113.10/to-file.png"},
-		{userID: "commento_loop", url: "http://203.0.113.20/loop.png"},
+		{userID: "commento_to_loopback", url: "http://8.8.8.10/to-loopback.png"},
+		{userID: "commento_file", url: "http://8.8.8.10/to-file.png"},
+		{userID: "commento_loop", url: "http://8.8.8.20/loop.png"},
 	})
 
 	require.Len(t, res, 2, "only the photos that are images on public addresses are stored: %v", res)
@@ -146,7 +146,7 @@ func TestCommentoAvatars_Fetch(t *testing.T) {
 	assert.NotContains(t, seen, "http://169.254.169.254/latest/meta-data/", "a redirect to a private address is refused")
 	loops := 0
 	for _, u := range seen {
-		if u == "http://203.0.113.20/loop.png" {
+		if u == "http://8.8.8.20/loop.png" {
 			loops++
 		}
 	}
@@ -169,7 +169,7 @@ func TestCommentoAvatars_FailuresStopFetching(t *testing.T) {
 	photos := make([]avatarJob, 0, len(names))
 	want := make([]string, 0, len(names))
 	for _, name := range names {
-		photoURL := "http://203.0.113.1/" + name + ".png"
+		photoURL := "http://8.8.8.1/" + name + ".png"
 		switch name {
 		case "gone":
 		case "file":
@@ -191,7 +191,7 @@ func TestCommentoAvatars_StatusBeforeBody(t *testing.T) {
 	hosts := newPhotoHosts(t)
 	release := make(chan struct{})
 	defer close(release) // lets the handler return before the server closes
-	hosts.handle("http://203.0.113.1/gone.png", func(w http.ResponseWriter, r *http.Request) {
+	hosts.handle("http://8.8.8.1/gone.png", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		w.(http.Flusher).Flush()
 		select { // the error page never arrives
@@ -203,7 +203,7 @@ func TestCommentoAvatars_StatusBeforeBody(t *testing.T) {
 	a.timeout = time.Hour // only the status can end the request in time
 	done := make(chan map[string]string, 1)
 	go func() {
-		done <- a.fetch([]avatarJob{{userID: "commento_gone", url: "http://203.0.113.1/gone.png"}})
+		done <- a.fetch([]avatarJob{{userID: "commento_gone", url: "http://8.8.8.1/gone.png"}})
 	}()
 	select {
 	case res := <-done:
@@ -237,7 +237,7 @@ func TestCommentoAvatars_Timeout(t *testing.T) {
 	hosts := newPhotoHosts(t)
 	release := make(chan struct{})
 	defer close(release) // lets the handler return before the server closes
-	hosts.handle("http://203.0.113.1/slow.png", func(_ http.ResponseWriter, r *http.Request) {
+	hosts.handle("http://8.8.8.1/slow.png", func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 		case <-release:
@@ -247,7 +247,7 @@ func TestCommentoAvatars_Timeout(t *testing.T) {
 	assert.Equal(t, commentoPhotoTimeout, a.timeout, "an import has a deadline for each photo")
 	a.timeout = 100 * time.Millisecond // the handler never answers, so the timeout always runs out
 	start := time.Now()
-	assert.Empty(t, a.fetch([]avatarJob{{userID: "commento_slow", url: "http://203.0.113.1/slow.png"}}))
+	assert.Empty(t, a.fetch([]avatarJob{{userID: "commento_slow", url: "http://8.8.8.1/slow.png"}}))
 	assert.Less(t, time.Since(start), 30*time.Second, "the request is cut off by its timeout")
 }
 
@@ -260,8 +260,8 @@ func TestCommento_ImportAvatars(t *testing.T) {
 
 	alice := testPNG(t, color.RGBA{R: 255, A: 255})
 	var oldWhileFetching atomic.Int64
-	hosts.serve("http://203.0.113.1/u7.png", alice) // the photo of the first row, which the last row drops
-	hosts.handle("http://203.0.113.1/alice.png", func(w http.ResponseWriter, _ *http.Request) {
+	hosts.serve("http://8.8.8.1/u7.png", alice) // the photo of the first row, which the last row drops
+	hosts.handle("http://8.8.8.1/alice.png", func(w http.ResponseWriter, _ *http.Request) {
 		n, e := ds.Count(store.Locator{SiteID: "test", URL: "https://example.com/old"})
 		if e == nil {
 			oldWhileFetching.Store(int64(n))
@@ -279,15 +279,15 @@ func TestCommento_ImportAvatars(t *testing.T) {
 {"commentHex":"c7","domain":"example.com","url":"/p1","commenterHex":"u7","markdown":"listed twice","parentHex":"root","creationDate":"2021-03-17T12:00:07Z"},
 {"commentHex":"c8","domain":"example.com","url":"/p1","commenterHex":"anonymous","markdown":"anonymous","parentHex":"root","creationDate":"2021-03-17T12:00:08Z"}
 ],"commenters":[
-{"commenterHex":"u1","name":"Alice","photo":"http://203.0.113.1/alice.png"},
-{"commenterHex":"u2","name":"Not imported","photo":"http://203.0.113.1/u2.png"},
+{"commenterHex":"u1","name":"Alice","photo":"http://8.8.8.1/alice.png"},
+{"commenterHex":"u2","name":"Not imported","photo":"http://8.8.8.1/u2.png"},
 {"commenterHex":"u3","name":"No photo","photo":"undefined"},
 {"commenterHex":"u4","name":"Private","photo":"http://192.168.1.1/u4.png"},
-{"commenterHex":"u5","name":"Gone","photo":"http://203.0.113.1/gone.png"},
-{"commenterHex":"u6","name":"No comments","photo":"http://203.0.113.1/u6.png"},
-{"commenterHex":"u7","name":"Before","photo":"http://203.0.113.1/u7.png"},
+{"commenterHex":"u5","name":"Gone","photo":"http://8.8.8.1/gone.png"},
+{"commenterHex":"u6","name":"No comments","photo":"http://8.8.8.1/u6.png"},
+{"commenterHex":"u7","name":"Before","photo":"http://8.8.8.1/u7.png"},
 {"commenterHex":"u7","name":"After","photo":"undefined"},
-{"commenterHex":"anonymous","name":"Anonymous","photo":"http://203.0.113.1/anonymous.png"}
+{"commenterHex":"anonymous","name":"Anonymous","photo":"http://8.8.8.1/anonymous.png"}
 ]}`
 	_, proxy, _ := testCommentoAvatars(t)
 	size, err := (&Commento{DataStore: ds, Avatars: proxy}).Import(strings.NewReader(export), "test") // as the server sets it up
@@ -306,7 +306,7 @@ func TestCommento_ImportAvatars(t *testing.T) {
 	assert.Empty(t, get("c6").User.Picture, "a photo that can't be fetched is not linked")
 	assert.Equal(t, "After", get("c7").User.Name)
 	assert.Empty(t, get("c7").User.Picture, "a commenter listed twice takes the photo from the row the name comes from")
-	assert.Equal(t, []string{"http://203.0.113.1/alice.png", "http://203.0.113.1/gone.png"}, hosts.requested(),
+	assert.Equal(t, []string{"http://8.8.8.1/alice.png", "http://8.8.8.1/gone.png"}, hosts.requested(),
 		"photos of commenters without imported comments, and of the anonymous commenter, are not requested")
 	assert.Equal(t, int64(1), oldWhileFetching.Load(), "the site keeps its comments while photos are fetched")
 	count, err := ds.Count(store.Locator{SiteID: "test", URL: "https://example.com/old"})

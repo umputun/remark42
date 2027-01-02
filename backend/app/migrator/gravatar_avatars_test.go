@@ -45,7 +45,7 @@ func TestWordPress_ImportAvatars(t *testing.T) {
 		Locator: store.Locator{SiteID: "test", URL: "https://example.com/old"}, Timestamp: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)})
 	require.NoError(t, err)
 
-	gravatar := func(email string) string { return "http://203.0.113.1/avatar/" + gravatarHash(email) + "?d=404&s=80" }
+	gravatar := func(email string) string { return "http://8.8.8.1/avatar/" + gravatarHash(email) + "?d=404&s=80" }
 	alice := testPNG(t, color.RGBA{R: 255, A: 255})
 	var oldWhileFetching atomic.Int64
 	hosts.handle(gravatar("alice@example.com"), func(w http.ResponseWriter, _ *http.Request) {
@@ -70,7 +70,7 @@ func TestWordPress_ImportAvatars(t *testing.T) {
 	proxy := &avatar.Proxy{L: logger.NoOp, Store: avatar.NewLocalFS(t.TempDir()), URL: "https://remark42.example.com",
 		RoutePath: "/api/v1/avatar"}
 	gravatars := newGravatarAvatars(proxy)
-	gravatars.baseURL = "http://203.0.113.1/avatar/"
+	gravatars.baseURL = "http://8.8.8.1/avatar/"
 	var waits []time.Duration
 	gravatars.sleep = func(d time.Duration) { waits = append(waits, d) }
 	size, err := (&WordPress{DataStore: ds, Avatars: proxy, gravatars: gravatars}).Import(strings.NewReader(export), "test")
@@ -102,10 +102,10 @@ func TestWordPress_ImportWithoutAvatars(t *testing.T) {
 	ds := newImportStore(t, "test")
 	export := `<rss><channel><wp:wxr_version>1.2</wp:wxr_version><item><title>Post</title><link>https://example.com/p1</link>` +
 		wpTestComment("1", "Alice", "alice@example.com", "1", "comment", "2020-01-01 10:00:01") + `</item></channel></rss>`
-	hosts.serve("http://203.0.113.1/avatar/"+gravatarHash("alice@example.com")+"?d=404&s=80", testPNG(t, color.RGBA{R: 255, A: 255}))
+	hosts.serve("http://8.8.8.1/avatar/"+gravatarHash("alice@example.com")+"?d=404&s=80", testPNG(t, color.RGBA{R: 255, A: 255}))
 	gravatars := newGravatarAvatars(&avatar.Proxy{L: logger.NoOp, Store: avatar.NewLocalFS(t.TempDir()), URL: "https://remark42.example.com",
 		RoutePath: "/api/v1/avatar"})
-	gravatars.baseURL = "http://203.0.113.1/avatar/"
+	gravatars.baseURL = "http://8.8.8.1/avatar/"
 	size, err := (&WordPress{DataStore: ds, gravatars: gravatars}).Import(strings.NewReader(export), "test")
 	require.NoError(t, err)
 	assert.Equal(t, 1, size)
@@ -119,7 +119,7 @@ func TestWordPress_ImportWithoutAvatars(t *testing.T) {
 // on one site must leave another site's commenter of the same name with their own picture
 func TestWordPress_AvatarsKeptApartBySite(t *testing.T) {
 	hosts := newPhotoHosts(t)
-	gravatar := func(email string) string { return "http://203.0.113.1/avatar/" + gravatarHash(email) + "?d=404&s=80" }
+	gravatar := func(email string) string { return "http://8.8.8.1/avatar/" + gravatarHash(email) + "?d=404&s=80" }
 	red, blue := testPNG(t, color.RGBA{R: 255, A: 255}), testPNG(t, color.RGBA{B: 255, A: 255})
 	hosts.serve(gravatar("john@a.example"), red)
 	hosts.serve(gravatar("john@b.example"), blue)
@@ -131,7 +131,7 @@ func TestWordPress_AvatarsKeptApartBySite(t *testing.T) {
 	proxy := &avatar.Proxy{L: logger.NoOp, Store: avatar.NewLocalFS(t.TempDir()), URL: "https://remark42.example.com",
 		RoutePath: "/api/v1/avatar"}
 	gravatars := newGravatarAvatars(proxy)
-	gravatars.baseURL = "http://203.0.113.1/avatar/"
+	gravatars.baseURL = "http://8.8.8.1/avatar/"
 	gravatars.sleep = func(time.Duration) {}
 	wp := &WordPress{Avatars: proxy, gravatars: gravatars}
 	userID := "wordpress_" + store.EncodeID("John")

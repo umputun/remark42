@@ -663,11 +663,11 @@ func TestWordPress_ImportCharactersXMLDoesNotAllow(t *testing.T) {
 		})
 		t.Run(tt.name+", with avatars", func(t *testing.T) {
 			hosts := newPhotoHosts(t)
-			hosts.serve("http://203.0.113.1/avatar/"+gravatarHash("user3@example.com")+"?d=404&s=80", testPNG(t, color.RGBA{R: 255, A: 255}))
+			hosts.serve("http://8.8.8.1/avatar/"+gravatarHash("user3@example.com")+"?d=404&s=80", testPNG(t, color.RGBA{R: 255, A: 255}))
 			proxy := &avatar.Proxy{L: logger.NoOp, Store: avatar.NewLocalFS(t.TempDir()), URL: "https://remark42.example.com",
 				RoutePath: "/api/v1/avatar"}
 			gravatars := newGravatarAvatars(proxy)
-			gravatars.baseURL = "http://203.0.113.1/avatar/"
+			gravatars.baseURL = "http://8.8.8.1/avatar/"
 			gravatars.sleep = func(time.Duration) {}
 			last := check(t, WordPress{Avatars: proxy, gravatars: gravatars}, strings.NewReader(export))
 			assert.NotEmpty(t, last.User.Picture, "the avatars after the character are fetched too")
