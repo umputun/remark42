@@ -16,11 +16,13 @@ type ReaderMessage = {
   readerAsk?: string;
   readerAnswer?: string;
   reader?: Reader | null;
+  author?: Profile;
 };
 
 // tokens of the profiles this widget frame opened. The profile frame quotes its token when it
-// asks, so with several widgets of one instance on a page only the one that opened it answers
-const issued = new Set<string>();
+// asks, so with several widgets of one instance on a page only the one that opened it answers.
+// Each is kept with the author whose name was clicked, if the profile was opened from a comment
+const issued = new Map<string, Profile | undefined>();
 
 function readMessage(evt: MessageEvent): ReaderMessage {
   if (evt.origin !== window.location.origin || typeof evt.data !== 'object' || evt.data === null) {
@@ -30,14 +32,15 @@ function readMessage(evt: MessageEvent): ReaderMessage {
 }
 
 /** Issues the token a profile this widget frame opens is sent with */
-export function issueReaderToken(): string {
+export function issueReaderToken(author?: Profile): string {
   const token = Array.from(window.crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
-  issued.add(token);
+  issued.set(token, author);
   return token;
 }
 
 /**
- * Answers the profile frames this widget frame opened with the reader it has signed in, or null.
+ * Answers the profile frames this widget frame opened with the reader it has signed in, or null, and the author
+ * the profile was opened for.
  */
 export function answerReaderAsks(getUser: () => User | null): void {
   function handleMessage(evt: MessageEvent) {
@@ -47,11 +50,7 @@ export function answerReaderAsks(getUser: () => User | null): void {
       return;
     }
 
-    const user = getUser();
-    const reader: Reader | null = user
-      ? { id: user.id, name: user.name, picture: user.picture, admin: user.admin }
-      : null;
-    const answer: ReaderMessage = { readerAnswer: readerAsk, reader };
+    const answer: ReaderMessage = { readerAnswer: readerAsk, reader: getUser(), author: issued.get(readerAsk) };
 
     (evt.source as Window).postMessage(answer, window.location.origin);
   }
@@ -60,27 +59,27 @@ export function answerReaderAsks(getUser: () => User | null): void {
 }
 
 /**
- * Asks the widget frame that issued the token who the reader is. Resolves with null when nobody is
- * signed in there or no answer comes within READER_TIMEOUT.
+ * Asks the widget frame that issued the token who the reader is, and whose name they clicked. There is no reader when
+ * nobody is signed in there, and neither when no answer comes within READER_TIMEOUT.
  */
-export function askReader(token: string): Promise<Reader | null> {
+export function askReader(token: string): Promise<Pick<ReaderMessage, 'reader' | 'author'>> {
   return new Promise((resolve) => {
-    function finish(reader: Reader | null) {
+    function finish(answer: ReaderMessage) {
       window.clearTimeout(timer);
       window.removeEventListener('message', handleMessage);
-      resolve(reader);
+      resolve(answer);
     }
 
     function handleMessage(evt: MessageEvent) {
-      const { readerAnswer, reader } = readMessage(evt);
+      const answer = readMessage(evt);
 
-      if (readerAnswer === token) {
-        finish(reader ?? null);
+      if (answer.readerAnswer === token) {
+        finish(answer);
       }
     }
 
     window.addEventListener('message', handleMessage);
-    const timer = window.setTimeout(() => finish(null), READER_TIMEOUT);
+    const timer = window.setTimeout(() => finish({}), READER_TIMEOUT);
 
     // the widget frame is a sibling of this one. Frames of other origins on the page are asked
     // too, since a frame's origin cannot be read from here, and the browser drops the message to

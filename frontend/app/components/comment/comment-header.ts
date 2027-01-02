@@ -78,10 +78,13 @@ export function commentHeader(initial: CommentProps, onToggleVerify: () => void)
   function toggleUserInfoVisibility() {
     // the page embedding the widget receives this message, so it carries the fields the profile
     // shows and nothing else of the record, which for an admin holds the commenter's IP hash. Nor
-    // does it say whether the author is the reader: the profile frame asks this frame that itself
-    const { id, name, picture } = props.data.user;
+    // does it say whether the author is the reader: the profile frame asks this frame that itself.
+    // Few but its author see a held comment, so for one the profile frame asks who the author is too
+    const { user: author, pendingApproval } = props.data;
+    const { id, name, picture } = author;
+    const token = issueReaderToken(author);
     rememberProfileOpener(username);
-    postMessageToParent({ profile: { id, name, picture, token: issueReaderToken() } });
+    postMessageToParent({ profile: pendingApproval ? { token } : { id, name, picture, token } });
   }
 
   function scrollToParent(evt: Event) {

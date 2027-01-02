@@ -59,8 +59,10 @@ export function mountProfile(anchor: Node) {
   const query = parseQuery();
 
   // the author whose name was clicked, or, when readers open their own profile, whoever the widget
-  // frame answers is signed in
-  let user: ProfileUser | null = query.id ? { id: query.id, name: query.name, picture: query.picture } : null;
+  // frame answers is signed in. The widget frame names the author of a held comment as well
+  let user: ProfileUser | null | undefined = query.id
+    ? { id: query.id, name: query.name, picture: query.picture }
+    : null;
   // only the widget frame knows whether the reader is the one shown; the page never says
   let readerId: string | undefined;
   let isCurrent = false;
@@ -423,27 +425,23 @@ export function mountProfile(anchor: Node) {
   watchReader({ shown: () => readerId, ended: sessionGone, replaced: sessionGone });
 
   if (query.token) {
-    askReader(query.token).then((reader) => {
+    askReader(query.token).then(({ reader, author }) => {
       readerId = reader?.id;
       isAdmin = Boolean(reader?.admin);
-      if (!query.id) {
-        if (reader) {
-          user = reader;
-          isCurrent = true;
-          listHiddenUsers();
-          appear();
-          fetchComments();
-        } else {
-          // the reader signed out before the profile asked, so there is nobody to show
-          postMessageToParent({ profile: null });
-        }
+      user ??= author ?? reader;
+      if (!user) {
+        // the reader signed out before the profile asked, so there is nobody to show
+        postMessageToParent({ profile: null });
         return;
       }
-      isCurrent = reader?.id === query.id;
+      isCurrent = readerId === user.id;
       if (isCurrent) {
         listHiddenUsers();
       }
-      render();
+      appear();
+      if (!query.id) {
+        fetchComments();
+      }
     });
   }
 }
