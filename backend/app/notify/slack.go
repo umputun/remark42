@@ -66,7 +66,7 @@ func (s *Slack) destination(req Request) string {
 	}
 	link, host := pageLink(req.Comment.Locator.URL)
 	if link != "" {
-		title = host + ": " + title
+		title = slackEscaper.Replace(host) + ": " + title
 		link += uiNav + req.Comment.ID
 	}
 	return fmt.Sprintf(

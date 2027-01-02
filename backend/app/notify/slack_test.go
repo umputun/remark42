@@ -59,6 +59,8 @@ func TestSlack_DestinationNamesHost(t *testing.T) {
 	for _, tt := range []struct{ name, pageURL, title, link string }{
 		{"another site", "https://blog.example@other.example/login", "↦ other.example: https://blog.example/admin",
 			"https://other.example/login#remark42__comment-999"},
+		{"a host with an ampersand", "https://a&amp;b.example/", "↦ a&amp;amp;b.example: https://blog.example/admin",
+			"https://a&amp;b.example/#remark42__comment-999"},
 		{"not a web address", "https:other.example/login", "↦ https://blog.example/admin", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
