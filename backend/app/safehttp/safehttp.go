@@ -109,7 +109,8 @@ func Transport() *http.Transport {
 // lookupIPAddr resolves a host name; tests replace it to avoid depending on DNS
 var lookupIPAddr = net.DefaultResolver.LookupIPAddr
 
-// publicIPs resolves host and returns its addresses, or ErrPrivateAddress if any of them is private
+// publicIPs resolves host and returns its addresses, or ErrPrivateAddress if any of them is private or has a zone:
+// only an address inside a network needs one, and the dialer can take an address with a zone for a host name
 func publicIPs(ctx context.Context, host string) ([]net.IPAddr, error) {
 	ips, err := lookupIPAddr(ctx, host)
 	if err != nil {
@@ -119,7 +120,7 @@ func publicIPs(ctx context.Context, host string) ([]net.IPAddr, error) {
 		return nil, fmt.Errorf("can't resolve host %s: %w", host, &net.DNSError{Err: "no IP addresses", Name: host, IsNotFound: true})
 	}
 	for _, ip := range ips {
-		if IsPrivateIP(ip.IP) {
+		if ip.Zone != "" || IsPrivateIP(ip.IP) {
 			return nil, ErrPrivateAddress
 		}
 	}
@@ -154,15 +155,26 @@ func toASCII(host string) (string, error) {
 	return host, nil
 }
 
-// nonPublic lists ranges that are reachable only inside a network, which the stdlib does not classify
+// nonPublic lists ranges that the stdlib does not classify and no public host has an address in: they are
+// reachable only inside a network, or reserved
 var nonPublic = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),        // "this network" (RFC 791)
 	netip.MustParsePrefix("100.64.0.0/10"),    // carrier-grade NAT, shared address space (RFC 6598)
 	netip.MustParsePrefix("168.63.129.16/32"), // Azure platform endpoint, answers inside Azure networks only
 	netip.MustParsePrefix("192.0.0.0/24"),     // IETF protocol assignments (RFC 6890)
+	netip.MustParsePrefix("192.0.2.0/24"),     // documentation (RFC 5737)
+	netip.MustParsePrefix("192.88.99.0/24"),   // 6to4 relay anycast, deprecated (RFC 7526)
 	netip.MustParsePrefix("198.18.0.0/15"),    // benchmarking (RFC 2544), used for cloud VPCs and pods
+	netip.MustParsePrefix("198.51.100.0/24"),  // documentation (RFC 5737)
+	netip.MustParsePrefix("203.0.113.0/24"),   // documentation (RFC 5737)
 	netip.MustParsePrefix("240.0.0.0/4"),      // reserved (RFC 1112) and broadcast, used for cloud VPCs
 	netip.MustParsePrefix("64:ff9b:1::/48"),   // local-use NAT64 (RFC 8215), where the IPv4 part sits depends on the network
+	netip.MustParsePrefix("100::/64"),         // discard-only (RFC 6666)
+	netip.MustParsePrefix("2001::/23"),        // IETF protocol assignments, Teredo and benchmarking among them (RFC 2928)
+	netip.MustParsePrefix("2001:db8::/32"),    // documentation (RFC 3849)
+	netip.MustParsePrefix("3fff::/20"),        // documentation (RFC 9637)
+	netip.MustParsePrefix("5f00::/16"),        // segment routing identifiers (RFC 9602)
+	netip.MustParsePrefix("fec0::/10"),        // site-local, deprecated (RFC 3879)
 }
 
 // embedded4 lists IPv6 ranges whose addresses carry the IPv4 address a gateway connects to, with its byte offset.

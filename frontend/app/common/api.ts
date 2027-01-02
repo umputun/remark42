@@ -31,9 +31,12 @@ export const getPostComments = (sort: Sorting, { limit, offsetId }: { limit?: nu
     offset_id: offsetId || undefined,
   });
 
-/** Requests one comment of this thread; the server answers 400 for an id this thread does not hold */
+/**
+ * Requests one comment of this thread; the server answers 400 for an id this thread does not hold. The id comes from
+ * the address of the page, and a proxy may decode the path, so one that would name another path is not asked about
+ */
 export const getComment = (id: Comment['id']): Promise<Comment> =>
-  apiFetcher.get(`/id/${encodeURIComponent(id)}`, { url });
+  /[/\\]|^\.+$/.test(id) ? Promise.reject() : apiFetcher.get(`/id/${encodeURIComponent(id)}`, { url });
 
 export const getUserComments = (
   userId: User['id'],

@@ -16,8 +16,8 @@ func TestAvatars_SizeCapPerSource(t *testing.T) {
 	assert.Len(t, disqus.fetch([]string{"alice"}), 1, "disqus takes avatars up to 10 MB")
 
 	hosts := newPhotoHosts(t)
-	hosts.serve("http://203.0.113.1/alice.png", image)
+	hosts.serve("http://8.8.8.1/alice.png", image)
 	commento, _, _ := testCommentoAvatars(t)
-	assert.Empty(t, commento.fetch([]avatarJob{{userID: "commento_alice", url: "http://203.0.113.1/alice.png"}}),
+	assert.Empty(t, commento.fetch([]avatarJob{{userID: "commento_alice", url: "http://8.8.8.1/alice.png"}}),
 		"commento takes photos up to 2 MB")
 }

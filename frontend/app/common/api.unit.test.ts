@@ -111,6 +111,27 @@ describe('getUserComments', () => {
   });
 });
 
+describe('getComment', () => {
+  it('asks for an id as stored by the server or an import', async () => {
+    serve({});
+    const ids = ['7c0a1ea0-5b1b-4b3c-8b1c-1f5bb1b1a0a1', '1234', 'dsq:5.1_a', 'a..b', 'c?d'];
+
+    for (const id of ids) {
+      await getComment(id);
+    }
+    assert.deepEqual(requests.map((u) => u.pathname), ids.map((id) => `/api/v1/id/${encodeURIComponent(id)}`));
+  });
+
+  it('rejects without a request an id that is not one segment of a path', async () => {
+    serve({});
+
+    for (const id of ['../user', 'a/b', '..\\user', '.', '..']) {
+      await assert.rejects(() => getComment(id), id);
+    }
+    assert.deepEqual(requests, []);
+  });
+});
+
 describe('an id in the path of a request', () => {
   const id = 'custom_team/member?1';
   const inPath = 'custom_team%2Fmember%3F1';
@@ -120,7 +141,6 @@ describe('an id in the path of a request', () => {
     ['setVerifiedStatus', () => setVerifiedStatus(id), 'PUT', `/admin/verify/${inPath}`],
     ['removeVerifiedStatus', () => removeVerifiedStatus(id), 'PUT', `/admin/verify/${inPath}`],
     ['removeUserWebsite', () => removeUserWebsite(id), 'DELETE', `/admin/website/${inPath}`],
-    ['getComment', () => getComment(id), 'GET', `/id/${inPath}`],
     ['putCommentVote', () => putCommentVote({ id, vote: 1 }), 'PUT', `/vote/${inPath}`],
     ['updateComment', () => updateComment({ id, text: 'text' }), 'PUT', `/comment/${inPath}`],
     ['removeMyComment', () => removeMyComment(id), 'PUT', `/comment/${inPath}`],

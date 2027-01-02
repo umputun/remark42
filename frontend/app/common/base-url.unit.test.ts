@@ -124,6 +124,23 @@ describe('resolveBaseUrl', () => {
     ) {
       assert.throws(() => resolveBaseUrl(host, 'https:'), /Invalid host URL/, host);
     }
-    assert.ok(messages(errors).includes('Remark42: Query or fragment in host URL.'));
+    assert.ok(messages(errors).includes('Remark42: Wrong character in host URL.'));
+  });
+
+  it('refuses a host with a closing parenthesis or an encoded slash', (t) => {
+    const errors = t.mock.method(console, 'error', () => {});
+
+    const hosts = ['https://example.com/a)b', 'https://example.com/a%2Fb', 'https://example.com/a%2fb'];
+    for (const host of [...hosts, 'https://example.com/a%5Cb', 'https://example.com/a%5cb']) {
+      assert.throws(() => resolveBaseUrl(host, 'https:'), /Invalid host URL/, host);
+    }
+    assert.ok(messages(errors).includes('Remark42: Wrong character in host URL.'));
+  });
+
+  it('accepts the base paths an instance can be served under', () => {
+    const paths = ['/', '/remark42', '/remark42/', '/a/b-c_d.e~f', '/my%20comments', '/%D0%B1%D0%BB%D0%BE%D0%B3'];
+    for (const path of paths) {
+      assert.equal(resolveBaseUrl(`https://example.com${path}`, 'https:'), `https://example.com${path}`);
+    }
   });
 });

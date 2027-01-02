@@ -249,6 +249,48 @@ func TestProfile_PageLearnsNothingOfTheReader(t *testing.T) {
 		}
 	})
 
+	t.Run("name above a held comment", func(t *testing.T) {
+		t.Parallel()
+
+		thread, writer := threadURL(t), anonName("profileheld")
+		held := "profile held " + writer
+		author := newPage(t)
+		authorFrame := openURL(t, author, thread)
+		signInAnon(t, author, authorFrame, writer)
+		postCommentMatching(t, authorFrame, held+" [a link](https://example.com)", held)
+		admin := newPage(t)
+		adminFrame := openURL(t, admin, thread)
+		signInDev(t, admin, adminFrame)
+
+		for _, reader := range []struct {
+			name  string
+			page  playwright.Page
+			frame playwright.FrameLocator
+			own   bool
+		}{{"its author", author, authorFrame, true}, {"an admin", admin, adminFrame, false}} {
+			recordMessages(t, reader.page)
+			require.NoError(t, comment(reader.frame, held).Locator(".comment-username").First().Click())
+
+			profile := reader.page.FrameLocator(`iframe[src*="page=profile"]`)
+			waitVisible(t, profile.Locator(".profile-name", playwright.FrameLocatorLocatorOptions{HasText: writer}))
+			waitVisible(t, profile.Locator("article", playwright.FrameLocatorLocatorOptions{HasText: held}))
+			signouts, err := profileSignout(reader.page).Count()
+			require.NoError(t, err)
+			assert.Equal(t, reader.own, signouts == 1, "the sign-out in the profile opened by %s", reader.name)
+
+			messages := profileMessages(t, reader.page)
+			require.NotEmpty(t, messages, "the page saw no profile message, so nothing here was checked")
+			for _, m := range messages {
+				for _, key := range []string{"id", "name", "picture"} {
+					assert.NotContains(t, m, key, "%s clicked, and the page was told the %s of the author: %v", reader.name, key, m)
+				}
+				assertProfileKeysAllowed(t, m)
+			}
+			require.NoError(t, profile.GetByTitle("Close profile").Click())
+			waitHidden(t, reader.page.Locator(`iframe[src*="page=profile"]`), "the profile did not close")
+		}
+	})
+
 	// with AUTH_SEND_JWT_HEADER the widget frame keeps the session as a token in its memory. A
 	// browser that blocks third-party cookies stores none for the frame, which is the case here once
 	// the cookies are gone: the profile frame then has no session, and only the widget frame can say
@@ -314,8 +356,7 @@ func TestProfile_SignOutInTheProfileSignsTheWidgetOut(t *testing.T) {
 		"the session survived a sign-out from the profile that the server accepted")
 }
 
-// quietReader signs a new reader in, posts a comment as them and starts recording every profile
-// message the widget posts to the page from then on
+// quietReader signs a new reader in, posts a comment as them and starts recording the messages to the page
 func quietReader(t *testing.T, thread, prefix string) (playwright.Page, playwright.FrameLocator, string) {
 	t.Helper()
 
@@ -324,6 +365,13 @@ func quietReader(t *testing.T, thread, prefix string) (playwright.Page, playwrig
 	reader := anonName(prefix)
 	signInAnon(t, page, frame, reader)
 	postComment(t, frame, "profile quiet "+reader)
+	recordMessages(t, page)
+	return page, frame, reader
+}
+
+// recordMessages starts recording every message the widget posts to the page from then on
+func recordMessages(t *testing.T, page playwright.Page) {
+	t.Helper()
 
 	_, err := page.Evaluate(`() => {
 		window.e2eMessages = [];
@@ -332,10 +380,9 @@ func quietReader(t *testing.T, thread, prefix string) (playwright.Page, playwrig
 		});
 	}`)
 	require.NoError(t, err)
-	return page, frame, reader
 }
 
-// profileMessages hands back the profile messages the page has received since quietReader. The
+// profileMessages hands back the profile messages the page has received since recordMessages. The
 // answer the widget frame gives the profile frame must not be among what the page received at all
 func profileMessages(t *testing.T, page playwright.Page) []map[string]any {
 	t.Helper()
@@ -348,7 +395,7 @@ func profileMessages(t *testing.T, page playwright.Page) []map[string]any {
 		if !ok {
 			continue
 		}
-		for _, key := range []string{"reader", "readerAnswer", "readerAsk"} {
+		for _, key := range []string{"reader", "author", "readerAnswer", "readerAsk"} {
 			assert.NotContains(t, msg, key, "the page received the exchange between the frames: %v", msg)
 		}
 		if p, ok := msg["profile"].(map[string]any); ok {

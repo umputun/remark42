@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"mime"
 	"net/mail"
 	"net/url"
 	"strings"
@@ -709,6 +710,41 @@ func TestEmail_SentMailHeaders(t *testing.T) {
 	assert.Equal(t, "admin@example.org", header.Get("To"))
 	assert.Equal(t, `New comment to your site for "Q&A"`, header.Get("Subject"))
 	assert.Empty(t, header.Get("List-Unsubscribe"), "admin mail has no unsubscribe link")
+}
+
+func TestEmail_LongTitleInSubject(t *testing.T) {
+	smtp := testserver.StartSMTP(t)
+	email, err := NewEmail(EmailParams{From: "from@example.org", AdminEmails: []string{"admin@example.org"},
+		MsgTemplatePath: "testdata/msg.html.tmpl", VerificationTemplatePath: "testdata/verification.html.tmpl"},
+		ntf.SMTPParams{Host: "127.0.0.1", Port: smtp.Port, TimeOut: 30 * time.Second})
+	require.NoError(t, err)
+
+	tbl := []struct{ name, title, subject string }{
+		{"as long as allowed", strings.Repeat("T", 255), `"` + strings.Repeat("T", 255) + `"`},
+		{"one long word", strings.Repeat("T", 1000), `"` + strings.Repeat("T", 252) + `..."`},
+		{"characters that do not print", strings.Repeat("\U000e0001", 200), `"` + strings.Repeat(`\U000e0001`, 25) + `\U..."`},
+		{"letters of two bytes", strings.Repeat("я", 1000), `"` + strings.Repeat("я", 252) + `..."`},
+		{"quotes at the ends", `"a" and "b"`, `"\"a\" and \"b\""`},
+	}
+	for i, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			req := Request{Comment: store.Comment{ID: "1", User: store.User{ID: "1", Name: "writer"}, PostTitle: tt.title}}
+			require.NoError(t, email.Send(context.Background(), req))
+			received := smtp.Messages()
+			require.Len(t, received, i+1)
+
+			header, _, found := bytes.Cut(received[i].Data, []byte("\n\n"))
+			require.True(t, found)
+			for line := range bytes.Lines(header) {
+				assert.LessOrEqual(t, len(bytes.TrimRight(line, "\r\n")), 998, "a mail server may refuse a longer line")
+			}
+			msg, err := mail.ReadMessage(bytes.NewReader(received[i].Data))
+			require.NoError(t, err)
+			subject, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+			require.NoError(t, err)
+			assert.Equal(t, "New comment to your site for "+tt.subject, subject)
+		})
+	}
 }
 
 // the default template carries the confirmation link, with the token box kept below it as the fallback

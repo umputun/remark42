@@ -37,9 +37,10 @@ func TestIsPrivateIP(t *testing.T) {
 		{"0.0.0.0", true},
 		{"::", true},
 		{"8.8.8.8", false},
-		{"203.0.113.1", false},
+		{"203.0.113.1", true},
 		{"1.1.1.1", false},
-		{"2001:db8::1", false},
+		{"2001:db8::1", true},
+		{"2606:4700:4700::1111", false},
 	}
 
 	for _, tt := range tbl {
@@ -75,12 +76,24 @@ func TestTransport_AllowsPublic(t *testing.T) {
 	assert.Contains(t, err.Error(), "access to private address is not allowed")
 
 	// public IP literal passes the policy check; bound the dial with a tight context
-	// so the test does not depend on real-world routing of TEST-NET-3 (203.0.113.0/24).
+	// so the test does not depend on real-world routing of the address, which IANA has given to nobody.
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	_, err = tr.DialContext(ctx, "tcp", "203.0.113.1:1")
+	_, err = tr.DialContext(ctx, "tcp", "[4000::1]:1")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "access to private address is not allowed")
+}
+
+func TestTransport_RefusesZonedAddress(t *testing.T) {
+	setProxyEnv(t, "", "")
+	for _, host := range []string{"::ffff:8.8.8.8%.localhost", "4000::1%lo0", "fe80::1%lo0"} {
+		t.Run(host, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			_, err := Transport().DialContext(ctx, "tcp", net.JoinHostPort(host, "1"))
+			require.ErrorIs(t, err, ErrPrivateAddress)
+		})
+	}
 }
 
 func TestTransport_PreservesDefaultTransportSettings(t *testing.T) {
@@ -103,13 +116,13 @@ func TestTransport_ChecksProxiedTarget(t *testing.T) {
 	client := &http.Client{Transport: Transport(), Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
 
-	resp, err := client.Get("http://203.0.113.1/page")
+	resp, err := client.Get("http://8.8.8.8/page")
 	require.NoError(t, err, "a public target is fetched through a proxy on a private address")
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, "proxied http://203.0.113.1/page", string(body))
+	assert.Equal(t, "proxied http://8.8.8.8/page", string(body))
 
 	for _, target := range []string{
 		"http://169.254.169.254/latest/meta-data/",
@@ -117,7 +130,9 @@ func TestTransport_ChecksProxiedTarget(t *testing.T) {
 		"http://100.64.0.1/",
 		"http://[fd00::1]/",
 		"https://10.1.2.3/",
-		"http://203.0.113.10/redirect", // the proxy answers with a redirect to 169.254.169.254
+		"http://[fec0::1]/",
+		"https://[::ffff:8.8.8.8%25.localhost]/",
+		"http://8.8.4.4/redirect", // the proxy answers with a redirect to 169.254.169.254
 	} {
 		t.Run(target, func(t *testing.T) {
 			resp, err := client.Get(target)
@@ -127,7 +142,7 @@ func TestTransport_ChecksProxiedTarget(t *testing.T) {
 			require.ErrorIs(t, err, ErrPrivateAddress)
 		})
 	}
-	assert.Equal(t, []string{"GET http://203.0.113.1/page", "GET http://203.0.113.10/redirect"}, proxy.seen(),
+	assert.Equal(t, []string{"GET http://8.8.8.8/page", "GET http://8.8.4.4/redirect"}, proxy.seen(),
 		"the proxy gets only the public targets")
 }
 
@@ -185,7 +200,7 @@ func TestTransport_UnicodeHost(t *testing.T) {
 			}
 		}
 		if host == "xn--bcher-kva.example" {
-			return []net.IPAddr{{IP: net.ParseIP("203.0.113.1")}}, nil
+			return []net.IPAddr{{IP: net.ParseIP("4000::1")}}, nil
 		}
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
@@ -204,7 +219,7 @@ func TestTransport_UnicodeHost(t *testing.T) {
 	setProxyEnv(t, "", "")
 	direct := &http.Client{Transport: Transport(), Timeout: 5 * time.Second}
 	defer direct.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond) // the dial to 203.0.113.1 need not succeed
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond) // the dial to 4000::1 need not succeed
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://bücher.example/page", http.NoBody)
 	require.NoError(t, err)
@@ -270,7 +285,7 @@ func newFakeProxy(t *testing.T) *fakeProxy {
 		p.mu.Lock()
 		p.reqs = append(p.reqs, r.Method+" "+r.URL.String())
 		p.mu.Unlock()
-		if r.URL.Host == "203.0.113.10" {
+		if r.URL.Host == "8.8.4.4" {
 			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
 			return
 		}
@@ -309,11 +324,21 @@ func TestIsPrivateIP_RangeBoundaries(t *testing.T) {
 		"169.254.0.0", "169.254.255.255", "::ffff:169.254.1.1",
 		"168.63.129.16", "::ffff:168.63.129.16",
 		"192.0.0.0", "192.0.0.255", "::ffff:192.0.0.192",
+		"192.0.2.0", "192.0.2.255", "::ffff:192.0.2.1",
+		"192.88.99.0", "192.88.99.255", "::ffff:192.88.99.1",
 		"198.18.0.0", "198.19.255.255", "::ffff:198.19.0.10",
+		"198.51.100.0", "198.51.100.255", "::ffff:198.51.100.1",
+		"203.0.113.0", "203.0.113.255", "::ffff:203.0.113.1",
 		"240.0.0.0", "255.255.255.255", "::ffff:240.0.0.10",
 		"::1",
 		"fc00::", "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
 		"fe80::", "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+		"fec0::", "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+		"100::", "100::ffff:ffff:ffff:ffff",
+		"2001::", "2001::1", "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+		"2001:db8::", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+		"3fff::", "3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff",
+		"5f00::", "5f00:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
 		// ipv6 forms carrying a private ipv4 address: NAT64, IPv4-translated, IPv4-compatible, 6to4
 		"64:ff9b::a00:1", "64:ff9b::127.0.0.1", "64:ff9b::169.254.169.254", "64:ff9b::100.64.0.1", "64:ff9b::198.18.0.1",
 		"::ffff:0:10.0.0.1", "::ffff:0:127.0.0.1",
@@ -333,15 +358,24 @@ func TestIsPrivateIP_RangeBoundaries(t *testing.T) {
 		"169.253.255.255", "169.255.0.0",
 		"168.63.129.15", "168.63.129.17",
 		"191.255.255.255", "192.0.1.0",
+		"192.0.1.255", "192.0.3.0",
+		"192.88.98.255", "192.88.100.0",
 		"198.17.255.255", "198.20.0.0",
+		"198.51.99.255", "198.51.101.0",
+		"203.0.112.255", "203.0.114.0",
 		"239.255.255.255", "224.0.0.1", // multicast
 		"fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "fe00::",
-		"fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "fec0::",
-		"ff02::1", "ff01::1", "2001:db8::1",
+		"fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+		"ff00::", "ff02::1", "ff01::1", // multicast
+		"ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "100:0:0:1::",
+		"2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2001:200::",
+		"2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", "2001:db9::",
+		"3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "3fff:1000::",
+		"5eff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "5f01::",
 		// ipv6 forms carrying a public ipv4 address
 		"64:ff9b::8.8.8.8", "::ffff:0:8.8.8.8", "::8.8.8.8", "2002:808:808::",
 		"2002:808:a00::", // 8.8.10.0 in bytes 2 to 5, the private 10.0.0.0 in bytes 4 to 7
-		"64:ff9b:0:0:0:1::", "64:ff9b:0:ffff::", "64:ff9b:2::", "2001::1", "2003::1",
+		"64:ff9b:0:0:0:1::", "64:ff9b:0:ffff::", "64:ff9b:2::", "2003::1",
 	}
 	for _, s := range refused {
 		ip := net.ParseIP(s)
