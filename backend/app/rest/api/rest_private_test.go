@@ -2540,6 +2540,65 @@ func TestRest_SavePictureRemovesTempFiles(t *testing.T) {
 	}
 }
 
+func TestRest_CommentRenderedSizeLimit(t *testing.T) {
+	const maxSize = 10
+	ts, srv := startupT(t, func(srv *Rest) {
+		srv.UpdateLimiter = 100
+		srv.DataService.MaxCommentSize = maxSize
+		srv.CommentFormatter = store.NewCommentFormatter(store.CommentConverterFunc(func(text string) string {
+			switch {
+			case strings.Contains(text, "at limit"):
+				return strings.Repeat("a", maxSize*maxRenderedBytesPerChar)
+			case strings.Contains(text, "over"):
+				return strings.Repeat("a", (maxSize+1)*maxRenderedBytesPerChar)
+			}
+			return text
+		}))
+	})
+	locator := store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}
+	id := addComment(t, store.Comment{Text: "original", Locator: locator}, ts)
+
+	requests := []struct{ name, method, path string }{
+		{"create", http.MethodPost, "/api/v1/comment?site=remark42"},
+		{"preview", http.MethodPost, "/api/v1/preview?site=remark42"},
+		{"edit", http.MethodPut, "/api/v1/comment/" + id + "?site=remark42&url=" + locator.URL},
+	}
+	send := func(t *testing.T, method, path, text string) (body string, code int) {
+		t.Helper()
+		b, err := json.Marshal(store.Comment{Text: text, Locator: locator})
+		require.NoError(t, err)
+		req, err := http.NewRequest(method, ts.URL+path, bytes.NewReader(b))
+		require.NoError(t, err)
+		resp, err := sendReq(req, devToken)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		b, err = io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(b), resp.StatusCode
+	}
+	for _, r := range requests {
+		t.Run(r.name, func(t *testing.T) {
+			body, code := send(t, r.method, r.path, "over")
+			assert.Equal(t, http.StatusBadRequest, code)
+			assert.JSONEq(t, `{"code":24,"details":"invalid comment","error":"rendered comment text is too large"}`, body)
+
+			body, code = send(t, r.method, r.path, "at limit")
+			assert.Less(t, code, 300, "%.200s", body)
+		})
+	}
+
+	comments, err := srv.DataService.Find(locator, "time", store.User{})
+	require.NoError(t, err)
+	assert.Len(t, comments, 2, "the refused comment is not stored")
+}
+
+func TestRest_CommentRenderedSizeAllowsCode(t *testing.T) {
+	ts, _ := startupT(t, func(srv *Rest) { srv.DataService.MaxCommentSize = 2048 })
+	// of the languages highlighted, this one renders to the most
+	text := "```markless\n1" + strings.Repeat("\n", 2030) + "1\n```"
+	addComment(t, store.Comment{Text: text, Locator: store.Locator{SiteID: "remark42", URL: "https://radio-t.com/blah1"}}, ts)
+}
+
 // disableImagesHook turns image disabling on the way cmd/server.go does: the flag on Rest, and the
 // stripping converter ahead of the image proxy in the comment formatter
 func disableImagesHook(srv *Rest) {

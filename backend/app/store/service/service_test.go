@@ -1470,6 +1470,13 @@ func TestService_Counts(t *testing.T) {
 	res, err = svc.Counts("radio-t", []string{"https://radio-t.com", "https://radio-t.com/2"})
 	assert.EqualError(t, err, "can't count comments of https://radio-t.com: store is down")
 	assert.Equal(t, []store.PostInfo{{URL: "https://radio-t.com/2", Count: 1}}, res)
+
+	unknownSite := &engine.InterfaceMock{CountFunc: b.Count}
+	svc.Engine = unknownSite
+	res, err = svc.Counts("no-such-site", []string{"https://radio-t.com", "https://radio-t.com/2"})
+	require.ErrorIs(t, err, engine.ErrSiteNotFound)
+	assert.Equal(t, []store.PostInfo{}, res)
+	assert.Len(t, unknownSite.CountCalls(), 1, "the other posts of an unknown site are not looked up")
 }
 
 func TestService_IsAdmin(t *testing.T) {

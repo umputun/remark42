@@ -130,6 +130,7 @@
   "errors.20": "Uploaded image not found. Please try to upload it again.",
   "errors.22": "The image has too many pixels. Please make it smaller and try to upload it again.",
   "errors.23": "This browser is now signed in with another account. Please check it and try again.",
+  "errors.24": "The comment is too large once formatted. Please shorten it or use less formatting.",
   "errors.3": "You don't have permission for this operation.",
   "errors.4": "Invalid comment data.",
   "errors.5": "Comments for this page could not be loaded. Please refresh the page and try again.",

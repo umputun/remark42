@@ -130,6 +130,7 @@
   "errors.20": "Yüklenen görsel bulunamadı. Lütfen yeniden yüklemeyi deneyin.",
   "errors.22": "Görselde çok fazla piksel var. Lütfen görseli küçültüp yeniden yüklemeyi deneyin.",
   "errors.23": "Bu tarayıcıda artık başka bir hesapla giriş yapılmış durumda. Lütfen hesabı kontrol edip yeniden deneyin.",
+  "errors.24": "Yorum biçimlendirildiğinde çok büyük oluyor. Lütfen kısaltın veya daha az biçimlendirme kullanın.",
   "errors.3": "Bu işlemi yapmak için yetkiniz yok.",
   "errors.4": "Yorum verisi geçersiz.",
   "errors.5": "Bu sayfanın yorumları yüklenemedi. Lütfen sayfayı yenileyip tekrar deneyin.",

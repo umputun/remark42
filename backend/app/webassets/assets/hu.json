@@ -130,6 +130,7 @@
   "errors.20": "A feltöltött kép nem található. Kérjük, próbálja meg újra feltölteni.",
   "errors.22": "A kép túl sok képpontból áll. Kérjük, kicsinyítse le, és próbálja meg újra feltölteni.",
   "errors.23": "Ebben a böngészőben most egy másik fiók van bejelentkezve. Kérjük, ellenőrizze, és próbálja újra.",
+  "errors.24": "A hozzászólás formázva túl nagy. Kérjük, rövidítse le, vagy használjon kevesebb formázást.",
   "errors.3": "Nincs jogosultsága ehhez a művelethez.",
   "errors.4": "Érvénytelen hozzászólási adat.",
   "errors.5": "Az oldal hozzászólásait nem sikerült betölteni. Kérjük, frissítse az oldalt, és próbálja újra.",

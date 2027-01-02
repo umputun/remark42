@@ -21,12 +21,18 @@ const (
 	teCacheMaxRecs = 1000
 	teCacheTTL     = 15 * time.Minute
 	teMaxPageSize  = 1024 * 1024 // how much of the page is read to find the title, in bytes after decompression
+	teMaxWork      = 1 << 22     // how much html.Parse may have to repeat in one page, see limitWork
 	teMaxTitleLen  = 512         // maximum length of the title, in runes
 	teMaxRedirects = 10
 )
 
 // reTitleEnd matches the start of a closing title tag, up to the character that ends the tag name
 var reTitleEnd = regexp.MustCompile(`(?i)</title[\t\n\f\r />]`)
+
+// reRepeated matches the start of a tag that html.Parse can open again, whose attributes it can read again, or that
+// stays in the list of formatting elements it searches
+var reRepeated = regexp.MustCompile(`(?i)^<(a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u|` +
+	`html|body|annotation-xml|applet|marquee|object|template)[\t\n\f\r />]`)
 
 // TitleExtractor gets html title from remote page, cached
 type TitleExtractor struct {
@@ -97,7 +103,7 @@ func (t *TitleExtractor) Get(pageURL string) (string, error) {
 		if e != nil {
 			return "", fmt.Errorf("can't read page %s: %w", pageURL, e)
 		}
-		title, ok := t.getTitle(bytes.NewReader(page))
+		title, ok := t.getTitle(bytes.NewReader(limitWork(page)))
 		if !ok {
 			return "", fmt.Errorf("can't get title for %s", pageURL)
 		}
@@ -160,11 +166,43 @@ func readHead(r io.Reader) ([]byte, error) {
 	if len(page) <= teMaxPageSize {
 		return page, nil
 	}
-	ends := reTitleEnd.FindAllIndex(page[:teMaxPageSize], -1)
+	return cutAfterTitle(page[:teMaxPageSize]), nil
+}
+
+// cutAfterTitle cuts the page right after the name of its last closing title tag. Nothing is left of a page without one
+func cutAfterTitle(page []byte) []byte {
+	ends := reTitleEnd.FindAllIndex(page, -1)
 	if len(ends) == 0 {
-		return nil, nil
+		return nil
 	}
-	return page[:ends[len(ends)-1][1]], nil
+	return page[:ends[len(ends)-1][1]]
+}
+
+// limitWork cuts the page after the last closing title tag within the work limit. For a tag or a text, html.Parse can
+// open formatting elements again, with their attributes. The estimate counts every tag of reRepeated so far, with its
+// attributes, as if html.Parse went through it again for every tag and text
+func limitWork(page []byte) []byte {
+	tokens, repeated, read := 1, 0, 0
+	for pos := 0; ; pos++ {
+		next := bytes.IndexByte(page[pos:], '<')
+		if next < 0 {
+			return page
+		}
+		pos += next
+		tokens += 2 // the tag and the text after it
+		if reRepeated.Match(page[pos:min(pos+20, len(page))]) {
+			repeated++
+			z := html.NewTokenizer(bytes.NewReader(page[pos:]))
+			z.Next()
+			read += len(z.Raw()) // a tag that is not closed runs over the tags after it, which are then read again
+			for _, more := z.TagName(); more; repeated++ {
+				_, _, more = z.TagAttr()
+			}
+		}
+		if tokens*repeated > teMaxWork || read > 1<<20+16*len(page) {
+			return cutAfterTitle(page[:pos])
+		}
+	}
 }
 
 // Close title extractor

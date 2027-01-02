@@ -1,9 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +47,75 @@ func TestTitle_GetTitle(t *testing.T) {
 			assert.Equal(t, tt.title, title)
 		})
 	}
+}
+
+func TestTitle_LimitWork(t *testing.T) {
+	const title = "<title>blah 123</title>"
+	attrs := func(n int) string {
+		var res strings.Builder
+		for i := range n {
+			fmt.Fprintf(&res, " a%d", i)
+		}
+		return res.String()
+	}
+	text := strings.Repeat("<p>text", 11000)
+
+	whole := map[string]string{
+		"links":                  strings.Repeat(`<p>text <a href="/">link</a></p>`, 500) + title,
+		"links left open":        strings.Repeat(`<a name="n">text`, 600) + title,
+		"blocks in formatting":   strings.Repeat("<i><div>text</i></div>", 600) + title,
+		"no formatting":          text + title,
+		"attributes of a block":  "<div" + attrs(1000) + ">" + text + title,
+		"tags in the title":      `<title>a <b>b</b> <A href="c">c</A></title>`,
+		"a name that starts so":  strings.Repeat("<abbr>text</abbr>", 5000) + title,
+		"tags in attributes":     strings.Repeat(`<p title="<font a=">text</p>`, 64) + title,
+		"closing tags":           strings.Repeat("</b>", 30000) + title,
+		"a tag that has no end":  title + `<a href="`,
+		"a title that is opened": "<title>blah 123",
+	}
+	for name, page := range whole {
+		t.Run("whole, "+name, func(t *testing.T) {
+			assert.Equal(t, page, string(limitWork([]byte(page))))
+		})
+	}
+
+	cut := map[string]string{
+		"attributes of a link":           "<a" + attrs(1000) + ">" + text,
+		"attributes of html":             "<html" + attrs(1000) + ">" + strings.Repeat("<html a>", 2000),
+		"attributes of body":             "<body" + attrs(1000) + ">" + strings.Repeat("<body a>", 2000),
+		"attributes of annotation-xml":   "<math><annotation-xml" + attrs(1000) + ">" + strings.Repeat("<mi>", 3000),
+		"quotes that are not closed":     strings.Repeat("<font a='"+strings.Repeat("b", 1000), 500),
+		"tags that are not closed":       strings.Repeat("<a ", 256) + attrs(10000),
+		"upper case, and no attributes":  strings.Repeat("<B>", 200) + text,
+		"characters that end a tag name": strings.Repeat("<b\n><b\t><b\f><b\r><b/>", 40) + text,
+	}
+	for _, tag := range strings.Fields("a b big code em font i nobr s small strike strong tt u applet marquee object template") {
+		cut[tag] = strings.Repeat("<"+tag+">", 200) + text
+	}
+	for name, page := range cut {
+		t.Run("cut, "+name, func(t *testing.T) {
+			assert.Equal(t, title, string(limitWork([]byte(title+page))), "after the title")
+			assert.Equal(t, title+"<title></title >", string(limitWork([]byte(title+"<title></title >"+page+title)))+">", "after the last title before the limit")
+			assert.Empty(t, limitWork([]byte(page+title)), "no title before the limit")
+		})
+	}
+}
+
+func TestTitle_LimitWorkMemory(t *testing.T) {
+	ex := NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{})
+	defer ex.Close()
+	page := "<title>blah 123</title><p>" + strings.Repeat("<b a><i a><u a>", 2)
+	page += strings.Repeat("<p>x", (teMaxWork/12-30)/2)
+	limited := limitWork([]byte(page))
+	require.Len(t, limited, len(page), "the page is just below the limit")
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	title, ok := ex.getTitle(bytes.NewReader(limited))
+	runtime.ReadMemStats(&after)
+	assert.True(t, ok)
+	assert.Equal(t, "blah 123", title)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(512*1024*1024))
 }
 
 func TestTitle_Get(t *testing.T) {
@@ -272,6 +343,28 @@ func TestTitle_GetLimited(t *testing.T) {
 			assert.Equal(t, tt.title, title)
 		})
 	}
+}
+
+func TestTitle_GetLimitsWork(t *testing.T) {
+	body := strings.Repeat("<b>", 100) + strings.Repeat("<p>text", 30000)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/before" {
+			_, _ = w.Write([]byte("<title>blah 123</title>" + body))
+			return
+		}
+		_, _ = w.Write([]byte(body + "<title>blah 123</title>"))
+	}))
+	defer ts.Close()
+	ex := NewTitleExtractor(http.Client{Timeout: 5 * time.Second}, []string{"127.0.0.1"})
+	defer ex.Close()
+
+	title, err := ex.Get(ts.URL + "/before")
+	require.NoError(t, err)
+	assert.Equal(t, "blah 123", title)
+
+	title, err = ex.Get(ts.URL + "/after")
+	require.Error(t, err, "a title after the limit is not looked for")
+	assert.Empty(t, title)
 }
 
 func TestTitle_readHeadStopsAtLimit(t *testing.T) {

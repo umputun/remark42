@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html/template"
 	"io"
+	"math"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -48,6 +49,13 @@ func (f *CommentFormatter) Format(c Comment, raw bool) Comment {
 	return c
 }
 
+// FormatWithin formats comment fields as Format does, and reports whether the text takes maxSize bytes at most.
+// One the markdown processor has already made larger is not processed further, as sanitizing it takes the most time
+func (f *CommentFormatter) FormatWithin(c Comment, raw bool, maxSize int) (res Comment, fits bool) {
+	c.Text, fits = f.formatText(c.Text, raw, maxSize)
+	return c, fits
+}
+
 // FormatText converts text with markdown processor, applies external converters and shortens links
 //
 // raw=true disables SmartyPants for HTML rendering (replacement of quotes, dashes, fractions, etc).
@@ -55,10 +63,16 @@ func (f *CommentFormatter) Format(c Comment, raw bool) Comment {
 // A code block that can't be highlighted is rendered as plain code. Text the markdown processor
 // panics on is returned HTML-escaped, as a paragraph with line breaks.
 func (f *CommentFormatter) FormatText(txt string, raw bool) (res string) {
+	res, _ = f.formatText(txt, raw, math.MaxInt)
+	return res
+}
+
+func (f *CommentFormatter) formatText(txt string, raw bool, maxSize int) (res string, fits bool) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("[WARN] can't format comment text, returned it escaped, %v", rec)
 			res = "<p>" + strings.ReplaceAll(template.HTMLEscapeString(txt), "\n", "<br/>\n") + "</p>\n"
+			fits = len(res) <= maxSize
 		}
 	}()
 	mdExt, rend := GetMdExtensionsAndRenderer(raw)
@@ -66,7 +80,11 @@ func (f *CommentFormatter) FormatText(txt string, raw bool) (res string) {
 		Renderer: plainCodeOnPanic{rend},
 		plain:    bf.NewHTMLRenderer(bf.HTMLRendererParameters{}),
 	})))
-	return f.FormatHTML(strings.ReplaceAll(res, "&amp;mdash;", "—"))
+	if len(res) > maxSize {
+		return "", false
+	}
+	res = f.FormatHTML(strings.ReplaceAll(res, "&amp;mdash;", "—"))
+	return res, len(res) <= maxSize
 }
 
 // FormatHTML shortens the links of text that is already HTML, sanitizes it, applies external converters and

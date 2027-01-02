@@ -69,6 +69,7 @@ type privStore interface {
 	SetUserWebsite(siteID, userID, value string) (string, error)
 	DeleteUserDetail(siteID, userID string, detail engine.UserDetail) error
 	ValidateComment(c *store.Comment) error
+	CommentSizeLimit() int
 	IsVerified(siteID, userID string) bool
 	IsReadOnly(locator store.Locator) bool
 	IsBlocked(siteID, userID string) bool
@@ -207,6 +208,10 @@ func (s *private) createCommentCtrl(w http.ResponseWriter, r *http.Request) {
 	_ = R.EncodeJSON(w, http.StatusCreated, &finalComment)
 }
 
+// maxRenderedBytesPerChar limits the rendered text of a comment to this many bytes for each character a comment can
+// have. Highlighted code takes the most of ordinary text, up to about 96 bytes for a character
+const maxRenderedBytesPerChar = 128
+
 // renderComment checks the text a user wrote and renders it, for a preview, a new comment and an edit alike, so each
 // refuses what the others would. It answers the request and returns false when it refuses the text
 func (s *private) renderComment(w http.ResponseWriter, r *http.Request, comment store.Comment) (rendered store.Comment, ok bool) {
@@ -215,7 +220,14 @@ func (s *private) renderComment(w http.ResponseWriter, r *http.Request, comment 
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, err, "invalid comment", rest.ErrCommentValidation)
 		return store.Comment{}, false
 	}
-	comment = s.commentFormatter.Format(comment, s.disableFancyTextFormatting)
+	// no text is longer than the body it came in, whatever limit is set
+	maxSize := min(s.dataService.CommentSizeLimit(), hardBodyLimit) * maxRenderedBytesPerChar
+	comment, fits := s.commentFormatter.FormatWithin(comment, s.disableFancyTextFormatting, maxSize)
+	if !fits {
+		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("rendered comment text is too large"), "invalid comment",
+			rest.ErrCommentRenderedSize)
+		return store.Comment{}, false
+	}
 	if s.noTextLeft(comment.Text) {
 		rest.SendErrorJSON(w, r, http.StatusBadRequest, fmt.Errorf("no text left"), "invalid comment, images are disabled",
 			rest.ErrCommentValidation)

@@ -130,6 +130,7 @@
   "errors.20": "Hochgeladenes Bild nicht gefunden. Bitte versuchen Sie, es erneut hochzuladen.",
   "errors.22": "Das Bild hat zu viele Pixel. Bitte verkleinern Sie es und versuchen Sie, es erneut hochzuladen.",
   "errors.23": "In diesem Browser ist jetzt ein anderes Konto angemeldet. Bitte prüfen Sie es und versuchen Sie es erneut.",
+  "errors.24": "Der Kommentar ist nach der Formatierung zu groß. Bitte kürzen Sie ihn oder verwenden Sie weniger Formatierungen.",
   "errors.3": "Für diesen Vorgang haben Sie keine ausreichende Berechtigung.",
   "errors.4": "Ungültige Kommentardaten.",
   "errors.5": "Die Kommentare für diese Seite konnten nicht geladen werden. Bitte laden Sie die Seite neu und versuchen Sie es erneut.",

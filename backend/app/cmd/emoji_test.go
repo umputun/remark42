@@ -81,6 +81,7 @@ func TestServerCommand_makeCommentFormatterEmoji(t *testing.T) {
 		{"a name only the library has", "a :piñata: here", "<p>a \U0001fa85  here</p>\n"},
 		{"a name the two map to different emoji", ":pencil: ", "<p>\U0001f4dd </p>\n"},
 		{"a flag the library makes without padding", ":flag-de: :smile:", "<p>\U0001f1e9\U0001f1ea \U0001f604 </p>\n"},
+		{"a code in an address", "[a](https://example.com/:x:/a) ", "<p><a href=\"https://example.com/:x:/a\" rel=\"nofollow\">a</a></p>\n"},
 		{"text with no emoji", "at 10:30:45 :not_an_emoji: or ::", "<p>at 10:30:45 :not_an_emoji: or ::</p>\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -132,14 +133,16 @@ func TestNewEmojiConverter_FormTable(t *testing.T) {
 }
 
 // TestNewEmojiConverter_Tokens checks that with no table the converter is the library's own: it finds the same codes
-// in text, the ones next to each other, colons and space as the library's scanner does
+// in text, the ones next to each other, colons and space as the library's scanner does, except for a code that starts
+// at the closing colon of an unknown one
 func TestNewEmojiConverter_Tokens(t *testing.T) {
 	conv := newEmojiConverter(nil)
 	check := func(text string) { assert.Equal(t, emoji.Sprint(text), conv(text), "%+q", text) }
 	for _, text := range []string{"", "no emoji", ":smile:", "::smile:", ":a b:smile:", ":x:smile:", "10:30:45", ":smile", "smile:",
-		":smile::+1:", ":Smile:pencil:", "x :piñata: y", ":flag-de::flag-zz:", ":pencil:\n:pencil:", "<p>:smile:</p>"} {
+		":smile::+1:", "x :piñata: y", ":flag-de::flag-zz:", ":pencil:\n:pencil:", "<p>:smile:</p>"} {
 		check(text)
 	}
+	assert.Equal(t, "12:30:smile:", conv("12:30:smile:"))
 	for _, space := range []string{"\t", "\n", "\v", "\f", "\r", " ", "\u0085", "\u00a0", "\u1680", "\u2000", "\u2028",
 		"\u202f", "\u205f", "\u3000"} {
 		check(":smile" + space + ":pencil:")

@@ -441,3 +441,25 @@ func TestCommentFormatter_lazyImage(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatter_FormatWithin(t *testing.T) {
+	converted := 0
+	f := NewCommentFormatter(CommentConverterFunc(func(text string) string {
+		converted++
+		return text + "<b>added</b>"
+	}))
+	const markdown, formatted = "<p>text</p>\n", "<p>text</p>\n<b>added</b>"
+
+	res, fits := f.FormatWithin(Comment{Text: "text", ID: "id"}, false, len(formatted))
+	assert.True(t, fits)
+	assert.Equal(t, Comment{Text: formatted, ID: "id"}, res)
+	assert.Equal(t, 1, converted)
+
+	_, fits = f.FormatWithin(Comment{Text: "text"}, false, len(formatted)-1)
+	assert.False(t, fits, "what the converters add counts")
+	assert.Equal(t, 2, converted)
+
+	_, fits = f.FormatWithin(Comment{Text: "text"}, false, len(markdown)-1)
+	assert.False(t, fits)
+	assert.Equal(t, 2, converted, "text too large before the converters is not processed further")
+}

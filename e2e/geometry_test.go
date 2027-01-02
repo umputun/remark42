@@ -289,3 +289,22 @@ func TestGeometry_CollapsingAThreadShrinksTheFrame(t *testing.T) {
 	assert.InDelta(t, inWidget(t, page, `() => document.body.offsetHeight`), frameHeight(t, page), heightTolerance,
 		"the collapsed frame and the document it holds disagree on the height")
 }
+
+func TestGeometry_TableHeightAttributeIsIgnored(t *testing.T) {
+	t.Parallel()
+
+	page := newPage(t)
+	frame := openThread(t, page)
+	signInAnon(t, page, frame, anonName("tableheight"))
+
+	marker := "table height " + runID
+	posted := postCommentMatching(t, frame,
+		`<table height="2000"><tr><th height="2000">head</th></tr><tr><td height="2000">`+marker+`</td></tr></table>`, marker)
+
+	for _, name := range []string{"table", "th", "td"} {
+		box, err := posted.Locator(".raw-content " + name).BoundingBox()
+		require.NoError(t, err)
+		require.NotNil(t, box, "%s is not drawn", name)
+		assert.Less(t, box.Height, 200.0, "%s is as tall as its height attribute says", name)
+	}
+}

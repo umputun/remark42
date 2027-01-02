@@ -130,6 +130,7 @@
   "errors.20": "De geüploade afbeelding is niet gevonden. Probeer deze opnieuw te uploaden.",
   "errors.22": "De afbeelding heeft te veel pixels. Maak deze kleiner en probeer deze opnieuw te uploaden.",
   "errors.23": "Deze browser is nu ingelogd met een ander account. Controleer het account en probeer het opnieuw.",
+  "errors.24": "De reactie is te groot na het opmaken. Maak de reactie korter of gebruik minder opmaak.",
   "errors.3": "Je hebt geen toestemming voor deze handeling.",
   "errors.4": "Ongeldige reactiegegevens.",
   "errors.5": "De reacties voor deze pagina konden niet worden geladen. Vernieuw de pagina en probeer het opnieuw.",
