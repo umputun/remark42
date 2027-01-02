@@ -32,10 +32,12 @@ export function resolveBaseUrl(host: string | undefined, pageProtocol: string): 
     }
 
     // request paths are appended to the host as text, so a `?` or `#` in it would swallow them and
-    // send every request to whatever the host names. Tested on the text, because the parser drops
-    // an empty query or fragment (`new URL('https://h/a?').search` is '')
-    if (/[?#]/.test(host)) {
-      console.error('Remark42: Query or fragment in host URL.');
+    // send every request to whatever the host names. A `)` would end the Markdown link of an uploaded
+    // picture, whose address starts with the host. A proxy may decode an encoded slash, and the path it
+    // serves is then not the one written here. Tested on the text, because the parser drops an empty
+    // query or fragment (`new URL('https://h/a?').search` is '')
+    if (/[?#)]|%2f|%5c/i.test(host)) {
+      console.error('Remark42: Wrong character in host URL.');
       throw new Error();
     }
   } catch {
