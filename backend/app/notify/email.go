@@ -328,19 +328,19 @@ type emailMessage struct {
 	unsubscribeLink string
 }
 
-// adminLinkIDNA turns a host name into its ASCII form the way browsers do before they open it: letters
+// linkIDNA turns a host name into its ASCII form the way browsers do before they open it: letters
 // are mapped and normalised, characters a browser drops are dropped, and a name it would refuse is an error
-var adminLinkIDNA = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false),
+var linkIDNA = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false),
 	idna.CheckHyphens(false), idna.BidiRule(), idna.CheckJoiners(true))
 
-// adminPageLink returns the page address of a comment for a link in a message to an admin, and the host
-// to name next to that link. The address comes from the commenter and is not checked against the site, and
-// an admin is notified about every comment, so the link must not lead anywhere the message does not say.
+// pageLink returns the page address of a comment for a link in a notification, and the host to name
+// in it. The address comes from the commenter and is not checked against the site, and an admin is
+// notified about every comment, so the link must not lead anywhere the message does not say.
 // Go and browsers read some addresses differently: "https:evil.example" has no host for Go and opens
 // evil.example in a browser, and a host can hold letters that are invisible or look like others. So the
 // address is written again from its parts, with the host in ASCII, and that is both what the link opens
 // and what the label shows. An address that is not a plain web address with a host gets no link.
-func adminPageLink(pageURL string) (link, host string) {
+func pageLink(pageURL string) (link, host string) {
 	u, err := url.Parse(pageURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Host == "" {
 		return "", ""
@@ -349,7 +349,11 @@ func adminPageLink(pageURL string) (link, host string) {
 	if net.ParseIP(host) == nil {
 		// the mapping turns wide forms of "@", "/" or a space into the plain ones, which no host name
 		// may hold; an IPv6 address with a zone lands here as well and has a "%" and colons
-		if host, err = adminLinkIDNA.ToASCII(host); err != nil || host == "" || strings.ContainsAny(host, " #%/:<>?@[\\]^|") {
+		if host, err = linkIDNA.ToASCII(host); err != nil || host == "" || strings.ContainsAny(host, " #%/:<>?@[\\]^|") {
+			return "", ""
+		}
+		// no host name is longer, and Telegram refuses a message over 4096 characters
+		if len(strings.TrimSuffix(host, ".")) > 253 {
 			return "", ""
 		}
 		// a browser reads a name whose last label is a number, all digits or "0x" and hexadecimal
@@ -393,7 +397,7 @@ func (e *Email) buildMessageFromRequest(req Request, email string, forAdmin bool
 	// an admin gets a message for a comment on any address the commenter named
 	commentURLPrefix, linkHost := req.Comment.Locator.URL+uiNav, ""
 	if forAdmin {
-		commentURLPrefix, linkHost = adminPageLink(req.Comment.Locator.URL)
+		commentURLPrefix, linkHost = pageLink(req.Comment.Locator.URL)
 		if commentURLPrefix != "" {
 			commentURLPrefix += uiNav
 		}

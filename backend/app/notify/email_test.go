@@ -278,7 +278,8 @@ func TestEmail_AdminLinksNameTheirHost(t *testing.T) {
 		"http://[fe80::1%25evil.example]/x",
 		// numbers a browser expands to another address or refuses
 		"http://127.1/evil.example", "http://2130706433/evil.example", "http://0x7f.1/evil.example", "https://evil.example.1/x",
-		"http://10.0.1.0x/evil.example", "https://evil.example.08/x"} {
+		"http://10.0.1.0x/evil.example", "https://evil.example.08/x",
+		"https://" + strings.Repeat("a.", 121) + "evil.example/x"} {
 		t.Run("no link for "+pageURL, func(t *testing.T) {
 			body := build(pageURL, true)
 			assert.NotContains(t, body, "Reply")

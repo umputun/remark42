@@ -60,16 +60,21 @@ func slackMessage(req Request) string {
 // back sanitized before it is sent, so its title holds no < or >, and escaping it again would show its entities
 func (s *Slack) destination(req Request) string {
 	req = req.withoutHeldText()
-	title := "↦ original comment"
+	title := "original comment"
 	if req.Comment.PostTitle != "" {
-		title = "↦ " + req.Comment.PostTitle
+		title = req.Comment.PostTitle
+	}
+	link, host := pageLink(req.Comment.Locator.URL)
+	if link != "" {
+		title = slackEscaper.Replace(host) + ": " + title
+		link += uiNav + req.Comment.ID
 	}
 	return fmt.Sprintf(
 		"slack:%s?title=%s&attachmentText=%s&titleLink=%s",
 		s.channelName,
-		url.QueryEscape(title),
+		url.QueryEscape("↦ "+title),
 		url.QueryEscape(slackEscaper.Replace(req.Comment.Orig)),
-		url.QueryEscape(req.Comment.Locator.URL+uiNav+req.Comment.ID),
+		url.QueryEscape(link),
 	)
 }
 
