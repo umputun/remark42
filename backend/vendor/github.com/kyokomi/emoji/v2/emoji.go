@@ -75,16 +75,18 @@ func replaceEmoji(input *bytes.Buffer) string {
 			return emoji.String()
 		}
 
-		if i == ':' && emoji.Len() == 1 {
-			return emoji.String() + replaceEmoji(input)
-		}
-
 		emoji.WriteRune(i)
 		switch {
 		case unicode.IsSpace(i):
 			return emoji.String()
 		case i == ':':
-			return Emojize(emoji.String())
+			code := emoji.String()
+			if replacement := Emojize(code); replacement != code {
+				return replacement
+			}
+			// An unmatched closing colon may start a short code, as in "12:30:smile:".
+			_ = input.UnreadRune()
+			return code[:len(code)-1]
 		}
 	}
 }

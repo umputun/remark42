@@ -16,7 +16,8 @@ import (
 )
 
 // emojiCode matches what the scanner of kyokomi/emoji takes for a code: a colon, one or more characters that are
-// neither a colon nor space as unicode.IsSpace defines it, and a colon. Matches don't overlap, as the scanner's don't
+// neither a colon nor space as unicode.IsSpace defines it, and a colon. Matches don't overlap. The scanner can start a
+// code at the closing colon of one it doesn't know, which would put an emoji in an address such as https://host/:x:/
 var emojiCode = regexp.MustCompile(`:[^:\s\v\x{85}\p{Z}]+:`)
 
 // newEmojiConverter turns emoji codes into emoji. A name the table has gets the table's emoji, every other code is

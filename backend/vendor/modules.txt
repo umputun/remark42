@@ -43,7 +43,7 @@ github.com/dlclark/regexp2/v2/syntax
 github.com/go-oauth2/oauth2/v4
 github.com/go-oauth2/oauth2/v4/errors
 github.com/go-oauth2/oauth2/v4/server
-# github.com/go-pkgz/auth/v2 v2.8.2-0.20261228191527-e50e54c75f9d
+# github.com/go-pkgz/auth/v2 v2.8.2
 ## explicit; go 1.25.0
 github.com/go-pkgz/auth/v2
 github.com/go-pkgz/auth/v2/avatar
@@ -61,7 +61,7 @@ github.com/go-pkgz/expirable-cache/v3
 # github.com/go-pkgz/jrpc v0.5.1
 ## explicit; go 1.25.0
 github.com/go-pkgz/jrpc
-# github.com/go-pkgz/lcw/v2 v2.1.6-0.20261230234855-e1eaecb0586c
+# github.com/go-pkgz/lcw/v2 v2.1.6
 ## explicit; go 1.21
 github.com/go-pkgz/lcw/v2
 github.com/go-pkgz/lcw/v2/eventbus
@@ -74,7 +74,7 @@ github.com/go-pkgz/notify
 # github.com/go-pkgz/repeater/v2 v2.3.0
 ## explicit; go 1.23
 github.com/go-pkgz/repeater/v2
-# github.com/go-pkgz/rest v1.26.3-0.20261230101936-b844541167bf
+# github.com/go-pkgz/rest v1.26.3
 ## explicit; go 1.24.0
 github.com/go-pkgz/rest
 github.com/go-pkgz/rest/internal/logtext
@@ -120,7 +120,7 @@ github.com/klauspost/compress/internal/regmask
 github.com/klauspost/compress/internal/snapref
 github.com/klauspost/compress/zstd
 github.com/klauspost/compress/zstd/internal/xxhash
-# github.com/kyokomi/emoji/v2 v2.2.15
+# github.com/kyokomi/emoji/v2 v2.2.16
 ## explicit; go 1.21
 github.com/kyokomi/emoji/v2
 # github.com/microcosm-cc/bluemonday v1.0.27
